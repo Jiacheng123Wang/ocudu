@@ -33,6 +33,7 @@ weights are the equal-weight SWA of epochs **117–120** (`e120dswa.keras`, sha2
 | **Ruler 5 000** (`ruler_s2_amc_5000`, CPU baseline 11 565 432) | **11 983 424 (+3.61%)**, 4 248/5 000 CRC-OK, McNemar 143 : 0, 95 % CI [+345 408, +493 160] |
 | vs the previous best (`CeB36_80`, 11 961 632) | +21 792 (+0.18 %, p = 0.096) — nominally first, **not significant** |
 | vs the same architecture without SE (`Ce36_e120d`, 11 956 448) | +26 976 (+0.23 %, p = 0.016) |
+| **Four legs, 50 000 units each** (self, 2026-11-29) | **1 753 940 704 (+6.33 %)**, every leg positive: 1102a +3.53 %, 1121a +7.65 %, 1121b **+10.81 %**, 1121c +2.80 % — 0.76 points above the previous leader (`CeB36_80`, +5.57 %) |
 | **On air**, 2026-11-28, 5 min, n78 / 20 MHz / 30 kHz / 1 ANE | **21.8 MB and 32 874 transport blocks delivered, 0 RLF, 0 HARQ give-up**, 94 % of receptions on the 108/180 buckets, `[ul_equalization_demod]` p50 **831 µs**, `[ul_pipeline]` p50 **1.43 ms** |
 
 ## Latency on this rig (`coreml_latency_probe`, `cpu_ne`, isolated, best of three where repeated)
