@@ -19,8 +19,10 @@ The min-sum here is deliberately the same schedule as `ldpc_decode.MinSum` so th
 what a decoder does -- `--selfcheck` proves the TF version reproduces the numpy one on the same LLRs.
 
 COST. `k` iterations over a dense `(mb, nb, zc)` view, padded to (46, 68, 384). One sample is ~1.2 M floats
-per tensor, so the default is ONE sample per batch (`--code-loss-samples 1`) and k=2: the measured overhead
-is a few percent of the step, not a second training loop.
+per tensor. MEASURED 2026-11-28 on the 40-epoch Ce+B run (211, RTX 3060 Ti) with TWO samples and k=2: the
+epoch time went from ~920 s (term off) to ~1500-1600 s (term on), i.e. 1.65x -- NOT "a few percent"; one
+sample roughly halves the extra. The term is parameter-free and absent from the exported graph, so inference
+is unaffected: only the training wall clock pays. Budget it at ~1.6x, not a few percent.
 
 USAGE
     python code_loss.py --selfcheck
