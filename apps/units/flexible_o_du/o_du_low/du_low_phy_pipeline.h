@@ -74,8 +74,10 @@ phy_backend_availability query_phy_backend_availability();
 
 /// \brief The model the ai receiver binds when --pusch_receiver_model is not given.
 ///
-/// A build-time constant (CMake OCUDU_DEPTH3_DEFAULT_MODEL, defaulting to the LLR AI detection workflow's mixed
-/// model). It lives in one translation unit and not in a macro every TU could see for the same reason
+/// A build-time constant (CMake OCUDU_DEPTH3_DEFAULT_MODEL, which since 2026-11-29 points at
+/// `ai_assets/depth3_ceb36_e120d_1128`: the modulation-conditioned 36-block bundle that leads the workflow's ruler with
+/// 11 983 424 delivered bits, +3.61 % over the classical chain). It lives in one translation unit and not in a macro
+/// every TU could see for the same reason
 /// \ref query_phy_backend_availability does: a header-level default would let two consumers disagree about which
 /// model a run without the knob binds, and the run's own log would be the only place to notice.
 ///

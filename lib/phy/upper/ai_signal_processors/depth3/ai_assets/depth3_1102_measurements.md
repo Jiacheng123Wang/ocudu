@@ -1,5 +1,10 @@
 # depth3 replay measurements — e17_c32_b18 and w2_cond_c32_b18 vs E4
 
+> **2026-11-29 note**: the two bundles these measurements were taken with (`depth3_e17_1102/` and
+> `depth3_w2cond_1102/`) were removed when `depth3_ceb36_e120d_1128` became the default. The numbers below
+> are a measurement record and stay; the artifacts are in the history (`git log --diff-filter=D -- '*ai_assets*'`).
+
+
 Measured 2026-11-02 on 203 (`Mac`, Apple M2, 8 GB, macOS 26.6.2) with the replay binary
 `~/dev/ocudu/build/lib/phy/upper/channel_processors/metal/ul_chain_replay`
 (sha256 `5fb30d2989a08c31ba5b3662d88a2ba927dbfe8e6a0fe5d57f981b3de6ea6b05`, the same hash

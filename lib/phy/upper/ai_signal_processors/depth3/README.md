@@ -11,17 +11,25 @@ documentation is English.)
 
 | Path | Role |
 |---|---|
-| `ai_assets/` | **Every shipped artifact lives here** (including each bundle's `buckets/` directory -- the eight narrow-band graphs of the same weights, see `depth3_modcond_c32h/buckets/README.md`) (moved 2026-10-21): the `.mlmodelc` bundles are products, and the tree beside them is code. The rule that goes with the move: an artifact enters this directory only after it has passed the acceptance gates of design section 22.7, so what is here is what may be flown. A model still being trained or measured stays in `doc_chinese/*/work_tmp/`. |
-| `ai_assets/depth3_modcond_r7/` | **NOT the default**: trial of 2026-10-20, reverted the same day — it is six to ten times more accurate below 10 dB against SYNTHETIC truth, but on air its published SINR is compressed against the classical chain (slope 0.43 at 64QAM against 0.96 for `c32h`) and the leg lost 46% of its throughput. Kept in the tree for the retrain that has to fix both. Its declared 0 to 48 dB and its evidence are in its own README |
-| `ai_assets/depth3_modcond_c32h/` | **Default model** (`OCUDU_DEPTH3_DEFAULT_MODEL`) since 2026-10-19, reverted back to on 2026-10-20 after the r7 trial: 26 284 parameters, c32 width, declares 12 to 48 dB, and its published SINR tracks the classical chain to 0.4-1.0 dB with a slope of 0.94-0.96 -- which is what the scheduler needs |
-| `ai_assets/depth3_modcond_ft/` | The default before that (c64, 89 420 parameters), kept for the same reason |
+| `ai_assets/` | **Every shipped artifact lives here** (including each bundle's `buckets/` directory — the narrow-band graphs of the same weights, see the bundle's own README): the `.mlmodelc` bundles are products, and the tree beside them is code. The rule that goes with the move: an artifact enters this directory only after it has passed the acceptance gates of design section 22.7, so what is here is what may be flown. A model still being trained or measured stays in `doc_chinese/*/work_tmp/`. |
+| `ai_assets/depth3_ceb36_e120d_1128/` | ★ **Default model** (`OCUDU_DEPTH3_DEFAULT_MODEL`) since 2026-11-29: 496 345 parameters, c32 width, 36 dense blocks with channel attention (SE) and an entry-skip dense projection, **two** heads, shipped as the equal-weight average of epochs 117–120 of the 120-epoch decay run. It leads the workflow's 5 000-unit ruler with **11 983 424** delivered bits (+3.61 % over the classical chain, McNemar 143 : 0), and it ships **eight** compiled graphs (612 + seven buckets) because the full-band one costs ~3 ms per reception while 94 % of air receptions are narrow. Its README carries the contract, the measurements, the latency table and the one caveat that matters: for a model with SE the narrow buckets are an **approximation** of the full-band function, not a re-layout. |
+| `ai_assets/depth3_e4_real_1023/` | The previous default (2026-10-23 → 2026-11-29), 26 185 parameters, two heads, declares the SNR range its corpus covered (0.00–48.00 dB) and no calibration. Kept as the **rollback**: selectable in one `--expert_phy.pusch_receiver_model`. |
 | `ai_train/` | The training, data and calibration code, plus a design/data/training/testing summary |
 | `test/` | The contract tests, registered in the project's unit-test suite via CTest |
+
+`ai_assets/depth3_1102_measurements.md` is the measurement record for the 2026-11-02 replay exports that were
+removed in the 2026-11-29 cleanup; the numbers stay, the bundles do not.
 
 The default is set in `apps/units/flexible_o_du/o_du_low/CMakeLists.txt`
 (`OCUDU_DEPTH3_DEFAULT_MODEL`). It is a **cache variable**: an existing build directory keeps the old
 path until it is reconfigured with `cmake -U OCUDU_DEPTH3_DEFAULT_MODEL -S . -B build`. Either bundle can
 be selected per run with `--expert_phy.pusch_receiver_model=<path>` without touching the default.
+
+**2026-11-29 cleanup**: `depth3_modcond_ft` (c64, default until 2026-10-19), `depth3_modcond_c32h`
+(default 2026-10-19 → 10-23), `depth3_modcond_r7` (trial, never the default), `depth3_e1_2heads_1022`
+and the two 2026-11-02 replay exports (`depth3_e17_1102`, `depth3_w2cond_1102`) were removed when this
+bundle became the default. Their READMEs and measurements remain in the history; `depth3_e4_real_1023`
+stays because it is the last proven default and therefore the rollback.
 
 Authoritative design record: `doc_chinese/llr_ai_detection/llr_ai_detection_design_and_implementation.md`
 (the §19.2xx series) and `doc_chinese/llr_ai_detection/model_network_design.md`.

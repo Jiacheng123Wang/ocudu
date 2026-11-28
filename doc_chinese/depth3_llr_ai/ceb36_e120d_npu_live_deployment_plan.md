@@ -977,3 +977,69 @@ LOG_LEVEL=warning doc_chinese/depth3_llr_ai/work_tmp/training/fly_attach_verify.
 > ⚠ 已知限制：① 宽分配（396–612，约 0.5% 的接收）单次 2.3–4.1 ms，属"可用但余量小"；② **飞前必须 `LOG_LEVEL=warning`**（`info` 自己就能把实时性打穿，见 §19）；③ Core ML 偶发 `SLOW STATE`（重飞一次通常回到快路径）。
 
 **⇒ 仍缺的一件事**：与经典链的 **nok 率/吞吐 A/B**（需要 PUSCH 行，即短时间 INFO 或 MAC 表）。数据面可用性已经证明，剩下的是"部署哪个模型更值"的定量问题（尺子/全腿已有离线答案，实链只需确认无损）。
+
+---
+
+## 21. ★★★★★★★ 2026-11-29 入库并设为默认模型
+
+**用户决定**：把这个模型放进仓库的 `ai_assets/`、**设为新的构建默认**，并清掉该目录里过时的旧模型。
+
+### 21.1 入库产物
+
+| 项 | 值 |
+|---|---|
+| 目录 | `lib/phy/upper/ai_signal_processors/depth3/ai_assets/depth3_ceb36_e120d_1128/` |
+| 主图 | `CeB36_e120d.mlmodelc`（612，fp16，输入 `[1,612,14,16]`） |
+| 桶 | `buckets/base_w{108,180,252,324,396,468,540}.mlmodelc`（7 个） |
+| sidecar | `depth3_scales.txt`（根目录与 `buckets/` 各一份：`s_llr=20 a_noise=4 b_noise=-1`） |
+| 记录 | `provenance.txt`、`export.log`、`calibrate.log`、`README.md`（模型卡） |
+| 体积 | 11 MB（原 ai_assets 共 11 MB，删旧 + 加新后为 13 MB） |
+
+★ **重导了一次以修一个自己引入的不一致**：上一版桶的 `depth3_snr_range` 是 `make_bucket_bundle.sh` 的默认
+`-0.18,34.70`，而主图是 `1.28,34.77`（导出时按 `--snr-range` 传给每个桶）。这一次用 `--snr-range 1.28,34.77`
+重导，**8 张图的声明现在完全一致**；权重仍是 `f6d8f10c…`（与出厂 612 逐字节相同，没有换模型）。
+
+### 21.2 默认模型切换
+
+| 位置 | 改动 |
+|---|---|
+| `apps/units/flexible_o_du/o_du_low/CMakeLists.txt` | `OCUDU_DEPTH3_DEFAULT_MODEL` → 新目录；注释重写为"为什么是它"（尺子第一、**靠桶才可部署**、两头、cache 变量提醒） |
+| `apps/units/flexible_o_du/o_du_low/du_low_phy_pipeline.h` | `default_depth3_model_path()` 的文档注释同步 |
+| ★ 老 build 目录 | **cache 变量不会自动更新** ⇒ 必须 `cmake -U OCUDU_DEPTH3_DEFAULT_MODEL -S . -B build` |
+
+### 21.3 删除的旧 bundle（同日）
+
+`depth3_modcond_ft`（c64，2026-10-19 前的默认）、`depth3_modcond_c32h`（10-19 → 10-23 的默认，四头＋标定）、
+`depth3_modcond_r7`（试过但从未成为默认）、`depth3_e1_2heads_1022`、`depth3_e17_1102`、`depth3_w2cond_1102`（11-02 的回放导出）。
+
+★ **保留 `depth3_e4_real_1023`** 作为**回滚**（它是上一代默认，且是"便宜、两头、无标定"的独立臂）。
+★ 删除前确认过：仓库里除 `test_shipped_bundle_contract.py`、`depth3/README.md`、`CMakeLists.txt` 之外**没有代码引用**这些目录名；
+三者都随本次一并更新。
+
+### 21.4 契约测试重写（`test/test_shipped_bundle_contract.py`）
+
+★ 这个测试原本**一直在 skip**：它的 `DEFAULT_BUNDLE`/`ROLLBACK_BUNDLE` 指向 `depth3/depth3_modcond_c32h/…`（路径少了
+`ai_assets/`，且那两个 bundle 早已不是默认）。本次改成钉住**当前真实的两份产物**：
+
+| 检查 | 新默认 | 回滚 |
+|---|---|---|
+| `layout / nsc / head_stride / qm_set` | `modcond / 612 / 8 / 2,4,6,8` | 同 |
+| `depth3_snr_range` | **`1.28,34.77`** | **`0.00,48.00`**（两者必须不同，否则一腿无法凭产物区分） |
+| 头 | **两头**（`llr`,`post_eq_noise`） | 两头 |
+| `depth3_sinr_cal` | ★ **必须没有**（它不发布 SINR，标定就是对不存在的数下结论） | 允许有；**若有则按斜率/偏置范围校验**（防止 46.13ter 的符号错） |
+| 桶 | ★ **7 个桶必须齐全**，各自声明自己的 `nsc`、与主图同 `qm_set`/`layout`/`snr_range` | — |
+| sidecar | 根目录与 `buckets/` 都必须有 `depth3_scales.txt` | — |
+
+跑一次：`OK  default depth3_ceb36_e120d_1128: two heads, 7 buckets, snr range 1.28,34.77, no calibration; rollback depth3_e4_real_1023: two heads, snr range 0.00,48.00, 0 calibrated modulation(s)`。
+
+### 21.5 文档改动
+
+| 文档 | 改动 |
+|---|---|
+| `lib/…/depth3/ai_assets/depth3_ceb36_e120d_1128/README.md` | ★ 新增模型卡：声明、尺子/实链数字、时延表、**"桶对 SE 是近似"**、如何选它/回滚、目录历史 |
+| `lib/…/depth3/README.md` | 产物表重写（新默认＋回滚），带 2026-11-29 清理记录 |
+| `lib/…/depth3/ai_assets/depth3_1102_measurements.md` | 顶部注明那两个回放导出已删除（测量记录保留） |
+| `doc_chinese/llr_ai_detection/model_register.md` | §2.3 标注 E4 已于 2026-11-29 降为回滚；★ 新增 **§2.13** 记录新默认 |
+| `doc_chinese/depth3_llr_ai/phy_pipeline_defaults_inventory.md` | "depth3 模型" 默认值改为新目录 |
+| `apps/…/o_du_low/CMakeLists.txt`、`du_low_phy_pipeline.h` | 注释同步 |
+| 本文 | 本节 |

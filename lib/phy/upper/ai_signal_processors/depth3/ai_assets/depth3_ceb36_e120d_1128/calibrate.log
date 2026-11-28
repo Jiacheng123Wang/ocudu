@@ -1,0 +1,17 @@
+e120dswa.keras on 60 samples of datasets_monitor_1102a (QPSK, layout spatial, conditioned)
+cached 60 head outputs, shape (612, 112)
+
+   S_llr     uBER    |LLR|  saturated  BLER unquantised  BLER quantised   blocks
+    2.50   0.2136      3.1      0.00%            0.9500          0.9500       60
+    5.00   0.2394      6.3      0.00%            0.9500          0.9500       60
+   10.00   0.2688     12.5      0.00%            0.9500          0.9500       60
+   20.00   0.2887     25.1      0.00%            0.9500          0.9500       60
+   40.00   0.2999     44.6     14.65%            0.9500          0.9500       60
+   80.00   0.3054     62.0     32.16%            0.9500          0.9667       60
+  160.00   0.3080     77.4     47.35%            0.9500          0.9667       60
+
+plateau (quantised BLER 0.9500, resolution 0.0167 = one of 60 blocks): S_llr in [2.5, 160]
+the model was trained with S_llr = 20, which is on the plateau -- KEPT
+chosen S_llr = 20
+quantised BLER 0.9500 against 0.9500 unquantised (difference +0.0000)
+wrote /Users/jiachengwang/ai_depth3/probe/d3_w2v3c_c32b36dense_se_e120_decay_e120swa/bundle/depth3_scales.txt (s_llr=20, a_noise=4, b_noise=-1)

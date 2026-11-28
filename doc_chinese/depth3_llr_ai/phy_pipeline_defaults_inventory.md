@@ -47,7 +47,7 @@
 | **LDPC 编码/速率匹配** | （无旋钮）| **硬编码 `auto`** | — | `du_low_config_translator.cpp:173,179` |
 | **device resource grid** | `--device_resource_grid` | `auto` | `gpu`⇒**on**，其余⇒off | `du_low_config.h:43`；`du_low_phy_pipeline.h:220+` |
 | **depth3 接收机** | `--pusch_receiver_backend` | `auto` | ★ `auto`⇒**`classic`**；**`npu`⇒`ai`**（2026-11-05 起）| `du_low_config.h:66`；`du_low_phy_pipeline.h:246+` |
-| **depth3 模型** | `--pusch_receiver_model` | **空** | ★ 空⇒**构建默认 E4**（`OCUDU_DEPTH3_DEFAULT_MODEL`＝`d3_e4.mlmodelc`）| `du_low_config.h:72`；`du_low_phy_pipeline.cpp:36` |
+| **depth3 模型** | `--pusch_receiver_model` | **空** | ★ 空⇒**构建默认 `CeB36_e120d`**（`OCUDU_DEPTH3_DEFAULT_MODEL`＝`ai_assets/depth3_ceb36_e120d_1128/CeB36_e120d.mlmodelc`；2026-11-29 起，原 E4 降为回滚）| `du_low_config.h:72`；`du_low_phy_pipeline.cpp:36` |
 | **上报量来源** | `--pusch_reporting_source` | **`classic`** | PURE 下被强制为 `net` | `du_low_config.h:90`；`pusch_depth3_receiver_impl.cpp:408` |
 | **startup grace** | `--depth3_startup_grace_s` | **`0`**（关闭）| — | `du_low_config.h:95` |
 

@@ -1,0 +1,21 @@
+canonical: d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay (e117-e120 SWA)
+run: jwang@192.168.31.107:~/work/ai_phy_train/runs/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay/
+arch: c32 / 36 blocks / dense / --dense-skip-entry --se, 496345 params; e81-e120 cosine lr 1e-3 -> 1e-4
+argv: --modulation QPSK --modcond --no-reporting-heads --c-hid 32 --blocks 36 --layout spatial --dense-blocks --dense-skip-entry --se --scale-init 0.03 --snr-weight 2 --snr-sigma 3 --loss-norm bits --epochs 120 --snapshot-every 1 --seed 20261105 --lr 1e-3 --lr-decay cosine --lr-min 1e-4 --lr-decay-from 81 --resume
+snapshots: epoch_0117/0118/0119/0120_periodic.keras
+snapshot sha256 (first 24): bfe55732715c673d9ec42827 / 1d140d34052c4813e079d4b5 / 7a1faf122978de7a3ecd0082 / e228465e735b874171b4e5b5
+swa_keras_sha256: 29637ac004842a60e9fac98f09d63be0e6b39a4c62f1fa47c599ada020bc7d9a
+export: train_depth3.py --export-only ... --modcond --layout spatial --modulation QPSK --snr-range=1.28,34.77
+calibrate: calibrate_depth3.py --model e120dswa.keras --data ~/ai_depth3/datasets_monitor_1102a --modulation QPSK --cond --layout spatial --samples 60 --write-scales
+scales: s_llr=20 a_noise=4 b_noise=-1
+bundle_files_sha256: cdbb4182705270491b160be5e840954c03f1b1159736b7ea3fd00c32b9a7eb16
+buckets (2026-11-28 15:40): rebuilt by make_bucket_bundle.sh with the source-derived exporter
+  (train_depth3.py trunk_flags_from_source). The graph's weights are byte-identical to the pre-existing
+  <name>.mlmodelc -- weights/weight.bin sha256 f6d8f10c7f7926e8..., 1 008 832 B, 438 tensors -- and the seven
+  narrow widths bind. Equivalence and latency: doc_chinese/depth3_llr_ai/ceb36_e120d_npu_live_deployment_plan.md §11.
+  The 2026-11-28 export this replaces wrote 753 088 B (36 dproj + 72 se weights dropped, exit code 0).
+  ★ READ THIS WHEN COMPARING NUMBERS: the ruler CSV sha 548e7b7f... (11 983 424) was measured on the
+  FULL-BAND-ONLY bundle, before buckets/ existed. From 2026-11-28 this directory carries buckets/, so a replay
+  through it now serves narrow receptions from a bucket (an approximation on an SE model: 0.2 LSB RMS, and
+  -2 units / -0.37% bits on the first 500 ruler units). To reproduce the recorded ruler number, point the replay at
+  ../CeB36_e120d_full (no buckets/, same weights).
