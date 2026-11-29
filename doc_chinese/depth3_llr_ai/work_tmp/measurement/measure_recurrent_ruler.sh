@@ -59,11 +59,24 @@ fi
 echo "=== 4/4 ruler on 203 (full-leg queue paused for the duration)"
 UNITS=${UNITS:-$HOME/ai_depth3/ruler_s2_amc_5000_units.txt}
 CSV=ruler_${NAME}.csv
-ssh laptopM2 "mkdir -p ~/ai_depth3/gate_ai_models/bundles ~/ai_depth3/runs"
+ssh laptopM2 "mkdir -p ~/ai_depth3/gate_ai_models/bundles ~/ai_depth3/runs; \
+  rm -rf ~/ai_depth3/gate_ai_models/bundles/$NAME"
 scp -q -r "$BUNDLE" "laptopM2:ai_depth3/gate_ai_models/bundles/$NAME"
 ssh laptopM2 "bash ~/dev/ocudu/doc_chinese/depth3_llr_ai/work_tmp/measurement/fullleg_pause.sh; \
   trap 'bash ~/dev/ocudu/doc_chinese/depth3_llr_ai/work_tmp/measurement/fullleg_resume.sh' EXIT; \
   python3 ~/ai_depth3/measure_arm.py $UNITS $NAME/$NAME.mlmodelc ~/ai_depth3/runs/$CSV \
     > ~/ai_depth3/runs/ruler_${NAME}.log 2>&1; \
   tail -1 ~/ai_depth3/runs/ruler_${NAME}.log"
-echo "=== CSV: 203:~/ai_depth3/runs/$CSV"
+# BRING THE EVIDENCE HOME: the 203 log carries UNITS_SHA, BIN_SHA, BUNDLE_FILES and the sidecar; without copying it
+# the final report would quote a CSV with no provenance, which is exactly what the runbook forbids.
+scp -q "laptopM2:ai_depth3/runs/$CSV" "$STAGE/$CSV"
+scp -q "laptopM2:ai_depth3/runs/ruler_${NAME}.log" "$STAGE/ruler_${NAME}.log"
+echo "=== evidence (203 log)"
+grep -E "^(START|MODEL|UNITS_SHA|BIN_SHA|BUNDLE_FILES|SIDECAR|OTHER_REPLAYS|PIPELINE)|units|OK=" "$STAGE/ruler_${NAME}.log" | head -12
+echo "=== four-segment breakdown"
+"$PY" "$REPO/doc_chinese/depth3_llr_ai/work_tmp/analysis/analyze_ruler_arm.py" \
+  --arm "$NAME=$STAGE/$CSV" \
+  --cpu-index "$REPO/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_index.csv" \
+  --corpus "$REPO/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_corpus" \
+  | tee "$STAGE/analysis.txt"
+echo "=== CSV: 203:~/ai_depth3/runs/$CSV (local copy $STAGE/$CSV)"
