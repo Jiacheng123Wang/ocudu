@@ -6608,7 +6608,9 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | CSV（四腿）| 203 `~/ai_depth3/full_leg_measurement/results/full_<腿>_Ce120d.csv`；本机 `~/ai_depth3/measure_20261127/` |
 | CSV sha256（前 24）| 1102a `511aec78…`、1121a `ffeb4eed…`、1121b `74dd1b48…`、1121c `c55c8fb2…` |
 | 日志 | 203 `~/ai_depth3/full_leg_measurement/full_<腿>_Ce120d.log` ＋ `runner_Ce120d.log`（ALL_DONE 14:08:30）|
-| bundle | 203 `~/ai_depth3/gate_ai_models/bundles/Ce120d/` |
+| bundle | 203 `~/ai_depth3/gate_ai_models/bundles/Ce120d/`（`Ce120d.mlmodelc` ＋ `depth3_scales.txt` ＋ `e120dswa.mlpackage` ＋ `provenance.txt`）|
+| ★ SWA `.keras` 备份 | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b18dense_e120_decay_e120swa/`（四个快照 ＋ `e120dswa.keras` sha `d9872918…` ＋ mlpackage ＋ 编译产物 ＋ provenance）|
+| ★ 复现核验 | 重建 SWA 导出的 `weights/weight.bin`（`74855bfc…`）与 `model.mil`（`73a32a0e…`）与部署 bundle **逐字节相同**；bundle 总哈希不同仅因 `coremldata.bin` / `metadata.json` / analytics 的元数据 |
 
 **(f) ★★★★★ 2026-11-29 14:29 长衰减（e41–e120，跨 79 轮）的尺子结果：11 894 776（+2.85%）—— 不划算，衰减的"起点"才是关键**
 
