@@ -8,7 +8,7 @@ declares nothing still loads, so a missing or mis-signed declaration is invisibl
 -- which is exactly how a calibration once raised a reception published at 17.07 dB to 20.83 where it
 belonged at 18.20, after which attach failed on every leg that carried it (design section 46.13ter).
 
-So this test pins, for the DEFAULT bundle and for the ROLLBACK bundle:
+So this test pins, for the DEFAULT bundle, the SECOND shipped arm and the ROLLBACK bundle:
   * the contract keys and their values;
   * the calibration, where declared, is well formed per modulation and inside the range that the
     fitted data actually produced (a slope near 1 and a small offset) -- a guard against the sign
@@ -37,6 +37,10 @@ ASSETS = os.path.join(DEPTH3, "ai_assets")
 
 DEFAULT_BUNDLE = os.path.join(ASSETS, "depth3_ceb36_e120d_1128", "CeB36_e120d.mlmodelc")
 ROLLBACK_BUNDLE = os.path.join(ASSETS, "depth3_e4_real_1023", "d3_e4.mlmodelc")
+# The 18-block arm: shipped as a SECOND model, selected by --expert_phy.pusch_receiver_model. It declares the same
+# contract as the default (so the declaration cannot tell the two apart -- their weights are what differ), and it is
+# the arm whose narrow-band behaviour the 80->120-epoch decay damaged, which is why the default is not it.
+SECOND_ARM_BUNDLE = os.path.join(ASSETS, "depth3_cebd120swa_1127", "CeBd120swa.mlmodelc")
 
 # The contract both graphs must declare. The SNR RANGE is per bundle (it is where the training data was),
 # and the calibration is per bundle (see the docstring), so neither is in this table.
@@ -122,7 +126,7 @@ def check_sidecar(bundle):
 
 
 def main():
-    missing = [p for p in (DEFAULT_BUNDLE, ROLLBACK_BUNDLE) if not os.path.isdir(p)]
+    missing = [p for p in (DEFAULT_BUNDLE, SECOND_ARM_BUNDLE, ROLLBACK_BUNDLE) if not os.path.isdir(p)]
     if missing:
         print(f"NOT SHIPPED: {', '.join(missing)}")
         return 77
@@ -137,11 +141,20 @@ def main():
     check_buckets(DEFAULT_BUNDLE, DEFAULT_SNR_RANGE)
     check_sidecar(DEFAULT_BUNDLE)
 
+    # THE SECOND ARM IS A DEPLOYABLE ARM, NOT AN ARCHIVE: it must be complete, or a run that names it degrades to full
+    # band or to the classical chain without saying so in its contract.
+    second = check_common(SECOND_ARM_BUNDLE, DEFAULT_SNR_RANGE)
+    assert outputs(SECOND_ARM_BUNDLE) == ["llr", "post_eq_noise"], \
+        f"the 18-block arm declares {outputs(SECOND_ARM_BUNDLE)}; it is a two-head bundle"
+    assert "depth3_sinr_cal" not in second, "the 18-block arm publishes no SINR, so it must not declare a calibration"
+    check_buckets(SECOND_ARM_BUNDLE, DEFAULT_SNR_RANGE)
+    check_sidecar(SECOND_ARM_BUNDLE)
+
     rollback = check_common(ROLLBACK_BUNDLE, ROLLBACK_SNR_RANGE)
     assert outputs(ROLLBACK_BUNDLE) == ["llr", "post_eq_noise"], \
         f"the rollback bundle declares {outputs(ROLLBACK_BUNDLE)}; it is the two-head arm"
     assert rollback["depth3_snr_range"] != default["depth3_snr_range"], \
-        "the default and the rollback declare the same SNR range, so a leg cannot be told apart by its artifacts"
+        "the rollback declares the default's SNR range, so a leg cannot be told apart by its artifacts"
     # A CALIBRATION IS OPTIONAL AND VALIDATED WHEN PRESENT (see the docstring): neither shipped bundle declares one
     # today, and the guard exists for the day one does.
     cal = parse_cal(rollback["depth3_sinr_cal"]) if "depth3_sinr_cal" in rollback else {}
@@ -156,8 +169,10 @@ def main():
             f"multiplies the PUBLISHED SINR, so a fitted NOISE-space offset must be negated"
 
     print(f"OK  default {os.path.basename(os.path.dirname(DEFAULT_BUNDLE))}: two heads, {len(BUCKET_WIDTHS)} buckets, "
-          f"snr range {DEFAULT_SNR_RANGE}, no calibration; rollback {os.path.basename(os.path.dirname(ROLLBACK_BUNDLE))}: "
-          f"two heads, snr range {ROLLBACK_SNR_RANGE}, {len(cal)} calibrated modulation(s)")
+          f"snr range {DEFAULT_SNR_RANGE}, no calibration; second arm "
+          f"{os.path.basename(os.path.dirname(SECOND_ARM_BUNDLE))}: same contract, {len(BUCKET_WIDTHS)} buckets; "
+          f"rollback {os.path.basename(os.path.dirname(ROLLBACK_BUNDLE))}: snr range {ROLLBACK_SNR_RANGE}, "
+          f"{len(cal)} calibrated modulation(s)")
     return 0
 
 

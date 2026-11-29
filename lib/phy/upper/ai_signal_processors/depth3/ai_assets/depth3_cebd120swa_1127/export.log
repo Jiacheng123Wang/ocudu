@@ -1,0 +1,149 @@
+argv: --export-only /tmp/b18swa/e120swa.keras --export-probe /tmp/b18ship/CeBd120swa.mlpackage --export-buckets 108,180,252,324,396,468,540,612 --modcond --layout spatial --modulation QPSK --c-hid 32 --blocks 18 --snr-range=1.28,34.77
+xla: off
+xla: off by default on macOS: tensorflow-metal exposes no XLA device, so a compiled step runs on the CPU with copies around it; pass --jit to force it
+platform: macOS (arm64), tensorflow 2.21.0, numpy 2.4.6
+platform: Apple GPU: none (CPU only)
+platform: compute placement: a 64x64 matmul lands on CPU:0 (the CPU carries the step -- install tensorflow-metal to use the Apple GPU)
+platform: training runs on the CPU, xla off; the Apple Neural Engine does NOT train -- it has no backward-pass kernels
+platform: the ANE serves INFERENCE only: CoreML schedules the mlprogram written by export_deployment()/--export-buckets
+platform: batch pipeline 3 thread(s), prefetch 6 batch(es); the per-sample NumPy work releases the GIL
+scikit-learn version 1.9.1 is not supported. Minimum required version: 0.17. Maximum required version: 1.5.1. Disabling scikit-learn conversion API.
+TensorFlow version 2.21.0 has not been tested with coremltools. You may run into unexpected errors. TensorFlow 2.12.0 is the most recent version that has been tested.
+Torch version 2.14.1 has not been tested with coremltools. You may run into unexpected errors. Torch 2.7.0 is the most recent version that has been tested.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1795938320.338324 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938320.338408 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938320.626683 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938320.626761 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938320.906839 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938320.906916 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938321.287768 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938321.287836 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]I0000 00:00:1795938321.633568 292461824 mlir_graph_optimization_pass.cc:437] MLIR V1 optimization pass is not enabled
+Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  7.50 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 44.74 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9097.11 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 131.40 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  13%|█▎        | 12/95 [00:00<00:00, 114.11 passes/s]Running MIL default pipeline:  25%|██▌       | 24/95 [00:00<00:00, 114.19 passes/s]Running MIL default pipeline:  38%|███▊      | 36/95 [00:00<00:01, 53.30 passes/s] Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 66.57 passes/s]Running MIL default pipeline:  60%|██████    | 57/95 [00:00<00:00, 70.94 passes/s]Running MIL default pipeline:  69%|██████▉   | 66/95 [00:01<00:00, 54.11 passes/s]Running MIL default pipeline:  97%|█████████▋| 92/95 [00:01<00:00, 91.26 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 79.30 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 247.13 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa.mlpackage (input [1, 612, 14, 16], depth3_nsc=612)
+bucket arch from source: 18 blocks, cv k=3, c_hid 32, dilations (1, 2, 4, 8), groups 1, mlp x1, se x8, dense-skip entry/1, recurrent 0x0 (0 effective), cond True, in 16, qm 8, heads aux=True reporting=False
+I0000 00:00:1795938328.039570 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938328.039644 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938328.317907 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938328.317981 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938328.595855 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938328.595928 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938328.880721 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938328.880810 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  7.82 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 46.61 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 8977.30 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 131.27 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  13%|█▎        | 12/95 [00:00<00:00, 114.91 passes/s]Running MIL default pipeline:  25%|██▌       | 24/95 [00:00<00:00, 113.26 passes/s]Running MIL default pipeline:  38%|███▊      | 36/95 [00:00<00:01, 53.58 passes/s] Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 67.10 passes/s]Running MIL default pipeline:  60%|██████    | 57/95 [00:00<00:00, 71.07 passes/s]Running MIL default pipeline:  69%|██████▉   | 66/95 [00:01<00:00, 54.31 passes/s]Running MIL default pipeline:  97%|█████████▋| 92/95 [00:01<00:00, 91.93 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 79.76 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 251.70 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w108.mlpackage (input [1, 108, 14, 16], depth3_nsc=108)
+bucket width 108: /tmp/b18ship/CeBd120swa_w108.mlpackage
+I0000 00:00:1795938333.982464 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938333.982538 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938334.266612 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938334.266692 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938334.546909 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938334.546981 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938334.838110 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938334.838183 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  6.73 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 40.15 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9371.21 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 135.78 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  12%|█▏        | 11/95 [00:00<00:00, 107.29 passes/s]Running MIL default pipeline:  24%|██▍       | 23/95 [00:00<00:00, 110.35 passes/s]Running MIL default pipeline:  37%|███▋      | 35/95 [00:00<00:01, 52.05 passes/s] Running MIL default pipeline:  49%|████▉     | 47/95 [00:00<00:00, 66.90 passes/s]Running MIL default pipeline:  60%|██████    | 57/95 [00:00<00:00, 70.75 passes/s]Running MIL default pipeline:  69%|██████▉   | 66/95 [00:01<00:00, 54.15 passes/s]Running MIL default pipeline:  97%|█████████▋| 92/95 [00:01<00:00, 91.05 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 78.75 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 255.50 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w180.mlpackage (input [1, 180, 14, 16], depth3_nsc=180)
+bucket width 180: /tmp/b18ship/CeBd120swa_w180.mlpackage
+I0000 00:00:1795938340.126256 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938340.126331 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938340.408493 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938340.408572 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938340.691707 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938340.691770 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938340.971423 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938340.971497 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  7.27 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 43.36 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9287.42 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 133.59 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  13%|█▎        | 12/95 [00:00<00:00, 117.63 passes/s]Running MIL default pipeline:  25%|██▌       | 24/95 [00:00<00:00, 117.02 passes/s]Running MIL default pipeline:  38%|███▊      | 36/95 [00:00<00:01, 53.33 passes/s] Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 67.30 passes/s]Running MIL default pipeline:  61%|██████    | 58/95 [00:00<00:00, 73.01 passes/s]Running MIL default pipeline:  72%|███████▏  | 68/95 [00:01<00:00, 56.72 passes/s]Running MIL default pipeline:  97%|█████████▋| 92/95 [00:01<00:00, 90.55 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 79.83 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 250.00 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w252.mlpackage (input [1, 252, 14, 16], depth3_nsc=252)
+bucket width 252: /tmp/b18ship/CeBd120swa_w252.mlpackage
+I0000 00:00:1795938346.630448 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938346.630531 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938346.926266 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938346.926331 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938347.207126 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938347.207198 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938347.487699 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938347.487775 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  8.13 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 48.49 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9021.93 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 133.91 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  12%|█▏        | 11/95 [00:00<00:00, 108.78 passes/s]Running MIL default pipeline:  24%|██▍       | 23/95 [00:00<00:00, 111.68 passes/s]Running MIL default pipeline:  37%|███▋      | 35/95 [00:00<00:01, 51.86 passes/s] Running MIL default pipeline:  48%|████▊     | 46/95 [00:00<00:00, 64.37 passes/s]Running MIL default pipeline:  59%|█████▉    | 56/95 [00:00<00:00, 69.26 passes/s]Running MIL default pipeline:  68%|██████▊   | 65/95 [00:01<00:00, 53.44 passes/s]Running MIL default pipeline:  95%|█████████▍| 90/95 [00:01<00:00, 92.67 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 78.19 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 254.44 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w324.mlpackage (input [1, 324, 14, 16], depth3_nsc=324)
+bucket width 324: /tmp/b18ship/CeBd120swa_w324.mlpackage
+I0000 00:00:1795938353.405335 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938353.405418 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938353.690323 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938353.690397 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938353.960855 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938353.960926 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938354.241611 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938354.241684 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  8.08 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 48.17 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9297.10 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 135.53 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  13%|█▎        | 12/95 [00:00<00:00, 116.93 passes/s]Running MIL default pipeline:  25%|██▌       | 24/95 [00:00<00:00, 114.64 passes/s]Running MIL default pipeline:  38%|███▊      | 36/95 [00:00<00:01, 53.95 passes/s] Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 67.80 passes/s]Running MIL default pipeline:  61%|██████    | 58/95 [00:00<00:00, 73.17 passes/s]Running MIL default pipeline:  71%|███████   | 67/95 [00:01<00:00, 52.41 passes/s]Running MIL default pipeline:  96%|█████████▌| 91/95 [00:01<00:00, 88.94 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 77.49 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 249.64 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w396.mlpackage (input [1, 396, 14, 16], depth3_nsc=396)
+bucket width 396: /tmp/b18ship/CeBd120swa_w396.mlpackage
+I0000 00:00:1795938360.389139 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938360.389225 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938360.677158 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938360.677232 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938360.955562 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938360.955635 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938361.236421 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938361.236517 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  7.96 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 47.43 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9261.91 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 133.82 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  12%|█▏        | 11/95 [00:00<00:00, 103.29 passes/s]Running MIL default pipeline:  24%|██▍       | 23/95 [00:00<00:00, 106.22 passes/s]Running MIL default pipeline:  36%|███▌      | 34/95 [00:00<00:01, 50.77 passes/s] Running MIL default pipeline:  47%|████▋     | 45/95 [00:00<00:00, 63.52 passes/s]Running MIL default pipeline:  59%|█████▉    | 56/95 [00:00<00:00, 69.79 passes/s]Running MIL default pipeline:  68%|██████▊   | 65/95 [00:01<00:00, 53.15 passes/s]Running MIL default pipeline:  95%|█████████▍| 90/95 [00:01<00:00, 92.21 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 77.63 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 241.23 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w468.mlpackage (input [1, 468, 14, 16], depth3_nsc=468)
+bucket width 468: /tmp/b18ship/CeBd120swa_w468.mlpackage
+I0000 00:00:1795938367.342304 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938367.342375 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938367.633335 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938367.633415 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938367.910226 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938367.910305 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938368.190511 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938368.190583 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  8.10 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 48.31 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9651.89 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 138.20 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  11%|█         | 10/95 [00:00<00:00, 96.27 passes/s]Running MIL default pipeline:  22%|██▏       | 21/95 [00:00<00:00, 101.01 passes/s]Running MIL default pipeline:  36%|███▌      | 34/95 [00:00<00:01, 52.09 passes/s] Running MIL default pipeline:  47%|████▋     | 45/95 [00:00<00:00, 64.96 passes/s]Running MIL default pipeline:  59%|█████▉    | 56/95 [00:00<00:00, 71.67 passes/s]Running MIL default pipeline:  68%|██████▊   | 65/95 [00:01<00:00, 55.18 passes/s]Running MIL default pipeline:  95%|█████████▍| 90/95 [00:01<00:00, 94.08 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 78.96 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 260.10 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w540.mlpackage (input [1, 540, 14, 16], depth3_nsc=540)
+bucket width 540: /tmp/b18ship/CeBd120swa_w540.mlpackage
+I0000 00:00:1795938374.534302 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938374.534373 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938374.804169 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938374.804237 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938375.070969 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938375.071045 292461824 single_machine.cc:376] Starting new session
+I0000 00:00:1795938375.344766 292461824 devices.cc:76] Number of eligible GPUs (core count >= 8, compute capability >= 0.0): 0 (Note: TensorFlow was not compiled with CUDA or ROCm support)
+I0000 00:00:1795938375.344862 292461824 single_machine.cc:376] Starting new session
+Running TensorFlow Graph Passes:   0%|          | 0/6 [00:00<?, ? passes/s]Running TensorFlow Graph Passes:  17%|█▋        | 1/6 [00:00<00:00,  6.57 passes/s]Running TensorFlow Graph Passes: 100%|██████████| 6/6 [00:00<00:00, 39.26 passes/s]
+Converting TF Frontend ==> MIL Ops:   0%|          | 0/816 [00:00<?, ? ops/s]Converting TF Frontend ==> MIL Ops: 100%|██████████| 816/816 [00:00<00:00, 9280.87 ops/s]
+Running MIL frontend_tensorflow2 pipeline:   0%|          | 0/7 [00:00<?, ? passes/s]Running MIL frontend_tensorflow2 pipeline: 100%|██████████| 7/7 [00:00<00:00, 137.94 passes/s]
+Running MIL default pipeline:   0%|          | 0/95 [00:00<?, ? passes/s]Running MIL default pipeline:  13%|█▎        | 12/95 [00:00<00:00, 119.91 passes/s]Running MIL default pipeline:  25%|██▌       | 24/95 [00:00<00:00, 117.52 passes/s]Running MIL default pipeline:  38%|███▊      | 36/95 [00:00<00:01, 55.81 passes/s] Running MIL default pipeline:  51%|█████     | 48/95 [00:00<00:00, 70.23 passes/s]Running MIL default pipeline:  61%|██████    | 58/95 [00:00<00:00, 75.76 passes/s]Running MIL default pipeline:  72%|███████▏  | 68/95 [00:01<00:00, 59.35 passes/s]Running MIL default pipeline:  97%|█████████▋| 92/95 [00:01<00:00, 94.54 passes/s]Running MIL default pipeline: 100%|██████████| 95/95 [00:01<00:00, 83.09 passes/s]
+Running MIL backend_mlprogram pipeline:   0%|          | 0/12 [00:00<?, ? passes/s]Running MIL backend_mlprogram pipeline: 100%|██████████| 12/12 [00:00<00:00, 260.04 passes/s]
+wrote the fp16 deployment graph to /tmp/b18ship/CeBd120swa_w612.mlpackage (input [1, 612, 14, 16], depth3_nsc=612)
+bucket width 612: /tmp/b18ship/CeBd120swa_w612.mlpackage

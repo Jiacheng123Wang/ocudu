@@ -1048,3 +1048,47 @@ LOG_LEVEL=warning doc_chinese/depth3_llr_ai/work_tmp/training/fly_attach_verify.
 | `doc_chinese/depth3_llr_ai/phy_pipeline_defaults_inventory.md` | "depth3 模型" 默认值改为新目录 |
 | `apps/…/o_du_low/CMakeLists.txt`、`du_low_phy_pipeline.h` | 注释同步 |
 | 本文 | 本节 |
+
+---
+
+## 22. ★★★★★ 2026-11-29 第二个模型入库：`depth3_cebd120swa_1127`（18 块，用参数选，不改默认）
+
+**用户要求**：把 `d3_w2v3c_c32b18dense_e120_decay_e120swa`（短名 `CeBd120`）也放进库里，**通过
+`--expert_phy.pusch_receiver_model` 在实链上选择**，不改变默认。
+
+| 项 | 值 |
+|---|---|
+| 目录 | `lib/phy/upper/ai_signal_processors/depth3/ai_assets/depth3_cebd120swa_1127/` |
+| 主图 | `CeBd120swa.mlmodelc`（612）＋ `buckets/base_w{108..540}.mlmodelc`（7） |
+| 结构 | c32 / **18 块** / dense / `--dense-skip-entry --se` / **248 593 参数** / modcond / **两头** |
+| 声明 | `nsc=612`、`head_stride=8`、`qm_set=2,4,6,8`、`snr_range=1.28,34.77`、**无** `sinr_cal` |
+| 尺子 | **11 815 320（+2.16%）**（本文档 §3.2 #15 的同一条臂） |
+| 时延（隔离，`cpu_ne`） | 108 **240 µs**、180 **310**、252 503、324 569、396 1 055、468 1 947、540 1 418、612 **1 502** |
+
+### 22.1 ★ 为什么必须先证明"桶属于测过的那个模型"
+
+那条臂的原 bundle 是 **2026-11-27 导出的、只有全带**（716 KB，无桶）。直接给它配桶等于换了一份未经测量的产物。
+所以做法是：从 107 取回四个尾快照（sha 与 provenance 一致：`28c8cdaf…`/`feae2153…`/`acaf99a0…`/`31c3eb60…`）⇒
+用 `avg_weights.py` 重建 SWA（**222 个权重张量**，与记录一致）⇒ 用修好的导出器重导（`--snr-range 1.28,34.77`，7 桶）⇒
+★ **决定性校验：重导出的 612 `weights/weight.bin` 与"测过的那份"逐字节相同**（`9bdf728d…`，505 408 B）。
+（`.keras` 文件的 sha 与记录里的 `ca5833a8…` 不同，是保存时重新序列化了归档元数据；**权重相同**由上面的校验固定。）
+
+### 22.2 两条必须写进交接的限制
+
+1. ★ **它的桶近似更粗**：真实平面上 w108 的 LLR 差 **0.440 LSB RMS**（36 块默认是 0.218）；前 **200** 个尺子单元上，
+   带桶 **669 656 bit / 179 OK**、全带 **673 608 bit / 181 OK** ⇒ **−2 单元、−0.59%**（默认在 500 单元上是 −0.37%）。
+2. ★ **不要用它做 attach / ≤3 PRB**：memo §112 已测，80→120 轮的长衰减让这条臂在 **≤3 PRB 丢了 111 912 bit（−58 单元）**；
+   默认（36 块）在同一段是 **+33 336**。⇒ **这条臂是"宽分配、高阶调制"的省时选择，信令/窄带交给默认。**
+
+### 22.3 选择方式与验证
+
+```bash
+gnb -c configs/gnb_rf_b200_tdd_n78_20mhz.yml \
+  --expert_phy.phy_pipeline npu \
+  --expert_phy.pusch_receiver_model \
+  lib/phy/upper/ai_signal_processors/depth3/ai_assets/depth3_cebd120swa_1127/CeBd120swa.mlmodelc
+```
+
+- `depth3_engine_check`：612 / w108 / w540 全 **PASS**；
+- 契约测试扩成**三份产物**（默认、第二模型、回滚）：三者都钉住 7 桶 ＋ sidecar ＋ 两头；第二模型与默认**声明相同**
+  （区分它们的是权重，不是声明），回滚仍以 `0.00,48.00` 区分 ⇒ `ctest` 通过。

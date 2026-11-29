@@ -1,0 +1,4 @@
+# R4.5 fit from e120swa.keras on datasets_monitor_1102a, 60 samples
+s_llr=20
+a_noise=4
+b_noise=-1

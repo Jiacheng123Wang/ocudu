@@ -1,0 +1,20 @@
+canonical: d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay (e117-e120 SWA)
+run: jwang@192.168.31.107:~/work/ai_phy_train/runs/d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay/
+arch: c32 / 18 blocks / dense / --dense-skip-entry --se  (Ce+B, 248593 params)
+argv: --train data/datasets_train_w2v3c --val data/datasets_monitor_1102a --modulation QPSK --modcond --no-reporting-heads --c-hid 32 --blocks 18 --layout spatial --dense-blocks --dense-skip-entry --se --scale-init 0.03 --snr-weight 2 --snr-sigma 3 --loss-norm bits --smooth-k 0 --epochs 120 --snapshot-every 1 --batch 16 --workers 1 --max-val 1000 --no-val --monitor-every 10 --bler-samples 0 --select-on none --seed 20261105 --lr 1e-3 --lr-decay cosine --lr-min 1e-4 --lr-decay-from 81 --resume
+snapshots: epoch_0117/0118/0119/0120_periodic.keras
+snapshot sha256 (first 24): 28c8cdafef8872427576c5f0 / feae21537bdca0e0ff5700c5 / acaf99a0c5173f15f744dfce / 31c3eb60930604113ac80792
+swa_keras_sha256: ca5833a8f9e6fa0bd75d02f748fbdefd23aba313a387bd661ad3528ae552d6cd
+export: train_depth3.py --export-only e120swa.keras --export-probe CeBd120swa.mlpackage --modcond --layout spatial --modulation QPSK --snr-range 1.28,34.77  (input [1, 612, 14, 16], depth3_nsc=612)
+calibrate: calibrate_depth3.py --model e120swa.keras --data ~/ai_depth3/datasets_monitor_1102a --modulation QPSK --cond --layout spatial --samples 60 --write-scales
+scales: s_llr=20 a_noise=4 b_noise=-1  (60 samples, quantised BLER 0.95 = unquantised)
+BUNDLE_FILES 9cbc44e2cb95673350ad8eafc1b137d169e0f7e518b3459aa8389cdeba6bc952
+
+buckets (2026-11-29): the shipped graph here is the same weights as the measured bundle -- the four tail snapshots
+  were fetched from 107 (sha256 28c8cdaf... / feae2153... / acaf99a0... / 31c3eb60..., matching the record above),
+  the SWA was regenerated with avg_weights.py (222 weight tensors, as recorded), and make_bucket_bundle.sh re-exported
+  the graph with --snr-range 1.28,34.77 and the seven narrow buckets. DECISIVE CHECK: the re-exported full-band
+  weights/weight.bin is BYTE-IDENTICAL to the measured bundle's (sha256 9bdf728dace54733936589f439c5fc0bc340840504016
+  c52b7e6086325c662a, 505 408 B), so the buckets belong to the arm that scored 11 815 320 and was flown.
+  The .keras FILE hash differs from the one recorded above (ca5833a8...) because the archive's metadata is
+  re-serialised on save; the weights are the same, which is what the check above proves.

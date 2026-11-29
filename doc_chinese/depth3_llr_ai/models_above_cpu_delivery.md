@@ -9,7 +9,11 @@
 > `OCUDU_DEPTH3_DEFAULT_MODEL` 指向它；E4（`depth3_e4_real_1023`）降为回滚。
 > 实链验证（2026-11-28，5 分钟）：**32 874 个 TB / 21.8 MB、0 RLF、0 HARQ 放弃**，94% 的接收落在 108/180 桶，
 > `[ul_equalization_demod]` p50 **831 µs**。★ 注意：它的桶对 SE 模型是**近似**（0.2 LSB RMS、500 单元 −0.37% 比特）
-> ⇒ 复跑尺子若走桶会看到这一点。详见 `ceb36_e120d_npu_live_deployment_plan.md` §11、§19–§21。
+> ⇒ 复跑尺子若走桶会看到这一点。详见 `ceb36_e120d_npu_live_deployment_plan.md` §11、§19–§22。
+> ★ **同日还入库了第二模型** `depth3_cebd120swa_1127`（= 本表 #15 的 `CeBd120swa`，+2.16%，18 块）：
+> 它**不是**默认，只能通过 `--expert_phy.pusch_receiver_model` 选择；窄带单次 240–310 µs（默认的一半），
+> 但★ **它的桶近似更粗**（w108 0.44 LSB RMS、200 单元 −0.59%），★ **且不要用于 attach / ≤3 PRB**
+> （长衰减让它在窄带上丢了 111 912 bit）。
 
 ---
 
