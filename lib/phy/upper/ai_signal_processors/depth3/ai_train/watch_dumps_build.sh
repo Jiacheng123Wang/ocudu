@@ -111,7 +111,7 @@ build_leg() {
 
   log "$leg: building (single, others wait)"
   nice -n 10 env TRAIN="$REPO" DUMP_ROOT="$CORPUS" CORPUS_ROOT="$CORPUS" OUT="$OUT" PY="$PY" \
-      JOBS=1 CHUNK=8000 REQUIRE_ITERATIONS=1 bash "$TOOL" "$leg" > "$log" 2>&1
+      JOBS=${JOBS:-3} CHUNK=8000 REQUIRE_ITERATIONS=1 bash "$TOOL" "$leg" > "$log" 2>&1
   rc=$?
   n=$(ls "$OUT/${leg}"_*.npz 2>/dev/null | wc -l | tr -d ' ')
   # The build writes _manifest_<leg>.csv; prefer it: counting samples from the npz decompresses every
