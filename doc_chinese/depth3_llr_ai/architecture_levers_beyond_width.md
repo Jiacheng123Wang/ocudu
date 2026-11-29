@@ -6523,3 +6523,20 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 日志 | 203 `~/ai_depth3/runs/ruler_Rec6x6_e40swa.log` |
 | bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/Rec6x6_e40swa/` |
 | 快照 | 211 `~/work/ai_phy_train/runs/d3_w2v3c_c32b6x6rec_dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay/snapshots/` |
+
+**(g) ★★★★★ 2026-11-29 11:30 停止决定（用户）与 Layer-2 判定**
+
+- ★ **用户决定：停止 211 上的 6×6 训练**（已在 e42 后 SIGTERM；`nvidia-smi` 0% / 1 MiB；e1–e42 快照与
+  `depth3_last.keras` 保留）。**e117–e120 的最终测量取消**。
+- ★ **理由（用 §119(c) 的同轮次数）**：40 轮 SWA 比 Ce+B 低 **0.59 pp（p=0.03）**、比 36 块 Ce 低 **0.76 pp**
+  （−89 800）；继续 78 轮到 e120（~35 h）不可能跨过 11.95 M 带。
+- ★★★ **Layer 2 判定**：**参数效率成立**（83.6k = C 的 0.37×，40 轮与 C/Ce 统计打平）；
+  **“循环深度零性能损失”不成立**。且**推理不更快**（147 ms/单元 = 36 块）。
+- ★ **保留的佐证/资产**：e40 SWA CSV（203 与本机，sha `b5063f95…`）、e30+e31 SWA **11 479 224**、
+  e41 单点/两臂 203 对照（自动任务）、e1–e42 快照、per-TB 目标代码与 memo（§118）、Layer 1/3 C++ 原型、
+  w108 **391.6 µs** / K=2 **1.107 ms** / K=3 **1.506 ms** 的时延。
+- ★ **下一步（不在本 run 上继续）**：
+  1. 在 **b36/Ce 基线**上试 per-TB 目标（§118）与 `--snr-center 25`（两者都不依赖循环架构）；
+  2. 用 **4×9**（RF 精确对齐）做“共享权重 vs RF”的分离，回答循环失败是容量还是几何；
+  3. 窄/宽专家在 b36 上训练（把 `rec6x6_*` 配方换成 b36），不要建在已判负的 6×6 上；
+  4. 若要真正降时延，测更小展开（6×1 / 3×3），而不是 6×6。
