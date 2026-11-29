@@ -472,3 +472,55 @@ python doc_chinese/depth3_llr_ai/work_tmp/analysis/segment_ruler.py \
 - `architecture_levers_beyond_width.md` §116（本设计的摘要版）
 - `work_tmp/training_recipes/rec6x6_tbfocus.sh`（下一轮配方）
 - `work_tmp/analysis/segment_ruler.py`（四段 + PRB 交叉）
+
+---
+
+## 10. ★★★★★ 2026-11-30 00:58 **b18 ＋ Ce＋B 的 40 轮 pilot：11 847 848（+2.44%）—— 与基线统计打平，按 §6.4 的判据不进入 120 轮**
+
+**(a) ★★ 测的是什么**
+
+| 项 | 值 |
+|---|---|
+| 规范名 | `d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry-se-tbweight_e40`（211）|
+| 结构 | c32 / 18 块 / dense / `--dense-skip-entry --se` ⇒ **248 593** 参数（Ce＋B）|
+| 目标 | `--tb-focus weight --tb-tau 0.30 --tb-sigma 0.10 --tb-lambda 1.0 --tb-norm bits`（§3.3 的 v2）|
+| 其余 | w2v3c、sw2s3、seed 20261105、batch 16、**40 轮恒定 1e-3**、每轮快照 ⇒ **与 Ce＋B 参考臂单变量** |
+| 产物 | **e37–e40 四轮等权 SWA**（222 张量），bundle `CeBtbw_e40swa`，`BUNDLE_FILES 4b35445d…`，sidecar `s_llr=20 a_noise=4 b_noise=-1` |
+| 回放 | 203 `12f55d11…`、`47dcad0d…`、npu/generic、PURE、`OTHER_REPLAYS 0`；00:48:09 → 00:58:18（615 s）|
+
+**(b) ★★ 标定信号（先看它，否则目标可能是"假的"）**
+
+| 轮 | `tb>tau` |
+|---|---|
+| e10 | **8.7%** |
+| e16 | 8.5% |
+| e38 | 7.3% |
+| e40 | **7.2%** |
+
+⇒ ★ **落在 §5.1 要求的 5–20%** ⇒ τ=0.30 的标定是对的，focus 项**确实在起作用**（不是"所有 TB 都被聚焦"或"一个都没有"）。
+
+**(c) ★★★ 结果与判据**
+
+| 臂 | 尺子 self | vs CPU |
+|---|---|---|
+| **Ce＋B（无目标，参考）** | **11 856 112** | +2.51% |
+| ★ **Ce＋B ＋ per-TB focus** | ★ **11 847 848** | ★ **+2.44%** |
+| **差** | ★ **−8 264（−0.07 pp）** | — |
+
+⇒ ★★★ **统计打平（略偏负）**。按 §6.4 的判据（"40 轮尺子比基线高 >0.5 pp 才进入 120 轮"）**不进入 120 轮**。
+
+**(d) ★★ 怎么读（三条）**
+
+1. ★ **目标本身没有失效**：`tb>tau` 7.2% 说明边缘 TB 确实被加权了；所以这不是"没打开"的空跑；
+2. ★ **40 轮的交付比特对"重加权"不敏感**：与 §93 的两条负结果一致（码字约束 +0.10 pp、本条 −0.07 pp）——
+   在 18 块这个容量水平上，**目标的形状**不是瓶颈，容量/长度才是；
+3. ★ **下一个可判的点**：若要在 per-TB 这条线上继续，按 §7.1 应先补 `256QAM × 4–5 PRB × 24–26 dB` 的样本量统计
+   （目标想学的那一格），否则只是"把损失重新分配"。36 块 ＋ per-TB 的 pilot（`rec6x6_tbfocus.sh`）是另一条独立证据。
+
+**(e) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| CSV | 203 `~/ai_depth3/runs/ruler_CeBtbw_e40swa.csv`；本机 `~/ai_depth3/measure_20261127/` |
+| 日志 | 同名 `.log`（START/END、UNITS_SHA、BIN_SHA、BUNDLE_FILES、SIDECAR、OTHER_REPLAYS）|
+| bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/CeBtbw_e40swa/` |
