@@ -8,14 +8,48 @@ distinction needs measure_harq.py's donor pass, which the full-leg report has.  
 cliff), and `KO` is a unit the classical chain never decoded (every model bit is net gain).
 
 Usage:
-  segment_ruler.py <arm.csv> <ruler_index.csv>
+  segment_ruler.py <arm.csv> <ruler_index.csv> [--corpus <dir>]
+
+With --corpus the tool also cross-tabulates the SELF_HARD segment by modulation and by width, because that is the one
+segment that carries the model's deficit (easy ties by construction, KO is net gain, harq needs a donor pass).
 """
 import csv
+import os
 import sys
 
 
+WIDTH_BUCKETS = (("<=3", 0, 3), ("<=8", 4, 8), ("<=24", 9, 24), (">24", 25, 10**9))
+
+
+def geometry(corpus, unit):
+    mod, rb = "?", 0
+    try:
+        with open(os.path.join(corpus, unit + ".txt")) as handle:
+            for line in handle:
+                if line.startswith("modulation="):
+                    mod = line.split("=", 1)[1].strip()
+                elif line.startswith("alloc_nof_rb="):
+                    rb = int(line.split("=", 1)[1])
+    except OSError:
+        pass
+    return mod, rb
+
+
+def width_bucket(rb):
+    for name, lo, hi in WIDTH_BUCKETS:
+        if lo <= rb <= hi:
+            return name
+    return "?"
+
+
 def main():
-    arm_path, index_path = sys.argv[1], sys.argv[2]
+    argv = list(sys.argv[1:])
+    corpus = ""
+    if "--corpus" in argv:
+        k = argv.index("--corpus")
+        corpus = argv[k + 1]
+        del argv[k:k + 2]
+    arm_path, index_path = argv[0], argv[1]
     index = {r["unit"]: r for r in csv.DictReader(open(index_path))}
     arm = {r["unit"]: int(r["bits"] or 0) for r in csv.DictReader(open(arm_path)) if r["status"] == "OK"}
     segments = {"easy": {"units": 0, "cpu": 0, "model": 0},
@@ -46,6 +80,25 @@ def main():
         print(f"{name:10s} {entry['units']:6d} {entry['cpu']:12d} {entry['model']:12d} "
               f"{entry['model'] - entry['cpu']:+12d}{note}")
     print(f"{'total':10s} {'':>6s} {total_cpu:12d} {total_model:12d} {total_model - total_cpu:+12d}")
+    if corpus:
+        # THE DEFICIT'S OWN SHAPE. Only self_hard can carry it (easy ties, KO is gain), so the cross-tab answers the
+        # question the total cannot: is it 256QAM x <=8 PRB, or spread over modulations?
+        for axis in ("modulation", "width"):
+            groups = {}
+            for unit, row in index.items():
+                if row.get("crc") != "OK" or int(float(row.get("iterations") or 0)) <= 2:
+                    continue
+                mod, rb = geometry(corpus, unit)
+                key = mod if axis == "modulation" else width_bucket(rb)
+                entry = groups.setdefault(key, {"units": 0, "cpu": 0, "model": 0})
+                entry["units"] += 1
+                entry["cpu"] += int(float(row.get("tbs_bytes") or 0)) * 8
+                entry["model"] += arm.get(unit, 0)
+            print(f"  self_hard by {axis}:")
+            for key in sorted(groups):
+                entry = groups[key]
+                print(f"    {key:8s} {entry['units']:6d} units  cpu {entry['cpu']:10d}  model {entry['model']:10d}  "
+                      f"delta {entry['model'] - entry['cpu']:+10d}")
     return 0
 
 
