@@ -674,6 +674,30 @@ CORPUS=... OUT=... bash ~/ai_depth3/watch_dumps_build.sh --dry-run
 
 ★ **一个 `OUT` 只能有一个 watcher**（`$OUT/_watcher.lock` 是锁）。换线时记得用新的 `OUT`，否则会和旧的抢锁。
 
+**当前各线的状态（2026-11-30 07:52）**
+
+| 线 | 输入 | 输出 | 状态 |
+|---|---|---|---|
+| `s2_amc` | `/Volumes/T7_Corpus/tb_s2_amc`（原 `corpus/`）| `/Volumes/Eaget_HD/datasets_full_s2_amc` | **完成**：98/98 腿、712 npz / 179 GB |
+| `s2_mcs` | `/Volumes/T7_Corpus/tb_s2_mcs` | `/Volumes/Eaget_HD/datasets_full_s2_mcs` | **已建 12 腿后暂停**（等 dump 积累；见下）|
+
+`s2_mcs` 的暂停/恢复（生产方 dump 与建库抢同一块 T7 USB SSD，实测建库被拖慢 2–7 倍）：
+
+```bash
+# 暂停（当前状态）
+kill "$(cat /Volumes/Eaget_HD/datasets_full_s2_mcs/_watcher.lock/pid)" && rm -rf /Volumes/Eaget_HD/datasets_full_s2_mcs/_watcher.lock
+
+# 恢复：dump 攒够之后
+cd ~/ai_depth3 && CORPUS=/Volumes/T7_Corpus/tb_s2_mcs \
+  OUT=/Volumes/Eaget_HD/datasets_full_s2_mcs \
+  LOGD=/Users/jiachengwang/ai_depth3/logs_build_full_s2_mcs \
+  PREFIX=s2_mcs EXCLUDE= TARDIR=/mnt/corpus/s2_mcs_corpus_tarballs \
+  JOBS=6 RECLAIM=1 POLL=120 \
+  nohup bash watch_dumps_build.sh >> /Users/jiachengwang/ai_depth3/logs_build_full_s2_mcs/watch.out 2>&1 < /dev/null &
+```
+
+暂停期间生产方会继续解包（~8 GB/腿，采集在建成前不回收）；T7 剩 630 GiB，够约 70 条腿。
+
 ### 6.8 w2 全库（**在 126 上跑**）
 
 w2 的目录布局与 s2 不同：**一条腿的采集和 dump 在同一个父目录下**。2026-11-28 起这条线在 **126** 上跑
