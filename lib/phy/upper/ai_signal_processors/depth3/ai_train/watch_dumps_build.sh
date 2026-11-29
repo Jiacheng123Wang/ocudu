@@ -116,7 +116,7 @@ build_leg() {
   # idle (screenshot of 2026-11-29 15:50). Run it at the watcher's own priority; start the watcher
   # itself without nice as well.
   env TRAIN="$REPO" DUMP_ROOT="$CORPUS" CORPUS_ROOT="$CORPUS" OUT="$OUT" PY="$PY" \
-      JOBS=${JOBS:-3} CHUNK=8000 REQUIRE_ITERATIONS=1 bash "$TOOL" "$leg" > "$log" 2>&1
+      JOBS=${JOBS:-6} CHUNK=8000 REQUIRE_ITERATIONS=1 bash "$TOOL" "$leg" > "$log" 2>&1
   rc=$?
   n=$(ls "$OUT/${leg}"_*.npz 2>/dev/null | wc -l | tr -d ' ')
   # The build writes _manifest_<leg>.csv; prefer it: counting samples from the npz decompresses every
