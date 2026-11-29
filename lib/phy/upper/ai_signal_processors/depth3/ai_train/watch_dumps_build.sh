@@ -136,6 +136,9 @@ PY
     if [ "$RECLAIM" = "1" ]; then
       rm -rf "$cap"
       log "$leg: captures freed ($(df -g "$CORPUS" | awk 'NR==2{print $4}') GiB free)"
+    # A rebuild starts by moving the old npz to _trash_<leg>_<stamp>; once the new build is
+    # verified the old copy is dead weight (667 MB across three of them on 2026-11-29), so drop it.
+    rm -rf "$OUT"/_trash_"$leg"_* 2>/dev/null
     fi
   else
     mark "$leg" failed $((SECONDS - start)) "$n" "$samples"
