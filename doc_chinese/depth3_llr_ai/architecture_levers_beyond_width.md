@@ -6337,6 +6337,8 @@ S=2 × K=2，外加 gather/segment/argmin/reduce 与反向传播；这类算子�
 
 ## 116. ★★★★★★ 2026-11-29 **训练目标：从"bit 平均"到"per-TB 交付"—— 为什么平均 BCE 会骗人，以及第一版 per-TB 目标**
 
+> ★ 详细设计版：[per_tb_delivery_objective_memo.md](per_tb_delivery_objective_memo.md)（问题、形式化、设计空间、代码、标定/实验协议、风险）。
+
 **(a) ★★★ 问题（用户提出，且被 e20/e30 的数据直接支持）**
 
 `--loss-norm bits` 的目标是**所有 coded bit 的 BCE 平均**。但交付比特是**每个 TB 全有或全无**：
