@@ -4,7 +4,11 @@
 set -u
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 HOST=${HOST:-nuc5GC}
-RUN=${RUN:-$HOME/work/ai_phy_train/runs/d3_w2v3c_c32b6x6rec_dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay}
+# THE REMOTE HOME, NOT THE LOCAL ONE. `$HOME` expands on the machine running this script (the Mac),
+# not where the snapshots live; the first version waited forever on a /Users/... path the training host
+# does not have. Resolve it once, before the default.
+REMOTE_HOME=${REMOTE_HOME:-$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" 'printf %s "$HOME"')}
+RUN=${RUN:-$REMOTE_HOME/work/ai_phy_train/runs/d3_w2v3c_c32b6x6rec_dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay}
 EPOCH=${EPOCH:-41}
 FILE=$(printf "epoch_%04d_periodic.keras" "$EPOCH")
 NAME=${NAME:-rec_e${EPOCH}}
