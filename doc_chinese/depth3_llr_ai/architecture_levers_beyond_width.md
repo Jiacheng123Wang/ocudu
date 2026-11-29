@@ -6332,3 +6332,65 @@ S=2 × K=2，外加 gather/segment/argmin/reduce 与反向传播；这类算子�
 | CSV sha256（前 24）| 1102a `0b33d624…`、1121a `7864d8da…`、1121b `977a68e0…`、1121c `f4c37f83…` |
 | 日志 | 203 `~/ai_depth3/full_leg_measurement/full_<腿>_CeB36_e120d.log` ＋ `runner_CeB36_e120d.log`（ALL_DONE 02:44:33）|
 | bundle | 203 `~/ai_depth3/gate_ai_models/bundles/CeB36_e120d/` |
+
+---
+
+## 116. ★★★★★★ 2026-11-29 **训练目标：从"bit 平均"到"per-TB 交付"—— 为什么平均 BCE 会骗人，以及第一版 per-TB 目标**
+
+**(a) ★★★ 问题（用户提出，且被 e20/e30 的数据直接支持）**
+
+`--loss-norm bits` 的目标是**所有 coded bit 的 BCE 平均**。但交付比特是**每个 TB 全有或全无**：
+一个 TB 的 BER 只要高于 LDPC 的纠错门限，它就贡献 0 bit —— 无论同 batch 里其它 TB 的 BER 多好。
+因此"平均 BCE 下降"完全可以与"交付比特下降"同时发生：把容易 TB 的余量挪一点给难 TB，平均不变，但
+**难 TB 仍不可解、易 TB 仍可解**；反过来，如果平均为了易 TB 牺牲了边缘 TB，平均更好、交付更差。
+
+这正是本轮 e20→e30 的形态：`train 0.10342 → 0.10147`（更好），尺子 `11 321 280 → 10 845 112`（−4.2%），
+且失分不是均匀的（QPSK/宽带也掉）⇒ **平均目标与 per-TB 交付目标之间存在结构性错配**，不只是 checkpoint 抽签。
+
+**(b) ★★★ 第一版实现（`--tb-focus`，默认 off，当前 run 不受影响）**
+
+在 `depth3_loss.py` 增加：
+
+```python
+tf_bce_per_sample(llr, labels, weights)          # 每个样本（TB）的 bit 加权 BCE + bit 数
+tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoid((bce_tb - tau)/sigma)
+```
+
+在 `train_depth3.py` 的 step 里，`--tb-focus` 有三种模式：
+
+| 模式 | 公式 | 行为 |
+|---|---|---|
+| `off`（默认）| `mean_bits BCE` | 与历史完全一致 |
+| ★ `weight` | `Σ w_tb·BCE_tb / Σ w_tb`，`w_tb = 1 + λ·sigmoid((BCE_tb − τ)/σ)` | 边缘/坏 TB 最多 **1+λ 倍**拉力；好 TB 仍保留基础权重（**有上限的**"让其它 TB 稍差一点"）|
+| `hinge` | `mean_bits BCE + λ·mean(relu(BCE_tb − τ))` | 只对超过 τ 的 TB 追加惩罚，好 TB 不受影响 |
+
+- ★ **验证集始终用标准（未加权）损失**，所以 val loss 与历史可比；per-TB 只在 `training=True` 生效。
+- ★ **`tb>tau` 诊断**：epoch 行新增 `tb>tau xx.x%`（per-TB BCE 超过 τ 的比例）。τ 的标定规则：
+  - `100%` ⇒ τ 太低（几乎所有 TB 都超过它）⇒ **调高 τ**（或等收敛后分布下移再定）；
+  - `0%` ⇒ τ 太高（没有 TB 被聚焦）⇒ **调低 τ**；
+  - 目标区间 **5–20%**（只聚焦真正靠近门限的 TB，而不是整批）。
+- ★ **为什么用有上限的 sigmoid，而不是 max/softmax**：无上限地放大最差 TB 会把失败从"某个 TB"搬到"另一个 TB"，
+  且方差爆炸；`1+λ` 的 cap 是"允许易 TB 让一点，但不允许它们崩"。
+
+**(c) ★★ 怎么用（下一轮，不是当前 run）**
+
+```bash
+# 1) 先跑 5 轮 pilot，只看 tb>tau 比例与 train loss 是否健康
+--tb-focus weight --tb-tau 0.30 --tb-sigma 0.10 --tb-lambda 1.0
+# 2) tau 用第一版的 tb>tau 比例标定到 5–20%
+# 3) 同轮次对照（40 轮）+ 尺子；通过后再 120 轮 + 末端 SWA
+```
+
+★ 这是**一个变量**（目标函数）相对当前全宽 6×6 的改动；数据/架构/seed/日程不变。
+
+**(d) ★★★ 下一步（按"离交付比特的距离"排序）**
+
+| 序 | 目标 | 为什么更接近交付 | 成本 |
+|---|---|---|---|
+| ★ 1 | **per-TB hinge/weight（本条）** | 直接看每个 TB 的 BCE，不再被 bit 平均淹没 | 0 额外前向；已实现 |
+| ★ 2 | **per-TB code BCE hinge**（`code_loss.py` 的 min-sum 输出逐 TB 取 BCE，再 `relu(code_bce − τ_code)`）| 这是**译码后**的错，最接近"这个 TB 能不能解" | 已有 code-loss 路径（训练 1.65×）；只是把标量改成 per-TB |
+| ★ 3 | **交付比特代理**（syndrome 权重/CRC 的 logistic 软代理）| 直接优化"解出/没解出"的阶跃 | 需要 syndrome 统计；中高 |
+| 4 | 继续加宽/加深/RF | 已证伪（§94/§103/§14）| ✗ |
+
+★ **正确性边界**：per-TB BCE 仍是 **BER 的代理**，不是 CRC；它能把"被平均淹没的坏 TB"提上来，但不能保证
+"刚好跨过门限"。所以它必须用**尺子**验收，不能用 train loss 或 `tb>tau` 比例代替。

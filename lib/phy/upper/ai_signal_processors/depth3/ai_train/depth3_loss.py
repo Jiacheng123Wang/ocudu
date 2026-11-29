@@ -237,6 +237,45 @@ def tf_bce_loss(llr, labels, weights=None, norm="bits"):
     return tf.reduce_sum(w * means) / tf.maximum(tf.reduce_sum(w), 1e-12)
 
 
+def tf_bce_per_sample(llr, labels, weights, norm="bits"):
+    """Per-sample (per-TB) bit BCE and its bit count, for a per-transport-block objective.
+
+    WHY THIS EXISTS.  `tf_bce_loss` reduces the batch to one number, so a very bad TB and a very good one can cancel
+    out: the average improves while the bad TB stays undecodable.  Delivered bits are per-TB all-or-nothing (the CRC
+    is the judge), so the objective should be able to see the individual TBs.  This returns exactly the per-sample
+    bit-weighted mean that `tf_bce_loss(norm="bits")` would have averaged, plus the sample's bit count, and the caller
+    decides how to reduce across TBs (a focus weight or a hinge above a threshold).
+
+    The per-sample value is still PER BIT; only the reduction across samples is per-TB.  `norm` is accepted for
+    symmetry but does not change a single sample's mean -- it is a cross-sample weighting rule.
+    """
+    import tensorflow as tf
+
+    per_entry = tf.nn.sigmoid_cross_entropy_with_logits(labels=labels, logits=llr)
+    weights = tf.cast(weights, per_entry.dtype)
+    axes = list(range(1, len(per_entry.shape)))
+    bits = tf.reduce_sum(weights, axis=axes)
+    means = tf.reduce_sum(per_entry * weights, axis=axes) / tf.maximum(bits, 1e-12)
+    return means, bits
+
+
+def tf_tb_focus_weights(bce_per_sample, bits, tau, sigma, strength):
+    """Smooth per-TB weights: 1 for a TB at or below `tau`, up to 1+strength above it.
+
+    A SIGMOID, NOT A STEP.  The delivered-bit objective is a step (a TB decodes or it does not), whose gradient is
+    zero almost everywhere.  This is the smooth surrogate: a TB whose mean BCE is near or above `tau` (the
+    decodability edge) gets more pull, while a TB far below it still gets the base weight, so the model is not
+    allowed to ruin the easy TBs to save one hard one.  `strength` caps the trade at 1+strength, which is the
+    honest version of "let the others be a little worse": unbounded reweighting would just move the failure.
+
+    Empty samples (no valid bits) get weight zero and must not enter the denominator.
+    """
+    import tensorflow as tf
+
+    weights = 1.0 + float(strength) * tf.sigmoid((bce_per_sample - float(tau)) / float(sigma))
+    return tf.where(bits > 0.0, weights, tf.zeros_like(weights))
+
+
 def tf_nmse(estimate, target, weights=None):
     """TensorFlow form of `nmse`."""
     import tensorflow as tf

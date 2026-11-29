@@ -2286,6 +2286,18 @@ def main():
                         help="depthwise frequency kernel of K taps added as an input branch (0 disables)")
     parser.add_argument("--loss-norm", choices=sorted(L.LOSS_NORMS), default="bits",
                         help="average the LLR term per bit (bits), per reception (sample), or in between (sqrt)")
+    # ★ THE PER-TB OBJECTIVE. Delivered bits are per-TB all-or-nothing; a bit average can improve while one TB stays
+    # undecodable. `weight` gives a TB whose mean BCE exceeds --tb-tau up to 1+lambda times the pull; `hinge` adds a
+    # relu(BCE - tau) penalty instead. Default off, so every existing command line trains exactly what it did.
+    parser.add_argument("--tb-focus", choices=("off", "weight", "hinge"), default="off",
+                        help="reduce the LLR term per transport block: 'weight' upweights TBs near/above --tb-tau, "
+                             "'hinge' penalizes them; off keeps the historical bit average")
+    parser.add_argument("--tb-tau", type=float, default=0.30, metavar="BCE",
+                        help="the per-TB mean-BCE decodability edge for --tb-focus (default 0.30)")
+    parser.add_argument("--tb-sigma", type=float, default=0.10, metavar="BCE",
+                        help="width of the smooth edge for --tb-focus weight (default 0.10)")
+    parser.add_argument("--tb-lambda", type=float, default=1.0, metavar="L",
+                        help="strength: weight -> up to 1+L times the pull, hinge -> L times the relu penalty")
     parser.add_argument("--w-llr", type=float, default=L.DEFAULT_WEIGHTS["llr"])
     parser.add_argument("--w-ch", type=float, default=L.DEFAULT_WEIGHTS["ch_est"])
     parser.add_argument("--w-noise", type=float, default=L.DEFAULT_WEIGHTS["post_eq_noise"])
@@ -2653,6 +2665,9 @@ def main():
         print(f"receptive field {receptive_field(args.blocks, args.dilations, args.kernel_size)} subcarriers "
               f"(cycle {','.join(str(d) for d in args.dilations)} x {args.blocks} blocks, kernel "
               f"{args.kernel_size}x{args.kernel_size})")
+    if args.tb_focus != "off":
+        print(f"per-TB focus {args.tb_focus}: tau {args.tb_tau:g}, sigma {args.tb_sigma:g}, "
+              f"lambda {args.tb_lambda:g} (the LLR term is reduced per transport block)", flush=True)
     if args.init:
         model.load_weights(args.init)
         print(f"started from {args.init}")
@@ -2727,13 +2742,42 @@ def main():
                     # THE WEIGHTING APPLIES TO TRAINING ONLY. Validation reports the unweighted loss, so a weighted run stays
                     # comparable with every earlier one and the number in the log still means the same thing.
                     llr_mask = llr_mask * targets["w_snr"][:, None, None]
-                terms = {"llr": L.tf_bce_loss(llr, targets["llr_shape"], llr_mask, norm=args.loss_norm)}
+                # ★ PER-TB (PER-TRANSPORT-BLOCK) OBJECTIVE. The batch mean hides a fatal asymmetry: delivered bits are
+                # per-TB all-or-nothing (CRC is the judge), so one undecodable TB is not compensated by a hundred easy
+                # ones -- yet a bit average can improve while exactly that TB stays bad. `--tb-focus weight` gives a
+                # TB near the decodability edge (mean BCE > tau) up to 1+lambda times the pull; `hinge` adds a
+                # relu(BCE - tau) penalty instead. The base shape of the objective is unchanged, so this is one knob.
+                def llr_term(value):
+                    """The LLR head's BCE, optionally reduced per TB instead of per bit."""
+                    if training and (args.tb_focus != "off"):
+                        bce_tb, bits_tb = L.tf_bce_per_sample(value, targets["llr_shape"], llr_mask,
+                                                              norm=args.loss_norm)
+                        if args.tb_focus == "weight":
+                            focus = L.tf_tb_focus_weights(bce_tb, bits_tb, args.tb_tau, args.tb_sigma,
+                                                          args.tb_lambda)
+                            focused = (tf.reduce_sum(focus * bce_tb)
+                                       / tf.maximum(tf.reduce_sum(focus), 1e-12))
+                            return focused, bce_tb, bits_tb
+                        base = L.tf_bce_loss(value, targets["llr_shape"], llr_mask, norm=args.loss_norm)
+                        valid = tf.cast(bits_tb > 0.0, tf.float32)
+                        hinge = (tf.reduce_sum(tf.nn.relu(bce_tb - args.tb_tau) * valid)
+                                 / tf.maximum(tf.reduce_sum(valid), 1.0))
+                        return base + args.tb_lambda * hinge, bce_tb, bits_tb
+                    return L.tf_bce_loss(value, targets["llr_shape"], llr_mask, norm=args.loss_norm), None, None
+
+                terms = {}
+                terms["llr"], tb_bce, tb_bits = llr_term(llr)
+                if tb_bce is not None:
+                    # The fraction of TBs above the edge is the calibration signal for tau: a run whose fraction sits
+                    # at 0 or 1 is not focused on the marginal TBs, it is training the whole distribution or nothing.
+                    tb_valid = tf.cast(tb_bits > 0.0, tf.float32)
+                    terms["tb_frac"] = (tf.reduce_sum(tf.cast(tb_bce > args.tb_tau, tf.float32) * tb_valid)
+                                        / tf.maximum(tf.reduce_sum(tb_valid), 1.0))
                 if llr_first is not None:
                     # DEEP SUPERVISION ON THE FIRST PASS. Without it the first pass only learns through the
                     # decoder's extrinsic path, which is a weak and indirect signal at the start; with it, both
                     # passes are fitted to the genie LLRs and the second one learns what to ADD from the code.
-                    terms["llr_first"] = L.tf_bce_loss(llr_first, targets["llr_shape"], llr_mask,
-                                                       norm=args.loss_norm)
+                    terms["llr_first"], _, _ = llr_term(llr_first)
                 if "code" in targets:
                     # The decoder's own verdict, differentiated: the a-posteriori LLRs of the real LDPC
                     # code, compared with the bits that were transmitted. The gate is zero until
@@ -2765,7 +2809,8 @@ def main():
                     if "dmrs_noise" in outputs:
                         dmrs = tf.reshape(tf.cast(outputs["dmrs_noise"], tf.float32), (-1,))
                         terms["dmrs_noise"] = tf.reduce_mean((dmrs - targets["dmrs_noise"]) ** 2)
-                total = sum(weights[name] * terms[name] for name in terms)
+                # A TERM WITHOUT A WEIGHT IS A DIAGNOSTIC, NOT PART OF THE OBJECTIVE (`tb_frac` is one such term).
+                total = sum(weights[name] * terms[name] for name in terms if name in weights)
             if training:
                 gradients = tape.gradient(total, model.trainable_variables)
                 optimizer.apply_gradients(zip(gradients, model.trainable_variables))
@@ -3148,6 +3193,10 @@ def main():
         # so the one host synchronisation per epoch is unchanged.
         code_total = None
         code_batches = 0
+        # The fraction of TBs above the per-TB decodability edge, averaged over the epoch. It is the calibration
+        # signal for --tb-tau: a run whose fraction sits at 0 or 1 is not focusing on marginal TBs.
+        tb_total = None
+        tb_batches = 0
         for samples in train.epoch(args.batch, workers, prefetch):
             x, targets = tensors(samples)
             total, step_terms, _ = step(x, targets, training=True)
@@ -3155,6 +3204,9 @@ def main():
                 code_total = (step_terms["code"] if code_total is None
                               else code_total + step_terms["code"])
                 code_batches += 1
+            if "tb_frac" in step_terms:
+                tb_total = step_terms["tb_frac"] if tb_total is None else tb_total + step_terms["tb_frac"]
+                tb_batches += 1
             pending.append(total)
             if len(pending) == LOSS_ACCUMULATION:
                 losses.extend(float(value) for value in tf.stack(pending).numpy())
@@ -3179,9 +3231,12 @@ def main():
                         "val_bler_skipped": val_skipped})
         code_last = None if code_total is None else code_total / max(code_batches, 1)
         if epoch == 1 or epoch % max(1, args.epochs // 20) == 0 or epoch == args.epochs:
+            tb_note = ""
+            if tb_batches:
+                tb_note = f"  tb>tau {100.0 * float(tb_total) / tb_batches:5.1f}%"
             print(f"epoch {epoch:4d}  train {np.mean(losses):.5f}  val {val_loss:.5f}  "
                   f"uncoded BER {val_ber:.4f}  coded BLER {val_bler:.4f}  "
-                  f"mean|LLR| {val_mag:6.1f}  ({time.time() - started:.0f}s)"
+                  f"mean|LLR| {val_mag:6.1f}{tb_note}  ({time.time() - started:.0f}s)"
                   + (f"  code {float(code_last):.5f}" if code_last is not None else ""))
             # THE GROUPS THE AVERAGE HIDES. Printed on the same schedule as the epoch line, worst first, with the share of the
             # validation bits each group carries: a group at twice the global loss that holds two percent of the bits is noise
