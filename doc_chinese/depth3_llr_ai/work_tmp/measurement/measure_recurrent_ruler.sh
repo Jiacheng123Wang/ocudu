@@ -79,4 +79,8 @@ echo "=== four-segment breakdown"
   --cpu-index "$REPO/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_index.csv" \
   --corpus "$REPO/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_corpus" \
   | tee "$STAGE/analysis.txt"
+echo "=== easy / self_hard / harq / KO (self-only ruler)"
+"$PY" "$REPO/doc_chinese/depth3_llr_ai/work_tmp/analysis/segment_ruler.py" \
+  "$STAGE/$CSV" "$REPO/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_index.csv" \
+  | tee -a "$STAGE/analysis.txt"
 echo "=== CSV: 203:~/ai_depth3/runs/$CSV (local copy $STAGE/$CSV)"
