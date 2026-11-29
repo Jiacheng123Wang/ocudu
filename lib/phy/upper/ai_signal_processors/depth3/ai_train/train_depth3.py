@@ -1088,7 +1088,7 @@ class Batches:
                      "allocated")
 
     def __init__(self, path, modulation, max_samples=0, seed=0, snr_min=None, snr_max=None, cond=False,
-                 target="coded", layout="folded", prb_min=None, prb_max=None):
+                 target="coded", layout="folded", prb_min=None, prb_max=None, qm_filter=None):
         # TWO FORMS, ONE MEANING. A path that is a directory holds one `.npy` per array and is opened
         # memory-mapped, so the dataset is limited by disk rather than by RAM; `convert_npz_to_mmap.py`
         # writes that form. A path that is a file is the original compressed archive.
@@ -1148,6 +1148,11 @@ class Batches:
             keep &= self.data["alloc_nof_prb"] >= prb_min
         if prb_max is not None:
             keep &= self.data["alloc_nof_prb"] <= prb_max
+        # ★ THE MODULATION AXIS OF A MACRO-EXPERT. `qm_filter` is a list of bits-per-symbol values (2/4/6/8); the
+        # dataset already carries `qm` per sample, so a 256QAM-only expert needs no second copy of the 22 GB corpus.
+        # This is the training-side twin of the receiver's per-modulation slot (`--expert_phy.pusch_receiver_model_*`).
+        if qm_filter:
+            keep &= np.isin(self.data["qm"], np.asarray(qm_filter))
         self.order = self.order[keep]
         self.n = int(self.order.size)
         if max_samples:
@@ -2278,6 +2283,11 @@ def main():
                         help="keep only allocations with at least this many PRBs (inclusive)")
     parser.add_argument("--prb-max", type=int, default=None, metavar="PRB",
                         help="keep only allocations with at most this many PRBs (inclusive)")
+    # ★ THE MODULATION SLICE OF AN EXPERT. Comma-separated bits per symbol (2=QPSK, 4=16QAM, 6=64QAM, 8=256QAM);
+    # a 256QAM-only expert is `--qm 8`. The value is the dataset's own `qm` column, so it needs no data copy.
+    parser.add_argument("--qm", default="", metavar="LIST",
+                        help="comma-separated bits-per-symbol values to keep (e.g. '8' for a 256QAM-only expert); "
+                             "empty keeps every modulation")
     # HOW THE LLR TERM IS AVERAGED. "bits" is the historical objective: a sample's pull on the gradient is
     # proportional to its coded-bit count, which leaves narrow allocations with 2.4% of the weight although they are
     # 20% of the samples (improvement plan section 100). "sample" gives every reception one vote; "sqrt" is between.
@@ -2468,6 +2478,16 @@ def main():
     # different number without a second switch (the early-exit export needs exactly that).
     if args.recurrent and args.recurrent_loops == 0:
         args.recurrent_loops = 6
+    qm_filter = []
+    if args.qm:
+        for token in args.qm.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            value = int(token)
+            if value not in (2, 4, 6, 8):
+                parser.error(f"--qm {value}: expected bits per symbol 2/4/6/8")
+            qm_filter.append(value)
     if (args.tb_focus == "code") and (args.code_loss_weight <= 0.0):
         parser.error("--tb-focus code needs --code-loss-weight > 0 (it hinges on the decoder's per-codeword BCE)")
     # WHAT THE PROCESS WAS LAUNCHED WITH. The log is the only lasting record of a multi-hour run, and a
@@ -2596,11 +2616,11 @@ def main():
     train = Batches(args.train, args.modulation, args.max_train, seed=args.seed,
                     snr_min=args.snr_min, snr_max=args.snr_max, target=args.target,
                     layout=args.layout, cond=args.modcond,
-                    prb_min=args.prb_min, prb_max=args.prb_max)
+                    prb_min=args.prb_min, prb_max=args.prb_max, qm_filter=qm_filter)
     val = Batches(args.val, args.modulation, args.max_val, seed=args.seed + 1,
                   snr_min=args.snr_min, snr_max=args.snr_max, target=args.target,
                   layout=args.layout, cond=args.modcond,
-                  prb_min=args.prb_min, prb_max=args.prb_max)
+                  prb_min=args.prb_min, prb_max=args.prb_max, qm_filter=qm_filter)
     qm = train.qm
     if args.modcond:
         # The head serves every modulation, so its stride is the widest one; the per-sample Qm travels as the
@@ -2610,6 +2630,11 @@ def main():
               f"modulations from the dataset)")
     else:
         print(f"train {train.n} samples, val {val.n} samples, {args.modulation} (Qm={qm})")
+    if qm_filter:
+        retained_qm = np.asarray(train.data["qm"])[train.order]
+        retained_bits = int(np.asarray(train.data["nof_tb_bits"])[train.order].sum())
+        print(f"modulation slice Qm {qm_filter}: {train.n} samples, {retained_bits} TB bits "
+              f"({np.unique(retained_qm).tolist()})", flush=True)
     if args.prb_min is not None or args.prb_max is not None:
         # THE SLICE HAS TO BE IN THE LOG, not just in the argv: an expert's identity is its width range, and a
         # mistyped bound would otherwise be visible only by a sample count nobody has a reference for.
@@ -2951,11 +2976,14 @@ def main():
                 if len(chosen) >= max(1, args.code_loss_samples):
                     break
             code_state["next_row"] = (code_state["next_row"] + len(chosen) + 1) % max(1, len(samples))
-            if not chosen and args.decode_feedback_planes > 0:
-                # A FIXED SIGNATURE FOR THE COMPILED STEP. When the feedback is on, `targets["code"]` must exist on
-                # every batch or the tf.function retraces with a different signature; an empty target says
-                # "nothing to feed back" and the second pass then sees exactly what the first one did.
-                chosen = [CL.null_prepared(0)]
+            # A FIXED LEADING DIMENSION, OR EVERY BATCH RECOMPILES. How many candidates turn out to be decodable
+            # varies from batch to batch (a multi-codeblock TB or a retransmission with little systematic data is
+            # skipped), so `chosen` could hold one sample or two -- and each count is a different shape for the
+            # code targets, which makes tf.function retrace the whole step. On a Pascal card one retrace costs
+            # minutes, which is how a run ends up spending an hour on its first epoch. Padding with the empty
+            # target keeps the shape at exactly --code-loss-samples.
+            while len(chosen) < max(1, args.code_loss_samples):
+                chosen.append(CL.null_prepared(0))
             if chosen:
                 targets["code"] = CL.stack_prepared(chosen)
                 # THE GATE, NOT A DIFFERENT GRAPH: --code-loss-from must not change the compiled signature.
