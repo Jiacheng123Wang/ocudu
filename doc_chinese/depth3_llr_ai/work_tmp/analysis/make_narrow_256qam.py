@@ -61,8 +61,12 @@ def scan(dirs, prb_max):
         it = np.asarray(z["iterations"]).astype(int)
         bits = np.asarray(z["nof_tb_bits"]).astype(np.int64)
         units = np.asarray(z["unit"]).astype(str)
+        rv = np.asarray(z["rv"]).astype(int)
         src = 1 if path.endswith("_harq.npz") else 0
-        rows = np.where((qm == 8) & (prb <= prb_max))[0]
+        # RV0 ONLY.  The HARQ captures keep the RV0 first transmission and use RV1-3 only to decode that RV0 to
+        # ground truth; a sample that needs RV1-3 is not a training sample (its ground truth is not established).
+        # The 2026-11-29 v1 had rv==0 for all 199 998 rows; this filter keeps a future re-extraction honest.
+        rows = np.where((qm == 8) & (prb <= prb_max) & (rv == 0))[0]
         for r in rows:
             pool.append((fi, int(r), units[r], src, int(prb[r]), band(float(snr[r])), int(it[r]), int(bits[r])))
         z.close()

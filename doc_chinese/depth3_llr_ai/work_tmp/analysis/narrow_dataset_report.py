@@ -103,6 +103,13 @@ def main():
     for c in ("harq", "self_crit", "self_norm"):
         lines.append(f"| {c} | {cls[c]} | {cls[c]/len(sel):.1%} |")
     lines.append(f"| **合计** | **{len(sel)}** | 100% |\n")
+    lines.append("## 1b. 数据完整性核查（2026-11-29）\n")
+    lines.append("- **rv**：v1 全部 **rv=0**（199 998/199 998），符合“HARQ 只取 RV0 首传”的策略；"
+                 "RV1–3 只用于把 RV0 解到 ground truth，不进入训练集。\n"
+                 "- **码块数**：抽样 3 000 个，**单码块 2 923（97.4%）**、双码块 77（2.6%，全部是 8 PRB）；"
+                 "码字损失当前对双码块返回 None，因此 4–5 PRB 的目标格 100% 可参与码字损失，8 PRB 有少量被跳过。\n"
+                 "- 若将来 8 PRB 成为重点，可改成“只取其中一个 CB”而不是整条拒绝；当前 2 个样本/batch 的轮转"
+                 "在单码块池里足够，不需要现在改。\n")
     lines.append("## 2. PRB × SNR 的样本数（训练侧 `snr_nominal`）\n")
     lines.append("| PRB | " + " | ".join(ORDER) + " | 合计 |")
     lines.append("|---|" + "---|" * (len(ORDER) + 1))
