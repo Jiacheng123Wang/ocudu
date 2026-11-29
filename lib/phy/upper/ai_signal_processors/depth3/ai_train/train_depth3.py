@@ -2289,9 +2289,10 @@ def main():
     # ★ THE PER-TB OBJECTIVE. Delivered bits are per-TB all-or-nothing; a bit average can improve while one TB stays
     # undecodable. `weight` gives a TB whose mean BCE exceeds --tb-tau up to 1+lambda times the pull; `hinge` adds a
     # relu(BCE - tau) penalty instead. Default off, so every existing command line trains exactly what it did.
-    parser.add_argument("--tb-focus", choices=("off", "weight", "hinge"), default="off",
+    parser.add_argument("--tb-focus", choices=("off", "weight", "hinge", "code"), default="off",
                         help="reduce the LLR term per transport block: 'weight' upweights TBs near/above --tb-tau, "
-                             "'hinge' penalizes them; off keeps the historical bit average")
+                             "'hinge' penalizes them, 'code' hinges on the per-codeword decoder BCE "
+                             "(needs --code-loss-weight); off keeps the historical bit average")
     parser.add_argument("--tb-tau", type=float, default=0.30, metavar="BCE",
                         help="the per-TB mean-BCE decodability edge for --tb-focus (default 0.30)")
     parser.add_argument("--tb-sigma", type=float, default=0.10, metavar="BCE",
@@ -2464,6 +2465,8 @@ def main():
     # different number without a second switch (the early-exit export needs exactly that).
     if args.recurrent and args.recurrent_loops == 0:
         args.recurrent_loops = 6
+    if (args.tb_focus == "code") and (args.code_loss_weight <= 0.0):
+        parser.error("--tb-focus code needs --code-loss-weight > 0 (it hinges on the decoder's per-codeword BCE)")
     # WHAT THE PROCESS WAS LAUNCHED WITH. The log is the only lasting record of a multi-hour run, and a
     # restart is where flags drift: on 2026-11-03 a restart dropped `--bler-samples 0`, the default 24
     # took over, and the first decode killed a run that had been healthy for fourteen epochs. The old
@@ -2666,8 +2669,10 @@ def main():
               f"(cycle {','.join(str(d) for d in args.dilations)} x {args.blocks} blocks, kernel "
               f"{args.kernel_size}x{args.kernel_size})")
     if args.tb_focus != "off":
+        target = ("the decoder's per-codeword BCE" if args.tb_focus == "code"
+                  else "the LLR term")
         print(f"per-TB focus {args.tb_focus}: tau {args.tb_tau:g}, sigma {args.tb_sigma:g}, "
-              f"lambda {args.tb_lambda:g} (the LLR term is reduced per transport block)", flush=True)
+              f"lambda {args.tb_lambda:g} ({target} is reduced per transport block)", flush=True)
     if args.init:
         model.load_weights(args.init)
         print(f"started from {args.init}")
@@ -2749,7 +2754,7 @@ def main():
                 # relu(BCE - tau) penalty instead. The base shape of the objective is unchanged, so this is one knob.
                 def llr_term(value):
                     """The LLR head's BCE, optionally reduced per TB instead of per bit."""
-                    if training and (args.tb_focus != "off"):
+                    if training and (args.tb_focus in ("weight", "hinge")):
                         bce_tb, bits_tb = L.tf_bce_per_sample(value, targets["llr_shape"], llr_mask,
                                                               norm=args.loss_norm)
                         if args.tb_focus == "weight":
@@ -2782,8 +2787,24 @@ def main():
                     # The decoder's own verdict, differentiated: the a-posteriori LLRs of the real LDPC
                     # code, compared with the bits that were transmitted. The gate is zero until
                     # --code-loss-from, so the term's SHAPE never changes across epochs.
-                    terms["code"] = (CL.tf_code_bce(llr, targets["code"], args.code_loss_iterations)
-                                     * targets.get("code_gate", 1.0))
+                    code_gate = targets.get("code_gate", 1.0)
+                    if training and (args.tb_focus == "code"):
+                        # ★ PER-CODEWORD HINGE. This is the closest cheap objective to "can this TB decode":
+                        # the per-sample value is the BCE AFTER min-sum, so a codeword the decoder cannot fix
+                        # dominates the mean. The base term stays the plain mean; the hinge adds lambda x
+                        # relu(value - tau), and tb_frac then reports the codewords above tau.
+                        code_tb = CL.tf_code_bce_per_sample(llr, targets["code"], args.code_loss_iterations)
+                        if code_tb.shape[0] > 0:
+                            terms["code"] = (tf.reduce_mean(code_tb)
+                                             + args.tb_lambda * tf.reduce_mean(
+                                                 tf.nn.relu(code_tb - args.tb_tau))) * code_gate
+                            terms["tb_frac"] = tf.reduce_mean(
+                                tf.cast(code_tb > args.tb_tau, tf.float32))
+                        else:
+                            terms["code"] = tf.constant(0.0, dtype=tf.float32) * code_gate
+                    else:
+                        terms["code"] = (CL.tf_code_bce(llr, targets["code"], args.code_loss_iterations)
+                                         * code_gate)
                 if not args.no_aux:
                     # THE NOISE HEAD IS ALWAYS IN WHEN aux_heads IS (design section 22.2): it is what scales the logits
                     # into the LLRs the chain quantises, so it is trained even in the bundle that dropped the reporting

@@ -6363,6 +6363,7 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | `off`（默认）| `mean_bits BCE` | 与历史完全一致 |
 | ★ `weight` | `Σ w_tb·BCE_tb / Σ w_tb`，`w_tb = 1 + λ·sigmoid((BCE_tb − τ)/σ)` | 边缘/坏 TB 最多 **1+λ 倍**拉力；好 TB 仍保留基础权重（**有上限的**"让其它 TB 稍差一点"）|
 | `hinge` | `mean_bits BCE + λ·mean(relu(BCE_tb − τ))` | 只对超过 τ 的 TB 追加惩罚，好 TB 不受影响 |
+| ★ `code` | `mean(code_bce_tb) + λ·mean(relu(code_bce_tb − τ))` | ★ **逐 TB 的译码后 BCE**（min-sum 之后），最接近“这个 TB 能不能解”；需要 `--code-loss-weight > 0`，训练成本 ~1.65× |
 
 - ★ **验证集始终用标准（未加权）损失**，所以 val loss 与历史可比；per-TB 只在 `training=True` 生效。
 - ★ **`tb>tau` 诊断**：epoch 行新增 `tb>tau xx.x%`（per-TB BCE 超过 τ 的比例）。τ 的标定规则：
@@ -6388,7 +6389,7 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 序 | 目标 | 为什么更接近交付 | 成本 |
 |---|---|---|---|
 | ★ 1 | **per-TB hinge/weight（本条）** | 直接看每个 TB 的 BCE，不再被 bit 平均淹没 | 0 额外前向；已实现 |
-| ★ 2 | **per-TB code BCE hinge**（`code_loss.py` 的 min-sum 输出逐 TB 取 BCE，再 `relu(code_bce − τ_code)`）| 这是**译码后**的错，最接近"这个 TB 能不能解" | 已有 code-loss 路径（训练 1.65×）；只是把标量改成 per-TB |
+| ★ 2 | ★ **per-TB code BCE hinge（已实现：`--tb-focus code`）** | 这是**译码后**的错，最接近"这个 TB 能不能解"；`code_loss.py` 新增 `tf_code_bce_per_sample`，标量结果与旧 `tf_code_bce` 同一定义（per-codeword 均值），数值一致 | 已有 code-loss 路径（训练 1.65×）；已实现并冒烟通过 |
 | ★ 3 | **交付比特代理**（syndrome 权重/CRC 的 logistic 软代理）| 直接优化"解出/没解出"的阶跃 | 需要 syndrome 统计；中高 |
 | 4 | 继续加宽/加深/RF | 已证伪（§94/§103/§14）| ✗ |
 

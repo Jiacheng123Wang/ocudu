@@ -16,6 +16,13 @@
 #   * aim for 5-20% (only the genuinely marginal TBs get the extra pull).
 # Then run the full 120 epochs and measure the e117-e120 SWA on the ruler.
 #
+# THE STRONGER, MORE EXPENSIVE VARIANT: hinge on the decoder's own per-codeword BCE instead of the main BCE.  It is
+# the closest cheap objective to "can this TB decode", but it needs the code-loss path and costs ~1.65x training.
+# Replace the --tb-focus line with:
+#   --tb-focus code --code-loss-weight 0.1 --code-loss-samples 1 --code-loss-iterations 2 \
+#   --tb-tau 0.30 --tb-sigma 0.10 --tb-lambda 0.5 \
+# and calibrate tau on the CODE-BCE scale (the `tb>tau` line then reports codewords, not main-BCE TBs).
+#
 # LAUNCH (after the current 120-epoch baseline releases 211):
 #   cd ~/work/ai_phy_train
 #   setsid nohup bash rec6x6_tbfocus.sh > logs/rec6x6_tbfocus.log 2>&1 < /dev/null &

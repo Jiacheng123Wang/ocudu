@@ -219,17 +219,17 @@ def _min_sum(channel, shift, zc, nb, iterations, alpha=0.8):
     return channel + total
 
 
-def tf_code_bce(llr, targets, iterations=2, alpha=0.8):
-    """Mean BCE between the decoder's a-posteriori LLRs and the bits that were transmitted.
+def tf_code_bce_per_sample(llr, targets, iterations=2, alpha=0.8):
+    """Per-CODEWORD BCE between the decoder's a-posteriori LLRs and the transmitted bits.
 
-    `llr` is the model's `[batch, 612, 112]` LLR plane (already scaled); `targets` is what
-    `stack_prepared` produced, with the row index of each code-loss sample inside `llr`.
+    The loop is the same min-sum path as `tf_code_bce`; the only difference is the reduction: it returns one value
+    per code-loss sample instead of their mean.  That is what a per-TB objective needs -- the mean over codewords is
+    exactly `tf_code_bce`, but a codeword the decoder cannot fix and one it fixes easily must be separable so the
+    caller can hinge/focus on the former.
     """
     import tensorflow as tf
 
-    losses = []
-    total = tf.constant(0.0, dtype=tf.float32)
-    count = 0
+    values = []
     for position in range(targets["zc"].shape[0]):
         flat = tf.reshape(llr[targets["row"][position]], (-1,))
         length = targets["length"][position]
@@ -248,10 +248,28 @@ def tf_code_bce(llr, targets, iterations=2, alpha=0.8):
         at_bits = tf.gather(posterior, targets["mother"][position])
         label = 1.0 - 2.0 * targets["bit"][position]
         bce = tf.nn.softplus(-label * at_bits)
-        total += tf.reduce_sum(tf.where(valid, bce, 0.0)) / tf.maximum(tf.reduce_sum(
-            tf.cast(valid, tf.float32)), 1.0)
-        count += 1
-    return total / max(count, 1)
+        values.append(tf.reduce_sum(tf.where(valid, bce, 0.0)) / tf.maximum(tf.reduce_sum(
+            tf.cast(valid, tf.float32)), 1.0))
+    if not values:
+        return tf.zeros((0,), dtype=tf.float32)
+    return tf.stack(values)
+
+
+def tf_code_bce(llr, targets, iterations=2, alpha=0.8):
+    """Mean BCE between the decoder's a-posteriori LLRs and the bits that were transmitted.
+
+    `llr` is the model's `[batch, 612, 112]` LLR plane (already scaled); `targets` is what
+    `stack_prepared` produced, with the row index of each code-loss sample inside `llr`.
+
+    Kept as the mean of `tf_code_bce_per_sample`, so the scalar every existing caller sees is bit-for-bit the old
+    one and the per-TB code hinge cannot silently change the code-loss ablation.
+    """
+    import tensorflow as tf
+
+    per_sample = tf_code_bce_per_sample(llr, targets, iterations, alpha)
+    if per_sample.shape[0] == 0:
+        return tf.constant(0.0, dtype=tf.float32)
+    return tf.reduce_mean(per_sample)
 
 
 def null_prepared(row=0):
