@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Distribution of the extracted narrow-256QAM set and its coverage against the ruler's 256QAM x <=8 cells."""
+import argparse, csv, json, os
+from collections import Counter, defaultdict
+import numpy as np
+
+BANDS = [(-1e9, 20.0, "<20"), (20.0, 22.0, "20-22"), (22.0, 24.0, "22-24"),
+         (24.0, 26.0, "24-26"), (26.0, 28.0, "26-28"), (28.0, 1e9, "28+")]
+ORDER = ["<20", "20-22", "22-24", "24-26", "26-28", "28+"]
+
+
+def band(x):
+    for lo, hi, name in BANDS:
+        if lo <= x < hi:
+            return name
+    return "28+"
+
+
+def load_selection(path):
+    rows = []
+    with open(path) as fh:
+        for r in csv.DictReader(fh):
+            rows.append({"file": r["file"], "unit": r["unit"], "source": r["source"],
+                         "prb": int(r["prb"]), "snr": r["snr_band"],
+                         "iter": int(r["iterations"]), "bits": int(r["nof_tb_bits"])})
+    return rows
+
+
+def load_ruler(index, corpus):
+    out = Counter()
+    with open(index) as fh:
+        for r in csv.DictReader(fh):
+            mod, rb = "?", 0
+            try:
+                with open(os.path.join(corpus, r["unit"] + ".txt")) as h:
+                    for line in h:
+                        if line.startswith("modulation="):
+                            mod = line.split("=", 1)[1].strip()
+                        elif line.startswith("alloc_nof_rb="):
+                            rb = int(line.split("=", 1)[1])
+            except OSError:
+                continue
+            if mod != "256QAM" or not (1 <= rb <= 8):
+                continue
+            try:
+                sinr = float(r["sinr_db"])
+            except (TypeError, ValueError):
+                continue          # a few ruler rows have no measured SINR; they cannot be assigned to a cell
+            out[(rb, band(sinr))] += 1
+    return out
+
+
+def load_w2v3c(root):
+    qm = np.load(os.path.join(root, "qm.npy")); prb = np.load(os.path.join(root, "alloc_nof_prb.npy"))
+    snr = np.load(os.path.join(root, "snr_nominal.npy"))
+    out = Counter()
+    m = (qm == 8) & (prb > 0) & (prb <= 8)
+    for p, s in zip(prb[m], snr[m]):
+        out[(int(p), band(float(s)))] += 1
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--selection", required=True)
+    ap.add_argument("--manifest", required=True)
+    ap.add_argument("--ruler-index", required=True)
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--w2v3c", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    sel = load_selection(a.selection)
+    man = json.load(open(a.manifest))
+    ruler = load_ruler(a.ruler_index, a.corpus)
+    w2 = load_w2v3c(a.w2v3c)
+    cls = Counter()
+    cell = Counter()
+    cell_cls = defaultdict(Counter)
+    prb_tot = Counter()
+    snr_tot = Counter()
+    file_units = Counter()
+    units = set()
+    bits = 0
+    for r in sel:
+        c = "harq" if r["source"] == "harq" else ("self_crit" if r["iter"] >= 4 else "self_norm")
+        cls[c] += 1; bits += r["bits"]
+        cell[(r["prb"], r["snr"])] += 1
+        cell_cls[(r["prb"], r["snr"])][c] += 1
+        prb_tot[r["prb"]] += 1; snr_tot[r["snr"]] += 1
+        file_units[r["file"]] += 1
+        units.add(r["unit"])
+    lines = []
+    lines.append("# 窄带 256QAM 抽取集分布与尺子覆盖（v1）\n")
+    lines.append(f"**日期**：2026-11-29  **样本**：{len(sel)}  **唯一 unit**：{len(units)}  **TB bits**：{bits}  "
+                 f"**源文件**：{len(file_units)}\n")
+    lines.append(f"**选择规则**：`qm=8`、`alloc_nof_prb<=8`；类配额 HARQ {man['quota_share']['harq']:.0%} / "
+                 f"self≥4 {man['quota_share']['crit']:.0%} / self 普通 {man['quota_share']['norm']:.0%}；"
+                 f"每类按 PRB×SNR 统一 cap（HARQ {man['class_caps']['harq']} / self≥4 {man['class_caps']['self_crit']} / "
+                 f"self 普通 {man['class_caps']['self_norm']}）；无过采样。\n")
+    lines.append("## 1. 分类与总量\n")
+    lines.append("| 类 | 样本 | 占比 |")
+    lines.append("|---|---|---|")
+    for c in ("harq", "self_crit", "self_norm"):
+        lines.append(f"| {c} | {cls[c]} | {cls[c]/len(sel):.1%} |")
+    lines.append(f"| **合计** | **{len(sel)}** | 100% |\n")
+    lines.append("## 2. PRB × SNR 的样本数（训练侧 `snr_nominal`）\n")
+    lines.append("| PRB | " + " | ".join(ORDER) + " | 合计 |")
+    lines.append("|---|" + "---|" * (len(ORDER) + 1))
+    for p in range(1, 9):
+        vals = [cell[(p, b)] for b in ORDER]
+        lines.append(f"| {p} | " + " | ".join(str(v) for v in vals) + f" | {sum(vals)} |")
+    lines.append("| **合计** | " + " | ".join(str(snr_tot[b]) for b in ORDER) + f" | {len(sel)} |\n")
+    lines.append("## 3. 每格的三类构成（HARQ / self≥4 / self 普通）\n")
+    lines.append("| PRB | SNR | HARQ | self≥4 | self 普通 | 合计 |")
+    lines.append("|---|---|---|---|---|---|")
+    for p in range(1, 9):
+        for b in ORDER:
+            c = cell_cls[(p, b)]
+            if sum(c.values()):
+                lines.append(f"| {p} | {b} | {c['harq']} | {c['self_crit']} | {c['self_norm']} | {sum(c.values())} |")
+    lines.append("")
+    lines.append("## 4. 与尺子 `256QAM × ≤8` 的覆盖（尺子用实测 `sinr_db`）\n")
+    lines.append("| PRB | SINR | 尺子单元 | 训练 v1 | v1/单元 | w2v3c | w2v3c/单元 |")
+    lines.append("|---|---|---|---|---|---|---|")
+    tot_r = tot_d = tot_w = 0
+    for p in range(1, 9):
+        for b in ORDER:
+            r = ruler[(p, b)]; d = cell[(p, b)]; w = w2[(p, b)]
+            if r or d or w:
+                tot_r += r; tot_d += d; tot_w += w
+                lines.append(f"| {p} | {b} | {r} | {d} | {d/max(r,1):.1f} | {w} | {w/max(r,1):.2f} |")
+    lines.append(f"| **合计** | | **{tot_r}** | **{tot_d}** | **{tot_d/max(tot_r,1):.1f}** | **{tot_w}** | **{tot_w/max(tot_r,1):.2f}** |\n")
+    lines.append("> ⚠️ 训练侧用 `snr_nominal`、尺子用实测 `sinr_db`，两轴的带宽含义不完全相同；覆盖比用于找“训练相对评测量偏少”的格子，不是精确的比例。\n")
+    lines.append("## 5. 补采候选（覆盖比最低、且尺子有量的格子）\n")
+    cands = []
+    for p in range(1, 9):
+        for b in ORDER:
+            r = ruler[(p, b)]; d = cell[(p, b)]
+            if r >= 10:
+                cands.append((d / r, p, b, r, d, w2[(p, b)]))
+    cands.sort()
+    lines.append("| PRB | SINR | 尺子单元 | 训练 v1 | v1/单元 | w2v3c | 建议 |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for ratio, p, b, r, d, w in cands[:12]:
+        lines.append(f"| {p} | {b} | {r} | {d} | {ratio:.1f} | {w} | {'★ 补采候选' if ratio < 5 else '可接受'} |")
+    lines.append("")
+    with open(a.out, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    print("wrote", a.out)
+
+
+if __name__ == "__main__":
+    main()
