@@ -487,7 +487,7 @@ $PY $LIB/draw_train_set_w2.py --in ~/ai_depth3/datasets_full_s2 \
 | 项 | 规则 |
 |---|---|
 | 定义 | ★ `iterations`（经典链解出这张 TB 用的 LDPC 迭代次数）**≥ 4** 记为"临界"；**≥ 5** 记为"极临界" |
-| 出处 | ★ **dump `index.csv` 的 `iterations` 列**（§6）；母集 npz **目前没有**这个字段 |
+| 出处 | ★ **dump `index.csv` 的 `iterations` 列**（§6）；★ **2026-11-29 复核：`/mnt/corpus/datasets_full_*_Cap6Save/` 的新母集 npz 已经有 `iterations`（int16）和 `unit`（object）字段**，无需再 join dump index；旧母集（如 `datasets_full_s2`）才需要 join。见 §8.5 |
 | join 方式 | 母集 npz 的 `unit`（去掉 `@...` 后缀）↔ `index.csv` 的 `unit`；★ **实测 100% 命中（579/579）** |
 
 **(c) ★ 抽取规则（在现有三维分箱之上加一维权重，不改箱）**
@@ -538,6 +538,20 @@ $PY $LIB/draw_train_set_w2.py --in ~/ai_depth3/datasets_full_s2 \
 $PY $LIB/split_depth3_stratified.py --datasets <某.npz> --out <目录> \
     --per-bin 200 --test 0.1 --monitor 0.1 --min-to-split 20 --seed 20261027
 ```
+
+### 8.5 ★ 2026-11-29 母集字段复核（新 Cap6Save 全库）
+
+实测 `datasets_full_s2_amc_Cap6Save/s2_amc_ping_1103f_256QAM_self.npz`（1 675 样本，55 MB）：
+
+| 字段 | 状态 | 说明 |
+|---|---|---|
+| `unit` | ★ **已有**（object）| 可直接做去重/审计/回标，不必再 join |
+| `iterations` | ★ **已有**（int16）| 临界样本的定义（≥4）可直接用，**§8.1b 的“母集没有”已过时** |
+| `source` | 已有（uint8）| 文件名 `_self` / `_harq` 也标了来源 |
+| `qm` / `alloc_nof_prb` / `snr_nominal` / `nof_tb_bits` | 已有 | 三维分箱与窄带/调制切片直接可用 |
+
+**⇒ 新母集不需要 `build_depth3_dataset.py` 再补字段，也不需要 dump index join；抽取器可以直接在 npz 上按
+`qm` / `alloc_nof_prb` / `snr_nominal` / `iterations` / 文件名的 self|harq 选行。**
 
 ### 8.4 抽完必做的两道检查
 
