@@ -648,6 +648,32 @@ kill "$(cat /Volumes/Eaget_HD/datasets_full_s2_amc/_watcher.lock/pid)"
 ★ `EXCLUDE` 是**空格分隔的列表**，判据必须逐个比：`[ "$leg" = "$EXCLUDE" ]` 拿单条腿和整串比，**永远不会命中**
 （这个 bug 真的写出来过，坑 #21）。
 
+### 6.8a 换一组输入/输出路径跑 watcher
+
+`watch_dumps_build.sh` 的每个路径都能用环境变量覆盖（默认值仍是 s2 那条线）：
+
+| 变量 | 含义 | 默认 |
+|---|---|---|
+| `CORPUS` | 同时放 `<leg>/` 与 `tb_<leg>/` 的根（设了它 `DUMP_ROOT`/`CAPTURE_ROOT` 跟着它）| `/Volumes/T7_Corpus/corpus` |
+| `DUMP_ROOT` / `CAPTURE_ROOT` | 两半不在一起时分别指定（例如 w2 那种布局也一样能用）| `$CORPUS` |
+| `OUT` | 母集输出目录 | `/Volumes/Eaget_HD/datasets_full_s2_amc` |
+| `LOGD` | 日志与 `watch.log` | `~/ai_depth3/logs_build_full_s2_amc` |
+| `PY` | 带 numpy 的 python | `~/ai_ce_work/venv/bin/python` |
+| `PREFIX` / `EXCLUDE` | 腿名前缀 / 不建的腿（空格分隔）| `s2_amc_` / 评估腿 |
+| `REMOTE` / `TARDIR` | 采集缺失时从哪里 ssh 重取（`REMOTE=` 空＝不重取）| `jwang@192.168.31.211` / … |
+| `JOBS` / `POLL` / `RECLAIM` | 并行 pair 数 / 轮询秒数 / 建完删采集 | 6 / 120 / 1 |
+
+```bash
+# 换一条线（输入、输出都不同）
+CORPUS=/Volumes/X/corpus OUT=/Volumes/X/datasets_full_xxx LOGD=~/logs_xxx \
+  nohup bash ~/ai_depth3/watch_dumps_build.sh >> ~/logs_xxx/watch.out 2>&1 < /dev/null &
+
+# 先确认它会看到什么（不建库）
+CORPUS=... OUT=... bash ~/ai_depth3/watch_dumps_build.sh --dry-run
+```
+
+★ **一个 `OUT` 只能有一个 watcher**（`$OUT/_watcher.lock` 是锁）。换线时记得用新的 `OUT`，否则会和旧的抢锁。
+
 ### 6.8 w2 全库（**在 126 上跑**）
 
 w2 的目录布局与 s2 不同：**一条腿的采集和 dump 在同一个父目录下**。2026-11-28 起这条线在 **126** 上跑

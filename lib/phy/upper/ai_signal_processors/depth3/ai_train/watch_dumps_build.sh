@@ -27,6 +27,9 @@ set -uo pipefail
 # depth3/ai_train), so a checkout on another machine needs only CORPUS and OUT set.
 REPO=${REPO:-$(cd "$(dirname "$0")/../../../../../.." && pwd)}
 CORPUS=${CORPUS:-/Volumes/T7_Corpus/corpus}
+# The dump and the captures normally sit under one root; a line that keeps them apart sets these.
+DUMP_ROOT=${DUMP_ROOT:-$CORPUS}
+CAPTURE_ROOT=${CAPTURE_ROOT:-$CORPUS}
 OUT=${OUT:-/Volumes/Eaget_HD/datasets_full_s2_amc}
 PY=$HOME/ai_ce_work/venv/bin/python
 TOOL=$REPO/lib/phy/upper/ai_signal_processors/depth3/ai_train/build_mother_set.sh
@@ -91,7 +94,7 @@ dump_finished() {
 }
 
 build_leg() {
-  local leg=$1 start=$SECONDS rc n samples cap="$CORPUS/$1" dump="$CORPUS/tb_$1" log="$LOGD/$1.log"
+  local leg=$1 start=$SECONDS rc n samples cap="$CAPTURE_ROOT/$1" dump="$DUMP_ROOT/tb_$1" log="$LOGD/$1.log"
 
   if [ ! -d "$cap" ]; then
     log "$leg: captures missing, extracting from $REMOTE"
@@ -115,7 +118,7 @@ build_leg() {
   # threads to the efficiency cores. The build then pegged the four E-cores while ten P-cores sat
   # idle (screenshot of 2026-11-29 15:50). Run it at the watcher's own priority; start the watcher
   # itself without nice as well.
-  env TRAIN="$REPO" DUMP_ROOT="$CORPUS" CORPUS_ROOT="$CORPUS" OUT="$OUT" PY="$PY" \
+  env TRAIN="$REPO" DUMP_ROOT="$DUMP_ROOT" CORPUS_ROOT="$CAPTURE_ROOT" OUT="$OUT" PY="$PY" \
       JOBS=${JOBS:-6} CHUNK=8000 REQUIRE_ITERATIONS=1 bash "$TOOL" "$leg" > "$log" 2>&1
   rc=$?
   n=$(ls "$OUT/${leg}"_*.npz 2>/dev/null | wc -l | tr -d ' ')
@@ -135,7 +138,7 @@ PY
     log "$leg: OK files=$n samples=$samples ($(( (SECONDS - start) / 60 ))m)"
     if [ "$RECLAIM" = "1" ]; then
       rm -rf "$cap"
-      log "$leg: captures freed ($(df -g "$CORPUS" | awk 'NR==2{print $4}') GiB free)"
+      log "$leg: captures freed ($(df -g "$CAPTURE_ROOT" | awk 'NR==2{print $4}') GiB free)"
     # A rebuild starts by moving the old npz to _trash_<leg>_<stamp>; once the new build is
     # verified the old copy is dead weight (667 MB across three of them on 2026-11-29), so drop it.
     rm -rf "$OUT"/_trash_"$leg"_* 2>/dev/null
@@ -157,7 +160,7 @@ log "watcher start: poll=${POLL}s reclaim=${RECLAIM} dry_run=${DRY}"
 last_heartbeat=0
 while :; do
   built_this_round=0
-  for d in "$CORPUS"/tb_*; do
+  for d in "$DUMP_ROOT"/tb_*; do
     [ -d "$d" ] || continue
     leg=${d##*/tb_}
     case "$leg" in "$PREFIX"*) ;; *) continue ;; esac
@@ -194,12 +197,12 @@ while :; do
 
   now=$(date +%s)
   if [ "$built_this_round" = "0" ] && [ $(( now - last_heartbeat )) -ge 1800 ]; then
-    complete=$(for d in "$CORPUS"/tb_*; do
+    complete=$(for d in "$DUMP_ROOT"/tb_*; do
       leg=${d##*/tb_}; case "$leg" in "$PREFIX"*) ;; *) continue ;; esac
       dump_finished "$d" && echo x
     done | wc -l | tr -d ' ')
     built=$(awk -F, '$2=="ok"{n++} END{print n+0}' "$PROGRESS")
-    log "waiting: $complete finished dump(s), $built built, $(df -g "$CORPUS" | awk 'NR==2{print $4}') GiB free on corpus"
+    log "waiting: $complete finished dump(s), $built built, $(df -g "$CAPTURE_ROOT" | awk 'NR==2{print $4}') GiB free on $CAPTURE_ROOT"
     last_heartbeat=$now
   fi
   [ "$built_this_round" = "0" ] && sleep "$POLL"
