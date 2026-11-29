@@ -553,6 +553,13 @@ $PY $LIB/split_depth3_stratified.py --datasets <某.npz> --out <目录> \
 **⇒ 新母集不需要 `build_depth3_dataset.py` 再补字段，也不需要 dump index join；抽取器可以直接在 npz 上按
 `qm` / `alloc_nof_prb` / `snr_nominal` / `iterations` / 文件名的 self|harq 选行。**
 
+**★ 文件名规则（2026-11-29 用户补充，必须遵守）**：文件名形如
+`<leg>_<capture modulation>_..._<sample modulation>_<self|harq>.npz`，**只有最后一个调制 token 是样本的调制**；
+前面的 token 是采集时 PUSCH 用的调制。例：`w2_harq_256QAM_ping_1030a_64QAM_self.npz` 里的样本是 **64QAM**，不是
+256QAM（采集时 PUSCH 用 256QAM，但 64QAM 的样本也被采到）。**抽取必须以 npz 的 `qm` 列为准**；文件名只用于
+`self|harq` 来源。用 `*_256QAM_*.npz` 这样的通配会把“采集调制=256QAM、样本调制≠256QAM”的文件也扫进来；正确
+的匹配是 `_256QAM_(self|harq)\.npz$`，再用 `qm==8` 复核。
+
 ### 8.4 抽完必做的两道检查
 
 ```bash
