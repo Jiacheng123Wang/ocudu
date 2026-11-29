@@ -83,13 +83,21 @@ def main():
     if corpus:
         # THE DEFICIT'S OWN SHAPE. Only self_hard can carry it (easy ties, KO is gain), so the cross-tab answers the
         # question the total cannot: is it 256QAM x <=8 PRB, or spread over modulations?
-        for axis in ("modulation", "width"):
+        for axis in ("modulation", "width", "prb"):
             groups = {}
             for unit, row in index.items():
                 if row.get("crc") != "OK" or int(float(row.get("iterations") or 0)) <= 2:
                     continue
                 mod, rb = geometry(corpus, unit)
-                key = mod if axis == "modulation" else width_bucket(rb)
+                if axis == "modulation":
+                    key = mod
+                elif axis == "width":
+                    key = width_bucket(rb)
+                else:
+                    # THE EXACT PRB SPLIT.  The tool's width buckets are 0-3 / 4-8 / 9-24 / >24, so `<=8` does NOT
+                    # mean "1-8 inclusive"; this axis is what disambiguates the Layer-1 expert cut (<=8) from the
+                    # bucket label.  Printed only for self_hard, the one segment that can carry a deficit.
+                    key = f"{rb} PRB" if rb <= 8 else ("9-24 PRB" if rb <= 24 else ">24 PRB")
                 entry = groups.setdefault(key, {"units": 0, "cpu": 0, "model": 0})
                 entry["units"] += 1
                 entry["cpu"] += int(float(row.get("tbs_bytes") or 0)) * 8
