@@ -547,6 +547,12 @@ ssh jwang@192.168.31.211 'python3 - --dir /mnt/corpus/datasets_full_s2_amc_Cap6S
 `JOBS=${JOBS:-3}`，需要回到串行时 `JOBS=1 bash watch_dumps_build.sh` 即可。
 内存不是约束：3 路时整机 CPU 约 40%、每路峰值 ~2.2 GiB。
 
+★★ **别给建库叠 nice**（2026-11-29 实测）：`nice -n` 是**叠加**而不是设置。watcher 用
+`nice -n 10` 启动、调用建库时又写了一次 `nice -n 10`，子进程就成了 **nice 20**（系统允许的最低值）。
+macOS 把最低优先级的线程**只放到能效核**：截图里 4 个 E-core（1–4 号）被打满、10 个 P-core 全闲，
+建库进程 97% CPU 却只用 4 个核的算力。改成 **watcher 与建库都不加 nice**（nice 0）后，三个 pair
+才落到 P-core 上。⇒ 判据：`ps -o nice` 看建库 python 的 NI，必须是 0。
+
 ★ **降优先级只 `nice`，不要 `taskpolicy -b`**（手册 §21：后台 QoS 会把线程压到能效核）。
 
 ### 6.4 幂等与可恢复
