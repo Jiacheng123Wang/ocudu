@@ -726,6 +726,18 @@ public:
     if (!fallback_path.empty()) {
       bind(fallback_path, 0, true);
     }
+    // THE SECONDARY GRAPHS MUST DECLARE THE SAME MODULATIONS AS THE PRIMARY. `llr_stride_by_qm` and `engine_by_qm`
+    // are filled from the primary bundle, so a Fast/Deep or narrow/wide pair that declared a different Qm set would
+    // be handed a stride it never promised -- silent nonsense LLRs rather than a refused bind. The set is compared
+    // order-independently because `models.add_conditioned` does not promise an order.
+    auto declared_qms = [](const metal::coreml_nn_engine& engine) {
+      std::vector<unsigned> qms;
+      for (unsigned i = 0; i != engine.depth3_nof_declared_qm(); ++i) {
+        qms.push_back(engine.depth3_declared_qm(i));
+      }
+      std::sort(qms.begin(), qms.end());
+      return qms;
+    };
     // ★ THE FAST GRAPH IS BOUND ONLY AFTER THE DEEP ONE, because it is validated AGAINST it: same contract (modcond),
     // same input width, same exported geometry. A file that disagrees is refused with a note rather than bound and
     // discovered on air -- the failure mode the bucket work paid for twice. Both graphs must also carry the same
@@ -753,6 +765,10 @@ public:
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: {} subcarrier(s) against the primary's "
                                       "{}; the first version needs one geometry for both passes", fast_model_path,
                                       fast->depth3_nsc(), bound_nsc_));
+        }
+        else if ((shared_engine == nullptr) || (declared_qms(*fast) != declared_qms(*shared_engine))) {
+          notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: it declares a different modulation set "
+                                      "than the primary", fast_model_path));
         }
         else {
           // The startup line states the policy in one place: which modulations skip the Deep pass and what the
@@ -787,6 +803,10 @@ public:
         else if ((bound_nsc_ != 0) && (narrow->depth3_nsc() != bound_nsc_)) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: {} subcarrier(s) against the primary's {}",
                                       narrow_model_path, narrow->depth3_nsc(), bound_nsc_));
+        }
+        else if ((shared_engine == nullptr) || (declared_qms(*narrow) != declared_qms(*shared_engine))) {
+          notes.push_back(fmt::format("narrow expert '{}' NOT bound: it declares a different modulation set than the "
+                                      "primary", narrow_model_path));
         }
         else {
           notes.push_back(fmt::format("narrow expert '{}' bound: allocations of at most {} PRB use it, wider use the "
