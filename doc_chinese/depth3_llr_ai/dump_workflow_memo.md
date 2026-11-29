@@ -978,3 +978,40 @@ units.txt = 19080 行   index.csv = 19071 行
   而心跳数字（"97 finished / 97 built"）看起来毫无异常。
 - 排查顺序：先看 `wc -l units.txt` vs `index.csv 行数`，不等就找"只有 .txt 没有 .bin"的单元。
 - 全库收尾状态：**98/98 条腿建完，712 个 npz，179 GB**，采集全部回收。
+
+---
+
+## 22. 2026-11-30 02:20–07:19 生产方卡死 5 小时：一个单元的链回归空转，`dump_tb.sh` 无单单元超时
+
+### 现象
+
+`s2_mcs` 批次的建库从 02:33 起再没有新腿，watcher 心跳一直是 `waiting: 10 finished dump(s), 10 built`；
+生产方 `run_batch.sh` 虽然活着，但 `batch.out` 停在 02:20:06 的 `unpacked 8.4G`。
+
+### 根因
+
+`dump_tb.sh` 对每个单元起一个 `ul_chain_replay_cpu`，用 `xargs` 12 路并行。其中一个进程
+
+```
+ul_chain_replay_cpu .../s2_mcs20_ping_1112f/cap_155896_4967_17929 --phy_pipeline cpu --pusch_receiver_backend classic
+```
+
+**空转 4 小时 46 分、累计 286 分钟 CPU（100% 单核）**。它其实已经打印了解码结果（该单元最终的行是
+`crc=OK, sinr=33.64, iterations=1`），是在**输出之后**才挂住的（收尾/析构阶段）。而 `one_unit` 的
+`line=$(... | grep ... | head -1)` 要等整条管道退出，`dump_tb.sh` 又没有 per-unit 超时 ⇒ 12 个 worker
+里一个不退，整条 dump 就不结束 ⇒ 生产方停摆 4 小时 59 分（02:20 → 07:19），建库自然无腿可建。
+
+### 处置
+
+1. `kill 19480`（TERM 即退）；`one_unit` 随即完成并写出该单元的行（crc=OK，比特也在 kill 前已落盘）；
+2. dump 在 **07:19:00** 收尾：`units=50000, crc_ok=17843, self=17843, harq=13185, ko=17345, tb_blocks=32655`，
+   索引 50 000 行，**一个单元都没丢**；
+3. watcher 在 **07:20:33** 自动认领该腿开始建库；生产方 **07:20:15** 已继续下一条腿（`1110b` 解包、`1119b` dump）。
+
+### 教训 / 待办
+
+- ★ **`dump_tb.sh` 缺 per-unit 超时**：一个单元挂住 = 整条流水线停摆。应在 `one_unit` 里给二进制加超时
+  （macOS 没有 `timeout`，可用 `perl -e 'alarm 120; exec @ARGV'` 或自建看门狗），超时后按"该单元无标签"处理。
+- ★ 这个挂起**在打印输出之后**，所以只看日志会以为单元没跑；判据应是进程的 CPU 时间（本例 286 分钟）。
+- [ ] 待生产方空闲时给 `dump_tb.sh` 加单单元超时（**绝不能在它正在跑时改**，见 §20）
+- [ ] 顺带查一下 `ul_chain_replay_cpu` 在收尾阶段挂住的原因（值得单独复现这个单元）
