@@ -66,7 +66,7 @@ export OCUDU_LA_LOG_EVERY=1
 | 变量 | 默认（脚本内） | 作用 | 坑 |
 |---|---|---|---|
 | `COLLECT_CORPUS` | `doc_chinese/llr_ai_detection/work_tmp/corpus` | 语料树根 | ★ 不改就会写进**仓库目录** |
-| `OCUDU_UL_DUMP_COUNT` | **100 000** | 本腿最多写多少个接收 | 写满后**不再写**，日志有 `budget exhausted` |
+| `OCUDU_UL_DUMP_COUNT` | **100 000**（腿脚本给的；★ 代码里的默认是 **8**，`ul_capture.cpp:39`）| 本腿最多写多少个接收 | 写满后**不再写**，日志有 `budget exhausted` |
 | `OCUDU_UL_DUMP_LLR` | **0** | 是否写 LLR | 开它会显著增大体积 |
 | `OCUDU_LA_LOG_EVERY` | 1 | LA/AMC 日志频率 | 关掉就没有 MCS/SNR 轨迹 |
 | `OCUDU_UL_DUMP_MIN_RB` / `MAX_RB` | **0 / 0** | 宽度过滤 | ★ **默认 0 = 不过滤**；老文档让设 `MIN_RB=43` 是**为旧目标服务**，现在不要设 |
@@ -75,7 +75,35 @@ export OCUDU_LA_LOG_EVERY=1
 | `LEG_NAME` | 由 label 派生 | 腿名（＝目录名）| 见 §3.1 的映射 |
 | `LEG_ALLOW_DIRTY` | 不设 | 允许带未提交改动起飞 | ★ 只在明确知道改了什么时用 |
 | `LEG_SKIP_BUILD` | 不设 | 跳过起飞前的自动构建 | 用旧二进制时才有意义 |
-| `LEG_LOGDIR` / `OCUDU_UL_DUMP` | 由 `COLLECT_CORPUS` 派生 | 日志 / 捕获前缀 | ★ `OCUDU_UL_DUMP` 是**文件名前缀**，不是目录 |
+| `LEG_LOGDIR` / `OCUDU_UL_DUMP` | 由 `COLLECT_CORPUS` 派生 | 日志 / 捕获前缀 | ★ `OCUDU_UL_DUMP` 是**文件名前缀**，不是目录；★ **存在即开**，见下方三条 |
+
+**★★ `OCUDU_UL_DUMP` 的三条（代码事实，2026-11-29 复核）**
+
+1. ★ **开关语义是"存在即开"**：`ul_capture::enabled()` 只看 `getenv("OCUDU_UL_DUMP") != nullptr`
+   （`lib/phy/upper/channel_processors/pusch/ul_capture.cpp:337`）⇒ **`OCUDU_UL_DUMP=0` 也会采**、**空值也会采**；
+   **唯一能关的方式是 `unset OCUDU_UL_DUMP`**。（`OCUDU_UL_DUMP_LLR` 相反：`"0"` 就是关。）所以**飞行/性能腿起飞前**
+   `env | grep OCUDU_UL_DUMP` 看一眼，别把采集带进部署腿。
+2. ★ **它的值是"文件名前缀"，不是目录**：空值 ⇒ 文件名以 `_` 开头（例：`_234_4697_17921.txt`）；值里带目录
+   （如 `/Volumes/T7_Corpus/corpus/cap`）才把文件写到那个目录。没有目录前缀时写到 **gnb 进程的当前工作目录**（＝起飞目录）。
+   腿脚本从 `COLLECT_CORPUS` 派生的就是这个前缀。
+3. ★ **帧号每 1024 帧回绕一次（30 kHz ⇒ 10.24 s）**，所以长腿必然重名：第一次重名时 gnb 打一行
+   `[ul_capture] name collision at <名>: the frame number repeats every 1024 frames (10.24 s at 30 kHz), …`，
+   之后文件名带 **`_2` / `_3`** 后缀（**不覆盖**，一条腿只提示一次）。★ **这行不是错误**，只说明这条腿活过了一个 1024 帧周期；
+   早期版本会静默覆盖（2026-10-26 实测：宣布 20 000 个、盘上只剩 5 928 个，比例正好是经过的 10 秒周期数）。
+
+| 变量 | 默认 | 作用 | 坑 |
+|---|---|---|---|
+| `OCUDU_UL_CAPTURE_VERBOSE` | 不设 | 每 100 个捕获打一次心跳 `[ul_capture] heartbeat: N capture(s) written, most recent …` | 只观测，不影响采集；长时间腿里用来看"还在不在写" |
+
+**★ 另一族：时域捕获 `OCUDU_UL_DUMP_TD`（DFT 之前）**
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `OCUDU_UL_DUMP_TD` | 不设（关） | ★ 文件名前缀；写 `<前缀>_td.txt`（每次提交一行 `slot=… symbol=… port=… size=…`）与 `<前缀>_td.bin`（`ci16` 时域样本，同顺序）|
+| `OCUDU_UL_DUMP_TD_SLOTS` | **4** | 只抓前 N 个"载有传输"的 slot（按 `slot.count()` 去重）|
+
+★ 与 `OCUDU_UL_DUMP` 的分工（代码注释原话）：**资源网格捕获发生在 DFT 之后**，所以只有时域捕获能**重放变换本身** —— "流水线前端 vs 串行前端"的差异只能靠它分离（`lib/phy/lower/processors/uplink/puxch/puxch_processor_impl.cpp:23-29`）。
+★ 语义与 `OCUDU_UL_DUMP` 相同：**存在即开、`unset` 才能关**；★ 它用**追加**（`"a"`/`"ab"`）而不是覆盖 ⇒ 同一个前缀跑第二条腿会把两次的样本混在一个文件里，**每条腿换前缀**。
 
 ### 2.3 配置文件：pinned 与 amc
 
