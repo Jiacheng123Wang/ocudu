@@ -131,7 +131,7 @@ def main():
                 lines.append(f"| {p} | {b} | {r} | {d} | {d/max(r,1):.1f} | {w} | {w/max(r,1):.2f} |")
     lines.append(f"| **合计** | | **{tot_r}** | **{tot_d}** | **{tot_d/max(tot_r,1):.1f}** | **{tot_w}** | **{tot_w/max(tot_r,1):.2f}** |\n")
     lines.append("> ⚠️ 训练侧用 `snr_nominal`、尺子用实测 `sinr_db`，两轴的带宽含义不完全相同；覆盖比用于找“训练相对评测量偏少”的格子，不是精确的比例。\n")
-    lines.append("## 5. 补采候选（覆盖比最低、且尺子有量的格子）\n")
+    lines.append("## 5. 补采筛查（v1/单元 < 5 为候选；这是筛查，不是充分性证明）\n")
     cands = []
     for p in range(1, 9):
         for b in ORDER:
@@ -142,8 +142,21 @@ def main():
     lines.append("| PRB | SINR | 尺子单元 | 训练 v1 | v1/单元 | w2v3c | 建议 |")
     lines.append("|---|---|---|---|---|---|---|")
     for ratio, p, b, r, d, w in cands[:12]:
-        lines.append(f"| {p} | {b} | {r} | {d} | {ratio:.1f} | {w} | {'★ 补采候选' if ratio < 5 else '可接受'} |")
+        lines.append(f"| {p} | {b} | {r} | {d} | {ratio:.1f} | {w} | {'★ 补采候选' if ratio < 5 else '筛查通过'} |")
     lines.append("")
+    lines.append("**“筛查通过”只表示“相对尺子的构成不缺氧”，不是“样本量充分”的证明。** 以下格子绝对量或临界样本偏薄，"
+                 "若专家在这些格掉点，应做**定向补采**（而不是现在全局补采）：\n")
+    lines.append("| PRB | SNR | 尺子单元 | v1 样本 | HARQ | self≥4 | 备注 |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for p, b, note in [(3, "26-28", "3 PRB 是已知数据缺口"), (6, "24-26", "HARQ/临界少"),
+                       (5, "26-28", "HARQ 少"), (4, "28+", "高 SNR、临界少")]:
+        c = cell_cls[(p, b)]
+        lines.append(f"| {p} | {b} | {ruler[(p,b)]} | {cell[(p,b)]} | {c['harq']} | {c['self_crit']} | {note} |")
+    lines.append("")
+    lines.append("**目标格 4–5 PRB × 24–26 有 8,382 / 6,085 个样本（HARQ 4,914 / 2,617），不需要补采。** "
+                 "最终判据不是这张表，而是：先在 v1 上训练 c32b18 专家 → 在尺子 `256QAM × ≤8` 子集上按 PRB×SINR "
+                 "**逐格**量 → 只对仍然掉点的格定向补采（或提高该格 cap 重抽）。不要因为“筛查通过”跳过逐格验收，"
+                 "也不要为已经覆盖的格子提前补采。\n")
     with open(a.out, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     print("\n".join(lines))
