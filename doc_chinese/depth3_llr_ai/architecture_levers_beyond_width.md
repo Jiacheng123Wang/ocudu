@@ -6526,6 +6526,8 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 
 **(g) ★★★★★ 2026-11-29 11:30 停止决定（用户）与 Layer-2 判定**
 
+> ★ 结项 memo（完整证据/归因/资产/下一步）：[recurrent_trunk_closeout.md](recurrent_trunk_closeout.md)。
+
 - ★ **用户决定：停止 211 上的 6×6 训练**（已在 e42 后 SIGTERM；`nvidia-smi` 0% / 1 MiB；e1–e42 快照与
   `depth3_last.keras` 保留）。**e117–e120 的最终测量取消**。
 - ★ **理由（用 §119(c) 的同轮次数）**：40 轮 SWA 比 Ce+B 低 **0.59 pp（p=0.03）**、比 36 块 Ce 低 **0.76 pp**
