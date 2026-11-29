@@ -1,0 +1,4 @@
+# Ce120d: calibrated s_llr=20 (R4.5 fit; identical to the receiver defaults)
+s_llr=20
+a_noise=4
+b_noise=-1

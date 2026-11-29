@@ -1,0 +1,25 @@
+canonical: d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry_e120_decay (e117-e120 SWA)
+run: jwang@192.168.31.107:~/work/ai_phy_train/runs/d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry_e120_decay/
+arch: c32 / 18 blocks / spatial / dense / --dense-skip-entry, 243337 params, no SE
+schedule: e81-e120 cosine 1e-3 -> 1e-4, seed 20261105
+snapshots: epoch_0117..0120_periodic.keras
+snapshot sha256 (first 24): c4dc29d552a976911f5f3e73 / f76b10f68dba5595b0573a85 / efdb270d490bc0cdd1253c00 / 9c848201e43c1dfd758e55b5
+swa_keras_sha256: d9872918e0cf49538ae51768eb94b4757d67646e18a544180bd79c040095629b
+export: train_depth3.py --export-only ... --modcond --layout spatial --modulation QPSK --snr-range=1.28,34.77
+compile: xcrun coremlcompiler compile e120dswa.mlpackage bundle/
+scales: s_llr=20 a_noise=4 b_noise=-1 (matches the deployed sidecar)
+reproduction: weights/weight.bin 74855bfcaf6ebee13e61417e9c77195ca48d447d313f029260d2f1a40ce0851e and model.mil 73a32a0eabe2f2133fa979aa7ff74425cc77e4158b6cc6898bbdbfaef4b30bb5
+  are byte-identical to the deployed Ce120d.mlmodelc; only coremldata.bin / metadata.json / analytics differ.
+deployed: 203 ~/ai_depth3/gate_ai_models/bundles/Ce120d/Ce120d.mlmodelc (BUNDLE_FILES 462b3725...)
+
+buckets (2026-11-29): this directory adds the seven narrow-band graphs and re-exports the full-band one from the SAME
+  weights. Source: e120dswa.keras sha256 d9872918... (the hash recorded above) from
+  ~/ai_depth3/probe/d3_w2v3c_c32b18dense_e120_decay_e120swa/ on the Mac; make_bucket_bundle.sh with
+  --snr-range 1.28,34.77 and widths 108..612.
+  DECISIVE CHECK: the re-exported full-band weights/weight.bin is BYTE-IDENTICAL to the deployed artifact
+  (sha256 74855bfcaf6ebee13e61417e9c77195ca48d447d313f029260d2f1a40ce0851e, matching the reproduction line above),
+  so the buckets belong to the arm that scored 11 940 720 on the ruler and 117 685 256 on the 1102a full leg.
+  ONE DECLARATION CHANGED ON PURPOSE: the 2026-11-25 bundle declared depth3_snr_range 0.00,48.00 (the exporter's
+  default at the time), while its sibling bundles and this corpus declare 1.28,34.77. This re-export declares
+  1.28,34.77 in all eight graphs, so the three shipped arms now agree; the domain gate reads that key, and the
+  weights do not depend on it.

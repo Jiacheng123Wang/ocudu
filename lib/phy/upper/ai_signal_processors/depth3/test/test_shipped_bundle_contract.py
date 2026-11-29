@@ -38,9 +38,10 @@ ASSETS = os.path.join(DEPTH3, "ai_assets")
 DEFAULT_BUNDLE = os.path.join(ASSETS, "depth3_ceb36_e120d_1128", "CeB36_e120d.mlmodelc")
 ROLLBACK_BUNDLE = os.path.join(ASSETS, "depth3_e4_real_1023", "d3_e4.mlmodelc")
 # The 18-block arm: shipped as a SECOND model, selected by --expert_phy.pusch_receiver_model. It declares the same
-# contract as the default (so the declaration cannot tell the two apart -- their weights are what differ), and it is
-# the arm whose narrow-band behaviour the 80->120-epoch decay damaged, which is why the default is not it.
-SECOND_ARM_BUNDLE = os.path.join(ASSETS, "depth3_cebd120swa_1127", "CeBd120swa.mlmodelc")
+# contract as the default (so the declaration cannot tell the two apart -- their weights are what differ), and its
+# buckets are exact where the default's SE buckets are approximations, which is why it is the arm to reach for when a
+# bucket must not move the function.
+SECOND_ARM_BUNDLE = os.path.join(ASSETS, "depth3_ce120d_1128", "Ce120d.mlmodelc")
 
 # The contract both graphs must declare. The SNR RANGE is per bundle (it is where the training data was),
 # and the calibration is per bundle (see the docstring), so neither is in this table.
