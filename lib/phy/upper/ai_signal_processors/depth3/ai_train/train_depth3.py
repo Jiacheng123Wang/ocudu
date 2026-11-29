@@ -2299,6 +2299,9 @@ def main():
                         help="width of the smooth edge for --tb-focus weight (default 0.10)")
     parser.add_argument("--tb-lambda", type=float, default=1.0, metavar="L",
                         help="strength: weight -> up to 1+L times the pull, hinge -> L times the relu penalty")
+    parser.add_argument("--tb-norm", choices=("bits", "tb"), default="bits",
+                        help="base weight of a TB in --tb-focus: bits (default; matches delivered bits, a 51-PRB TB "
+                             "counts 25x a 4-PRB one) or tb (equal per TB, the ablation)")
     parser.add_argument("--w-llr", type=float, default=L.DEFAULT_WEIGHTS["llr"])
     parser.add_argument("--w-ch", type=float, default=L.DEFAULT_WEIGHTS["ch_est"])
     parser.add_argument("--w-noise", type=float, default=L.DEFAULT_WEIGHTS["post_eq_noise"])
@@ -2672,7 +2675,8 @@ def main():
         target = ("the decoder's per-codeword BCE" if args.tb_focus == "code"
                   else "the LLR term")
         print(f"per-TB focus {args.tb_focus}: tau {args.tb_tau:g}, sigma {args.tb_sigma:g}, "
-              f"lambda {args.tb_lambda:g} ({target} is reduced per transport block)", flush=True)
+              f"lambda {args.tb_lambda:g}, norm {args.tb_norm} ({target} is reduced per transport block)",
+              flush=True)
     if args.init:
         model.load_weights(args.init)
         print(f"started from {args.init}")
@@ -2759,14 +2763,18 @@ def main():
                                                               norm=args.loss_norm)
                         if args.tb_focus == "weight":
                             focus = L.tf_tb_focus_weights(bce_tb, bits_tb, args.tb_tau, args.tb_sigma,
-                                                          args.tb_lambda)
+                                                          args.tb_lambda, bit_weighted=(args.tb_norm == "bits"))
                             focused = (tf.reduce_sum(focus * bce_tb)
                                        / tf.maximum(tf.reduce_sum(focus), 1e-12))
                             return focused, bce_tb, bits_tb
                         base = L.tf_bce_loss(value, targets["llr_shape"], llr_mask, norm=args.loss_norm)
-                        valid = tf.cast(bits_tb > 0.0, tf.float32)
-                        hinge = (tf.reduce_sum(tf.nn.relu(bce_tb - args.tb_tau) * valid)
-                                 / tf.maximum(tf.reduce_sum(valid), 1.0))
+                        # The hinge's expected penalty is per DELIVERED BIT by default, so it is weighted by the TB's
+                        # bit count; `--tb-norm tb` is the equal-per-TB ablation.
+                        base_w = (tf.cast(bits_tb, tf.float32) if (args.tb_norm == "bits")
+                                  else tf.ones_like(bits_tb))
+                        base_w = tf.where(bits_tb > 0.0, base_w, tf.zeros_like(base_w))
+                        hinge = (tf.reduce_sum(tf.nn.relu(bce_tb - args.tb_tau) * base_w)
+                                 / tf.maximum(tf.reduce_sum(base_w), 1.0))
                         return base + args.tb_lambda * hinge, bce_tb, bits_tb
                     return L.tf_bce_loss(value, targets["llr_shape"], llr_mask, norm=args.loss_norm), None, None
 

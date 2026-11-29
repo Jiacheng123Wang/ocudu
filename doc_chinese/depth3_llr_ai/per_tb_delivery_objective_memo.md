@@ -182,8 +182,9 @@ $$
 - $\ell_t \gg \tau$：$w_t\approx1+\lambda$（坏 TB 最多 1+λ 倍）；
 - $\ell_t \approx \tau$：平滑过渡（可导）。
 
-**当前实现的聚合是逐 TB 等权**：分母是 $\sum w_t$，没有乘 $b_t$。这是一个**设计选择**：它优化的是
-“每个 TB 的可解性等权”，而不是“总交付 bit”。如果目标是后者，见 §3.3。
+**当前实现默认按 bit 加权**：`w_t = b_t·(1+λσ)`，分母 $\sum w_t$ 因此含 $b_t$，与交付比特
+$\sum b_t\cdot1[\text{可解}]$ 对齐（见 §3.3）。**逐 TB 等权**是 `--tb-norm tb` 的 ablation，用来区分
+“每个 TB 的可解性等权”与“总交付 bit”这两种目标——两者的差别在 51 PRB 与 4 PRB 的 TB 上可达 25×。
 
 ### 3.2 v1b：per-TB hinge（已实现，`--tb-focus hinge`）
 
@@ -195,7 +196,7 @@ $$
 - 与 focus 的区别：focus 是“重分配”，hinge 是“追加惩罚”。前者对好 TB 有轻微影响，后者没有。
 - 风险：hinge 的梯度在 $\ell_t=\tau$ 处不连续（次梯度），且 λ 过大会让训练只盯坏 TB；需要 pilot。
 
-### 3.3 ★ v2（推荐修正）：bit-weighted per-TB
+### 3.3 ★ v2（已实现为默认 `--tb-norm bits`）：bit-weighted per-TB
 
 交付比特是 $\sum_t b_t P_t$，所以 per-TB 权重应乘上 $b_t$：
 
@@ -215,7 +216,8 @@ $$
 - **为什么推荐**：总交付比特按 bit 计；一个 51 PRB 的 TB 和一个 4 PRB 的 TB 对交付的贡献差 25×，
   逐 TB 等权会系统性地低估大 TB 的价值。
 - **代价**：大 TB 仍主导分母；focus 只把边缘 TB 的权重从 $b_t$ 抬到 $b_t(1+\lambda)$，是**相对**提升。
-- **v1 的定位**：先验证“per-TB 聚合”这个机制本身；若 v1 有效，v2 是更贴近交付的版本。
+- **实现状态**：v2 已是 `--tb-focus` 的**默认**（`--tb-norm bits`）；`--tb-norm tb` 保留为逐 TB 等权的
+  ablation。两者都只改聚合，不改模型/数据/日程。
 
 ### 3.4 为什么不用 softmax / max
 
@@ -283,6 +285,7 @@ $$
 | | `tf_code_bce(...)` | 保留为 per-sample 的均值（旧标量语义） |
 | `train_depth3.py` | `--tb-focus {off,weight,hinge,code}` | 默认 off |
 | | `--tb-tau` / `--tb-sigma` / `--tb-lambda` | 默认 0.30 / 0.10 / 1.0 |
+| | `--tb-norm {bits,tb}` | 默认 **bits**（按 TB 的 bit 数加权，对齐交付比特）；tb = 逐 TB 等权 ablation |
 | | step 的 `llr_term` / code 分支 | 只在 `training=True` 生效；val 保持标准未加权 |
 | | epoch 行 `tb>tau xx.x%` | τ 的标定信号（focus/hinge 看主 BCE，code 看码字 BCE）|
 
@@ -291,14 +294,17 @@ $$
 - `weight`：
   ```
   bce_tb, bits_tb = tf_bce_per_sample(llr, labels, mask)
-  w = 1 + λ * sigmoid((bce_tb - τ) / σ)
-  w = where(bits_tb > 0, w, 0)
+  focus = 1 + λ * sigmoid((bce_tb - τ) / σ)
+  base  = bits_tb if --tb-norm bits else 1     # 默认 bits
+  w = where(bits_tb > 0, base * focus, 0)
   llr_term = sum(w * bce_tb) / max(sum(w), 1e-12)
   ```
 - `hinge`：
   ```
   base = tf_bce_loss(...)                # 仍是 --loss-norm 的口径
-  hinge = sum(relu(bce_tb - τ) * valid) / max(sum(valid), 1)
+  base_w = bits_tb if --tb-norm bits else 1
+  base_w = where(bits_tb > 0, base_w, 0)
+  hinge = sum(relu(bce_tb - τ) * base_w) / max(sum(base_w), 1)
   llr_term = base + λ * hinge
   ```
 - `code`：

@@ -259,7 +259,7 @@ def tf_bce_per_sample(llr, labels, weights, norm="bits"):
     return means, bits
 
 
-def tf_tb_focus_weights(bce_per_sample, bits, tau, sigma, strength):
+def tf_tb_focus_weights(bce_per_sample, bits, tau, sigma, strength, bit_weighted=True):
     """Smooth per-TB weights: 1 for a TB at or below `tau`, up to 1+strength above it.
 
     A SIGMOID, NOT A STEP.  The delivered-bit objective is a step (a TB decodes or it does not), whose gradient is
@@ -268,12 +268,16 @@ def tf_tb_focus_weights(bce_per_sample, bits, tau, sigma, strength):
     allowed to ruin the easy TBs to save one hard one.  `strength` caps the trade at 1+strength, which is the
     honest version of "let the others be a little worse": unbounded reweighting would just move the failure.
 
-    Empty samples (no valid bits) get weight zero and must not enter the denominator.
+    THE BASE WEIGHT IS THE TB'S BIT COUNT BY DEFAULT, because delivered bits are `sum b_t * 1[decodes]`, so a 51-PRB
+    TB contributes 25x a 4-PRB one.  The equal-per-TB variant (`bit_weighted=False`) is the ablation: it asks "does
+    each TB's decodability matter equally" instead of "does total delivered bits matter".  Empty samples get weight
+    zero and must not enter the denominator.
     """
     import tensorflow as tf
 
-    weights = 1.0 + float(strength) * tf.sigmoid((bce_per_sample - float(tau)) / float(sigma))
-    return tf.where(bits > 0.0, weights, tf.zeros_like(weights))
+    focus = 1.0 + float(strength) * tf.sigmoid((bce_per_sample - float(tau)) / float(sigma))
+    base = tf.cast(bits, focus.dtype) if bit_weighted else tf.ones_like(focus)
+    return tf.where(bits > 0.0, base * focus, tf.zeros_like(focus))
 
 
 def tf_nmse(estimate, target, weights=None):

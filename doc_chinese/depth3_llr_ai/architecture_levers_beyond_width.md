@@ -6394,7 +6394,7 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 模式 | 公式 | 行为 |
 |---|---|---|
 | `off`（默认）| `mean_bits BCE` | 与历史完全一致 |
-| ★ `weight` | `Σ w_tb·BCE_tb / Σ w_tb`，`w_tb = 1 + λ·sigmoid((BCE_tb − τ)/σ)` | 边缘/坏 TB 最多 **1+λ 倍**拉力；好 TB 仍保留基础权重（**有上限的**"让其它 TB 稍差一点"）|
+| ★ `weight` | `Σ w_tb·BCE_tb / Σ w_tb`，`w_tb = b_tb·(1 + λ·sigmoid((BCE_tb − τ)/σ))`（默认 `--tb-norm bits`）| 边缘/坏 TB 最多 **1+λ 倍**拉力；好 TB 仍保留基础权重（**有上限的**"让其它 TB 稍差一点"）；`--tb-norm tb` 是逐 TB 等权 ablation |
 | `hinge` | `mean_bits BCE + λ·mean(relu(BCE_tb − τ))` | 只对超过 τ 的 TB 追加惩罚，好 TB 不受影响 |
 | ★ `code` | `mean(code_bce_tb) + λ·mean(relu(code_bce_tb − τ))` | ★ **逐 TB 的译码后 BCE**（min-sum 之后），最接近“这个 TB 能不能解”；需要 `--code-loss-weight > 0`，训练成本 ~1.65× |
 

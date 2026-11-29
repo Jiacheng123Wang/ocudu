@@ -38,7 +38,7 @@ exec .venv/bin/python -u "$HOME/work/ai_phy_train/lib/phy/upper/ai_signal_proces
   --out "$HOME/work/ai_phy_train/runs/d3_w2v3c_c32b6x6rec_tbfocus_e120_decay" \
   --modulation QPSK --modcond --no-reporting-heads --c-hid 32 --blocks 6 --layout spatial \
   --dense-blocks --dense-skip-entry --se --recurrent-blocks 6 --recurrent-loops 6 \
-  --tb-focus weight --tb-tau 0.30 --tb-sigma 0.10 --tb-lambda 1.0 \
+  --tb-focus weight --tb-tau 0.30 --tb-sigma 0.10 --tb-lambda 1.0 --tb-norm bits \
   --scale-init 0.03 --snr-weight 2 --snr-sigma 3 --loss-norm bits --smooth-k 0 \
   --epochs 120 --snapshot-every 1 --batch 16 --workers 6 --max-val 1000 \
   --no-val --monitor-every 5 --bler-samples 0 --select-on none \
