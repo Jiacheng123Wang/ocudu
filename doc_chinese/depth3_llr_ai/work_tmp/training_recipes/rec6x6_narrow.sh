@@ -10,6 +10,11 @@
 # WHAT IT CHANGES.  One variable against the full-width 6x6 run: --prb-max 8.  Data, loss, seed, batch, schedule and
 # architecture are copied.  The monitor's own --prb-max 8 filter means the validation number is the narrow slice too.
 #
+# THE NEXT VARIANT, IF THIS ONE IS NOT ENOUGH.  The e20 ruler's four-segment cross-tab puts 74% of the 256QAM x <=8
+# deficit at 24-26 dB, while --snr-weight centres on 256QAM's measured 20.91 dB threshold -- i.e. the current weighting
+# decays to 0.4-0.06 exactly where the loss lives.  Adding `--snr-center 25` moves that Gaussian onto the measured
+# peak; it is a second variable, so run it only after the pure width slice has a ruler number of its own.
+#
 # ETA.  101 993 samples / 16 = 6 375 steps/epoch at ~0.19 s/step on the 3060 Ti => ~20 min/epoch, ~40 h for 120.
 #
 # LAUNCH (background, after the full-width run releases 211):
