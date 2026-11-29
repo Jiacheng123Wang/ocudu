@@ -116,10 +116,31 @@ one_unit() {
 
   local work="$out/raw/$name"
   rm -rf "$work"; mkdir -p "$work"
-  local line
-  line=$(OCUDU_HELENA_DUMP_DIR="$work" OMP_NUM_THREADS=1 "$binary" "$unit" \
-           --phy_pipeline cpu --pusch_receiver_backend classic --out "$out/stage/$name" 2>/dev/null \
-         | grep -E '^\s*\[0\]' | head -1)
+
+  # A REPLAY THAT NEVER RETURNS MUST NOT HOLD A WORKER FOR HOURS. One unit spun for four hours forty-six minutes and
+  # burned 286 CPU-minutes inside one of the twelve workers (leg s2_mcs20_ping_1112f, 2026-11-30, unit
+  # cap_155896_4967_17929). The same unit decodes in a fifth of a second when it is run again, so the spin is a rare
+  # race in the harness, not a property of the capture. Bounding the wait turns it into an ordinary missing verdict:
+  # the row is recorded without SINR, the retry pass picks the unit up, and the leg finishes instead of stalling.
+  local raw="$work/.stdout" line
+  OCUDU_HELENA_DUMP_DIR="$work" OMP_NUM_THREADS=1 "$binary" "$unit" \
+    --phy_pipeline cpu --pusch_receiver_backend classic --out "$out/stage/$name" > "$raw" 2>/dev/null &
+  local runner=$! waited=0 limit=${UNIT_TIMEOUT_S:-300}
+  while kill -0 "$runner" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$runner" 2>/dev/null; then
+    # KEEP THE STACK. Whoever reads this later wants to know where it spun, and the answer costs two seconds here and
+    # nothing anywhere else. `sample` is the macOS tool; on a host without it the branch simply kills.
+    mkdir -p "$out/timeouts"
+    sample "$runner" 2 -file "$out/timeouts/$name.txt" >/dev/null 2>&1 || true
+    kill -TERM "$runner" 2>/dev/null; sleep 2
+    kill -KILL "$runner" 2>/dev/null
+    echo "  $name: no verdict after ${limit}s, kept as a hole (stack in $out/timeouts/$name.txt)" >&2
+  fi
+  wait "$runner" 2>/dev/null
+  line=$(grep -E '^\s*\[0\]' "$raw" 2>/dev/null | head -1)
 
   local slot crc=no sinr="" iters="" itersmax="" tbbits=0 tbs=""
   slot=$(grep -m1 '^slot=' "$meta" | cut -d= -f2)
