@@ -129,8 +129,14 @@ one_unit() {
   # race in the harness, not a property of the capture. Bounding the wait turns it into an ordinary missing verdict:
   # the row is recorded without SINR, the retry pass picks the unit up, and the leg finishes instead of stalling.
   local raw="$work/.stdout" line
+  # THE STAGE PATH IS A PREFIX, NOT A DIRECTORY. The replay writes <prefix>.txt, <prefix>_h.bin, <prefix>_ce.txt and
+  # <prefix>.bin, so pointing it at "$out/stage/$name" produced files named after the unit sitting loose in stage/
+  # and the per-unit cleanup below -- which removes the directory of that name -- matched nothing. The staging area then
+  # grew by three files per unit and the final bulk delete had to remove a hundred and thirteen thousand of them: ten
+  # minutes of silent I/O that looked exactly like a stopped dump (measured 2026-11-30 on a 44 609-unit leg).
+  mkdir -p "$out/stage/$name"
   OCUDU_HELENA_DUMP_DIR="$work" OMP_NUM_THREADS=1 "$binary" "$unit" \
-    --phy_pipeline cpu --pusch_receiver_backend classic --out "$out/stage/$name" > "$raw" 2>/dev/null &
+    --phy_pipeline cpu --pusch_receiver_backend classic --out "$out/stage/$name/cap" > "$raw" 2>/dev/null &
   local runner=$! limit=${UNIT_TIMEOUT_S:-300}
   # A WATCHDOG THAT CANNOT DELAY A UNIT. Two earlier shapes of this guard were slow in ways that had nothing to do with
   # the replay: polling once a second put a one-second floor under every unit (eleven units a second however fast the
