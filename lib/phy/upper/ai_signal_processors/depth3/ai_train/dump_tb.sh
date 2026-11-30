@@ -54,6 +54,7 @@ LIMIT=0
 JOBS=1
 WITH_HARQ=1
 KEEP_SCRATCH=0
+STAGE=all
 DIRS=()
 
 # TWENTY BY DEFAULT, SIX FOR THE AIR CONFIGURATION. The knob is exported so that both the per-unit pass and the chain pass
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
     --jobs)   JOBS="$2"; shift 2 ;;
     --no-harq) WITH_HARQ=0; shift ;;
     --keep-scratch) KEEP_SCRATCH=1; shift ;;
+    --stage)  STAGE="$2"; shift 2 ;;
     *) DIRS+=("$1"); shift ;;
   esac
 done
@@ -79,6 +81,10 @@ done
 mkdir -p "$OUT/tb" "$OUT/stage" "$OUT/raw"
 # PROVENANCE FIRST, BECAUSE THE CAP CHANGES THE VERDICTS. A reader of these products has to be able to tell a dump made at
 # the air configuration from one made by a stronger decoder, and nothing else in the directory says which it is.
+# TWO HALVES, SO THEY CAN OVERLAP WITH ANOTHER LEG. The per-unit pass saturates every core for a few minutes; the chain pass
+# runs on one core for as long, and the second leg's first half fits in that hole. `--stage units` stops after the index is
+# assembled, `--stage chains` resumes at the chain replay and writes `finished=`, and a driver alternates the two.
+if [ "$STAGE" != "chains" ]; then
 {
   echo "started=$(date '+%Y-%m-%d %H:%M:%S')"
   echo "ldpc_iterations=${OCUDU_REPLAY_DEC_ITERATIONS:-20}"
@@ -125,21 +131,28 @@ one_unit() {
   local raw="$work/.stdout" line
   OCUDU_HELENA_DUMP_DIR="$work" OMP_NUM_THREADS=1 "$binary" "$unit" \
     --phy_pipeline cpu --pusch_receiver_backend classic --out "$out/stage/$name" > "$raw" 2>/dev/null &
-  local runner=$! waited=0 limit=${UNIT_TIMEOUT_S:-300}
-  while kill -0 "$runner" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
-    sleep 1
-    waited=$((waited + 1))
-  done
-  if kill -0 "$runner" 2>/dev/null; then
-    # KEEP THE STACK. Whoever reads this later wants to know where it spun, and the answer costs two seconds here and
-    # nothing anywhere else. `sample` is the macOS tool; on a host without it the branch simply kills.
+  local runner=$! limit=${UNIT_TIMEOUT_S:-300}
+  # A WATCHDOG THAT CANNOT DELAY A UNIT. Two earlier shapes of this guard were slow in ways that had nothing to do with
+  # the replay: polling once a second put a one-second floor under every unit (eleven units a second however fast the
+  # replay was), and waiting for a sleeping watchdog blocked until the sleep ended, because a shell defers a signal while
+  # a foreground command runs. This one ticks once a second, exits on its own when the replay is gone, and is never
+  # waited for.
+  (
+    for ((tick = 0; tick < limit; tick++)); do
+      sleep 1
+      kill -0 "$runner" 2>/dev/null || exit 0
+    done
+    # Still alive after the whole window: this is the spin. Keep the stack before killing; `sample` is the macOS tool and
+    # costs two seconds only on the rare unit that hangs.
     mkdir -p "$out/timeouts"
     sample "$runner" 2 -file "$out/timeouts/$name.txt" >/dev/null 2>&1 || true
     kill -TERM "$runner" 2>/dev/null; sleep 2
     kill -KILL "$runner" 2>/dev/null
     echo "  $name: no verdict after ${limit}s, kept as a hole (stack in $out/timeouts/$name.txt)" >&2
-  fi
+  ) &
+  local watchdog=$!
   wait "$runner" 2>/dev/null
+  kill "$watchdog" 2>/dev/null
   line=$(grep -E '^\s*\[0\]' "$raw" 2>/dev/null | head -1)
 
   local slot crc=no sinr="" iters="" itersmax="" tbbits=0 tbs=""
@@ -226,6 +239,13 @@ n_attempt=$(wc -l < "$OUT/units.txt" | tr -d ' ')
 n_ok=$(grep -c ',OK,' "$OUT/index.csv" 2>/dev/null || true)
 echo "attempted $n_attempt units, ${n_ok:-0} decoded CRC-OK"
 echo "TB files in $OUT/tb ($(ls "$OUT/tb" | wc -l | tr -d ' '))"
+fi
+
+if [ "$STAGE" != "units" ]; then
+if [ "$STAGE" = "chains" ] && [ ! -f "$OUT/index.csv" ]; then
+  echo "no index at $OUT/index.csv; run the units stage first" >&2
+  exit 3
+fi
 
 # THE RECOVERED HALF. Chains whose first transmission failed are replayed whole, so the soft buffer carries the earlier
 # receptions and the block decodes; the bits land in the same tb/ and the combined decode's iteration counts replace the
@@ -276,4 +296,5 @@ fi
 if [ "$KEEP_SCRATCH" -eq 0 ]; then
   rm -rf "$OUT/stage" "$OUT/rows" "$OUT/raw"
   echo "  scratch removed (stage/ rows/ raw/; pass --keep-scratch to keep them)"
+fi
 fi
