@@ -24,6 +24,16 @@
 #   GAP_SLOTS (default 200) is passed to the backfill tool; see the note there before lowering it.
 set -u
 
+# ONE BLAS THREAD PER BUILD PROCESS. numpy's OpenBLAS sizes its pool from nproc, so on an eight-core host each
+# builder opened eight threads: four pairs meant thirty-two threads on eight cores, load average 24, and every
+# process ran at a fraction of a core (measured on 126, 2026-11-30). The arithmetic here is small arrays, where
+# those threads cost context switches rather than save time; the parallelism that pays is one process per core.
+# Callers that know better can still override: the variables are only defaulted, not forced.
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
+export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-1}
+export MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
+export NUMEXPR_NUM_THREADS=${NUMEXPR_NUM_THREADS:-1}
+
 TRAIN=${TRAIN:-$HOME/work/ai_phy_train}
 OUT=${OUT:-$TRAIN/datasets_full_s2}
 # WHERE THE INPUTS ACTUALLY LIVE. The dumps and the captures need not sit under $TRAIN, and on a machine that
