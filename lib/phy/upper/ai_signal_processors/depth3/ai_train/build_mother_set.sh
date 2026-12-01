@@ -104,8 +104,22 @@ for LEG in "$@"; do
   # --leg is a PATH, not a name: the tool reads each PDU sidecar as os.path.join(args.leg, name + ".txt"),
   # so a bare leg name resolves against the working directory and silently labels nothing when that is not
   # the corpus root. Pass the capture directory itself.
-  "$PY" "$TOOLS/harq_backfill.py" --leg "$CAP" --index "$DUMP/index.csv" \
-      --live-tb "$CAP/tb_live" --out "$DUMP" --max-gap-slots "$GAP_SLOTS" 2>&1 | sed 's/^/    /'
+  # THE DUMP ALREADY DID THIS. dump_tb.sh runs the same harq_backfill.py before it writes finished=, so on
+  # any dump the watcher accepts, the three partition files are already there and correct. Re-running walks
+  # every PDU sidecar in the capture directory -- the slowest step of a build -- to rewrite identical files.
+  # Reuse them when they are present, non-empty and newer than index.csv; otherwise run the tool, which is
+  # what older dumps (predating the backfill) and any dump whose files are missing need.
+  # A row-sum check is not usable: the three partitions do not add up to index.csv's rows, because units with
+  # no .bin are dropped (1110a: 48 412 labelled of 50 000). finished= is the guarantee instead -- the dump
+  # only writes it after its own backfill returned.
+  if [ -s "$DUMP/index_self.csv" ] && [ -s "$DUMP/index_harq_only.csv" ] && [ -s "$DUMP/index_ko.csv" ] \
+     && [ "$DUMP/index_self.csv" -nt "$DUMP/index.csv" ] && [ "$DUMP/index_harq_only.csv" -nt "$DUMP/index.csv" ] \
+     && [ "$DUMP/index_ko.csv" -nt "$DUMP/index.csv" ]; then
+    echo "    reusing the dump's labels (index_self/harq_only/ko present and newer than index.csv)"
+  else
+    "$PY" "$TOOLS/harq_backfill.py" --leg "$CAP" --index "$DUMP/index.csv" \
+        --live-tb "$CAP/tb_live" --out "$DUMP" --max-gap-slots "$GAP_SLOTS" 2>&1 | sed 's/^/    /'
+  fi
   for f in index_self.csv index_harq_only.csv; do
     [ -f "$DUMP/$f" ] || { echo "  SKIP: backfill did not write $DUMP/$f" >&2; status=1; continue 2; }
   done
