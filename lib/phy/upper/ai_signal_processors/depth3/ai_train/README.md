@@ -178,16 +178,30 @@ The flags that were measured to matter, and the ones that were not:
 
 ### 30.5 Export and buckets
 
+The full procedure -- inputs, gates, pitfalls, the two shipped examples -- is
+`doc_chinese/depth3_llr_ai/bucket_export_runbook.md`. The command is one script:
+
 ```
-python train_depth3.py --export-only <run>/depth3_best.keras --export-probe <dir>/<name>.mlpackage \
-    --export-buckets 108,180,252,324,396,468,540,612 --modcond --layout spatial --modulation 256QAM --snr-range 0,48
-xcrun coremlcompiler compile <dir>/<name>.mlpackage <dir>
-# and the same for every <name>_w<width>.mlpackage, moved into <dir>/buckets/base_w<width>.mlmodelc
+bash make_bucket_bundle.sh <e120swa.keras> --name <Name> --out <dir> \
+    --widths 108,180,252,324,396,468,540,612 --snr-range 1.28,34.77 --measure
 ```
 
-The arm binds a sibling `buckets/` directory automatically, choosing the smallest width that fits the grant plus four PRB of context. The
-bucket widths depend on the deployment's PRB count: they are `(2, 4, 6, 8, 10, 12, 14, 16) × 3 PRB` in subcarriers, i.e. 36-sc spacing,
-regenerated when the bandwidth changes.
+It derives the trunk from the SOURCE model (`trunk_flags_from_source()`: blocks, cv/dw, kernel, dilations, groups,
+width, input channels, conditioning, head stride, SE and its ratio, MLP expansion, the dense skip's entry plane and
+visibility depth), rebuilds the graph at every width, copies weights **by name** (a whitelist allows only the
+training-only heads to be dropped, and a path->shape signature check catches anything else), compiles each
+`.mlpackage`, renames the widest one to `<Name>.mlmodelc` (the main artifact) and puts the rest in
+`buckets/base_w<w>.mlmodelc`. The sidecar is copied into `buckets/` as well, because `read_scales()` reads
+the model's own directory.
+
+Two things to check on every export, because both were silently wrong before 2026-11-28: the log must say
+`bucket arch from source: ...`, and the re-exported full-band `weights/weight.bin` must be **byte-identical**
+to the artifact that was measured. `--snr-range` must carry the training data's range (1.28,34.77 for the
+current corpus), not the exporter's default -- all eight graphs declare it, and the domain gate reads it.
+
+The arm binds a sibling `buckets/` directory automatically, choosing the smallest width that fits the grant plus four PRB of context, and
+falls back to the main graph when nothing narrower covers the allocation. The bucket widths depend on the deployment's PRB count: they are
+`(2, 4, 6, 8, 10, 12, 14, 16) x 3 PRB` in subcarriers, i.e. 36-sc spacing, regenerated when the bandwidth changes.
 
 > The default model is a **compile-time** path in `apps/units/flexible_o_du/o_du_low/CMakeLists.txt` and it is a `CACHE FILEPATH`: editing
 > the `set()` line changes nothing until the cache is overridden with `-DOCUDU_DEPTH3_DEFAULT_MODEL=...` or cleared. Verify with
