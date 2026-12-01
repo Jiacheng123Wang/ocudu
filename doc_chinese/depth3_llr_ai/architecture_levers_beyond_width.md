@@ -6736,3 +6736,31 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/CeBcode_e80swa/` |
 | SWA 备份 | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b18dense_se_code1e1_e80swa/` |
 | 二进制锚点 | 203 `~/ai_depth3/runs/ruler_CeB80c_bincheck.csv`（与新二进制；与归档 sha 相同）|
+
+---
+
+## 122. ★★★★ 2026-12-01 **三个"同食谱、换种子"的复现 run 登记（供复训/追溯）**
+
+**(a) ★★★ 登记表**
+
+| 机器 | 架构（相对排行榜）| 参数 | 日程 | ★ seed | run 目录 | 日志 |
+|---|---|---|---|---|---|---|
+| **126** | #4：**Ce**，18 块，无 SE | 243 337 | e1–e80 恒定 1e-3；e81–e120 cosine→1e-4 | ★ **20261203** | `runs/d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry_e120_decay_seed20261203` | `logs/ce_e120_decay_seed20261203.log` |
+| **107** | #3：**Ce**，36 块，无 SE | 485 833 | 同上 | ★ **20261202** | `runs/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry_e120_decay_seed20261202` | `logs/ceb36_nose_e120_decay_seed20261202.log` |
+| **211** | #1：**Ce＋B**，36 块，＋SE | 496 345 | 同上 | ★ **20261201** | `runs/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry-se_e120_decay_seed20261201` | `logs/ceb36_e120_decay_seed20261201.log` |
+
+- 三者都是 batch 16、`--snapshot-every 1`、`--no-val`、monitor 每 10 轮；★ **唯一变量是 seed**（126 的从零跑，原 #4 是从 Ce-40 父模型续跑，LR 曲线相同）。
+- 目的：把 #1/#3/#4 的收益与**种子方差**分开；跑完测 e77–e80 与 e117–e120 两个 SWA 窗口。
+
+**(b) ★★★ 种子记录在哪（复训时按这个找）**
+
+1. ★ **日志首行**：每个 log 的 `argv:` 行含 `--seed <seed>`（如 `--seed 20261203`）；
+2. ★ **run 目录名**：都带 `_seed<seed>` 后缀；
+3. ★ **`<run>/command.txt`**（本次补写）：`argv` 原文 ＋ 日志路径的副本，即使 log 被清理也能重建命令；
+4. `resume.json` / `history.json` 保留训练状态与 120 轮历史（不含 seed 字段，以 1–3 为准）。
+
+**(c) ★ 复训提示**
+
+- 复训时直接 `sed` 改 `command.txt` 里的 `--out` 与 `--seed`，其余不动；
+- 126 的 1070 约 37 min/轮，120 轮 ≈ 74 h；107/211 见各自日志；
+- 若中途崩溃：`--resume` 从最后一轮 `depth3_last.keras` 续，seed 保持不变（续跑不重抽种子）。
