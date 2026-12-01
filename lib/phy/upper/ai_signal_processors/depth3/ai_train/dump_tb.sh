@@ -163,8 +163,15 @@ one_unit() {
 
   local slot crc=no sinr="" iters="" itersmax="" tbbits=0 tbs=""
   slot=$(grep -m1 '^slot=' "$meta" | cut -d= -f2)
-  local tb
-  tb=$(ls "$work"/tb_*.bits 2>/dev/null | head -1)
+  # THE HARNESS DUMPS A BLOCK EVEN WHEN THE CRC FAILED, AND THAT BLOCK MUST NOT BE KEPT. A failed decode's transport
+  # block is the wrong bits; copying it left orphan .bits files beside the labelled ones (measured 2026-12-01: 14 of 58
+  # legs carried 1 to 16 of them), which breaks the check a build makes -- tb/ must hold exactly self + harq blocks --
+  # and would have handed a builder a payload that belongs to no label. Only an OK verdict is copied here; the chain
+  # pass copies the recovered ones, which are OK by construction.
+  local tb=""
+  if [ "$crc" = "OK" ]; then
+    tb=$(ls "$work"/tb_*.bits 2>/dev/null | head -1)
+  fi
   if [ -n "$tb" ]; then
     cp "$tb" "$out/tb/$name.bits"
     tbbits=$(( $(wc -c < "$tb") * 8 ))
