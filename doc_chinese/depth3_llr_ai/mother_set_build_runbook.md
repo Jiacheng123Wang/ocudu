@@ -522,51 +522,119 @@ ssh jwang@192.168.31.211 'python3 - --dir /mnt/corpus/datasets_full_s2_amc_Cap6S
 时间账：解包 2–4 分钟＋建库 38 分钟 ⇒ 单腿约 42 分钟（机器独占）。**与 dump 批处理并行时实测 78–103 分钟/腿**（见 §6.3），
 所以全库的墙钟时间由两条流水线共享同一块盘这件事决定，不是由并行度决定。
 
-### 6.3 并发与资源（实测数）
+### 6.3 并发与资源（**2026-12-01 重写，实测**）
 
-| 资源 | 实测 | 建议 |
+建库慢的时候先查两件事，按这个顺序：**每进程开了几个线程** → **和 dump 抢没抢同一块盘**。核数几乎从来不是瓶颈。
+
+#### 6.3.1 第一件事：每进程只准 1 个 BLAS 线程
+
+numpy 的 OpenBLAS 按 `nproc` 开线程池。不设环境变量时，**每个建库进程开 nproc 个线程**：
+
+| 机器 | 进程 | 线程 | CPU | load | 结果 |
+|---|---|---|---|---|---|
+| 126（8 核）修前 | 4 | **32** | 671% | **24.07** | 每进程只拿到约 1/4 核，单腿 73 分钟只出 2 个 npz |
+| 126（8 核）修后 | 6 | **6** | 592% | **8.03** | 每进程 ~1 核，正常推进 |
+
+建库里的数组运算都很小，多线程只买上下文切换。`build_mother_set.sh` 现在**默认**把
+`OMP_NUM_THREADS` / `OPENBLAS_NUM_THREADS` / `MKL_NUM_THREADS` / `NUMEXPR_NUM_THREADS` 钉成 **1**
+（只做默认值，调用方仍可覆盖）。判据：`ps -eo nlwp,pcpu,command | grep build_depth3`，**每个进程的线程数应为 1**。
+
+#### 6.3.2 第二件事：并行单位是"进程"，不是"线程"
+
+| 参数 | 含义 | 谁控制 |
 |---|---|---|
-| 单进程峰值内存（`CHUNK=8000`）| **2.17 GiB** | 单路 ≈ 2.2 GiB，内存不是约束 |
-| 单进程 CPU | ≈ 1 核（BLAS 单线程；`/usr/bin/time`：204.9 s user / 229.6 s real）| 并行时它也只会拿到 11–16% CPU（盘被 dump 占着）|
-| 磁盘 | 每条在飞腿 9.6 GB 采集 ＋ 0.19 GB dump ＋ 2.3 GB 产物 ＋ 1.4 GB 临时；**采集会一直留到该腿建完** | T7 至少留 `12 GiB × 并行数` 且**建完即删**（否则 dump 批处理停在 20 GiB 守卫）；母集盘留 5 GiB/腿 |
-| 与 dump 批处理共存 | 3 路并行实测：单腿从 38 min 拉到 **78–103 min**，建库进程 CPU 只有 11–16%，dump 也变慢 | ★★ **一次只建一条腿**（2026-11-27 定）。多开不提高总吞吐，只会让两边都变慢 |
+| **N**（腿数并行）| 同时建几条腿 | `build_backlog_parallel.sh <N>`；watcher 固定 1（串行）|
+| **`JOBS_PER_LEG`** | 一条腿内几个 (调制,群体) 或切片同时建 | `JOBS` 环境变量；`CHUNK=8000` 让大 pair 自动切片补足并行度 |
 
-★ **为什么串行反而是对的（仅限 dump 批处理同时在跑时）**：那时的瓶颈是 T7 这一块盘，不是 14 个核。
-三条腿并行时每条都在等 I/O，总吞吐与一条腿相近，而 dump 批处理（12 个 replay 进程）被拖慢。
-串行让 dump 拿到绝大部分机器，建库以"排队消费"的方式跟上，两条流水线都稳定前进。
+实测（Mac M4 Pro，14 核，T7 USB SSD，**生产方已停**）：
 
-★★ **dump 批处理一结束，就该开并行**（2026-11-29 实测）：
-
-| 条件 | `JOBS` | 实测 |
+| 配置 | 样本/秒 | 备注 |
 |---|---|---|
-| dump 批处理在跑 | 1 | 0.069–0.191 s/样本（单腿 42–126 分钟）|
-| dump 已结束、盘空闲 | **3** | `1123ag`：36 900 样本 **300 秒** = **0.008 s/样本**（约 10–20 倍）|
+| 1 腿 × 6 chunk | **90–109** | `1101a` 49 892 样本 / 554 s；`1101b` 45 690 / 7 min |
+| **2 腿 × 6 chunk** | **每条仍 ~109**（总吞吐翻倍）| 12 进程 / 14 核，磁盘仍不是瓶颈 |
+| 3 腿 × 4 chunk | 73 | 反例：当时**线程还没钉**（每进程 8 线程 → 96 线程），不可比；钉住线程后未见此现象 |
 
-判据是**磁盘是否被 dump 占着**：`iostat -d -w 1 -c 2` 若读只有几 MB/s、`tps` 个位数，而建库进程
-是 95–98% CPU（单核打满），就该把 `JOBS` 提到 3–5；反之维持 1。watcher 里的写法是
-`JOBS=${JOBS:-3}`，需要回到串行时 `JOBS=1 bash watch_dumps_build.sh` 即可。
-内存不是约束：3 路时整机 CPU 约 40%、每路峰值 ~2.2 GiB。
+**推荐值**（`进程数 = N × JOBS` 控制在"核数 − 1~2"以内）：
 
-★★ **别给建库叠 nice，但 nice 不是"被赶到能效核"的原因**（2026-11-29 实测）：
+| 机器 | 核 | N | `JOBS_PER_LEG` | 进程数 | 实测 |
+|---|---|---|---|---|---|
+| Mac M4 Pro | 14 | **2** | **6** | 12 | 109 样本/秒/腿 |
+| 126（NVMe）| 8 | **1** | **6** | 6 | 592% CPU、load 8 |
+| 任何机器 | C | N | J | N×J ≤ C−2 | — |
 
-- `nice -n` 是**叠加**：watcher 用 `nice -n 10` 启动、调用建库时又写一次 `nice -n 10`，子进程就是 **nice 20**。
-  已去掉两层（现在建库 python 的 `NI=0`）。
-- 但**实测否定了"nice 20 → 只跑 E-core"**：同一循环 nice 0 是 1.09–1.34 s、nice 20 是 1.01–1.23 s；
-  3 并发并排 1.14/1.14/1.25 vs 1.17/1.20/1.26；6 并发（超过 4 个 E 核）仍 1.3–1.6 s；`nohup` 后台启动也无差别。
-  截图那一刻 E 核打满，更可能是"3–4 个 **nice 20** 的建库进程被我的前台命令挤下 P 核"——低优先级 + 有更高
-  优先级竞争时的正常调度，不是 QoS 钉死。
-- ⇒ 结论：**nice 去掉即可（别让它给一切前台活让路），但它不是提速的主要手段；真正的手段是并行度。**
+★ `JOBS` 不必超过该腿的 pair 数（最多 8 = 4 调制 × 2 群体）；单 pair 的大腿靠 `CHUNK=8000` 切片获得并行。
 
-| `JOBS` | 单腿实测 | s/样本 |
+**批量驱动 `build_backlog_parallel.sh`**（仓库内，`ai_train/` 下）就是按上表做的：
+
+```bash
+# macOS（T7 + Eaget，14 核）：2 腿 × 6，输入/输出按本线覆盖
+CORPUS=/Volumes/T7_Corpus/tb_s2_mcs OUT=/Volumes/Eaget_HD/datasets_full_s2_mcs \
+LOGD=$HOME/ai_depth3/logs_build_full_s2_mcs PREFIX=s2_mcs JOBS_PER_LEG=6 \
+  nohup bash lib/phy/upper/ai_signal_processors/depth3/ai_train/build_backlog_parallel.sh 2 \
+  >> $HOME/ai_depth3/logs_build_full_s2_mcs/backlog.out 2>&1 < /dev/null &
+
+# 126（8 核）：1 腿 × 6
+CORPUS=$HOME/w2/w2_tb_tarballs OUT=$HOME/w2/datasets_full_w2 LOGD=$HOME/w2/logs \
+PREFIX=w2_ JOBS_PER_LEG=6 \
+  setsid nohup bash ~/w2/lib/phy/upper/ai_signal_processors/depth3/ai_train/build_backlog_parallel.sh 1 \
+  >> $HOME/w2/logs/backlog.out 2>&1 < /dev/null &
+
+# 先看会建哪些腿（不建）
+CORPUS=... OUT=... bash .../build_backlog_parallel.sh 2 --dry-run
+```
+
+它与 watcher 的关系：watcher 适合"dump 陆续到达、边到边建"（串行、带锁、自动回收）；驱动适合"**一批**已就绪的腿
+集中建完退出"（N 腿并行、同样写进度表/删采集/清 trash）。两者都读同一个 `_progress.csv`，`ok` 的腿都跳过，
+**不要同时跑**（驱动启动时会拒绝：检测到 `$OUT/_watcher.lock` 里有活着 pid 就退出）。
+内存：每进程峰值 ~2.2 GiB ⇒ 12 进程 ≈ 26 GB（64 GB 机器无压力）；126 的 31 GB 机器保持 ≤ 8 进程。
+
+#### 6.3.3 与解包/dump 的**分时段**运行（最重要的一条）
+
+生产方（解包 `tar -xzf` ＋ dump 的 12 个 `ul_chain_replay`）与建库**共用同一块 T7 USB SSD**：
+
+| 条件 | 建库吞吐 | 说明 |
 |---|---|---|
-| 1（dump 批处理在跑）| 42–126 分钟 | 0.069–0.104 |
-| 3 | `1123ag` 5 分钟 / 36 900 | 0.0081 |
-| **6** | `1123ai` **5 分钟 / 47 392** | **0.0063** |
+| 生产方**停止** | **90–109 样本/秒** | 盘只服务建库与写 npz |
+| 生产方**在解包/dump** | **66–73 样本/秒**（慢 1.5–2×）| 盘的随机小读被 replay 与解包分走；dump 本身也被建库拖慢 |
 
-`JOBS=6` 时整机 CPU 约 **70%**（6 个建库 python 各 ~95%），内存峰值 6 × 2.2 GiB ≈ 13 GiB（64 GB 机器无压力）。
-watcher 默认 `JOBS=${JOBS:-6}`。
+⇒ **策略：生产方在跑时不要建库；等它的批次完全停下再开始。** 判据：
 
-★ **降优先级只 `nice`，不要 `taskpolicy -b`**（手册 §21：后台 QoS 会把线程压到能效核）。
+```bash
+ps -eo command | grep -E 'tar -xzf|dump_tb\.sh|ul_chain_replay|run_batch\.sh' | grep -v grep
+# 输出为空 ⇒ 可以开建（此时建库能拿到 90–109 样本/秒）
+```
+
+必须"边 dump 边消费"时（例如盘快满、要靠建库回收采集），把并行压到 **1 腿 × 1–2 chunk**，接受 2× 慢；
+不要在生产方跑着的时候开 12 个建库进程 —— 两边都慢，总墙钟反而更长。
+
+#### 6.3.4 回填已经被 dump 做过：`reusing the dump's labels`
+
+`dump_tb.sh` 在写 `finished=` 之前已经跑过 `harq_backfill.py`，所以 `index_self.csv` /
+`index_harq_only.csv` / `index_ko.csv` 在 dump 完成时就存在。建库第 1 步现在**先查再跑**：
+
+- 三个文件都在、非空、且都比 `index.csv` 新 ⇒ 跳过，日志写 `reusing the dump's labels (...)`；
+- 否则（老 dump 没有这些文件、或文件缺失）⇒ 照旧运行 `harq_backfill.py`。
+
+省下的是建库最慢的一步（要遍历该腿全部 PDU 侧车，几万个文件）。★ 判据不能用"行数对账"：三个分区之和**不等于**
+`index.csv` 行数（没有 `.bin` 的单元会被丢掉，`1110a` 是 48 412/50 000）；完整性由 `finished=` 保证 —— dump 只在
+自己的回填成功返回后才写它。
+
+#### 6.3.5 磁盘：建库对 T7 的写入只有 ~5.6 MB/腿
+
+| 写什么 | 去哪 | 量 |
+|---|---|---|
+| 四个索引（`index_self`/`index_harq`/`index_harq_only`/`index_ko`）| dump 目录（T7），**原地重写已有的文件** | ~5.6 MB/腿，净新增 ≈ 0 |
+| npz ＋ manifest | `OUT`（母集盘）| 2–3 GB/腿 |
+| 日志 | `LOGD`（家目录）| 几十 KB/腿 |
+
+⇒ **T7 不需要为建库预留 GB 级空间**（只要几 MB 能重写那几个文件）；反过来，建库成功后会删掉该腿的采集
+（`RECLAIM=1`，7–18 GB/腿），**T7 的占用随建库下降**。这也解释了为什么"盘快满时先建库"能腾空间。
+
+#### 6.3.6 不要 `nice`
+
+`nice -n` 是**叠加**而不是设置：watcher 以 `nice -n 10` 启动、调用建库时又写一次 `nice -n 10`，子进程就成了
+**nice 20**（最低优先级）——有前台命令竞争时会被挤到能效核（2026-11-29 的截图：4 个 E 核打满、10 个 P 核闲着）。
+现在 watcher 与驱动都以 **nice 0** 启动，调用里不再加 nice。也不要用 `taskpolicy -b`。
 
 ### 6.4 幂等与可恢复
 
@@ -674,12 +742,29 @@ CORPUS=... OUT=... bash ~/ai_depth3/watch_dumps_build.sh --dry-run
 
 ★ **一个 `OUT` 只能有一个 watcher**（`$OUT/_watcher.lock` 是锁）。换线时记得用新的 `OUT`，否则会和旧的抢锁。
 
-**当前各线的状态（2026-11-30 07:52）**
+**当前各线的状态（2026-12-01 12:20）**
 
 | 线 | 输入 | 输出 | 状态 |
 |---|---|---|---|
 | `s2_amc` | `/Volumes/T7_Corpus/tb_s2_amc`（原 `corpus/`）| `/Volumes/Eaget_HD/datasets_full_s2_amc` | **完成**：98/98 腿、712 npz / 179 GB |
-| `s2_mcs` | `/Volumes/T7_Corpus/tb_s2_mcs` | `/Volumes/Eaget_HD/datasets_full_s2_mcs` | **已建 12 腿后暂停**（等 dump 积累；见下）|
+| `s2_mcs` | `/Volumes/T7_Corpus/tb_s2_mcs` | `/Volumes/Eaget_HD/datasets_full_s2_mcs` | **已建 58 腿 / 2 342 098 样本 / 114 GB，0 待建**；生产方在解包 MCS08+MCS10（32 条）与校验 MCS06（15 条），**建库等它停止后再开** |
+| `w2` | 126 的 `~/w2/w2_tb_tarballs` | 126 的 `~/w2/datasets_full_w2` | 33 腿 ok；126 盘曾满，已清理并续建（单线程 BLAS 修复后）|
+
+★ **`s2_mcs` 的"等生产方停下"是策略不是意外**：两者共用 T7 这一块 USB SSD，实测同时跑建库只有 66–73 样本/秒
+（独占时 90–109）。生产方这一轮是"逐条解包 32 条 + 12 worker 逐条 dump"，全部结束后再启动建库。
+
+```bash
+# 生产方是否已完全停下（输出为空＝可以开建）
+ps -eo command | grep -E 'tar -xzf|dump_tb\.sh|ul_chain_replay|run_batch\.sh|unpack_then_dump' | grep -v grep
+
+# s2_mcs 恢复建库（2 腿 × 6）
+CORPUS=/Volumes/T7_Corpus/tb_s2_mcs OUT=/Volumes/Eaget_HD/datasets_full_s2_mcs \
+LOGD=$HOME/ai_depth3/logs_build_full_s2_mcs PREFIX=s2_mcs JOBS_PER_LEG=6 \
+  nohup bash ~/ai_depth3/build_backlog_parallel.sh 2 \
+  >> $HOME/ai_depth3/logs_build_full_s2_mcs/backlog.out 2>&1 < /dev/null &
+```
+
+`_progress.csv` 里已 `ok` 的 58 条会被跳过；新腿按 dump 完成顺序建，建成即删该腿采集、保留 dump。
 
 `s2_mcs` 的暂停/恢复（生产方 dump 与建库抢同一块 T7 USB SSD，实测建库被拖慢 2–7 倍）：
 
