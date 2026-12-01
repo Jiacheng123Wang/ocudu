@@ -5,9 +5,11 @@
 > **本文是这条流水线的操作入口**；方法论、坑的出处与后续步骤见
 > `depth3_llr_ai/corpus_to_training_to_measurement_db_manual.md` §6（dump）、§7（建库）、
 > §16.4（删除后的恢复路径）、§22/§23（归档与流式读归档）。
-> **实测日期**：2026-11-27（本机 Apple M4 Pro，14 核／64 GB／macOS，T7 APFS）。
-> **实测腿**：`s2_amc_iperf_1103i`（50 000 个接收，iPerf 上行，AMC）。
-> ★ 本文出现的**每个数字都是那一天实测**；数字随腿而变，**判据不变**。
+> **实测日期**：2026-11-27 首版（`s2_amc_iperf_1103i`，cap 6）；**2026-12-01 按 s2_mcs 战役全面更新**
+> （58 条腿的 dump、23 条腿的 12-worker 实测、16 条腿的"阶段串行"流水线、以及 126 上的 w2 腿）。
+> **实测机器**：本机 Apple M4 Pro，14 核／64 GB／macOS，语料盘 T7（APFS）；126 为 4C/8T Ubuntu。
+> ★ 本文出现的**每个数字都是实测**；数字随腿与机器而变，**判据不变**。
+> ★ 阶段划分与并行度见 §1.3（解包串行 → dump 串行 ×12 worker → 建库 2 腿 × 6 worker）。
 > 下文用两个占位符：`<leg>` ＝ 腿名，`<out>` ＝ dump 输出目录（约定 `.../tb_<leg>`）。
 
 ---
@@ -16,74 +18,109 @@
 
 ```bash
 # ── 变量区：换腿只改第一行 ──────────────────────────────────────────────
-LEG=s2_amc_iperf_1103i
+LEG=s2_mcs06_ping_1106a
 REPO=/Users/jiachengwang/dev/ocudu
-CORPUS=/Volumes/T7_Corpus/corpus          # 解包目标（语料根）
-OUT=$CORPUS/tb_$LEG                       # dump 输出：一条腿一个目录
+CORPUS=/Volumes/T7_Corpus/tb_s2_mcs             # 解包目标（语料根，一条腿一个子目录）
+OUT=$CORPUS/tb_$LEG                            # dump 输出：一条腿一个目录
+STAGE=$HOME/s2_mcs_tb_stage/tb_$LEG            # dump 先写内置 SSD（理由见 §5.3）
 BIN=$REPO/build/lib/phy/upper/channel_processors/ul_chain_replay_cpu
 TOOL=$REPO/lib/phy/upper/ai_signal_processors/depth3/ai_train/dump_tb.sh
 REMOTE=jwang@192.168.31.211
-TARBALL=/mnt/corpus/s2_amc_corpus_tarballs/$LEG.tar.gz
+TARBALL=/mnt/corpus/s2_mcs_corpus_tarballs/$LEG.tar.gz
 
 # ① 二进制：先确认是新的（过期会静默丢列），再谈 dump
 make -C $REPO/build -j14 ul_chain_replay_cpu          # 已最新则几秒空转
-# ② 解包（流式，不落 4 GB 中间文件；排除 macOS 的 ._ 元数据成员）
+
+# ② 解包（流式；一次只解一条腿，见 §1.3）。macOS 的 bsdtar 可直接用；
+#    Linux（GNU tar）上要加 --warning=no-unknown-keyword 静音 macOS 的 xattr 头（§9 第 18 条）
 mkdir -p $CORPUS
 ssh $REMOTE "cat $TARBALL" | tar -xzf - -C $CORPUS --exclude '._*'
-# ③ 解包校验（完整四条见 §4；本腿文件数应为 293 510）
-find $CORPUS/$LEG -type f | wc -l
-# ④ dump（12 路并行；50 000 单元约 12 分钟，含 self 与 harq 两段；默认 LDPC cap 20，参考配置加
-#    OCUDU_REPLAY_DEC_ITERATIONS=6；见 §5.5 与 §5.7）
-cd $REPO && bash $TOOL --corpus $CORPUS --out $OUT --jobs 12 --binary $BIN $CORPUS/$LEG
-# ⑤ 三条判据（见 §6）
+
+# ③ 解包校验（四条硬指标见 §4），通过后打"就绪"标记 —— 这是流水线的锁（§1.3）。
+#    手工解包的腿也必须打，否则驱动会把它当半成品重新解包（§9 第 26 条）
+units=$(find $CORPUS/$LEG -maxdepth 1 -name '*.txt' ! -name '*_ce.txt' ! -name '._*' | wc -l)
+echo "units=$units"                     # 与 211 上 cap-6 参考 units.txt 行数比对（§4）
+touch $CORPUS/$LEG/.unpacked
+
+# ④ dump：一条腿、12 worker、cap 20（标签强度；参考判决加 OCUDU_REPLAY_DEC_ITERATIONS=6）
+rm -rf $STAGE
+cd $REPO && bash $TOOL --stage units  --corpus $CORPUS --out $STAGE --jobs 12 --binary $BIN $CORPUS/$LEG
+bash $TOOL --stage chains --corpus $CORPUS --out $STAGE --jobs 12 --binary $BIN $CORPUS/$LEG
+
+# ⑤ 落到语料盘（dump 必须与采集同根：建库按 DUMP_ROOT/tb_<leg> 找它）
+rsync -a $STAGE/ $OUT/ && rm -rf $STAGE
+
+# ⑥ 三条判据（§6）：units ＝ index 行数，且 tb/ ＝ self + harq（不是 crc_ok！）
 python3 - "$OUT" <<'PY'
 import sys, os
 out = sys.argv[1]
 us = [l.strip() for l in open(os.path.join(out, "units.txt")) if l.strip()]
-with_bin = sum(1 for u in us if os.path.exists(u[:-4] + ".bin"))
 rows = sum(1 for _ in open(os.path.join(out, "index.csv"))) - 1
-ok = sum(1 for l in open(os.path.join(out, "index.csv")) if ",OK," in l)
-print(f"units={len(us)} with_bin={with_bin} index_rows={rows} crc_ok={ok}")
-import csv
-lab = [r["label_from"] for r in csv.DictReader(open(os.path.join(out, "index_harq.csv")))]
-print("self+harq:", sum(1 for x in lab if x in ("self", "harq")),
-      "tb:", len(os.listdir(os.path.join(out, "tb"))),
-      "ko:", sum(1 for _ in open(os.path.join(out, "index_ko.csv"))) - 1)
+print("units:", len(us), "index_rows:", rows, "tb:", len(os.listdir(os.path.join(out, "tb"))))
 PY
-# ⑥ 收尾：草稿由工具自动删（--keep-scratch 才保留）；产物共九样（含 dump_meta.txt）
+# ⑦ 收尾：草稿由工具自动删（--keep-scratch 才保留）；产物共九样（含 dump_meta.txt）
 ls $OUT; find $OUT -name .DS_Store -delete
 ```
+
+> ★ **`--stage units` 与 `--stage chains` 是同一条腿的两半**，先 units 后 chains，两半都写完才算"dump 完成"
+> （`dump_meta.txt` 的 `finished=` 由 chains 那一半写）。不带 `--stage` 即依次跑两半，单腿手动执行时用它；
+> 流水线里分开调用，是为了让上一条腿的 chains 与下一条腿的 units 重叠（§1.3）。
 
 ---
 
 ## 1. 角色、路径与容量
 
-### 1.1 三处路径
+### 1.1 路径
 
 | 角色 | 位置 | 内容 |
 |---|---|---|
-| **归档机 211** | `jwang@192.168.31.211:/mnt/corpus/s2_amc_corpus_tarballs/<leg>.tar.gz` | ★ 原始采集归档，**一条腿一个包**（该目录 102 个包：95 条 ping ＋ 7 条 iperf，合计 340 GB）|
-| 归档机 211（旁路） | `/mnt/corpus/s2_amc_tb_tarballs/tb_<leg>.tar.gz` | ★ **dump 的归档**（本腿现有的是 2026-11-06 的 22 MB 旧版；新流程产出 19.4 MiB，见 §7.2）|
+| **归档机 211** | `jwang@192.168.31.211:/mnt/corpus/<campaign>_corpus_tarballs/<leg>.tar.gz` | ★ 原始采集归档，**一条腿一个包**。当前战役：`s2_mcs_corpus_tarballs`（222 条）、`w2_corpus_tarballs`（60 条）|
+| 归档机 211（旁路） | `/mnt/corpus/<campaign>_tb_tarballs_Cap6Save/tb_<leg>.tar.gz` | ★ 历史的 **cap-6 dump 归档**；只在做 §6.4 对照或核对单元数时用 |
 | **本机代码仓** | `/Users/jiachengwang/dev/ocudu` | dump 工具与 replay 二进制源码 |
-| **本机语料盘** | `/Volumes/T7_Corpus/corpus` | 解包目标 ＋ dump 输出（T7 为 APFS，2026-11-27 实测余量 676 GiB）|
+| **本机语料盘** | `/Volumes/T7_Corpus/tb_s2_mcs`（s2_mcs 战役）／`/Volumes/T7_Corpus/corpus`（s2_amc 旧战役） | 解包目标 ＋ dump 输出，**同一根**：`<root>/<leg>/` 与 `<root>/tb_<leg>/` |
+| **dump 暂存（可选）** | `~/s2_mcs_tb_stage`（内置 SSD） | 写产物用，跑完 rsync 到语料盘；见 §5.3 |
 
 约定：`<out>` 永远是 `.../tb_<leg>`，**而不是语料根目录**。`build_mother_set.sh` 正是按
-`DUMP=$DUMP_ROOT/tb_$LEG` 找 dump（`build_mother_set.sh:65`），
-`CAP=$CORPUS_ROOT/$LEG` 找捕获（`:66`）。
-位置可以换：手册 §6 的示例放在训练机的 `~/ai_depth3/dump_s2/tb_<leg>`；
-**本文按本次实际执行放在语料盘** `/Volumes/T7_Corpus/corpus/tb_<leg>`（那里有 ≥ 600 GiB 余量，
-且与捕获同盘，`build_mother_set.sh` 只要把 `DUMP_ROOT` 指过去即可，见 §7.3）。
+`DUMP=$DUMP_ROOT/tb_$LEG` 找 dump，`CAP=$CORPUS_ROOT/$LEG` 找捕获——所以 dump 与采集**必须同根**。
 
 ### 1.2 一条腿的容量预算（实测）
 
+s2_mcs 的腿（50 000 单元）实测区间：解包后 **9–17 GB**，dump 契约 **0.15–0.25 GB**。
+下表是 `s2_amc_iperf_1103i`（50 000 单元）的明细，用来理解构成：
+
 | 阶段 | 占用 | 说明 |
 |---|---|---|
-| 归档 tar.gz（网络上） | **4.05 GB** | 本腿 4 053 908 427 B（gzip 把 9.58 GB 内容压到 4.05 GB，2.37×）|
-| 解包后原始语料 | **9.6 GB / 293 510 文件** | 9 576 543 376 B，见 §4 |
-| dump 草稿 `stage/` | 运行中**每单元即删**（常驻几 MB）| `--keep-scratch` 时才会累积到 **5.8 GB** |
+| 归档 tar.gz（网络上）| **4.05 GB** | gzip 把 9.58 GB 内容压到 4.05 GB（2.37×）；s2_mcs 的包 1.6–12 GB |
+| 解包后原始语料 | **9.6 GB / 293 510 文件** | 其中 `tb_live/` 占 2.6 GB；w2 的腿可到 30 GB |
+| dump 草稿 `stage/` | 运行中**每单元即删**（常驻几 MB）| `--keep-scratch` 时才会累积（可到数 GB）|
 | dump 草稿 `rows/` | **195 MB**（run 期间）| 拼 `index.csv` 用；run 结束自动删 |
-| dump 契约产物 | **≈ 185 MiB** | `tb/` 172 MiB（self ＋ harq）＋ `index.csv` 2.2 ＋ `units.txt` 3.4 ＋ 三个群体索引 5.2 ＋ `chain_iters.csv` 0.44 |
-| **峰值合计** | **≈ 10 GB/腿** | 所以开跑前 **T7 至少留 12 GiB**（草稿不再累积）|
+| dump 契约产物 | **≈ 0.18 GB** | `tb/`（每个可训练样本一个比特文件）＋ `index.csv` ＋ `units.txt` ＋ 三个群体索引 ＋ `chain_iters.csv` |
+| **峰值合计** | **≈ 10–17 GB/腿** | 开跑前 T7 至少留 **20 GiB**；守卫就设在这个值（§1.3 第 3 条）|
+
+### 1.3 全流程排程：阶段串行，阶段内部并行（2026-12-01 实测）
+
+一条腿的完整链路是 **解包 → dump → 建库**。三个阶段**串行**：后一阶段的输入是前一阶段的产物，不重叠。
+**每个阶段内部**才有并行度，按下表配置（都是实测）：
+
+| 阶段 | 并行度 | 实测节奏 | 依据 |
+|---|---|---|---|
+| **解包** | **一次一条腿（串行）** | tar.gz 3.5–12 GB ⇒ **5–6 分钟/腿**（211 的 exFAT 读 ~25–30 MB/s）| 两条并发解包只是把同一条 USB 总线对半切，墙钟不变，还让"下一条腿就绪"更晚 |
+| **dump** | **一次一条腿，`--jobs 12`** | 50 000 单元 ⇒ **9–11 分钟**（SSD 暂存）／10–12 分钟（直接写 T7）| 12 个 replay 进程是 14 核的实测上限（§5.3）|
+| **建库** | **一次 2 条腿 × 每条 6 worker** | 单腿单进程约 38 分钟；`N=2, JOBS_PER_LEG=6` 见建库 runbook | `mother_set_build_runbook.md` §6.3：并行单位是"进程"，不是线程 |
+
+三条硬规则：
+
+1. **同一阶段里不混跑另一条腿**：解包串行；dump 也不要与另一条腿的 dump 并行（12 worker 已经吃满）；
+2. **阶段之间不重叠**：一条腿的 dump 必须等它自己的解包**完成**（`<leg>/.unpacked` 标记，由解包方在完整校验后 touch）才开始；
+   建库必须等 dump 的 `finished=`（chains 那一半写完才有）；
+3. **磁盘守卫**：`/Volumes/T7_Corpus` 剩余 < **20 GiB** 时暂停（不删、不退出），建库回收采集后自动继续。
+
+★ **反例（2026-11-30 实测）**：曾用"3 条腿 × 每条 4 worker"并行 dump，单腿要 **4 154–4 270 秒（69–71 分钟）**，
+比"一条腿 × 12 worker"（~10 分钟）慢 **6 倍**。原因：24 个线程挤在 14 核上互抢，再加上 T7 的逐文件元数据与
+`fseventsd`（实测常驻 ~100% CPU）。**并行度要用在阶段内部的 worker 数上，而不是同时跑几条腿。**
+
+另一种等价的说法（给调度者）：解包与建库是**生产者/消费者**两个串行站，dump 是中间那个吃满 12 个 worker 的站；
+任一时刻只允许一个站工作，站与站之间靠 `.unpacked` 与 `finished=` 两个标记交接。
 
 ---
 
@@ -149,20 +186,25 @@ tb_00000000_tbs1736.bits   217 字节   （= 1736 bit = tbs 217 B × 8）
 - 包里有 **macOS 元数据成员** `._<name>`（AppleDouble，各 163 B 级）：本腿 **293 508 个**，
   它们在 `*.txt` 通配里长得像单元、在清点里会把数字翻倍（手册 §16.2）。解包时直接排除
 
-### 3.2 推荐做法：流式解包（不落 4 GB 中间文件）
+### 3.2 推荐做法：流式解包（不落中间 tar 文件；一次只解一条腿）
 
 ```bash
-df -h /Volumes/T7_Corpus          # ★ 至少 12 GiB 可用（本腿峰值 ≈ 10 GB；草稿每单元即删）
-mkdir -p /Volumes/T7_Corpus/corpus
-ssh jwang@192.168.31.211 "cat /mnt/corpus/s2_amc_corpus_tarballs/s2_amc_iperf_1103i.tar.gz" \
-  | tar -xzf - -C /Volumes/T7_Corpus/corpus --exclude '._*'
+ROOT=/Volumes/T7_Corpus/tb_s2_mcs          # 语料根；一条腿一个子目录
+LEG=s2_mcs06_ping_1106a
+df -h /Volumes/T7_Corpus                   # ★ 至少 12 GiB 可用（本腿峰值 ≈ 10–17 GB）
+mkdir -p $ROOT
+ssh jwang@192.168.31.211 "cat /mnt/corpus/s2_mcs_corpus_tarballs/$LEG.tar.gz" \
+  | tar -xzf - -C $ROOT --exclude '._*'
+touch $ROOT/$LEG/.unpacked                 # 校验通过后再打（§4）；流水线靠它交接
 ```
 
-**实测**：整条命令 **2 分 12.7 秒**（LAN 实测 103 MB/s ⇒ 4 GB 传输约 40 s，其余是解压＋把 9.6 GB
-写成 29 万个小文件到 APFS）。macOS 的 `bsdtar` 从 stdin 读 gzip 没问题。
+**实测**：tar.gz 3.5–12 GB ⇒ **5–6 分钟/腿**（211 的 exFAT 读 ~25–30 MB/s，解压与写盘不是瓶颈）。
+macOS 的 `bsdtar` 从 stdin 读 gzip 没问题；**在 Linux（GNU tar）上要加 `--warning=no-unknown-keyword`**，
+否则每个文件都会打印 `Ignoring unknown extended header keyword 'LIBARCHIVE.xattr…'`（无害，见 §9 第 18 条）。
 
+> ★ **一次只解一条腿**（§1.3）：两条并发只是把 211 的 USB 总线对半切，墙钟不变，还让"下一条腿就绪"更晚。
 > ★ 目标目录**必须不存在**（或确认是空的再解）。已有一份就换个名字，不要在旧目录上叠着解：
-> 叠解出的混合目录既不能归因，也数不清文件（和手册 §4 那句「不要在同一个目录上续采」同理）。
+> 叠解出的混合目录既不能归因，也数不清文件。
 
 ### 3.3 备选 A：先拷到本地再解（网络不稳、想留一份 tar 时）
 
@@ -196,6 +238,9 @@ ssh jwang@192.168.31.211 'sha256sum /mnt/corpus/s2_amc_corpus_tarballs/<leg>.tar
 ---
 
 ## 4. 步骤 2：解包后校验（四条硬指标）
+
+> 下面的绝对数字来自 `s2_amc_iperf_1103i`（2026-11-27，50 000 单元）。换腿时按同样**四条指标**量，绝对值会变；
+> s2_mcs 的腿是「50 000 单元 ≈ 4 文件/单元 ＋ tb_live」，w2 的腿是 100 000 单元。
 
 ```bash
 L=/Volumes/T7_Corpus/corpus/s2_amc_iperf_1103i
@@ -241,22 +286,28 @@ head -3 $L/cap_10023_16147_17922.txt    # 必须是 slot=16147 / scs_khz=30 / cp
 
 ## 5. 步骤 3：跑 dump
 
-### 5.1 命令（本腿实跑的那条）
+### 5.1 命令（当前形状，单腿手动跑）
 
 ```bash
 cd /Users/jiachengwang/dev/ocudu
 LIB=lib/phy/upper/ai_signal_processors/depth3/ai_train
+LEG=s2_mcs06_ping_1106a
+ROOT=/Volumes/T7_Corpus/tb_s2_mcs          # 语料根：<root>/<leg> 与 <root>/tb_<leg>
+STAGE=$HOME/s2_mcs_tb_stage/tb_$LEG        # 先写内置 SSD（§5.3 的 6× 差距来自这一步）
+BIN=build/lib/phy/upper/channel_processors/ul_chain_replay_cpu
 
-bash $LIB/dump_tb.sh \
-  --corpus /Volumes/T7_Corpus/corpus \
-  --out    /Volumes/T7_Corpus/corpus/tb_s2_amc_iperf_1103i \
-  --jobs   12 \
-  --binary build/lib/phy/upper/channel_processors/ul_chain_replay_cpu \
-  /Volumes/T7_Corpus/corpus/s2_amc_iperf_1103i
+# 单命令形式：依次跑「逐单元」与「链回放」两半，写完 finished= 才返回
+bash $LIB/dump_tb.sh --corpus $ROOT --out $STAGE --jobs 12 --binary $BIN $ROOT/$LEG
+
+# 落到语料盘（建库按 DUMP_ROOT/tb_<leg> 找它）
+rsync -a $STAGE/ $ROOT/tb_$LEG/ && rm -rf $STAGE
 ```
 
-建议在命令末尾接 `2>&1 | tee /tmp/dump_${LEG}.log`：结束时会打印
-`attempted N units, M decoded CRC-OK`、链回放的 `decoded=…` 与最终 `populations: self=… harq=…` 三类行，事后核对用。
+- 想**直接写到语料盘**就把 `--out` 换成 `$ROOT/tb_$LEG`：实测慢 **10–20%**（10–12 分钟 vs 9.6–10.9 分钟），
+  磁盘紧张时再这么干；
+- 流水线里把两半拆开调用（`--stage units` / `--stage chains`），见 §1.3；
+- 建议接 `2>&1 | tee /tmp/dump_${LEG}.log`：结束时会打印 `attempted N units, M decoded CRC-OK`、
+  链回放的 `decoded=…` 与 `populations: self=… harq=…` 三类行，事后核对用。
 
 **默认含 harq 半程**（`--no-harq` 可关）：第一条通道逐单元回放（self），随后对首传失败的 HARQ 链整链回放
 （一条链一个进程，软缓冲共享 ⇒ 合并解码），把恢复出来的 TB 写进同一个 `tb/`，并把合并解码的迭代数写进
@@ -270,11 +321,12 @@ bash $LIB/dump_tb.sh \
 | 参数 | 作用 | 要点 |
 |---|---|---|
 | `--corpus DIR` | 语料根 | **仅在没给腿目录时用于默认值**；单元清单来自位置参数 |
-| `--out DIR` | 输出目录 | ★ **一条腿一个 `tb_<leg>`**；给根目录会把多条腿混在一起 |
-| `--jobs N` | **N 个单元同时在飞**，每单元一个进程 | 每进程单线程（脚本内导出 `OMP_NUM_THREADS=1`）；★ 14 核上 **12** 是实测上限（手册 §6：12 个并发进程已到负载天花板）|
+| `--out DIR` | 输出目录 | ★ **一条腿一个 `tb_<leg>`**；给根目录会把多条腿混在一起。★ 同一参数也作为 replay 的 `--out` **前缀**传给每个单元（`<out>/stage/<unit>/cap`），所以它必须是一条腿独占的目录 |
+| `--jobs N` | **N 个单元同时在飞**，每单元一个进程 | 每进程单线程（脚本内导出 `OMP_NUM_THREADS=1`）；★ 14 核上 **12** 是实测上限（§5.3）；**一条腿一个 dump**，不要再并行第二条腿 |
 | `--binary PATH` | replay 二进制 | 优先 `ul_chain_replay_cpu`（纯 CPU 经典链）；脚本另钉死 `--phy_pipeline cpu --pusch_receiver_backend classic` |
 | `--limit N` | 只跑排序后的前 N 个单元 | 冒烟用，见 §5.4；★ 链回放也只用这 N 个单元，链条被切断，数字不代表本腿 |
 | `--no-harq` | 关掉第二段（harq 半程）| 只要逐单元结果时用；此时 `tb/` 只装 self，`index_*` 三个文件不生成 |
+| `--stage units` / `--stage chains` | 只跑前半（逐单元 ＋ 索引）或只跑后半（链回放 ＋ 打标 ＋ `finished=`）| 流水线用：前半的产物 `index.csv` 是后半的输入；`--stage chains` 单独跑会拒绝（没有 index）|
 | `--keep-scratch` | 保留 `stage/`、`rows/`、`raw/` | 只在需要事后排查某单元时用；正常跑不要加（会多占 ~6 GB）|
 | 位置参数 | **腿目录**（可多条） | 脚本用 `find -maxdepth 1 -name '*.txt' ! -name '*_ce.txt' ! -name '._*'` 建单元清单 |
 
@@ -294,29 +346,32 @@ bash $LIB/dump_tb.sh \
 | `raw/<unit>/` | 草稿：单元级 scratch，每单元跑完即删；目录本身在收尾时删 |
 | （以上三样） | ★ 默认**不留在产物里**；`--keep-scratch` 才保留，用于事后排查 |
 
-### 5.3 实测耗时与节奏
+### 5.3 实测耗时与节奏（2026-12-01，s2_mcs 战役）
 
-| 项 | 实测（2026-11-27 干净重跑）|
-|---|---|
-| **整条流程**（50 000 单元 ＋ 链回放 ＋ 打标）| **11 分 8 秒** |
-| 其中：逐单元回放 | ≈ 10 分钟（**≈ 83 单元/秒**，12 路 ⇒ 每单元约 0.145 s）|
-| 其中：链回放（5 655 条链）| **≈ 40 秒**（一条链一个进程）|
-| 其中：打标（三个索引 ＋ 拷比特）| ≈ 20 秒 |
-| 负载 | 1 分钟负载均值峰值 33（含 T7 的 I/O 等待）；吞吐已饱和，**不要再加 jobs** |
+| 形状 | 腿规模 | 单腿实测 | 吞吐 |
+|---|---|---|---|
+| **一条腿 × `--jobs 12`，SSD 暂存 → T7** | 50 000 单元 | **578–653 秒（9.6–10.9 分钟）** | **94–96 单元/秒** |
+| 一条腿 × `--jobs 12`，直接写 T7 | 50 000 单元 | 573–1 497 秒（多数 ≈600 s） | 33–87 单元/秒（受同盘后台 I/O 影响）|
+| ★ 反例：**3 条腿 × 每条 4 worker**，直接写 T7 | 50 000 单元 | **4 154–4 270 秒（69–71 分钟）** | 12 单元/秒/腿 |
+| 一条腿 × `--jobs 12`，126（4C/8T，Ubuntu） | 100 000 单元 | ≈48 分钟（逐单元段） | 35 单元/秒 |
 
-> ★ **同时跑多条腿时，限制的是「总进程数」不是「每条腿的 jobs」**：手册 §6 的实测上限是
-> **12 个并发进程**（当时的形状是 4 条腿 × 3 worker，负载 17.8/14）。本 runbook 单腿用 12；
-> 若要 2 条腿并跑，就各给 6。
+- **SSD 暂存**（推荐）：`--out` 指到内置 SSD，跑完 `rsync` 到 T7 的 `tb_<leg>/`。理由：外部 APFS 卷的
+  每次文件创建/删除都要过 `fseventsd`（实测常驻 ~100% CPU），而一条腿约 4–5 个小文件/单元 ＝ **20 万次文件操作**；
+  内置 SSD 没有这层开销。实测差 **6 倍**（见第一、三行）。
+- **12 个 worker 是上限**：再高只是把 24 个线程挤在 14 核上（第三行就是加并行度反而更慢的证据）。
+- **链回放（第二段）**：50 000 单元的腿约 **40 秒–8 分钟**（取决于候选链数与 `tb_live` 大小），以单核为主；
+  它和大规模 I/O 不争，`--jobs` 对它影响很小。
+- **16 条腿的批量实测**（MCS02 15 条 ＋ 一条手工）：平均 **10.1 分钟/腿**，最慢 1 722 s（难解码腿）。
 
 跑起来之后每 30 秒看一眼（数字要涨）：
 
 ```bash
-O=/Volumes/T7_Corpus/corpus/tb_s2_amc_iperf_1103i
+O=/Volumes/T7_Corpus/tb_s2_mcs/tb_<leg>
 while :; do echo "$(date +%H:%M:%S) rows=$(ls $O/rows | wc -l) tb=$(ls $O/tb | wc -l)"; sleep 30; done
 ```
 
-> 草稿默认**随跑随删**，所以 `stage/` 不涨（`--keep-scratch` 时才会涨到 ~5.8 GB）；
-> 能看到的进度只有 `rows/` 与 `tb/` 两个数。
+> 草稿默认**随跑随删**，所以 `stage/` 不涨；能看到的进度只有 `rows/`、`tb/` 两个数。
+> ★ 一条腿的 dump 结束后 `rows/` 会被清空（`rows=0`），别把它当成"没跑"。
 
 ### 5.4 冒烟：先用 `--limit 2000` 试一条腿的 1/25
 
@@ -535,7 +590,16 @@ PY
 `index.csv` **2 329 532 B / 50 001 行**；`units.txt` **3 520 749 B / 50 000 行**。
 若某腿解出率明显低于同调制族的常见值，先查**二进制是否过期**、**解包是否完整**，再怀疑数据。
 
-### 6.4 与历史 dump 对照（可选，但强烈建议做过一次的腿都留个底）
+### 6.4 与历史 dump 对照（**可选**；2026-12-01 起的批量已不再做）
+
+> 批量战役（s2_mcs）把这一环去掉了：每腿拉 cap-6 参考、解包、逐比特 md5，约占该腿工作量的三分之一，
+> 而它要回答的问题（cap 20 是否只是 cap 6 的超集、共有比特是否逐字节相同）在最初几条腿上已经验证过。
+> **只在两种场合需要**：① 第一次跑某条腿/某台机器，想确认流水线没变；② 怀疑某条腿的 dump 有问题。
+> 工具是 `compare_cap6.py`（并行 md5，且把"舍入噪声 / 旧 dump 的空洞 / 借来的标签"与真正的差异分开；
+> 用法见脚本头注释）。
+
+原手工对表方式（留作参考）：
+
 
 ```bash
 # 历史目录（本机）：~/ai_depth3/dump_s2_amc/tb_s2_amc_iperf_1103i
@@ -598,7 +662,10 @@ rm -f /tmp/tb_<leg>.tar.gz
 
 > ★★ **2026-11-27 起，建库的完整步骤以 `mother_set_build_runbook.md` 为准**（含六项验收、全库批处理、
 > `REQUIRE_ITERATIONS=1` 的语义）。下面这段是**旧写法**，保留只因为它说明了输入是怎么被找到的：
-> `OUT` 已经改到 `/Volumes/Eaget_HD/datasets_full_s2_amc`，并且**必须**加 `REQUIRE_ITERATIONS=1`。
+> `OUT` 已经改到 `/Volumes/Eaget_HD/datasets_full_s2_amc`（s2_mcs 战役在 126 上是 `/home/jwang/w2/datasets_full_w2`），
+> 并且**必须**加 `REQUIRE_ITERATIONS=1`。**并行度按建库 runbook §6.3 配**：一次 2 条腿、每条 6 个 worker
+> （`N=2`、`JOBS_PER_LEG=6`），这是 2026-12-01 起的标准配置；watcher 的默认是 1 条腿串行，
+> 批量清库时才用 2 腿并行。
 
 ```bash
 export TRAIN=/Users/jiachengwang/dev/ocudu
@@ -628,17 +695,22 @@ bash lib/phy/upper/ai_signal_processors/depth3/ai_train/build_mother_set.sh <leg
 
 ---
 
-## 8. 时间与容量总账（本腿 / 本机实测）
+## 8. 时间与容量总账（2026-12-01 实测，s2_mcs 战役）
 
-| 阶段 | 命令 | 耗时 | 增量占用 |
+| 阶段 | 命令 | 耗时（实测）| 增量占用 |
 |---|---|---|---|
-| 二进制检查＋重编 | `make -C build -j14 ul_chain_replay_cpu` | 12.7 s（仅 exe 源过期时）| — |
-| 解包 | `ssh … cat` 管道喂给 `tar -xzf - --exclude '._*'` | **2 min 13 s** | 9.6 GB |
-| 冒烟（可选）| `--limit 2000`（含 harq 段）| 27.7 s | 0.3 GB |
-| **dump 全量**（self＋harq，cap 6）| `--jobs 12` | **11 min 8 s** | 0.19 GB 契约（草稿随跑随删）|
-| dump 全量（cap 20，默认）| `--jobs 12` | **12 min 39 s**（1103i）/ **11 min 56 s**（1103j）| 0.19 GB（块数按样本数略增）|
-| 收尾 | 工具自动 | 秒级 | — |
-| **合计（一条腿）** | — | **≈ 14 分钟**（含解包）| 峰值 ≈ 10 GB |
+| 二进制检查＋重编 | `make -C build -j14 ul_chain_replay_cpu` | 12.7 s（仅源过期时）| — |
+| **解包（串行，1 腿）** | `ssh … cat \| tar -xzf - --exclude '._*'` | **5–6 分钟**（tar.gz 3.5–12 GB；211 的 exFAT 读 ~25–30 MB/s）| 9–17 GB |
+| **dump（1 腿 × 12 worker）** | `--jobs 12`，产物先写内置 SSD | **9.6–10.9 分钟**（50 000 单元，578–653 s）| 契约 ~0.2 GB（草稿随跑随删）|
+| dump（1 腿 × 12 worker，直接写 T7） | 同上，`--out` 在 T7 | 10–12 分钟（受同盘后台 I/O 影响，573–1 497 s）| 同上 |
+| dump（126，6 worker，100 000 单元） | Ubuntu 版 | ≈48 分钟（逐单元段）| — |
+| **建库（2 腿 × 6 worker）** | 见 `mother_set_build_runbook.md` §6.3 | 单腿单进程约 **38 分钟**；并行后按 `N=2, JOBS_PER_LEG=6` 摊 | npz ≈ 1.5–4 GB/腿 |
+| **合计（一条腿，独占机器）** | 解包 → dump → 建库 | **≈ 55 分钟**（6 ＋ 10 ＋ 38）| 峰值 ≈ 15 GB（解包后）|
+| 批量 dump 实测 | 16 条腿，12 worker，串行 | **平均 10.1 分钟/腿**（MCS02 15 条 ＋ 1 条手工；最慢 1 722 s）| — |
+
+> ★ 早先版本里"解包 2 min 13 s"是 2026-11-27 在 211 盘状态尚好时测的；12 月 1 日同一块盘已降到
+> ~25–30 MB/s（exFAT + 碎片 + 长期写入），**以 5–6 分钟为准**。
+> ★ 三个阶段**串行**，不要重叠；并行度只在阶段内部（§1.3）。
 
 ---
 
@@ -652,7 +724,7 @@ bash lib/phy/upper/ai_signal_processors/depth3/ai_train/build_mother_set.sh <leg
 | 4 | `tb/` 文件数 ≠ `crc_ok` | **正常**：`tb/` 里还有合并解码解出的 harq 样本 | 判据改成 `tb/` = `index_harq.csv` 里 `label_from ∈ {self,harq}` 的行数（§6.2）；只有 `tb/` 比群体**多**才是旧残留 |
 | 4b | `tb/` 比群体多出若干 | 旧目录重跑残留（`dump_tb.sh` 不清 `tb/`）| `rm -rf <out>` 重跑 |
 | 5 | `crc_ok` 远低于参考 | 解包不全 / 二进制不对 / 跑错后端 | 先按 §4 对四条硬指标，再跑 `--limit 2000` 与全量前缀对照 |
-| 6 | dump 很慢（< 20 单元/秒）| `--jobs` 太小，或 T7 同时在跑别的重活 | 提到 12；确认没有第二个 dump 在抢盘 |
+| 6 | dump 很慢（< 20 单元/秒）| `--jobs` 太小；或同时跑了第二条腿；或产物直接写在**外部 APFS 卷**上（每条腿约 20 万次小文件操作，全部过 `fseventsd`）| `--jobs 12` ＋ **一条腿一个 dump** ＋ **产物先写内置 SSD 再 rsync 到 T7**（§5.3，实测差 6 倍）|
 | 7 | 负载飙到 40 还想加 jobs | 12 已是 14 核的实测上限 | 保持 12；瓶颈常在 I/O 不在 CPU |
 | 8 | 归档 tar.gz 从 19.5 MiB 变几 GB | 忘了删 `stage/`（5.8 GB）| 归档前 §7.1 |
 | 9 | 目录里多了 3 个 `index_*.csv`、`chain_iters.csv` | **正常**：标准 dump 的产物 | 见 §5.2；`index.csv` 才是链路判决，其余是群体划分与审计 |
@@ -664,10 +736,19 @@ bash lib/phy/upper/ai_signal_processors/depth3/ai_train/build_mother_set.sh <leg
 | 15 | 链回放中途 Ctrl-C，`chain_iters.csv` 不完整、harq 群体变小 | 第二段没跑完就退出 | 删 `<out>/chain_iters.csv` 与 `index_*` 后重跑第二段（不必重跑逐单元段）|
 | 16 | 一次给多个腿目录时 harq 段没跑 | `--with-harq` 只在**一个**腿目录时运行（链和打标都必须属于同一条腿）| 一条腿一个 `--out`，分开跑 |
 | 17 | 想查某单元的 staged 产物/失败现场，但 `stage/` 已经不在了 | 工具默认随跑随删草稿 | 加 `--keep-scratch` 重跑该范围（可配 `--limit`）；`rows/`、`raw/` 同理 |
+| 18 | Linux（GNU tar）打印 `tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'` | 归档在 macOS 上打，bsdtar 把 macOS 扩展属性写成 pax 头，GNU tar 不认识 | **无害，可忽略**；要静音加 `--warning=no-unknown-keyword`（该开关是 GNU 专属，macOS 的 bsdtar 不支持，也不需要）|
+| 19 | 重启后已 dump 的腿又被重新解包一遍 | 驱动只看目录在不在，不看 dump 是否完成 | 按 `dump_meta.txt` 的 `finished=` 过滤；手工解包的腿必须 `touch <leg>/.unpacked`（一次误操作重解 13 条腿 = 33 GiB）|
+| 20 | 一条腿 dump 完"卡住"十几分钟，终端无输出 | 旧版 `one_unit` 的 `rm -rf "$out/stage/$name"` 匹配不到东西：replay 的 `--out` 是**文件名前缀**，产物散落在 `stage/` 下，44 609 单元留下 113 043 个文件 | 已修（每单元一个暂存目录 `--out "$out/stage/$name/cap"`，提交 `8e03d8a4bb`）；旧目录 `rm -rf <out>` 重跑 |
+| 21 | `tb/` 比 `self+harq` 多 1–16 个文件 | harness 在 CRC 失败时也会 dump 一个块，旧 `one_unit` 无条件拷贝 → 孤儿 `.bits`（58 条腿里 14 条、共 82 个）| 已修（只在 `crc=OK` 时拷贝，提交 `87ee41f9b6`）；已有的孤儿文件要删，否则建库的 `tb == self+harq` 判据会拒 |
+| 22 | 单个单元卡住数小时，整条腿不结束 | replay 罕见自旋（实测 1 个单元跑 4 小时 46 分、烧 286 CPU-分；同一单元重跑 0.2 秒解出）| 已修：每单元 `UNIT_TIMEOUT_S=300` 看门狗，超时先 `sample` 抓栈再杀，记为空行由重试补（栈在 `<out>/timeouts/`）|
+| 23 | `nice -n 19` 的 dump 只有 11 单元/秒，E 核打满而 P 核空闲 | macOS 把低 QoS/后台线程优先放 4 个 E 核 | 低优先级用 **`nice -n 10`**（正常 QoS），**不要** `taskpolicy -b`；12 worker ＋ nice 10 实测 94 单元/秒 |
+| 24 | `pkill -f <pattern>` 把自己的 ssh 会话杀掉 | 远端命令行里含同样的 pattern，pkill 匹配到自身 | 把 pkill 放进一个不含 pattern 的脚本文件再执行，或按 PID 逐个杀 |
+| 25 | 同一阶段并发两条腿，两条都变慢 | 12 worker 已吃满 14 核；并发解包只是把 211 的 USB 带宽对半切 | 严格按 §1.3：**阶段串行、阶段内部并行**（解包 1 腿、dump 1 腿 ×12 worker、建库 2 腿 ×6 worker）|
+| 26 | 手工解包的腿 dump 被跳过（或又被重解） | 缺少/多余 `<leg>/.unpacked` 标记 | 解包校验通过后 `touch <leg>/.unpacked`；驱动只在标记存在时 dump，只有 `finished=` 的 dump 才跳过 |
 
 ---
 
-## 10. 本次实测指纹（2026-11-27，腿 `s2_amc_iperf_1103i`，**cap 6** 那一版）
+## 10. 历史指纹（2026-11-27，腿 `s2_amc_iperf_1103i`，**cap 6** 那一版；保留作对照基准）
 
 > ★ 这张表是 **cap 6**（参考配置）的指纹；那份 dump 已于 2026-11-27 10:13 删除，其内容与历史归档
 > `~/ai_depth3/dump_s2_amc/tb_s2_amc_iperf_1103i` 的 self 半程逐字节一致。**现在磁盘上的是 cap 20 版**（见 §5.7）。
