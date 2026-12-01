@@ -58,5 +58,6 @@
 |---|---|---|
 | `depth3_llr_ai_model_train_status.md` | ★ **活文档** | 训练运行登记、当前进度、回来检查清单、精度基线 |
 | `corpus_capture_and_new_datasets_build.md` | **活的采集/建库记录** | 采集腿清单、建库批次、★ **全量分箱盘点（§6）** |
+| ★ **`npu_live_deployment_memo.md`** | **追加式工作 memo** | 模型实链部署这条线：8 条硬事实、#1/#4 两份产物的实测、分桶导出器的两个静默错误、四条空中腿（含 5 分钟 32 874 TB）、12-01 第二模型实链、遗留与 orchestration 需求清单 |
 | ★ **`bucket_export_runbook.md`** | **固定 runbook** | **从训练产物到部署用分桶模型**：8 张图的全景、输入三选一、S0–S10 每一步的命令与判据（G1 输入冻结 / G2 结构同构 / G3 ★ 权重同一性 / G4 声明 / G5 契约 / G6 等价 / G7 时延 / G8 入库）、11 条踩过的坑、两份已入库实例（b36 / b18）的档案 |
 | `../llr_ai_detection/machine_compute_capability_and_model_train_memo.md` | **固定文档** | 机器算力、环境安装、训练步骤与断点续训 |
