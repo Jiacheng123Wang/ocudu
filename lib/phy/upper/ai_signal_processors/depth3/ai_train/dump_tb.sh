@@ -163,19 +163,6 @@ one_unit() {
 
   local slot crc=no sinr="" iters="" itersmax="" tbbits=0 tbs=""
   slot=$(grep -m1 '^slot=' "$meta" | cut -d= -f2)
-  # THE HARNESS DUMPS A BLOCK EVEN WHEN THE CRC FAILED, AND THAT BLOCK MUST NOT BE KEPT. A failed decode's transport
-  # block is the wrong bits; copying it left orphan .bits files beside the labelled ones (measured 2026-12-01: 14 of 58
-  # legs carried 1 to 16 of them), which breaks the check a build makes -- tb/ must hold exactly self + harq blocks --
-  # and would have handed a builder a payload that belongs to no label. Only an OK verdict is copied here; the chain
-  # pass copies the recovered ones, which are OK by construction.
-  local tb=""
-  if [ "$crc" = "OK" ]; then
-    tb=$(ls "$work"/tb_*.bits 2>/dev/null | head -1)
-  fi
-  if [ -n "$tb" ]; then
-    cp "$tb" "$out/tb/$name.bits"
-    tbbits=$(( $(wc -c < "$tb") * 8 ))
-  fi
   if [ -n "$line" ]; then
     case "$line" in *"crc=OK"*) crc=OK ;; esac
     sinr=$(printf '%s' "$line"  | sed -n 's/.*sinr=\([-0-9.]*\) dB.*/\1/p')
@@ -185,6 +172,23 @@ one_unit() {
     # use the mean as a difficulty label. This column keeps that number.
     itersmax=$(printf '%s' "$line" | sed -n 's/.*iterations_max=\([0-9]*\).*/\1/p')
     tbs=$(printf '%s' "$line" | sed -n 's/.*tbs=\([0-9]*\).*/\1/p')
+  fi
+  # THE HARNESS DUMPS A BLOCK EVEN WHEN THE CRC FAILED, AND THAT BLOCK MUST NOT BE KEPT. A failed decode's transport
+  # block is the wrong bits; copying it left orphan .bits files beside the labelled ones (measured 2026-12-01: 14 of 58
+  # legs carried 1 to 16 of them), which breaks the check a build makes -- tb/ must hold exactly self + harq blocks --
+  # and would have handed a builder a payload that belongs to no label. Only an OK verdict is copied; the chain pass
+  # copies the recovered ones, which are OK by construction.
+  #
+  # THIS BLOCK MUST RUN AFTER THE VERDICT IS PARSED. A first version of the guard sat above the parse, where `crc` is
+  # still the initial "no" for every unit: two legs came back with tb_bits=0 on every row and the builder rejected all
+  # of them ("no samples produced"). The column is written by this same block, so a silent zero is the only symptom.
+  if [ "$crc" = "OK" ]; then
+    local tb
+    tb=$(ls "$work"/tb_*.bits 2>/dev/null | head -1)
+    if [ -n "$tb" ]; then
+      cp "$tb" "$out/tb/$name.bits"
+      tbbits=$(( $(wc -c < "$tb") * 8 ))
+    fi
   fi
   rm -rf "$work"
   # THE STAGED CAPTURE IS SPENT ONCE THE ROW AND THE BITS ARE WRITTEN. Removing it here keeps a serial run from holding
