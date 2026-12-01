@@ -402,6 +402,7 @@ the earlier soft bits"（`ul_chain_replay.cpp` 第 591 行）✓
 | 换了二进制不记录 | 1-PRB 单元算不算会变 | 记 `BIN_SHA` |
 | 校验 SHA256SUMS 时目录结构不对 | 一条都不 OK | 在含 `corpus/` 的目录里校验（§1.4）|
 | 用 x86/Linux 导 Core ML | 没有 `coremlcompiler` | 回 Apple Silicon |
+| 以为跑的是桶 / 全带 | 同一 bundle 两种口径混用；SE 模型桶掉 13.2% | 记 `OCUDU_DEPTH3_BUCKETS` 与 `narrow-band buckets bound` 行（§14.7）|
 
 ---
 
@@ -419,6 +420,9 @@ train_depth3.py --export-only M.keras --export-probe /tmp/m.mlpackage \
   --modcond --layout spatial --modulation 256QAM --c-hid 128 --blocks 18 --snr-range 0,48
 xcrun coremlcompiler compile /tmp/m.mlpackage B/
 calibrate_depth3.py --model M.keras --data monitor.npz --cond --layout spatial --samples 60 --write-scales B/
+
+# 分桶/全带（§14.7）：unset 且 bundle 有 buckets/ → 分桶；要全带就显式关掉
+OCUDU_DEPTH3_BUCKETS=none python3 measure_arm.py ...   # 全带（推荐，最不容易错）
 
 # 回放（回放机）
 python3 run_arm_ext.py --arm ai --bundle B/M.mlmodelc --units ruler_s2_amc_5000_units.txt \
@@ -498,6 +502,7 @@ ls ~/dev/ocudu/build/lib/phy/upper/channel_processors/metal/ul_chain_replay   # 
 | `PIPELINE npu`、`DECODER generic` | 缺一不可 |
 | 单元集 | 探针 sha `2234aa3f`／尺子 sha `47dcad0d`／全腿 50 000 |
 | 结果 | 解码数、交付比特、`vs CPU`（**同表基线**）|
+| **分桶/全带** | `OCUDU_DEPTH3_BUCKETS` 的值（unset / none / a,b,c）＋ 启动日志的 `narrow-band buckets bound` / `DISABLED` 行（§14.7）|
 
 ### 14.5 已知坑（按踩过的顺序）
 
@@ -519,6 +524,57 @@ ls ~/dev/ocudu/build/lib/phy/upper/channel_processors/metal/ul_chain_replay   # 
 
 **⇒ ★★ 子集一致性**：把全腿结果按尺子 5 000 切出来 = **10 311 760**（与尺子独立跑**完全相同**）✓
 ⇒ **尺子对全腿无偏**（差 0.3–0.9 pp），**全腿只在需要排除抽样质疑时跑** ✓
+
+### 14.7 ★★★★★ 分桶 vs 全带：**测量必须记录的口径**（2026-12-01 补）
+
+> **为什么单列**：replay 与空中 gNB **共用同一份后端 PUSCH 链**（`pusch_depth3_receiver_impl`），
+> 所以"这次跑的是桶还是全带"由**同一个开关**决定，不是 replay 自己的参数。此前 runbook 没有这一条，
+> 同一 bundle 既能跑桶又能跑全带，却没有一行记录 —— 2026-12-01 的 #3/#4/C 对照就是靠临时删 `buckets/` 才分开的。
+
+**开关与优先级**（`pusch_depth3_receiver_impl.cpp:588-660`）：
+
+| 控制 | 行为 |
+|---|---|
+| ★ **`OCUDU_DEPTH3_BUCKETS=none` / `full` / `0`** | **强制全带**：只用 `.mlmodelc`，所有接收跑 612 |
+| ★ **`OCUDU_DEPTH3_BUCKETS=a,b,c`** | 只用**显式列出**的桶文件（逗号分隔；调试/只留某个宽度）|
+| **未设置（默认）** | 探测 `<model>.mlmodelc` **同级 `buckets/`** 的 `base_w{108,180,252,324,396,468,540,612}.mlmodelc`；能加载的绑定；**目录不存在/名字不对 → 静默全带** |
+
+`measure_arm.py` **不设置**这个变量：只传 `--model` 路径，环境从 shell 继承：
+
+```bash
+# 跑桶（默认）：bundle 目录里带 buckets/
+python3 measure_arm.py units.txt corpus B/M.mlmodelc out_bucket.csv
+
+# 跑全带（推荐显式关闭，最不容易错）
+OCUDU_DEPTH3_BUCKETS=none python3 measure_arm.py units.txt corpus B/M.mlmodelc out_full.csv
+
+# 等价做法：同一 bundle 拷一份、删掉 buckets/（2026-12-01 的 *_full 做法）
+```
+
+**启动日志必须核对**（`measure_arm.py` 的 stderr / gNB 日志）：
+
+| 日志行 | 含义 |
+|---|---|
+| `narrow-band buckets bound: 108 180 … subcarrier(s); …` | 分桶生效 |
+| `narrow-band bucketing DISABLED (OCUDU_DEPTH3_BUCKETS=none)` | 强制全带 |
+| `no narrow-band buckets bound (N path(s) tried): every reception uses the full-band bundle` | 没找到桶 → 全带（**静默陷阱**）|
+
+**两个例外**（`pusch_depth3_receiver_impl.cpp:1121`）：`narrow_expert` 与 `early_exit_fast` 都**不走桶**——
+窄带专家在这个原型里按主模型的全带几何绑定；Fast/Deep 复用同一几何。只有"单 Deep、无窄带专家"的普通路径才按桶选。
+
+**已验证的对口径结论（2026-12-01，203，1,956 个 256QAM≤8 单元）**：
+
+| 模型 | SE | 全带 | 带桶 | 差 | 差异单元 |
+|---|---|---|---|---|---|
+| #3 `Ce36_e120d`（36 块）| **无** | 6,186,856 | 6,181,864 | **−0.08%** | 3 个（5 PRB）|
+| #4 `depth3_ce120d_1128`（Ce，18 块，已部署）| **无** | 6,169,392 | 6,174,384 | **+0.08%** | 1 个（5 PRB）|
+| C（18 块，混合微调）| **有** | 6,186,824 | 5,332,328 | **−13.2%** | 216 个（4–5 PRB）|
+
+**⇒ 规则**：
+1. **无 SE 的模型**：桶与全带差 0.08%（1–3 个 5-PRB 边界单元）⇒ **桶可放心用**（与 2026-11-06 的 c32 逐位等价一致）；
+2. **有 SE 的模型**：桶可能掉 13.2%（216 个 4–5 PRB 单元、854,496 bit）⇒ **入库/部署前必须先跑这条 1,956 单元对照**；SE 的全局平均是根因，4 PRB 余量救不了；
+3. **每一行测量结果都必须记录**：`OCUDU_DEPTH3_BUCKETS` 的值（unset / none / a,b,c）＋ 启动日志的 `bound` / `DISABLED` 行（§14.4 已加该字段）；否则"桶 vs 全带"会再次混在一起；
+4. **replay 与 gNB 同口径**：飞行时 `--expert_phy.pusch_receiver_model` 指向带 `buckets/` 的 bundle 就是桶，指向不带的就是全带；判据同上那行日志。
 
 ---
 
@@ -1057,6 +1113,7 @@ the earlier soft bits"（`ul_chain_replay.cpp` 第 591 行）✓
 | 换了二进制不记录 | 1-PRB 单元算不算会变 | 记 `BIN_SHA` |
 | 校验 SHA256SUMS 时目录结构不对 | 一条都不 OK | 在含 `corpus/` 的目录里校验（§1.4）|
 | 用 x86/Linux 导 Core ML | 没有 `coremlcompiler` | 回 Apple Silicon |
+| 以为跑的是桶 / 全带 | 同一 bundle 两种口径混用；SE 模型桶掉 13.2% | 记 `OCUDU_DEPTH3_BUCKETS` 与 `narrow-band buckets bound` 行（§14.7）|
 
 ---
 
@@ -1074,6 +1131,9 @@ train_depth3.py --export-only M.keras --export-probe /tmp/m.mlpackage \
   --modcond --layout spatial --modulation 256QAM --c-hid 128 --blocks 18 --snr-range 0,48
 xcrun coremlcompiler compile /tmp/m.mlpackage B/
 calibrate_depth3.py --model M.keras --data monitor.npz --cond --layout spatial --samples 60 --write-scales B/
+
+# 分桶/全带（§14.7）：unset 且 bundle 有 buckets/ → 分桶；要全带就显式关掉
+OCUDU_DEPTH3_BUCKETS=none python3 measure_arm.py ...   # 全带（推荐，最不容易错）
 
 # 回放（回放机）
 python3 run_arm_ext.py --arm ai --bundle B/M.mlmodelc --units ruler_s2_amc_5000_units.txt \
@@ -1153,6 +1213,7 @@ ls ~/dev/ocudu/build/lib/phy/upper/channel_processors/metal/ul_chain_replay   # 
 | `PIPELINE npu`、`DECODER generic` | 缺一不可 |
 | 单元集 | 探针 sha `2234aa3f`／尺子 sha `47dcad0d`／全腿 50 000 |
 | 结果 | 解码数、交付比特、`vs CPU`（**同表基线**）|
+| **分桶/全带** | `OCUDU_DEPTH3_BUCKETS` 的值（unset / none / a,b,c）＋ 启动日志的 `narrow-band buckets bound` / `DISABLED` 行（§14.7）|
 
 ### 14.5 已知坑（按踩过的顺序）
 
@@ -1174,6 +1235,57 @@ ls ~/dev/ocudu/build/lib/phy/upper/channel_processors/metal/ul_chain_replay   # 
 
 **⇒ ★★ 子集一致性**：把全腿结果按尺子 5 000 切出来 = **10 311 760**（与尺子独立跑**完全相同**）✓
 ⇒ **尺子对全腿无偏**（差 0.3–0.9 pp），**全腿只在需要排除抽样质疑时跑** ✓
+
+### 14.7 ★★★★★ 分桶 vs 全带：**测量必须记录的口径**（2026-12-01 补）
+
+> **为什么单列**：replay 与空中 gNB **共用同一份后端 PUSCH 链**（`pusch_depth3_receiver_impl`），
+> 所以"这次跑的是桶还是全带"由**同一个开关**决定，不是 replay 自己的参数。此前 runbook 没有这一条，
+> 同一 bundle 既能跑桶又能跑全带，却没有一行记录 —— 2026-12-01 的 #3/#4/C 对照就是靠临时删 `buckets/` 才分开的。
+
+**开关与优先级**（`pusch_depth3_receiver_impl.cpp:588-660`）：
+
+| 控制 | 行为 |
+|---|---|
+| ★ **`OCUDU_DEPTH3_BUCKETS=none` / `full` / `0`** | **强制全带**：只用 `.mlmodelc`，所有接收跑 612 |
+| ★ **`OCUDU_DEPTH3_BUCKETS=a,b,c`** | 只用**显式列出**的桶文件（逗号分隔；调试/只留某个宽度）|
+| **未设置（默认）** | 探测 `<model>.mlmodelc` **同级 `buckets/`** 的 `base_w{108,180,252,324,396,468,540,612}.mlmodelc`；能加载的绑定；**目录不存在/名字不对 → 静默全带** |
+
+`measure_arm.py` **不设置**这个变量：只传 `--model` 路径，环境从 shell 继承：
+
+```bash
+# 跑桶（默认）：bundle 目录里带 buckets/
+python3 measure_arm.py units.txt corpus B/M.mlmodelc out_bucket.csv
+
+# 跑全带（推荐显式关闭，最不容易错）
+OCUDU_DEPTH3_BUCKETS=none python3 measure_arm.py units.txt corpus B/M.mlmodelc out_full.csv
+
+# 等价做法：同一 bundle 拷一份、删掉 buckets/（2026-12-01 的 *_full 做法）
+```
+
+**启动日志必须核对**（`measure_arm.py` 的 stderr / gNB 日志）：
+
+| 日志行 | 含义 |
+|---|---|
+| `narrow-band buckets bound: 108 180 … subcarrier(s); …` | 分桶生效 |
+| `narrow-band bucketing DISABLED (OCUDU_DEPTH3_BUCKETS=none)` | 强制全带 |
+| `no narrow-band buckets bound (N path(s) tried): every reception uses the full-band bundle` | 没找到桶 → 全带（**静默陷阱**）|
+
+**两个例外**（`pusch_depth3_receiver_impl.cpp:1121`）：`narrow_expert` 与 `early_exit_fast` 都**不走桶**——
+窄带专家在这个原型里按主模型的全带几何绑定；Fast/Deep 复用同一几何。只有"单 Deep、无窄带专家"的普通路径才按桶选。
+
+**已验证的对口径结论（2026-12-01，203，1,956 个 256QAM≤8 单元）**：
+
+| 模型 | SE | 全带 | 带桶 | 差 | 差异单元 |
+|---|---|---|---|---|---|
+| #3 `Ce36_e120d`（36 块）| **无** | 6,186,856 | 6,181,864 | **−0.08%** | 3 个（5 PRB）|
+| #4 `depth3_ce120d_1128`（Ce，18 块，已部署）| **无** | 6,169,392 | 6,174,384 | **+0.08%** | 1 个（5 PRB）|
+| C（18 块，混合微调）| **有** | 6,186,824 | 5,332,328 | **−13.2%** | 216 个（4–5 PRB）|
+
+**⇒ 规则**：
+1. **无 SE 的模型**：桶与全带差 0.08%（1–3 个 5-PRB 边界单元）⇒ **桶可放心用**（与 2026-11-06 的 c32 逐位等价一致）；
+2. **有 SE 的模型**：桶可能掉 13.2%（216 个 4–5 PRB 单元、854,496 bit）⇒ **入库/部署前必须先跑这条 1,956 单元对照**；SE 的全局平均是根因，4 PRB 余量救不了；
+3. **每一行测量结果都必须记录**：`OCUDU_DEPTH3_BUCKETS` 的值（unset / none / a,b,c）＋ 启动日志的 `bound` / `DISABLED` 行（§14.4 已加该字段）；否则"桶 vs 全带"会再次混在一起；
+4. **replay 与 gNB 同口径**：飞行时 `--expert_phy.pusch_receiver_model` 指向带 `buckets/` 的 bundle 就是桶，指向不带的就是全带；判据同上那行日志。
 
 ---
 
