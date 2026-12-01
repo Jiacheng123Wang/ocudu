@@ -6764,3 +6764,6 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 - 复训时直接 `sed` 改 `command.txt` 里的 `--out` 与 `--seed`，其余不动；
 - 126 的 1070 约 37 min/轮，120 轮 ≈ 74 h；107/211 见各自日志；
 - 若中途崩溃：`--resume` 从最后一轮 `depth3_last.keras` 续，seed 保持不变（续跑不重抽种子）。
+- ★★ **停机顺序（2026-12-01 实测教训）**：126 上的旧 #5 种子 run 由 `supervise_126_cebd_s20261106.sh` 守护（循环重启）。
+  **只杀 trainer 会被 60 s 后自动拉起**，于是 126 上同时出现两个训练（各占 ~3.2 GB，GPU 被分掉一半，新 run 的 e1 从 ~37 min 拖到 58 min）。
+  ★ **要停这类 run，必须先杀 supervisor、再杀 trainer**；旧 run 停在 **e20**，没有到 e77–e80 尾巴。
