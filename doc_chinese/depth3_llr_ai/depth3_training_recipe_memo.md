@@ -549,3 +549,72 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 **⇒ ★ 记录这条判断的由来**：我们曾**假设**"减输出头能省时间"，但从未测过；
    既然实测表明 dense/dw、算子数对延迟影响都很小（见 `ane_latency_curve.md` §11），
    **"省头"这个假设应当收回**，改为"先用 norep 定型、定型后带头上线" ✓
+
+---
+
+## 12. ★★★★★ 2026-12-04 专家训练：**从基座微调 vs 从零训练**（文献调研）
+
+> **为什么写这一节**：我们做过一次"从零的窄带专家"（v1 200K 老 leg，b18 Ce+B+code，40 轮），
+> 1,956 个 256QAM≤8 单元只拿到 **4,994,824**，比基座 **6,105,296 低 18.19%**；而 C（基座 + 59K/200K 微调）
+> 是 **6,178,376（+1.2%）**。这不是我们独有的现象——公开文献在**语音、神经接收机、MIMO、MoE 专家**上
+> 都有同样的结论：**目标域窄、数据有限/有偏移时，从基座微调（或 upcycle）优于从零训练**。
+
+### 12.1 结论（先给判据）
+
+| 场景 | 文献结论 | 我们的对应 |
+|---|---|---|
+| 目标域窄、数据有限、与基座有偏移 | **微调/upcycle 优于从零** | C +1.2% vs 专家 −18% |
+| 目标域数据**又大又代表性**、离基座远 | 从零可能反超 | v1 200K **不满足**（老 leg、4–5 PRB 96×、2–3/28+ 欠采样）|
+| 数据**极稀缺**、纯微调过拟合 | **specialized pretraining（SPT）**：把领域数据在预训练阶段就重复加入 | 可选的第三条路 |
+| 多专家/多桶 | **upcycling**：共享主干 + 从基座复制出专家 + 路由器 | 7 桶专家应走这条，而不是 7 套从零权重 |
+
+### 12.2 专家/MoE：从基座 upcycle，而不是从零
+
+| 文献 | 结论 | 链接 |
+|---|---|---|
+| **UME: Upcycling MoE for ASR** | 预训练 dense → MoE，复用权重；**比同规模从零快 86.7%，精度更高** | https://arxiv.org/abs/2412.17507 |
+| **Nexus: Adaptive Upcycling**（ACL 2025）| "从零训练 MoE 太贵，多数人只能微调"；upcycling + 路由器接入新专家 | https://aclanthology.org/2025.findings-emnlp.1323/ |
+| **Sparse Upcycling 综述** | 把 dense checkpoint 转 MoE，目的就是**避免从零** | https://zenodo.org/records/21610062 |
+| **DS-Upcycling** | 多领域专家用 upcycling，**优于 LoRA 多适配器** | https://arxiv.org/html/2610.40091 |
+| **Symphony-MoE**（AAAI 2026）| 多预训练模型作专家来源，**避免从零训练 MoE** | https://dl.acm.org/doi/10.1609/aaai.v40i31.39847 |
+
+### 12.3 领域自适应：微调 > 从零（数据有限/有偏移）
+
+| 文献 | 结论 | 链接 |
+|---|---|---|
+| **Speech Enhancement → Singing Voice Separation** | 目标域数据有限；**全量微调/LoRA 比同结构从零高 0.29–1.8 dB SDR** | https://ieeexplore.ieee.org/document/11798041 |
+| **Meta-Learning Universal Neural Receiver** | **直接对应我们**：新场景几秒微调即可，**与直接在该场景训练相当甚至更好** | https://ieeexplore.ieee.org/document/10765768 |
+| **MIMO 神经接收机迁移学习** | 源域预训练 → 目标域微调，**而不是从零**；小数据提升明显 | https://github.com/CENTRIC-WP3/Transfer-Learning-Techniques-for-MIMO-Neural-Receivers/blob/main/FineTuning.py |
+| **MIMO 迁移学习（期刊）** | 预训练模型适配目标域，减少重训 | https://www.tandfonline.com/doi/pdf/10.1080/23311916.2025.2602250 |
+| **多语言 NMT 低资源微调** | 高资源预训练 + 低资源微调，**优于低资源从零** | https://arxiv.org/abs/1912.11625 |
+| **Microsoft 微调指南** | 微调**需要的数据远少于从零** | https://learn.microsoft.com/lb-lu/windows/ai/fine-tuning |
+
+### 12.4 反例与边界（必须一起记）
+
+| 文献 | 条件 | 链接 |
+|---|---|---|
+| **Less-forgetful Learning** | **新域数据足够多时，从零在新域上最好**；微调优势出现在新域数据少时 | https://ar5iv.labs.arxiv.org/html/1711.05959 |
+| **From Scratch vs Pre-trained: 数据量阈值** | 极小模型/极小数据（1–5 MB）从零可能靠记忆取胜；**>10 MB 预训练更好**（不直接等价于我们的 200K PHY 样本）| https://zenodo.org/records/17080914 |
+| **The Finetuner's Fallacy** | **纯微调在数据稀缺时会过拟合并遗忘**；建议 **SPT**（领域数据在预训练阶段重复加入）| https://arxiv.org/abs/2603.16177 |
+| **Pretraining Helps When Capacity Allows** | 容量极小的模型，预训练收益有限 | https://arxiv.org/abs/2508.02927 |
+| **SpectralEarth** | 预训练通常有帮助，但某些 CNN 全量微调与从零持平；ViT 受益更大 | https://ieeexplore.ieee.org/abstract/document/11045062 |
+
+### 12.5 映射到我们的证据
+
+| 我们的现象 | 文献解释 |
+|---|---|
+| 从零专家 4,994,824（−18.19%）| 目标域**有偏**（4–5 PRB 96×、2–3/28+ 欠采样、HARQ 50%、老 leg 为主）+ **没有 1121 先验** |
+| C 6,178,376（+1.2%）| 基座 #13 已在 1121/1102a 预训练；微调只补窄带 ⇒ 符合"微调 > 从零" |
+| 专家亏在 4–5 PRB 299,776、self_hard 929,544；easy 0、KO +28,104 | 偏移集中在 4–5 PRB 的 self_hard；**数据分布问题**，不是容量/轮数 |
+| 专家 val BER 10.47% 但交付比特不升 | 平均 BCE 掩盖 4–5 PRB 尾部；per-TB all-or-nothing 下边界 TB 仍全丢 |
+
+### 12.6 配方层面的结论
+
+1. **默认路线：基座 + 少量 in-domain 微调**（C、#4+FT），**不要从零重训**；
+2. **从零只在"目标域数据大、代表性好、离基座远"时才值得**；v1 200K 不满足；
+3. **若一定要从零/新专家**：用 **SPT**（领域数据在预训练阶段重复）或 **upcycling**（共享主干 + 专家 + 路由器）；
+4. **7 桶专家**：走 **upcycling（共享主干 + 7 个 adapter/head）**，不要 7 套从零权重——数据/参数都不允许（见 `expert_census.py` 的每桶样本普查）；
+5. **判据**：任何"专家"先问"它的起点是不是已测过的基座"；不是的话，先做基座+微调对照，再决定是否从零。
+
+**⇒ 相关文档**：`narrow_256qam_dataset_distribution.md`（v1 的分布偏移与尺子覆盖）、
+`models_above_cpu_delivery.md`（#1/#3/#4 的尺子成绩）、`architecture_levers_beyond_width.md` §115（MoE/专家）。
