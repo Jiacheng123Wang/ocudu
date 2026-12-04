@@ -6874,3 +6874,18 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 日志 | 203 `~/ai_depth3/runs/ruler_Ce_ftD_e20swa.log` |
 | bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/Ce_ftD_e20swa/` |
 | SWA 备份 | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b18dense_ftD_ce120d_mix_e20swa/` |
+
+**(h) ★★★★★ 2026-12-04 16:54 #4 的换种子复现：11 919 096（+3.06%）——复现成功，种子间差 0.19 pp**
+
+| 臂（18 块 Ce，无 SE，e81–e120 余弦到 1e-4）| 种子 | 尺子 self | vs CPU |
+|---|---|---|---|
+| **#4（原）** | 20261105 | **11 940 720** | **+3.24%** |
+| ★ **本条（换种子）** | **20261203** | ★ **11 919 096** | ★ **+3.06%** |
+| **差** | — | ★ **−21 624（−0.19 pp）** | — |
+
+**⇒ ★★★ 读法**：
+1. ★ **配方可复现**：换种子后仍在 **+3.0% 以上**，与原点的差距 **0.19 pp** 落在 memo 记录的"同轨迹 checkpoint 方差 0.2–0.4 pp"之内；
+2. ★ **报告应按区间**：这条配方在 18 块 Ce 上的交付是 **+3.06% ～ +3.24%（两个种子）**，而不是单点 +3.24%；
+3. ★ 该结果同时验证了 126 的 **BFC 分配器**修复：e117 之后的三轮在 BFC 下无崩溃跑完，产出的末端 SWA 正常可测。
+
+**归档**：bundle `Ce18s20261203_e120swa`（203，`BUNDLE_FILES 54cc8b49…`，sidecar `s_llr=20`）；CSV `ruler_Ce18s20261203_e120swa.csv`；日志同名 `.log`；本机 `~/ai_depth3/measure_20261127/`。
