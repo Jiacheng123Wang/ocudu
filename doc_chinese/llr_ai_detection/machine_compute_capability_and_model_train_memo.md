@@ -1449,6 +1449,78 @@ require_gpu            # 没有 GPU ⇒ exit 2（FORCE_CPU=1 可显式绕过）
 
 ---
 
+## 4.2 ★★★★★ 2026-12-04 **211／126 补上 `LD_LIBRARY_PATH`：只有 107 设过，另外两台一直在"能用到就算"的状态**
+
+**(a) ★★★ 现场：TF 2.21 的 pip wheel ＋ pip 的 CUDA，**装在哪里**
+
+| 机器 | venv | TF | CUDA / cuDNN（**都是 pip 包**）| 驱动 | 卡 |
+|---|---|---|---|---|---|
+| **211** | `~/work/ai_phy_train/.venv`（Python 3.12.3）| **2.21.0** | cublas **12.9.3.13**／cudnn **9.28.1.4**／cuda-runtime **12.9.79**（cu12）| 595.99.02 | RTX 3060 Ti 8 GB |
+| **126** | `~/work/ai_phy_train/.venv216` | **2.16.1** | cublas **12.3.4.1**／cudnn **8.9.7.29**／cuda-runtime **12.3.101**（cu12）| 580.178.04 | GTX 1070 8 GB |
+| **107** | `~/work/ai_phy_train/.venv` | **2.21.0** | 同 211 系列（cu12）| 580.196.07 | RTX 3060 Laptop 6 GB |
+
+⇒ ★ **TensorFlow 只存在于 venv 里**（`/usr/bin/python3` 没有 TF），CUDA/cuDNN 也**不是系统 CUDA**，而是同一 venv 的
+`site-packages/nvidia/*/lib`（`cublas`／`cudnn`／`cufft`／`curand`／`cusolver`／`cusparse`／`nccl`／`nvjitlink`／`cuda_runtime`）。
+
+**(b) ★★★★★ 实测：同一个 venv，只差一个环境变量**
+
+| 环境 | `tf.config.list_physical_devices()` |
+|---|---|
+| 不设 `LD_LIBRARY_PATH`（211，2026-12-04 实测）| ★ **`['CPU']`** ← 静默只有 CPU |
+| 设了（`NV=…/nvidia/*/lib`）| ★ **`['CPU', 'GPU']`**、`GPU:0` ✓ |
+
+⇒ 机理：TF 2.21 的 wheel 在**运行时** dlopen `libcudnn.so.9`／`libcublas.so.12`，**不会**自己把
+`site-packages/nvidia/*/lib` 加进 loader 搜索路径；缺了它只打一行 `Could not find cuda drivers` 就回落到 CPU，
+**日志不报错、训练照跑**——§4.1 那次 107 的事故（1.95 h/轮、GPU 0%）就是这个，11-27 107 驱动升级后那次
+`StreamExecutor [0]: Host` 也是这个。
+
+**(c) ★★★★★ 为什么"写进 `.bashrc`"还不够——Ubuntu 的交互守卫**
+
+Ubuntu 默认 `.bashrc` 开头有
+```bash
+case $- in *i*) ;; *) return;; esac   # 非交互 shell 直接 return
+```
+⇒ 追加在文件末尾的 `ocudu-cuda-libs` 块**只对交互 shell 生效**。2026-12-04 在两台上实测：
+
+| 调用方式 | `LD_LIBRARY_PATH` |
+|---|---|
+| `bash -ic '…'`（交互）| ★ **已设置**（211 长度 1 027；126 长度 1 052，起始为 venv 的 `nvidia/cublas/lib`）|
+| `bash -lc '…'`（登录、非交互）| ★ **空**（提前 `return` 了）|
+| `ssh host 'cmd'`、`nohup`、`supervisor`、`cron` | ★ **空** ⇒ **必须由启动脚本自己 export** |
+
+⇒ ★★★ **规则**：`~/.bashrc` 只当"人登录时顺手能用"；**任何非交互启动路径都必须显式 export**（现有 `run_*.sh` 与
+`supervise_*.sh` 的第 2–4 行都做了这件事，这是它们存在的原因，不是冗余）。
+
+**(d) ★★★ 2026-12-04 做了什么**
+
+| 机器 | 动作 |
+|---|---|
+| **211** | `~/.bashrc` 末尾追加 `ocudu-cuda-libs` 块（venv `.venv`）；把历史遗留的 **`export LD_LABRARY_PATH=${LD_LIBRARY_PATH},/usr/local/lib`**（★ 变量名拼错成 `LD_LABRARY`、分隔符用了**逗号**、指向 `/usr/local/lib`，从未生效但看起来像已设过）注释掉并注明原因；备份 `~/.bashrc.bak-20261204` |
+| **126** | 同样追加该块（venv `.venv216`，TF 2.16.1 系列）；备份 `~/.bashrc.bak-20261204` |
+| **107** | 2026-11-06 已有该块（§4.1），本次未改 |
+
+**(e) ★★ 验证（两台都过）**
+
+```bash
+bash -ic 'echo ${#LD_LIBRARY_PATH}'                       # 211: 1027 ／ 126: 1052（非 0 即生效）
+bash -ic 'cd ~/work/ai_phy_train && .venv/bin/python -c   "import tensorflow as tf; print([d.device_type for d in tf.config.list_physical_devices()])"'
+# 期望：['CPU', 'GPU']   ← 2026-12-04 在 211 与 126 上均实测通过
+```
+
+**(f) ★★★★ 顺带记下的显存分配器结论（同一天的两次故障）**
+
+| 机器 | 卡 | 该用什么 | 原因 |
+|---|---|---|---|
+| **126** | 8 GB | ★ **默认 BFC**（必要时 `TF_FORCE_GPU_ALLOW_GROWTH=true`）| 18 块模型峰值仅 **2.16 GiB**；2026-12-04 e117 崩在 **`cuMemAllocAsync failed to allocate 2.02 GB: out of memory`**，而卡上**空闲 4.4 GB**、池上限 7.25 GiB ⇒ **异步池碎片化**（1 752 万次分配后），换 BFC 后 3 轮跑完 ✓ |
+| **107** | 6 GB | ★ **`cuda_malloc_async`** ＋ 守护重试 | 36 块 ＋ batch 16 用 BFC 在 XLA 编译期直接 OOM；async 是唯一装得下的，代价是偶发 `cudaFreeAsync … invalid argument`，只能靠"每轮落盘 ＋ 自动续训"兜住 |
+
+⇒ ★ **判据**：**先看 `nvidia-smi` 的利用率与日志里的 `Created device … GPU:0`**；训练"在跑但不见效"时，先分清是
+**掉到 CPU**（(b)）、**异步池碎片**（(f)）、还是**驱动/库不匹配**（`nvidia-smi` 报 `NVML: Driver/library version
+mismatch`，需要重启或 pin 住驱动）。
+
+
+---
+
 ## 附录 B（2026-11-11）：221 的一次死机与 72 块深模型的处置
 
 **(a) 事故**
