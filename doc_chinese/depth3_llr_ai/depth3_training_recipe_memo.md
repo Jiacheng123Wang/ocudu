@@ -616,5 +616,6 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 4. **7 桶专家**：走 **upcycling（共享主干 + 7 个 adapter/head）**，不要 7 套从零权重——数据/参数都不允许（见 `expert_census.py` 的每桶样本普查）；
 5. **判据**：任何"专家"先问"它的起点是不是已测过的基座"；不是的话，先做基座+微调对照，再决定是否从零。
 
-**⇒ 相关文档**：`narrow_256qam_dataset_distribution.md`（v1 的分布偏移与尺子覆盖）、
+**⇒ 相关文档**：`w2v4_dataset_extraction_memo.md`（全带 + 悬崖带重采样的数据配方）、
+`narrow_256qam_dataset_distribution.md`（v1 的分布偏移与尺子覆盖）、
 `models_above_cpu_delivery.md`（#1/#3/#4 的尺子成绩）、`architecture_levers_beyond_width.md` §115（MoE/专家）。
