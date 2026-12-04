@@ -385,6 +385,27 @@ class ChannelGate(tf.keras.layers.Layer):
 
 
 @tf.keras.utils.register_keras_serializable(package="ocudu")
+class MaskedGlobalAverage(tf.keras.layers.Layer):
+    """Squeeze over the allocation mask instead of the whole window.
+
+    WHY. The SE squeeze is `GlobalAveragePooling2D`, so it divides by W*14: a bucket at W=180 and the full band at
+    W=612 feed the gate different statistics even for the same allocation, and the gate then differs everywhere (not
+    just at the edge). The allocation mask is already a channel of the plane (CH_ALLOCATION), so dividing by the
+    mask's count makes the statistic independent of W -- the same allocation gives the same gate in every bucket.
+    Selected by `--se-squeeze alloc`; the default `global` keeps every existing checkpoint byte-compatible.
+    """
+
+    def call(self, x):
+        m = x[..., D3.SP_ALLOCATION:D3.SP_ALLOCATION + 1]
+        num = tf.reduce_sum(x * m, axis=[1, 2])
+        den = tf.reduce_sum(m, axis=[1, 2])
+        return num / (den + 1e-6)
+
+    def get_config(self):
+        return super().get_config()
+
+
+@tf.keras.utils.register_keras_serializable(package="ocudu")
 class StepBias(tf.keras.layers.Layer):
     """The per-iteration channel bias of a STATICALLY UNROLLED recurrent trunk.
 
@@ -519,7 +540,8 @@ class FoldedScaleConv(tf.keras.layers.Layer):
 # a fourth custom layer cannot be added to one site and forgotten at the other. The names are unchanged, which is
 # what keeps `depth3_best.keras`, `depth3_last.keras` and `snapshots/*.keras` loadable exactly as before.
 CUSTOM_OBJECTS = {"FoldedScaleConv": FoldedScaleConv, "MaskedSmooth": MaskedSmooth,
-                  "ChannelGate": ChannelGate, "StepBias": StepBias}
+                  "ChannelGate": ChannelGate, "StepBias": StepBias,
+                  "MaskedGlobalAverage": MaskedGlobalAverage}
 
 
 def init_dense_skip_as_sum(model):
@@ -569,7 +591,8 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
           dense_bottleneck=0, fuse_relu=False,
           layout="folded", in_channels=D3.NOF_CHANNELS_SPATIAL, cond=False,
           dilations=DILATIONS, ksize=3, groups=1, noise_to_llr=False, ce_aux=False, llr_post=False,
-          cst_head=False, sym_aux=False, mlp_expand=1, se=False, se_ratio=8, dense_skip=False, dense_skip_entry=False,
+          cst_head=False, sym_aux=False, mlp_expand=1, se=False, se_ratio=8, se_squeeze="global",
+          dense_skip=False, dense_skip_entry=False,
           dense_skip_depth=1, recurrent_blocks=6, recurrent_loops=0):
     """The contract's graph: the plane in, the reporting heads out.
 
@@ -680,8 +703,11 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                 relu_b = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")
                 se_layers = None
                 if se:
+                    squeeze = (MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")
+                               if se_squeeze == "alloc" else
+                               tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap"))
                     se_layers = (
-                        tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap"),
+                        squeeze,
                         tf.keras.layers.Dense(max(4, c_hid // se_ratio), activation="relu",
                                               dtype=keras_dtype, name=f"se{i}_fc1"),
                         tf.keras.layers.Dense(c_hid, activation="sigmoid", dtype=keras_dtype,
@@ -776,7 +802,10 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                 # (which is why they can stack), and it costs about two hundred parameters and no extra MACs per
                 # element, so it cannot move the 500 us budget. The squeeze is a global average over the allocation
                 # plane, the excite is a two-layer bottleneck, and the gate multiplies the block's output.
-                z = tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap")(block)
+                if se_squeeze == "alloc":
+                    z = MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")(block)
+                else:
+                    z = tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap")(block)
                 z = tf.keras.layers.Dense(max(4, c_hid // se_ratio), activation="relu",
                                           dtype=keras_dtype, name=f"se{i}_fc1")(z)
                 z = tf.keras.layers.Dense(c_hid, activation="sigmoid", dtype=keras_dtype, name=f"se{i}_fc2")(z)
@@ -1875,9 +1904,12 @@ def trunk_flags_from_source(source, layout):
 
     se = "se0_gap" in name_set
     se_ratio = 8
+    se_squeeze = "global"
     if se:
         units = int(source.get_layer("se0_fc1").kernel.shape[1])
         se_ratio = max(1, c_hid // units) if units else 8
+        if isinstance(source.get_layer("se0_gap"), MaskedGlobalAverage):
+            se_squeeze = "alloc"
 
     mlp_expand = 1.0
     if "pw0a_1x1" in name_set:
@@ -1941,7 +1973,8 @@ def trunk_flags_from_source(source, layout):
         cond=cond, reporting_heads=reporting, dense=(kind == "cv"), dense_bottleneck=dense_bottleneck,
         fuse_relu=fuse_relu, dilations=dilations, ksize=ksize, groups=groups, noise_to_llr=noise_to_llr,
         ce_aux=False, llr_post=llr_post, cst_head=cst_head, sym_aux=False, mlp_expand=mlp_expand, se=se,
-        se_ratio=se_ratio, dense_skip=dense_skip or dense_skip_entry or (dense_skip_depth > 1),
+        se_ratio=se_ratio, se_squeeze=se_squeeze,
+        dense_skip=dense_skip or dense_skip_entry or (dense_skip_depth > 1),
         dense_skip_entry=dense_skip_entry, dense_skip_depth=dense_skip_depth,
         recurrent_blocks=recurrent_blocks, recurrent_loops=recurrent_loops)
     summary = (f"{blocks} blocks, {kind} k={ksize}, c_hid {c_hid}, dilations {dilations}, groups {groups}, "
@@ -2040,6 +2073,7 @@ def export_buckets(args, parser, source=None):
                            ksize=args.kernel_size, groups=args.groups, noise_to_llr=args.noise_to_llr, ce_aux=False,
                            llr_post=args.llr_post, cst_head=args.cst_head, sym_aux=False,
                            mlp_expand=args.mlp_expand, se=args.se, se_ratio=args.se_ratio,
+                           se_squeeze=args.se_squeeze,
                            dense_skip=args.dense_skip or args.dense_skip_entry or (args.dense_skip_depth > 1),
                            dense_skip_entry=args.dense_skip_entry, dense_skip_depth=args.dense_skip_depth,
                            recurrent_blocks=args.recurrent_blocks, recurrent_loops=args.recurrent_loops)
@@ -2177,6 +2211,10 @@ def main():
                              "--mlp-expand; about two hundred parameters and no extra per-element MACs")
     parser.add_argument("--se-ratio", type=int, default=8, metavar="R",
                         help="bottleneck ratio of the squeeze-excite gate (channels // R); default 8")
+    parser.add_argument("--se-squeeze", choices=["global", "alloc"], default="global",
+                        help="where the SE squeeze averages: 'global' over the whole window (the old behaviour, "
+                             "width-dependent) or 'alloc' over the allocation mask only (width-invariant; the bucket "
+                             "then sees the same gate as the full band)")
     parser.add_argument("--mlp-expand", type=float, default=1.0, metavar="R",
                         help="expansion ratio of the pointwise block (1 = the current single 1x1; 2 doubles the "
                              "channel width inside the residual, adding a second 1x1 and a ReLU per block)")
@@ -2586,7 +2624,7 @@ def main():
                             dense_bottleneck=args.dense_bottleneck, fuse_relu=args.fuse_relu,
                             layout=args.layout, in_channels=in_channels, cond=args.modcond,
                             dilations=args.dilations, ksize=args.kernel_size, groups=args.groups,
-                            noise_to_llr=args.noise_to_llr, ce_aux=args.ce_head, llr_post=args.llr_post, cst_head=args.cst_head, sym_aux=args.sym_aux, mlp_expand=args.mlp_expand, se=args.se, se_ratio=args.se_ratio, dense_skip=args.dense_skip or args.dense_skip_entry or args.dense_skip_depth > 1,
+                            noise_to_llr=args.noise_to_llr, ce_aux=args.ce_head, llr_post=args.llr_post, cst_head=args.cst_head, sym_aux=args.sym_aux, mlp_expand=args.mlp_expand, se=args.se, se_ratio=args.se_ratio, se_squeeze=args.se_squeeze, dense_skip=args.dense_skip or args.dense_skip_entry or args.dense_skip_depth > 1,
                             dense_skip_entry=args.dense_skip_entry,
                             dense_skip_depth=args.dense_skip_depth,
                             recurrent_blocks=args.recurrent_blocks,
