@@ -2707,7 +2707,14 @@ def main():
                   llr_linear=args.llr_linear, dense=args.dense_blocks,
                   dense_bottleneck=args.dense_bottleneck, layout=args.layout, fuse_relu=args.fuse_relu,
                   in_channels=in_channels, cond=args.modcond, dilations=args.dilations, ksize=args.kernel_size, groups=args.groups,
-                  noise_to_llr=args.noise_to_llr, ce_aux=args.ce_head, llr_post=args.llr_post, cst_head=args.cst_head, sym_aux=args.sym_aux, mlp_expand=args.mlp_expand, se=args.se, se_ratio=args.se_ratio, dense_skip=args.dense_skip or args.dense_skip_entry or args.dense_skip_depth > 1,
+                  noise_to_llr=args.noise_to_llr, ce_aux=args.ce_head, llr_post=args.llr_post, cst_head=args.cst_head, sym_aux=args.sym_aux, mlp_expand=args.mlp_expand, se=args.se, se_ratio=args.se_ratio,
+                  # ★ THE SQUEEZE MODE MUST BE PASSED HERE TOO. The export path below passes it, but this
+                  # fresh-training call did not, so `--se-squeeze alloc` built a GlobalAveragePooling2D gate
+                  # and the flag was a no-op for every from-scratch run: the model trained with the
+                  # width-DEPENDENT squeeze while the command line said otherwise (caught by loading a
+                  # one-epoch smoke model and reading the layer type of se0_gap).
+                  se_squeeze=args.se_squeeze,
+                  dense_skip=args.dense_skip or args.dense_skip_entry or args.dense_skip_depth > 1,
                     dense_skip_entry=args.dense_skip_entry,
                     dense_skip_depth=args.dense_skip_depth,
                   recurrent_blocks=args.recurrent_blocks, recurrent_loops=args.recurrent_loops,
