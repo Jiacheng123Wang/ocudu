@@ -95,13 +95,29 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 
 ---
 
-## 8. 实测回填
+## 8. 工具链与实测回填
+
+### 8.1 工具链（谁在什么阶段做了什么）
+
+| 阶段 | 工具/脚本 | 位置 | 作用 |
+|---|---|---|---|
+| **母集扫描** | `scan_w2.py` / `scan_s2_amc.py`（numpy）| 211 的 `/tmp/` | 只读元数据（`qm`/`alloc_nof_prb`/`snr_nominal`/`iterations`/`source`），统计 PRB×SNR×qm×iterations 的可用量；输出 `/tmp/w2_scan.json`、`/tmp/s2_amc_scan.json` |
+| **配额与抽取** | `make_s2w2v1.py`（numpy）| `doc_chinese/depth3_llr_ai/work_tmp/analysis/` | 按 3× 预算和 PRB×SNR 分箱配额，从 w2 + s2_amc 的 8.6M 行选 550,872；用 `np.lib.format.open_memmap` 逐数组写 `X/H/bits/.../iterations/units`，并写 `manifest.json` + `selection.csv` |
+| **运行** | `ssh nuc5GC` + `scp` + `nohup python3 make_s2w2v1.py` | 211 | 后台运行；日志 `~/work/ai_phy_train/logs/make_s2w2v1.log` |
+| **校验** | `python3` + `numpy`（读回输出数组）| 211 | 总行数、各层量、`qm`/`prb`/`snr`/`iterations` 分布、悬崖 hard 比例、1,956 单元覆盖 |
+| **训练** | `train_depth3.py`（b18 + `--se-squeeze alloc`）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/` | 用 s2w2v1 训练全带模型 |
+| **桶导出** | `make_bucket_bundle.sh`（8 宽度）| `doc_chinese/depth3_llr_ai/` | 导出 108–612 的 8 个桶 |
+| **测量** | `measure_arm.py`（203 官方二进制）| `doc_chinese/depth3_llr_ai/` | 5,000 全带 + 1,956 桶/全带 |
+
+### 8.2 实测回填（抽取进行中，待完成）
 
 | 项 | 值 |
 |---|---|
-| 抽取脚本 | `doc_chinese/depth3_llr_ai/work_tmp/analysis/make_s2w2v1.py`（待建）|
-| 产物路径（211）| `~/work/ai_phy_train/data/datasets_s2w2v1`（待建）|
-| 总行数 | 待填（目标 550,872）|
+| 抽取脚本 | `doc_chinese/depth3_llr_ai/work_tmp/analysis/make_s2w2v1.py` |
+| 扫描脚本 | `/tmp/scan_w2.py`、`/tmp/scan_s2_amc.py`（211）|
+| 产物路径（211）| `~/work/ai_phy_train/data/datasets_s2w2v1` |
+| 总行数 | **532,426**（选中；目标 550,872，少 3.3%）|
 | 全带基座 / 悬崖 / hard / >8 / easy | 待填（目标 485,872 / 20K / 10K / 20K / 15K）|
 | 悬崖 hard 比例 | 待填（目标 ≥50%）|
 | 与 w2v3c 的分布偏差 | 待填 |
+| 状态 | 2026-12-04 16:00 抽取运行中（`X.npy` 21 GB / 约 66 GB）|
