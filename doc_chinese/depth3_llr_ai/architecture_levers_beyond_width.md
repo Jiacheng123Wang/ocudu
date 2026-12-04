@@ -6817,3 +6817,60 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 日志 | 203 `~/ai_depth3/runs/ruler_CeB36_s20261201_e120swa.log` |
 | bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/CeB36_s20261201_e120swa/` |
 | SWA 备份 | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b36dense_se_s20261201_e120swa/` |
+
+---
+
+## 124. ★★★★★ 2026-12-04 09:38 **从 Ce120d 初始化、窄带 256QAM mix 微调 20 轮：11 877 024（+2.69%）—— 窄带小赚，宽带大亏**
+
+**(a) ★★ 模型与产物**
+
+| 项 | 值 |
+|---|---|
+| run | 211 `d3_w2v3c_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry_ftD_ce120d_mix_e20`（e20 完成）|
+| 架构 | c32 / **18 块** / spatial / dense / `--dense-skip-entry`（**无 SE**），**243 337 参数** |
+| ★ 初始化 | ★ **`--init e120dswa.keras`**（即 Ce120d 的 e117–e120 SWA，排行榜 #4）|
+| ★ 微调数据 | `datasets_narrow_256QAM_mix`（**259 295 样本**），`--qm 8 --prb-max 8`（256QAM、≤8 PRB），**lr 1e-4**，20 轮 |
+| 产物 | ★ **e17–e20 末端 SWA**（150 张量；`e20swa.keras` sha `bc93cb5a…`；快照 sha `ef108cbd…`/`ef70e2fa…`/`6c1f2215…`/`bc43f204…`）|
+| bundle | `BUNDLE_FILES 305e35ad…`；sidecar `s_llr=20` |
+| 回放 | 203 `55a6a136…`、`47dcad0d…`、npu/generic、PURE；09:38:05 → 09:47:17 |
+| CSV | `ruler_Ce_ftD_e20swa.csv`（sha `7962943e…`）|
+
+**(b) ★★★ 结果**
+
+| 项 | 值 |
+|---|---|
+| OK | **4 186 / 5 000（83.72%）** |
+| 交付比特 | ★ **11 877 024** |
+| vs CPU | **+311 592（+2.69%）**，CI **[+246 376, +383 864]**，McNemar **91 : 10**，p=1.7×10⁻¹⁵ |
+| vs 父模型 **Ce120d**（11 940 720）| ★★ **−63 696（−0.53%）**，CI [−98 736, −30 400]，McNemar 7:55，**p=2.4×10⁻⁹** |
+
+**(c) ★★★★★ 按宽度分解：目标是赚的，宽带是亏的**
+
+| 宽度 | ftD − CPU | 父模型 − CPU | ★ ftD − 父模型 |
+|---|---|---|---|
+| ≤3 PRB | +39 128（+16 OK）| +37 616（+18 OK）| ★ **+1 512** |
+| ≤8 PRB | +248 448（+55 OK）| +235 608（+52 OK）| ★ **+12 840** |
+| ≤24 PRB | −808（−1 OK）| +808（+1 OK）| −1 616 |
+| ★ >24 PRB | **+24 824（+11 OK）** | **+101 256（+58 OK）** | ★ **−76 432** |
+| 合计 | +311 592 | +375 288 | **−63 696** |
+
+**⇒ ★★ 微调确实在目标格（≤3/≤8 PRB）上小赚（合计 +14 352），但 >24 PRB 回退 −76 432（少 47 个 OK）**
+**⇒ 这是典型的"窄带微调导致宽带遗忘"：净效果是 −0.53%，不如父模型。**
+
+**(d) ★★ 读数**
+
+1. ★★ **作为通用模型：净亏**，不应替换 Ce120d；
+2. ★ **作为"窄带专用"模型：有一点价值**——在 ≤3/≤8 上比父模型好 +14 352（+0.10% of ruler），
+   但这只有**按宽度路由（窄带走 ftD、宽带走父模型）**时才能兑现；单独用会亏在宽带；
+3. ★ 微调只用了 20 轮、lr 1e-4、259k 窄带样本；若继续，应**混入宽带样本做回放（replay）**，
+   或对宽带加正则/冻结部分层，避免遗忘；
+4. ★ 与 A（mlp2）相比，这个微调**不是架构改动**，只是数据分布切换，遗忘是可预期的。
+
+**(e) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| CSV | 203 `~/ai_depth3/runs/ruler_Ce_ftD_e20swa.csv`；本机 `~/ai_depth3/measure_20261127/`（sha `7962943e…`）|
+| 日志 | 203 `~/ai_depth3/runs/ruler_Ce_ftD_e20swa.log` |
+| bundle ＋ provenance | 203 `~/ai_depth3/gate_ai_models/bundles/Ce_ftD_e20swa/` |
+| SWA 备份 | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b18dense_ftD_ce120d_mix_e20swa/` |
