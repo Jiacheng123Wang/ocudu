@@ -15,7 +15,7 @@ d3_<ds>_c<C>b<B>_<recipe>_e<EP>[best]
 | 段 | 含义 | 取值 |
 |---|---|---|
 | `d3` | 家族前缀（depth3）| 固定 |
-| `<ds>` | ★ **训练语料** | `w2`（166 495）｜★ `w2v3c`（**183 624** = w2v1 全量 ＋ s2_amc 2PRB 补集，**不含 1102a**）｜`e17`（99 097）｜`e17x40k`（43 523）｜`s2x8k`（8k 抽取）｜`e4`（旧 43 902）|
+| `<ds>` | ★ **训练语料** | `w2`（166 495）｜★ `w2v3c`（**183 624** = w2v1 全量 ＋ s2_amc 2PRB 补集，**不含 1102a**）｜★ `s2w2v1`（**532 426** = s2_amc ＋ w2 按 PRB×SNR×qm×iterations 每格 3× 配额抽取，manifest seed 20261204；文件契约与 w2v3c 相同：X 612×64 folded、bits 7344，训练用 `--layout spatial` 折成 16 通道）｜`e17`（99 097）｜`e17x40k`（43 523）｜`s2x8k`（8k 抽取）｜`e4`（旧 43 902）|
 | `c<C>` | ★ **宽度**（通道数）| `c32`｜`c128`｜`c256`｜`c512` |
 | `b<B>` | ★ **块数** | `b12`｜`b18`｜★ `b36`（2026-11-24 起的深网络，见 §10）|
 | `<recipe>` | ★ **配方标签**，`-` 连接 | 见 §2 |
@@ -285,6 +285,7 @@ d3_w2v1_c32b18dw_e2e-cond-norep-sw2s3_e20
 | ★ `dskip` | `--dense-skip` | 每块的残差和换成**跨块 dense 连接**（拼接 state＋本块输出，1×1 投回 C）| **224 905**（dense 186 889 之上 +38 016）| `…-sw2s3-dskip_e40`（107）|
 | ★ `dskip-entry` | `--dense-skip-entry` | 在 dskip 之上再把**入口特征**（接收信号＋Qm 条件，非线性之前）喂给每块；**隐含 dskip**，每块多一个 C→C 1×1 | **243 337**（dskip 之上 +18 432）；c32**b36** ＝ **485 833** | `…-sw2s3-dskip-entry_e80`（211）|
 | ★ `se` | `--se` | 每块 **squeeze-excite** 通道注意力（lever B），不加逐元素 MAC | ★ **+292/块**（b18 +5 256 → 248 593；b36 +10 512 → 496 345）| `…-dskip-entry-se_e40`（107）|
+| ★ `sealloc` | `--se --se-squeeze alloc` | ★ **掩码 SE**：squeeze 在**分配掩码**上取平均（按分配宽度归一化），让同一分配在窄桶和全带给出同一个门；参数量与 `se` 相同（+292/块），只有归一化口径不同 | 同 `se`（b18 → 248 593）| `…-dskip-entry-sealloc_e40`（211，s2w2v1）|
 | ★ `mlp2` | `--mlp-expand 2` | 点卷积块内升维 2×（多一个 1×1 ＋ ReLU）| 249 745（与 se 同时；mlp2 自身 +57 600）| `…-mlp2-se_e40`（107）|
 | ★ `w<max>` | `--width-weight 1.0 --width-max <max>` | 沿**宽度（PRB）轴**的第二维损失加权（§92，负结果）| 0 | `…-dskip-entry-se_w8_e40`（107）|
 | ★ `suminit` | `--dense-skip-init sum` | dense-skip 投影初始化为**相加解**（§86b，−0.22 pp，已关闭）| 0 | `…-dskip-entry-se-suminit_e40`（§80）|
