@@ -208,3 +208,39 @@ self/harq 从**文件名后缀** `_self`/`_harq` 判断（`source` 字段全是 
 
 脚本 `work_tmp/analysis/make_s2w2v3.py`（按 176 箱 floor+比例抽取），输出 `datasets_s2w2v3`。
 
+### 10.4 self / harq 的分配规则（2026-12-04 定）
+
+每个箱的总配额 `t` 确定后，`self` / `harq` **不是固定 50/50**，而是：
+
+```python
+min_h = ceil(0.10 * t)                       # harq 至少 10%
+nh = max(min_h, round(t * harq_avail / total_avail))
+nh = min(nh, harq_avail)
+if harq_avail < min_h:                       # 不足 10% ⇒ 全抽
+    nh = harq_avail
+ns = min(self_avail, t - nh)                 # 余量给 self
+if ns + nh < t:                              # self 不足时再用 harq 补
+    nh = min(harq_avail, t - ns)
+```
+
+**规则说明**：
+
+| 情形 | 结果 |
+|---|---|
+| 该箱 harq 充足（≥10% 目标）| harq 取 `max(10%, 按可用比例)`，其余给 self |
+| 该箱 harq 不足 10% | **harq 全抽**，其余给 self |
+| 该箱 self 不足 | 用 harq 补足目标（harq 有剩余时）|
+
+**例子**：
+
+| 箱 | harq 可用 | 目标 | 实际 harq | 实际 self |
+|---|---|---|---|---|
+| w2 256QAM `4-8`×`24-26` | 660 | 2,000 | ≥200（10%）| ≈1,800 |
+| s2_amc 256QAM `4-8`×`24-26` | 9,970 | ~10,000 | ≈1,000+（按比例更多）| 其余 |
+| s2_amc 64QAM `4-8`×`20-22` | 90 | 2,000 | **90（全抽，不足 10%=200）** | 1,910 |
+| w2 16QAM `9-24`×`0-6` | 2,604 | 2,000 | ≈1,340（按可用比例 >10%）| ≈660 |
+| 某箱 harq 仅 30 | 30 | 2,000 | **30（全抽）** | 1,970 |
+
+**⇒ 目的**：保证每个箱都有 harq 样本参与训练，同时不让某个箱的 harq 被过度放大（10% 下限 + 可用比例上限 + self 不足时反补）。
+
+
