@@ -7541,3 +7541,5 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 **待补**：v3（550 443，Ce **无 SE**，211 跑）与 v4（137 689，SE/Ce 各一，126/107 跑）仍在训练，到齐后本表补成"数据量 × 注意力"二维对照。
 
 **归档**：bundle `SeAllocV1_e40swa`（203，`BUNDLE_FILES 3233479e…`，sidecar `s_llr=20`）；CSV `ruler_SeAllocV1_e40swa.csv`；日志同名；本机 `~/ai_depth3/measure_20261127/`。
+
+**⇒ ★★★ 登记位置**：s2w2 语料系列的结果**不进主表**（主表比架构），单独登记在 [`s2w2_corpus_leaderboard.md`](s2w2_corpus_leaderboard.md) —— 本条在该表为 **#1**。
