@@ -7543,3 +7543,38 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 **归档**：bundle `SeAllocV1_e40swa`（203，`BUNDLE_FILES 3233479e…`，sidecar `s_llr=20`）；CSV `ruler_SeAllocV1_e40swa.csv`；日志同名；本机 `~/ai_depth3/measure_20261127/`。
 
 **⇒ ★★★ 登记位置**：s2w2 语料系列的结果**不进主表**（主表比架构），单独登记在 [`s2w2_corpus_leaderboard.md`](s2w2_corpus_leaderboard.md) —— 本条在该表为 **#1**。
+
+---
+
+## 136. ★★★★★ 2026-12-06 07:30 **s2w2v4 两条 run 失败：数据集 `snr_nominal` 的 2 个 NaN 让训练从 e1 起就是 NaN**
+
+**(a) ★★ 现象**
+
+| 项 | 事实 |
+|---|---|
+| 126 `s2w2v4_...sealloc_e40` | 已跑完 40 轮，但 **e37–e40 SWA 的 221/222 个张量非有限**（含 e1/e5/e30/e36 快照同样 NaN）|
+| 107 `s2w2v4_...dskip-entry_e40` | 同样 `train nan`、BER 0.4995；**已在 e14 停掉**（无效 run，省 GPU）|
+| 尺子 | 用该 SWA 导出并测量 = **OK 0 / 5 000，0 bit**（全 KO）——不是导出/绑定/runtime 问题，模型权重本身是 NaN |
+
+**(b) ★★★ 根因**
+
+- `datasets_s2w2v4/snr_nominal.npy`（137 689）里有 **2 个 NaN**；其余字段（qm/alloc/nof_tb_bits）干净；
+- finite 部分的 SNR 最低 **−46.71 dB**（v1/v2 是 1.28–34.77，v4 新增了极低 SNR 样本）；
+- 训练用 `--snr-weight 2 --snr-sigma 3` 与 `--loss-norm bits`，NaN 经加权/损失进入梯度 ⇒ **e1 起权重 NaN**；
+- 这与 SE/掩码 SE 无关：107 的**无 SE** v4 run 同样 NaN。
+
+**(c) ★★ 修复与下一步**
+
+1. ★ **最小修复**：把 `snr_nominal` 的 2 个 NaN 置为有限下限（如 −46.71 或 1st percentile），不动其他数组/索引；或过滤这 2 个样本（需重建 manifest/index）；
+2. ★ 重跑 126（sealloc）与 107（无 SE）两条 v4 run（各 ~17 h）；
+3. ★ 训练侧可加一道闸：`np.nan_to_num(snr_nominal, nan=<floor>)` 或拒绝非有限 SNR，避免同类数据再次静默污染整条 run；
+4. ★ 在修复前，s2w2 排行榜的 v4 两条保持"失败/不可用"，不参与排名。
+
+**(d) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| 日志 | 126 `~/work/ai_phy_train/logs/s2w2v4_cealloc_126.log`；107 `s2w2v4_ce_107.log` |
+| 快照 | 126 `runs/d3_s2w2v4_...sealloc_e40/snapshots/`（全部 NaN）|
+| 数据 | 126 `data/datasets_s2w2v4/snr_nominal.npy`（2 个 NaN）|
+| 无效 CSV | 203 `~/ai_depth3/runs/ruler_SeAllocV4_e40swa.csv`（OK 0，仅作失败记录）|
