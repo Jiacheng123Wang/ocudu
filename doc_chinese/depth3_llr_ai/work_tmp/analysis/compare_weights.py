@@ -54,17 +54,23 @@ def main(path_a, path_b):
         group[2] += float(xf @ yf)
         group[3] += float(yf @ yf)
         group[4] += 1
-        rows.append((math.sqrt(diff) / (math.sqrt(float(xf @ xf)) + 1e-12),
-                     dot / (math.sqrt(float(xf @ xf) * float(yf @ yf)) + 1e-12), index, x.shape))
+        nx = math.sqrt(float(xf @ xf))
+        ny = math.sqrt(float(yf @ yf))
+        cosine = dot / (nx * ny) if min(nx, ny) > 1e-9 else float("nan")
+        rows.append((math.sqrt(diff) / (nx + 1e-12), cosine, index, x.shape))
 
     print(f"tensors {len(wa)}  layers {len(names_a)}  architecture identical")
     print(f"overall rel_l2 {math.sqrt(num / den):.4f}  cosine {dot / math.sqrt(na * nb):.4f}")
     for key, group in groups.items():
+        norm = math.sqrt(max(group[1] * group[3], 1e-12))
+        cosine = group[2] / norm if norm > 1e-9 else float("nan")
         print(f"  {key:<18} n={group[4]:3d}  rel_l2 {math.sqrt(group[0] / max(group[1], 1e-12)):.3f}"
-              f"  cosine {group[2] / math.sqrt(max(group[1] * group[3], 1e-12)):.3f}")
+              f"  cosine {cosine:.3f}")
     print("largest ten relative differences:")
     for rel, cos, index, shape in sorted(rows, reverse=True)[:10]:
-        print(f"  #{index:3d} {str(shape):<20} rel_l2 {rel:.3f}  cosine {cos:+.3f}")
+        # A tensor that is (near) zero has no meaningful direction; its cosine is noise, not a similarity.
+        shown = f"{cos:+.3f}" if cos == cos and abs(cos) <= 1.0001 else "n/a (near-zero tensor)"
+        print(f"  #{index:3d} {str(shape):<20} rel_l2 {rel:.3f}  cosine {shown}")
 
 
 if __name__ == "__main__":

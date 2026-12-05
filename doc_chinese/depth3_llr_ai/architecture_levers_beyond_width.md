@@ -6996,3 +6996,51 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 对比工具 | `work_tmp/analysis/compare_weights.py`（A/B `.keras`，输出整体/分组/最差张量）|
 | 权重 A/B | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b36dense_se_e120_decay_e120swa/` 与 `..._se_s20261201_e120swa/` |
 | 交付对照 | §123（−7 480，p=0.50）|
+
+---
+
+## 127. ★★★★★ 2026-12-05 09:35 **#7 的模型文件找到了；#3 确实是 #7 的续跑：同 run +40 轮 cos 0.975，换种子 cos 0.063**
+
+**(a) ★★ #7 的模型文件**
+
+| 项 | 值 |
+|---|---|
+| 路径 | ★ `~/ai_depth3/probe/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry_e80_swa/e80swa.keras`（目录名是 `e80_swa`，不是 `e80swa`）|
+| sha256 | `cc887f5d9c85705909bb8a2d2de363c665366c147281be7278096c0e6d78ed72` |
+| 来源 | 211 `runs/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry_e80` 的 e77–e80 快照（sha `8ccbfd02…`/`da845622…`/`dc3ddaf4…`/`e48668fb…`）|
+| 用途 | 与 `Ce36_80swa` bundle（11 924 008）同源；本次用作 #3 的"80 轮父模型" |
+
+**⇒ #3 的 run `..._e120_decay` 是从这个 e80 状态续跑的（e81 起 cosine），所以 #3 = #7 ＋ 40 轮衰减，用户判断正确。**
+
+**(b) ★★★★★ 三组权重对比（工具 `compare_weights.py`）**
+
+| 对比 | 关系 | ★ rel_l2 | ★ cosine | 交付差 |
+|---|---|---|---|---|
+| **#1 vs #1 复跑** | 换种子，120 轮 | 1.400 | ★ **0.054** | −7 480（−0.06%）|
+| ★ **#7 vs #3** | **同一 run，+40 轮衰减** | ★ **0.262** | ★ **0.975** | ★ **+32 440（+0.28 pp）** |
+| ★ **#7 vs #3 复跑** | 换种子，80 轮 | 1.351 | ★ **0.063** | −1 168（−0.01%）|
+| 原版 e117 vs e120 | 同 run，+3 轮 | 0.008 | 1.0000 | — |
+
+分组（#7 vs #3 / #7 vs #3 复跑）：
+- 3×3 卷积核：cos **0.973** / **0.003**；
+- 1D bias/scale：cos **0.996** / **0.773**；
+- （少数近零张量的 cos 数值无意义，工具已标 `n/a`。）
+
+**(c) ★★★★ 读法**
+
+1. ★★★ **同 run 多训 40 轮**：权重只动 26%（相對），**仍在同一盆地**（cos 0.975），交付 +0.28 pp ⇒
+   ★ **衰减的收益是"盆地内"的精细改进**，不是换解；
+2. ★★★ **换种子**：权重**正交**（cos 0.05–0.06），交付几乎不变（−0.01～−0.06%）⇒
+   ★ **交付对"哪个盆地"不敏感**（函数级不变量）；
+3. ★ **1D bias/scale 始终比卷积核更"被钉住"**（cos 0.77–1.00 vs 0.00–0.97）：
+   它们是每通道增益/校准，直接决定交付；
+4. ★★ **方法学**：跨种子比较权重没有意义（正交但同分）；同 run 内的权重变化才有"改进"含义（cos 0.975 + 交付 +0.28 pp）。
+
+**(d) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| #7 keras | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b36dense_e2e-cond-norep-sw2s3-dskip-entry_e80_swa/e80swa.keras` |
+| #3 keras | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b36dense_e120_decay_e120swa/e120dswa.keras` |
+| #3 复跑 80 keras | 本机 `~/ai_depth3/probe/d3_w2v3c_c32b36dense_nose_s20261202_e80swa/e80swa.keras` |
+| 对比工具 | `work_tmp/analysis/compare_weights.py` |
