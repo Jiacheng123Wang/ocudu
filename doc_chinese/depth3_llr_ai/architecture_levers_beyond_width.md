@@ -7556,12 +7556,28 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 107 `s2w2v4_...dskip-entry_e40` | 同样 `train nan`、BER 0.4995；**已在 e14 停掉**（无效 run，省 GPU）|
 | 尺子 | 用该 SWA 导出并测量 = **OK 0 / 5 000，0 bit**（全 KO）——不是导出/绑定/runtime 问题，模型权重本身是 NaN |
 
-**(b) ★★★ 根因**
+**(b) ★★★★★ 根因（2026-12-06 07:40 追到底）**
 
-- `datasets_s2w2v4/snr_nominal.npy`（137 689）里有 **2 个 NaN**；其余字段（qm/alloc/nof_tb_bits）干净；
-- finite 部分的 SNR 最低 **−46.71 dB**（v1/v2 是 1.28–34.77，v4 新增了极低 SNR 样本）；
-- 训练用 `--snr-weight 2 --snr-sigma 3` 与 `--loss-norm bits`，NaN 经加权/损失进入梯度 ⇒ **e1 起权重 NaN**；
-- 这与 SE/掩码 SE 无关：107 的**无 SE** v4 run 同样 NaN。
+★ **2 个 NaN 来自语料里 2 个缺失的 `_ce.txt`，不是计算/训练 bug**：
+
+| 步 | 事实 |
+|---|---|
+| 数据集行 | `datasets_s2w2v4` 的 **index 3229/3230**，units = **`cap_17117_14677_17926@natural` / `cap_17123_14797_17926@natural`**（16QAM，17 PRB，HARQ）|
+| selection.csv | `source=datasets_full_w2`、`file=w2_harq_16QAM_ping_1029e_16QAM_harq.npz`、`row=78/79`、`kind=harq` |
+| 源 npz | 该 npz 的 `snr_nominal[78/79] = NaN`；其余字段（`sigma2_over_r2` 0.371/0.405 等）**都是有限的** |
+| ★ 语料 tar | `/mnt/corpus/w2_corpus_tarballs/w2_harq_16QAM_ping_1029e.tar.gz` 里这 2 个单元**只有 `._cap_*_ce.txt`（macOS AppleDouble 元数据，头 `00 05 16 07`）**，**没有真正的 `cap_*_ce.txt`**；同 tar 里另有 19 313 个正常的 `_ce.txt` |
+| ★ 建库脚本 | `build_depth3_dataset.py::measured_snr_db()`：打开 `prefix_ce.txt` 失败（OSError）或正则找不到 `snr=` ⇒ **直接 `return float("nan")`** |
+| ★ 分箱副作用 | `make_s2w2v4.py::sbin(nan)` 的 `lo <= nan < hi` 全为 False ⇒ **落到 `>=30` 桶** ⇒ 这 2 个坏样本被当成"高 SNR"样本选入（selection 里 `snr_band=>=30`）|
+| 传播 | `--snr-weight 2 --snr-sigma 3` 与 `--loss-norm bits` 把 NaN 带进梯度 ⇒ **e1 起权重 NaN**；与 SE/掩码 SE 无关（107 无 SE 的 v4 同样 NaN）|
+
+**⇒ 一句话**：**2 个 HARQ 采集缺 `_ce.txt`（打包/采集时丢失，只剩 AppleDouble 元数据）→ 建库脚本对缺失/无 `snr=` 的样本返回 NaN → NaN 被误分到 `>=30` 桶并入训 → 整条训练从 e1 起 NaN。**
+
+**(b2) ★ 修复建议（按优先级）**
+
+1. ★ **丢弃这 2 个样本**（0.0015% 的数据，最安全）或从 `sigma2_over_r2`/`H` 重算一个有限 SNR 回填；
+2. ★ **建库脚本加闸**：`measured_snr_db()` 缺失时不要返回 NaN（回落到有限值或抛错），并在写 npz 前断言 `np.isfinite(snr_nominal).all()`；
+3. ★ `sbin()` 显式处理非有限值（抛错/单独分箱），避免坏样本被塞进 `>=30`；
+4. ★ 修复后重跑两条 v4（各 ~17 h）。
 
 **(c) ★★ 修复与下一步**
 
