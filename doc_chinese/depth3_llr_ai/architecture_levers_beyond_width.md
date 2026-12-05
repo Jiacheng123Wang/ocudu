@@ -7090,3 +7090,42 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 逐单元 CSV | 本机 `~/ai_depth3/measure_20261127/`（两对四份）|
 | CPU 索引 | `~/dev/ocudu/lib/phy/upper/ai_signal_processors/test/ruler_s2_amc_5000_index.csv` |
 | 权重对比 | §126、§127 |
+
+---
+
+## 129. ★★★★★ 2026-12-05 09:47 **边界单元的 HARQ 背景：它们自己都是首传，但 38/40 的 TB 在采集时有重传（尺子平均仅 7%）**
+
+**(a) ★★ 数据来源**
+
+| 来源 | 内容 |
+|---|---|
+| 采集侧车 | `~/ai_depth3/corpus/s2_amc_ping_1102a/<unit>.txt` 含 **`harq_id`、`rv`、`new_data`**（还有 `tbs_lbrm`、`target_code_rate`）|
+| HARQ 配对 | `~/ai_depth3/hard_measure/corpus_s2_amc_ping_1102a/labels.csv`：列 `unit,category,crc,iterations,tbs_bytes,donor`；**3 496 对 `harq_hard`**（unit ↔ donor）|
+| 方向核实 | unit 是**首传**（slot 4507，`new_data=1, rv=0`），donor 是 **+20 slot 的重传**（slot 4527，`new_data=0, rv=2`）|
+
+**(b) ★★★★★ 46 个边界条目（40 个唯一单元）**
+
+| 项 | 结果 |
+|---|---|
+| 自身是否重传 | ★ **全部 `new_data=1、rv=0`** ⇒ **首传**，没有一个是重传捕获 |
+| 是否有 HARQ 配对 | ★ **38 / 40 个唯一单元是 `harq_hard`**（有 donor，即该 TB 后来被重传）；**2 个 `self_hard`** |
+| 那 2 个例外 | ★ 是 #7 vs #3 复跑里 **B-only 且 CPU 能解的 2 个单元**（所以"CPU 都不能解"应修正为 **44/46**）|
+| 整把尺子 | ★ **`harq_hard` 348 / 5 000 = 7.0%**；其余：not-in-labels 2 883、self_hard 1 222、KO 547 |
+| ★ 富集倍数 | ★ **边界 38/40 ≈ 95%** vs 尺子 **7.0%** ⇒ ★ **约 13.6 倍富集** |
+
+**(c) ★★★★ 读法**
+
+1. ★★★ **ruler 的 self 测量只用首传**：边界单元的解码（包括模型的独有胜出）**没有用 HARQ 合并**；
+2. ★★★ **这些 TB 在采集时确实被重传了**（38/40），因为它们在首传就失败（CPU-KO）；重传捕获作为 **donor 存在语料里**，只是没参与 ruler 测量；
+3. ★★ **AI 的独有胜出因此更值钱**：它在**首传**上解出了 CPU 解不出、需要重传才能捞回的 TB ⇒ 省掉一次重传；
+4. ★ **2 个例外的含义**：边界翻转并非 100% 都在 CPU-KO 上——#3 复跑有 2 个 CPU 可解单元被翻掉（B-only），这与"边界上有小概率的简单单元抖动"一致；
+5. ★ **可做的下一步**：用 `measure_harq.py` ＋ 现有 donor 对，测"AI＋HARQ"在这 38 对上的合并增益（语料已配好，无需重新采集）。
+
+**(d) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| 边界单元列表 | `/tmp/boundary_units.txt`（46 条；由两对 ruler CSV 的差异生成）|
+| 侧车 | 203 `~/ai_depth3/corpus/s2_amc_ping_1102a/<unit>.txt` |
+| HARQ 配对 | 203 `~/ai_depth3/hard_measure/corpus_s2_amc_ping_1102a/labels.csv`（`harq_hard` 3 496 对）|
+| 尺子 HARQ 覆盖 | 348/5 000（7.0%）|
