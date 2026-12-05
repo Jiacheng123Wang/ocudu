@@ -1521,6 +1521,100 @@ mismatch`，需要重启或 pin 住驱动）。
 
 ---
 
+## 4.3 ★★★★★ 2026-12-04／05 **驱动被 unattended-upgrades 自动换掉：三台机器三天内相继中招，处置流程与 `apt-mark hold`**
+
+**(a) ★★★★ 时间线（三台各一次，全是无人值守升级）**
+
+| 机器 | 升级时间（dpkg）| 模块 → 库 | 当时的训练 | 后果 |
+|---|---|---|---|---|
+| **107** | **12-04 06:17:53** | 580.178.04 → **580.196.07** | 36 块 Ce 复现（e68 附近）| 正在跑的进程撑住；★ **一旦崩溃，守护重启出的新进程直接掉 CPU**（`StreamExecutor [0]: Host`，846% CPU、6.4 h、一个 epoch 都没落）⇒ 重启后 13:39 恢复，`@reboot` 钩子从 e68 续 ✓ |
+| **126** | **12-05 06:33:22** | 580.178.04 → **580.196.07** | s2w2v2（1/4 语料）e30 | 训练进程未受影响（升级前启动）；★ **08:09:30 重启**，`@reboot` 08:12:37 自动从 **e30** 续 ✓ |
+| **211** | **12-05 06:20:46** | 595.99.02 → **595.112.07**（★ 同时装了新内核 `6.8.0-149-lowlatency`）| s2w2v1（全量语料）e15 | 训练进程未受影响；★ 等当前轮跑完后重启（代价 ≤1 轮 ≈ 45 min）|
+
+**(b) ★★★★★ 机理：为什么"装完包"就坏**
+
+| 组件 | 升级时的行为 |
+|---|---|
+| **内核模块** `nvidia.ko`（DKMS 编译）| ★ 磁盘上的新模块**会被编译好**（`dkms status` 里能看到 580.196.07 对每个内核都 installed），但**内存里正在跑的那个模块不会被替换** —— 只有重启（或 `modprobe -r/-i`）才加载新的 |
+| **用户态库**（`libcuda.so`、`libnvidia-ml.so`/NVML 等）| ★ 包一装完**立刻**被替换 |
+
+⇒ 两者版本一错开：**新启动的进程**用新库去对旧内核模块 → 版本校验失败 → `nvidia-smi` 与任何 CUDA 上下文都起不来。
+**已经在跑的进程**（库已映射、模块未变）继续正常，所以"训练看起来还在跑"——这是最容易误判的地方。
+
+**(c) ★★★★ 症状判别（三条，任取其一即可确认）**
+
+| 检查 | 正常 | 中招 |
+|---|---|---|
+| `nvidia-smi` | 正常输出 | ★ **`Failed to initialize NVML: Driver/library version mismatch`**，并打印 `NVML library version: 595.112` |
+| `cat /proc/driver/nvidia/version` | 与用户态一致 | ★ 显示**旧版本**（如 `595.99.02`）|
+| 训练日志（新进程）| `Created device … GPU:0` | ★ **`kernel version X does not match DSO version Y -- cannot find working devices`**，随后 `StreamExecutor [0]: Host` ⇒ **静默掉 CPU** |
+| 旁证 | — | `ls /var/run/reboot-required` 存在；`dpkg.log` 里当天 `upgrade nvidia-driver-…` |
+
+**(d) ★★★★★ 处置流程（按顺序，别跳）**
+
+| 步骤 | 动作 | 为什么 |
+|---|---|---|
+| 1 | ★ **先停 supervisor / 守护**（`pkill -f "supervise_<run>"`）| 它会在训练崩溃时立刻重启，而**现在重启必然失败** ⇒ 要么崩、要么掉 CPU 空烧（107 那次烧了 6.4 h）|
+| 2 | ★ 确认 DKMS 已为新驱动重建：`dkms status` 应看到新版本对**每个**内核 `installed` | 有它才**只需重启**，不用重装驱动 |
+| 3 | ★ `sudo reboot` | 唯一让新内核模块生效的方法（`modprobe` 也行，但笔记本上会掉图形界面，不推荐）|
+| 4 | ★ 重启后由 **`@reboot` crontab 钩子**自动续训（见 (f)）| 把"重启"的代价压到 **≤1 个 epoch** |
+| 5 | ★ 验证：`nvidia-smi` 双侧版本一致、`supervisor: attempt 1 from epoch N`、`nvidia-smi --query-gpu=utilization.gpu` 回到 **60–90%** | 确认真的回到 GPU |
+
+**(e) ★★★★★ 预防：把驱动钉住（`apt-mark hold` / `unhold`）**
+
+**⇒ 每台机器要钉的包**（`dpkg -l | grep -E "^ii  (nvidia|libnvidia)"` 查实际包名；下面是三台的实际清单）：
+
+| 机器 | 包名 |
+|---|---|
+| **126**（★ 已执行）| `nvidia-driver-580` `nvidia-dkms-580` `nvidia-kernel-source-580` `nvidia-utils-580` `libnvidia-compute-580` |
+| **107** | 同上（580 系列）|
+| **211** | `nvidia-driver-595-open` `nvidia-dkms-595-open` `nvidia-kernel-source-595-open` `nvidia-utils-595` `libnvidia-compute-595`（视实际包名；另可加 `linux-image-*`／`linux-headers-*`）|
+
+```bash
+# 钉住（训练期间不自动换驱动）
+sudo apt-mark hold nvidia-driver-580 nvidia-dkms-580 nvidia-kernel-source-580                   nvidia-utils-580 libnvidia-compute-580
+apt-mark showhold                      # 确认
+
+# 需要升级时：先解钉 → 升级 → 立刻重启 → 再钉回
+sudo apt-mark unhold nvidia-driver-580 nvidia-dkms-580 nvidia-kernel-source-580                     nvidia-utils-580 libnvidia-compute-580
+sudo apt update && sudo apt upgrade
+sudo reboot
+sudo apt-mark hold …                   # 重复上面的 hold
+```
+
+**⇒ 替代方案（不钉包，让 unattended-upgrades 跳过）**：`/etc/apt/apt.conf.d/51-no-nvidia-unattended`
+```
+Unattended-Upgrade::Package-Blacklist {
+    "nvidia-";
+    "libnvidia-";
+    "linux-image-";
+    "linux-modules-";
+};
+```
+**⇒ 起跑长训练前的检查清单**：`ls /var/run/reboot-required`（存在就先重启）＋ `nvidia-smi` 能跑 ＋
+`dpkg -l | grep nvidia` 与 `/proc/driver/nvidia/version` 版本一致。
+
+**(f) ★★★★ `@reboot` 钩子（把"重启"变成低成本操作）**
+
+```bash
+# crontab -e；守护自己判断：e40/e120 → 退出；已有 trainer → 等待；否则 --resume 续训
+@reboot sleep 180 && cd "$HOME/work/ai_phy_train" && \
+  setsid nohup bash supervise_<run>.sh > logs/supervise_<run>.log 2>&1 &
+```
+★ **已装**：107（36 块 Ce 120 轮，e69 起续）、126（s2w2v2 e30 起续）、211（s2w2v1 e15 起续）。
+★ **注意**：crontab 只在**用户级**生效，机器重装/换用户要重装；run 跑完后建议删掉该行（否则每次开机起一个立刻退出的守护，无害但多余）。
+
+**(g) ★★★ 三条教训**
+
+1. ★ **训练机的驱动/内核升级必须在"停机时"做**：默认的 unattended-upgrades 会在凌晨把驱动换掉，而它**不会**替你重启，
+   于是"库新、模块旧"的状态会一直挂着，直到有人发现；三天内三台相继中招，说明这不是偶发。
+2. ★ **"训练还在跑"不等于没事**：旧进程能撑住，但**任何一次重启（崩溃、OOM、守护拉起）都会掉进坑里**，且掉 CPU 时
+   **日志不报错**——只能靠 epoch 不落盘/`nvidia-smi` 0% 看出来。
+3. ★ **`@reboot` 钩子 ＋ 每轮落盘** 是把这类事故的代价压到最低的组合：重启一次最多丢 1 轮，剩下的自己续上 ✓。
+
+---
+
+
 ## 附录 B（2026-11-11）：221 的一次死机与 72 块深模型的处置
 
 **(a) 事故**
