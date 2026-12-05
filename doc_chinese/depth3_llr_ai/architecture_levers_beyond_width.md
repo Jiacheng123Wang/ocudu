@@ -7129,3 +7129,28 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 侧车 | 203 `~/ai_depth3/corpus/s2_amc_ping_1102a/<unit>.txt` |
 | HARQ 配对 | 203 `~/ai_depth3/hard_measure/corpus_s2_amc_ping_1102a/labels.csv`（`harq_hard` 3 496 对）|
 | 尺子 HARQ 覆盖 | 348/5 000（7.0%）|
+
+**(e) ★★★★★ 实测确认（2026-12-05 09:50）：合并后确实 crc=OK**
+
+在 203 上用**经典链**（`--phy_pipeline cpu --pusch_ldpc_decoder_type generic`）抽了 3 对边界单元：
+
+| 对 | 首传 | 合并重传后 |
+|---|---|---|
+| `cap_12513_4507_17922` ＋ `cap_12514_4527_17922` | **crc=KO**（6 iterations，打满）| ★ **crc=OK**（2 iterations）|
+| `cap_18064_13127_17922` ＋ `cap_18065_13147_17922` | crc=KO | ★ crc=OK |
+| `cap_25099_10467_17922` ＋ `cap_25100_10487_17922` | crc=KO | ★ crc=OK |
+
+**⇒ 用户的判断成立：`harq_hard` 样本的定义就是"首传 KO、合并后 OK"；这些 TB 若合并后仍 KO，根本不会被收进语料。**
+
+**(f) ★★★★ 由此得到的正确读法（重要修正）**
+
+1. ★★ **AI 在首传上的独有胜出 = 省掉一次重传**（时延/频谱），**不是"CPU 永远拿不到这些比特"**；
+2. ★★ **公平的总比特比较是 AI＋HARQ vs CPU＋HARQ**：尺子上 **CPU＋HARQ = 12 599 872**，而 #2 的 AI＋HARQ = **12 609 064（+0.07%）**
+   ⇒ ★ **在"HARQ 可用"的系统里，AI 与 CPU 的总比特基本打平**；
+3. ★ **AI self（11 975 944）低于 CPU＋HARQ（12 599 872）4.95%** —— 单看 self 会高估 AI 的系统收益；
+   ★ 但 **self 对 self**（AI 11.98M vs CPU 11.57M，+3.55%）才是"首传解码能力"的正确比较，两者不可混用；
+4. ★ **这解释了为什么"vs CPU+HARQ"列是必须的**：它衡量的是"同样允许重传时谁更强"，而"self"衡量的是"首传谁更强"。
+
+**(g) ★ 修正 §128 的措辞**
+
+§128 说"边界单元是 CPU 解不出、模型独有胜出的单元"——**准确说法**是"CPU **首传**解不出、模型**首传**能解出；这些 TB 在 CPU＋HARQ 下也能解出（靠重传）"。
