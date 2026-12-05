@@ -7147,8 +7147,12 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 1. ★★ **AI 在首传上的独有胜出 = 省掉一次重传**（时延/频谱），**不是"CPU 永远拿不到这些比特"**；
 2. ★★ **公平的总比特比较是 AI＋HARQ vs CPU＋HARQ**：尺子上 **CPU＋HARQ = 12 599 872**，而 #2 的 AI＋HARQ = **12 609 064（+0.07%）**
    ⇒ ★ **在"HARQ 可用"的系统里，AI 与 CPU 的总比特基本打平**；
-3. ★ **AI self（11 975 944）低于 CPU＋HARQ（12 599 872）4.95%** —— 单看 self 会高估 AI 的系统收益；
-   ★ 但 **self 对 self**（AI 11.98M vs CPU 11.57M，+3.55%）才是"首传解码能力"的正确比较，两者不可混用；
+3. ★ **两个方向都不能混用**：
+   - ★ **AI self vs CPU+HARQ = −4.95%**：只给 CPU 重传、不给 AI ⇒ ★ **低估** AI；
+   - ★ **AI self vs CPU self = +3.55%（410 512 bit）**：若当作"系统收益" ⇒ ★ **高估** AI：
+     ★ 这 **139 个 AI-only 单元**里 **132 个（392 256 bit，95.6%）是 `harq_hard`**，CPU+HARQ 靠重传也能捞回；
+     ★ **真正的系统增量只有 7 个单元 / 18 256 bit（+0.16%）**（这 7 个没有 donor，CPU+HARQ 也拿不到）；
+     实测 #2 的 **AI+HARQ vs CPU+HARQ = +0.07%**，与这个量级一致；
 4. ★ **这解释了为什么"vs CPU+HARQ"列是必须的**：它衡量的是"同样允许重传时谁更强"，而"self"衡量的是"首传谁更强"。
 
 **(g) ★ 修正 §128 的措辞**
