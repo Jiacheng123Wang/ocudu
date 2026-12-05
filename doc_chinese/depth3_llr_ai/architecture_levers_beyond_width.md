@@ -7407,3 +7407,59 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | CSV | 203 `~/ai_depth3/runs/ruler_SeAllocV2_e40swa.csv`；本机 `~/ai_depth3/measure_20261127/` |
 | bundle | 203 `~/ai_depth3/gate_ai_models/bundles/SeAllocV2_e40swa/` |
 | 日志 | 203 `~/ai_depth3/runs/ruler_SeAllocV2_e40swa.log`（13:16:31 → 13:26:58，11 734 216）|
+
+---
+
+## 134. ★★★★★★ 2026-12-05 19:18 **SeAllocV2 的运行时分桶测试：整体 −0.70%；2 PRB +8.11%，4–8 PRB −2.28%**
+
+**(a) ★★ 出桶（按 `bucket_export_runbook.md` G1–G6）**
+
+| 门 | 结果 |
+|---|---|
+| G1 输入 | `/tmp/v2_e40/e40swa.keras` sha `0b243906…` |
+| G2 结构 | ★ `bucket arch from source: 18 blocks, cv k=3, c_hid 32, dilations (1,2,4,8), se x8, dense-skip entry/1, cond True, in 16, qm 8`；无丢层 |
+| G3 权重同一 | ★ 612 `weight.bin` = **`8891a783…`**，与测过的 `SeAllocV2_e40swa.mlmodelc` **逐字节相同** |
+| G4 声明 | 8 张图 nsc 108–612、snr `1.28,34.77`、qm `2,4,6,8`、layout `modcond` 全对 |
+| ★ G6 等价 | ★ **w108 0.049 LSB、w180 0.034 LSB**（阈值 1）——掩码 SE 让桶几乎精确 |
+| G7 时延 p50 | w108 333 / w180 346 / w252 542 / w324 580 / w396 1220 / w468 1572 / w540 1423 / w612 1663 µs |
+| ★ 坑 | `buckets/depth3_scales.txt` **没被脚本复制**（源目录无 sidecar）⇒ 手动从 bundle 拷入（runbook §5 坑 5）|
+
+**(b) ★★★★★ 分桶 vs 全带（同一把 5 000 尺子）**
+
+| 组 | full bits | bucket bits | ★ bucket − full | bucket − CPU |
+|---|---|---|---|---|
+| ★ **全部** | **11 734 216** | **11 652 152** | ★ **−82 064（−0.70%）** | **+86 720** |
+| ★ **256QAM ≤8** | 5 982 696 | 5 900 536 | ★ **−82 160（−1.37%）** | **+4 272** |
+| 　256QAM ≤3 | 1 298 344 | 1 322 808 | ★ **+24 464（+1.88%）** | **+6 064** |
+| 　　2 PRB | 339 984 | 367 552 | ★ **+27 568（+8.11%）** | **+12 272** |
+| 　　3 PRB | 956 504 | 953 400 | −3 104（−0.32%） | −6 208 |
+| ★ 256QAM 4–8 | 4 684 352 | 4 577 728 | ★ **−106 624（−2.28%）** | **−1 792** |
+| 9–24 PRB | 1 216 368 | 1 216 368 | 0 | 0 |
+| >24 PRB | 2 766 728 | 2 766 728 | 0 | +82 352 |
+
+- ★ 桶只影响**窄分配**（9–24 与 >24 完全不变）；
+- ★ **翻转 40 个单元**：2 PRB 的一批 **full KO → bucket OK**；4–8 PRB 的一批 **full OK → bucket KO**（每单元 4 096–4 992 bit）。
+
+**(c) ★★★★ 读法**
+
+1. ★★★ **掩码 SE 的桶等价性很好（w108 0.049 LSB），但"桶 vs 全带"在尺子上仍是 −0.70%**
+   ⇒ ★ **G6 只测"同一 crop 上桶模型 vs 全带模型"，没测"crop 输入 vs 全平面输入"的差异**；
+   ★ 4–8 PRB 的损失来自**裁剪窗口**（卷积边缘、DC/分配在 crop 中的位置），不是 SE 门控；
+2. ★★ **分桶救回了最窄的 2 PRB**（+8.11%，从 −15 296 变成 +12 272 vs CPU）
+   ⇒ ★ 桶模型对 2 PRB 确实更合适（w108 的裁剪去掉了远带干扰）；
+3. ★★ **但 4–8 PRB 被裁剪打坏**（−2.28%，从 +104 832 变成 −1 792 vs CPU）⇒ 净效果是**亏**；
+4. ★ **结论：对这个 sealloc 模型，运行时分桶不是自动的赢**；它的价值取决于目标格：
+   - 若只关心 **1–3 PRB**（Msg3）：分桶有 +1.88%（≤3）/ +8.11%（2 PRB）的价值；
+   - 若关心 **4–8 PRB**：**不要用桶**，全带更好；
+   - 若关心整把尺子：**全带**（11 734 216 > 11 652 152）。
+5. ★ **下一步**：若要用桶，应做**按宽度路由的策略**（≤3 用桶、4–8 用全带），或对 4–8 的 crop 做边缘补偿后重测。
+
+**(d) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| 全带 CSV | 203 `~/ai_depth3/runs/ruler_SeAllocV2_e40swa.csv`（11 734 216）|
+| ★ 分桶 CSV | 203 `~/ai_depth3/runs/ruler_SeAllocV2_e40swa_bucket.csv`（11 652 152）|
+| ★ 分桶 bundle | 203 `~/ai_depth3/gate_ai_models/bundles/SeAllocV2_e40swa_bucket/`（主图 ＋ `buckets/` 7 个 ＋ sidecar）|
+| 出桶日志 | 本机 `/tmp/make_bucket_SeAllocV2.log`；导出目录 `/tmp/export_SeAllocV2/` |
+| 分桶测量日志 | 203 `~/ai_depth3/runs/ruler_SeAllocV2_e40swa_bucket.log`（19:18:00 → 19:56，约 38 min）|
