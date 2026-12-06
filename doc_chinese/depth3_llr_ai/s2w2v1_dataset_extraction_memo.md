@@ -379,3 +379,73 @@ if ns + nh < target: nh = min(harq_avail, target − ns)
 
 
 
+
+---
+
+## 13. ★★★★★ 2026-12-06 **数据集事故：2 个 NaN SNR 让 v3/v4 训练从 e1 起全 NaN —— 根因、影响、修复**
+
+> ★ 一句话：**1029e 这条 16QAM HARQ leg 有 2 个采集缺了 `_ce.txt`；建库脚本把"读不到"写成 NaN；
+> NaN 又被分箱误放进 `>=30` 桶选入 v3/v4；`--snr-weight` 把 NaN 带进梯度，三条训练从 e1 起就是 NaN。**
+> 本条记录事故范围、已执行的删除/修复与防再发措施。
+
+### 13.1 ★★★ 事故与根因链
+
+| 步 | 事实 |
+|---|---|
+| ① 坏样本 | `datasets_full_w2/w2_harq_16QAM_ping_1029e_16QAM_harq.npz` 的 **row 78/79**，units = **`cap_17117_14677_17926@natural` / `cap_17123_14797_17926@natural`**（16QAM、17 PRB、HARQ）|
+| ② 源 npz | 这两行的 **`snr_nominal = NaN`**；其余字段（`sigma2_over_r2` 0.371/0.405 等）都有限 |
+| ③ ★ 采集 tar | `w2_corpus_tarballs/w2_harq_16QAM_ping_1029e.tar.gz` 里这 2 个单元**只有 `._cap_*_ce.txt`（macOS AppleDouble 元数据，头 `00 05 16 07`）**，**没有真正的 `cap_*_ce.txt`**；同 tar 其余 19 313 个 `_ce.txt` 正常 ⇒ **点状丢失**（tar 打包时漏掉/采集时未写）|
+| ④ ★ 建库脚本 | `build_depth3_dataset.py::measured_snr_db()`：`open(prefix_ce.txt)` 抛 `OSError` 或正则找不到 `snr=` ⇒ **`return float("nan")`**（不做丢弃）|
+| ⑤ ★ 分箱副作用 | `make_s2w2v4.py::sbin(nan)` 的 `lo <= nan < hi` 全为 False ⇒ **落到 `>=30` 桶** ⇒ 坏样本被当作"高 SNR"样本选入（selection 里 `snr_band=>=30`）|
+| ⑥ 传播 | `--snr-weight 2 --snr-sigma 3` 与 `--loss-norm bits` 把 NaN 带进梯度 ⇒ **e1 起权重 NaN**；与 SE/掩码 SE 无关（无 SE 的 run 同样 NaN）|
+
+### 13.2 ★★★ 影响
+
+| 受影响对象 | 现象 | 处置 |
+|---|---|---|
+| 126 `d3_s2w2v4_…-sealloc_e40` | 跑完 40 轮（~17 h），但 **e1–e40 快照全部 221/222 张量非有限**；e40 SWA 不可用；203 尺子测出 **OK 0 / 0 bit** | ★ 训练目录 **已删**；203 的 `SeAllocV4_e40swa` bundle 与全 KO CSV/日志 **已删**；本机 NaN SWA probe **已删** |
+| 211 `d3_s2w2v3_…-dskip-entry_e40` | `train nan`（e1/e2）、BER nan；v3 数据集**确实抽中了**这 2 个样本（index 13308/13309）| ★ 训练与 supervisor **已停**，run 目录 **已删** |
+| 107 `d3_s2w2v4_…-dskip-entry_e40` | `train nan`；被 supervisor 自动重启过一次（e14/E16 仍 NaN）| ★ supervisor 与 trainer **已停**，run 目录 **已删** |
+| 数据完整性 | v4：index 3229/3230（211/126/107 三份）；v3：index 13308/13309（211）；v1/v2 **未抽中** | ★ 各数据集原地删行（见 13.3）|
+
+★ **损失**：约 **17 h × 1（126）＋ 若干小时（107 v4、211 v3）** 的 GPU 时间，以及一次 203 尺子测量（~10 min，全 KO）。
+
+### 13.3 ★★★★ 已执行的修复（2026-12-06）
+
+| 层 | 动作 | 结果 |
+|---|---|---|
+| ★ **建库脚本** | ① repo 版 `build_depth3_dataset.py`：`sinr_db` 非有限 ⇒ **丢弃样本**（`skipped`），并在写库前 `assert np.isfinite(snr_nominal).all()`；② 211 版：`measured_snr_db(prefix)` 非有限 ⇒ **丢弃样本**，同样加断言 | 两版均已改并核对（repo 改动已提交；211 已就地 patch）|
+| ★ **s2w2v4** | 原地删行（`drop_rows.py`）：**137 689 → 137 687**；`selection.csv`/`manifest.json` 同步 | 211、126、107 三份均 **N=137 687、非有限 SNR=0、坏单元已无** |
+| ★ **s2w2v3** | 原地删行：**550 443 → 550 441**；CSV/manifest 同步 | 211 **N=550 441、非有限=0、坏单元已无** |
+| ★ **v1/v2** | 未含坏样本 | 不变（532 426 / 133 316）|
+| ★ **母集** | `w2_harq_16QAM_ping_1029e_16QAM_harq.npz`：**831 → 829**，备份 `.bak_20261206` | 已替换、已验证 |
+| ★ **原始采集** | capture tar：删 2 单元（8 真实文件 ＋ 8 个 `._`）后重打包；TB tar：删 2 个 `.bits`；均备份 `.bak_20261206` | 新 tar 中 0 匹配；已替换 |
+| ★ **跑坏的 run** | 126 v4 sealloc、211 v3、107 v4 无 SE 三个目录删除 | 已删 |
+
+### 13.4 ★★ 验证（修复后）
+
+| 检查 | 结果 |
+|---|---|
+| v4（211/126/107）| N=**137 687**，`snr_nominal` 非有限 **0**，坏 units **0**；selection 行数 137 687；manifest `selected/target_total=137 687` |
+| v3（211）| N=**550 441**，非有限 **0**，坏 units **0**；selection 550 441；manifest 550 441 |
+| 母集 npz | N=**829**，非有限 **0**，坏 units **0** |
+| capture/TB tar | 新 tar 中 `grep -c` 2 单元的匹配 = **0** |
+| 备份 | `*.bak_20261206`（母集 npz、capture tar、TB tar）均保留 |
+
+### 13.5 ★★★★ 防再发
+
+1. ★ **写库前硬断言**：`np.isfinite(snr_nominal).all()`（两版脚本已加）——宁可失败，不可静默写 NaN；
+2. ★ **缺失 sidecar 必须丢弃而非填 NaN**：`measured_snr_db()` 返回 NaN 时由调用方 `continue`（已加）；
+3. ★ **分箱显式拒绝非有限值**：`sbin()` 不应把 NaN 落进 `>=30`；建议未来对 NaN 抛错或单独分箱；
+4. ★ **打包检查**：`._*` 文件出现而真实文件缺失是 macOS AppleDouble 的典型症状；
+   建库前用 `tar -tzf <tar> | grep -E "/cap_[0-9]+_[0-9]+_[0-9]+_ce\.txt$" | wc -l` 对照单元数；
+5. ★ **训练侧可加一道闸**：加载数据集时检查 `snr_nominal` 是否全有限，非有限就拒绝开训（比跑到 e1 才发现 NaN 便宜得多）。
+
+### 13.6 ★ 归档
+
+| 产物 | 位置 |
+|---|---|
+| 修复脚本 | `work_tmp/analysis/drop_rows.py`（本机 `/tmp/drop_rows.py` 的入库版）；`drop_npz_rows.py` |
+| 备份 | 211 `/mnt/corpus/datasets_full_w2/w2_harq_16QAM_ping_1029e_16QAM_harq.npz.bak_20261206`；两个 tar 的 `.bak_20261206` |
+| 相关 memo | `architecture_levers_beyond_width.md` §136（事故诊断）；`s2w2_corpus_leaderboard.md` §4（v3/v4 状态）|
+| 结论 | ★ **v3/v4 数据集已可直接用于重跑**（原地删行，其余样本逐行不变）|

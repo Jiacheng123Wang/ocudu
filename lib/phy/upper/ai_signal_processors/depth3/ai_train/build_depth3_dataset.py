@@ -925,6 +925,11 @@ def main():
             if args.source == "real":
                 # Record what the chain measured; nothing is added to the grid. This is the dump's
                 # sinr_db (see candidate_units), not the capture's `_ce.txt` estimate.
+                # A ROW WITH NO SNR IS DROPPED, NOT WRITTEN AS NaN: one NaN reached --snr-weight and
+                # turned a whole 40-epoch run into NaN from epoch 1 (s2w2v4, 2026-12-06).
+                if not np.isfinite(sinr_db):
+                    skipped.append((name, "no sinr_db in the dump index (dropped)"))
+                    continue
                 sample["snr_nominal"] = np.float32(sinr_db)
             samples.append(sample)
             names.append(f"{name}@{snr if snr is not None else 'natural'}")
@@ -941,6 +946,9 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     arrays = assemble(samples, names)
+    # THE LAST GATE: no non-finite SNR may reach a dataset. A NaN here is a data defect that must be
+    # repaired at the source, never silently trained on.
+    assert np.isfinite(arrays["snr_nominal"]).all(), "non-finite snr_nominal in the dataset"
     path = os.path.join(args.out, args.name + ".npz")
     np.savez_compressed(path, **arrays)
     print(f"wrote {path}: {len(samples)} samples, X{arrays['X'].shape} "
