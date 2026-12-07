@@ -37,18 +37,39 @@ for fi, (src, path, size) in enumerate(files):
     kind = "self" if base.endswith("_self.npz") else "harq"
     z = np.load(path, allow_pickle=True)
     qm = z["qm"]; prb = z["alloc_nof_prb"].astype(int); snr = z["snr_nominal"]; it = z["iterations"]
+    zplr = np.asarray(z["pilot_ls_ratio"], dtype=float)
+    zsg = np.asarray(z["sigma2_over_r2"], dtype=float)
     for i in range(len(qm)):
         if int(qm[i]) != 8: continue
         k = sbin(int(prb[i]), float(snr[i]))
         if k is None or (src, base, i) in excl: continue
+        e = (fi, i, int(prb[i]), float(snr[i]), float(zplr[i]), float(zsg[i]))
         p = pools[k]
         if kind == "self":
-            if src == "datasets_full_w2": p["self_w2"].append((fi, i))
-        elif int(it[i]) >= 4: p["h4"].append((fi, i))
-        elif src == "datasets_full_w2": p["h3_w2"].append((fi, i))
-        else: p["h3_s2"].append((fi, i))
+            if src == "datasets_full_w2": p["self_w2"].append(e)
+        elif int(it[i]) >= 4: p["h4"].append(e)
+        elif src == "datasets_full_w2": p["h3_w2"].append(e)
+        else: p["h3_s2"].append(e)
     z.close()
 print("pools", {k: {kk: len(vv) for kk, vv in v.items()} for k, v in pools.items()}, flush=True)
+
+# QUALITY GATES (2026-12-07, incident m139): the six target bins must not repeat the v4a
+# mistake.  Both fields are in the mother; filter the pools before any quota transfer.
+import quality_gates as QG
+all_e = [e for p in pools.values() for pool in p.values() for e in pool]
+calib = QG.calibrate(["256QAM"] * len(all_e), [e[2] for e in all_e], [e[3] for e in all_e],
+                     [e[4] for e in all_e], [e[5] for e in all_e])
+print("quality calib:", QG.describe(calib), flush=True)
+n_raw = len(all_e); n_kept = 0
+for k in pools:
+    for key in pools[k]:
+        ent = pools[k][key]
+        if not ent: continue
+        m = QG.gate_mask(["256QAM"] * len(ent), [e[2] for e in ent], [e[3] for e in ent],
+                         [e[4] for e in ent], [e[5] for e in ent], calib)
+        pools[k][key] = [e for e, kk in zip(ent, m) if kk]
+        n_kept += len(pools[k][key])
+print(f"quality gates: kept {n_kept}/{n_raw} candidates", flush=True)
 
 selected = []
 alloc = {}
@@ -73,10 +94,10 @@ for w, s, lo, hi, slo, shi in BINS:
         used = set(take_h4) | set(take_h3) | set(take_h3_s2)
         cand = [x for x in p["h4"] + p["h3_w2"] + p["h3_s2"] if x not in used]
         rng.shuffle(cand); take_h3 += cand[:fill]
-    for fi, r in take_h4: selected.append((k, "harq", fi, r))
-    for fi, r in take_h3: selected.append((k, "harq", fi, r))
-    for fi, r in take_h3_s2: selected.append((k, "harq", fi, r))
-    for fi, r in take_self: selected.append((k, "self", fi, r))
+    for e in take_h4: selected.append((k, "harq", e[0], e[1]))
+    for e in take_h3: selected.append((k, "harq", e[0], e[1]))
+    for e in take_h3_s2: selected.append((k, "harq", e[0], e[1]))
+    for e in take_self: selected.append((k, "self", e[0], e[1]))
     alloc[k] = dict(h4=n_h4, h3=len(take_h3) + len(take_h3_s2), self=n_self, fill=fill)
 print("alloc", alloc, "total", len(selected), flush=True)
 

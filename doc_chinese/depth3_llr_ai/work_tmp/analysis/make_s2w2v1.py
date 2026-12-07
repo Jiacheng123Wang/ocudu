@@ -54,29 +54,53 @@ def it_band(i):
     return "16-20"
 
 
+MOD = {2: "QPSK", 4: "16QAM", 6: "64QAM", 8: "256QAM"}
+
+
 def scan_meta(root):
-    """Return one record per row: (set, file, row, qm, prb, snr_band, iter_band, src)."""
-    recs = []
+    """Return one record per row: (set, file, row, qm, prb, snr_band, iter_band, src).
+
+    Also returns the numeric SNR, `pilot_ls_ratio` and `sigma2_over_r2`, aligned with the
+    records, so the quality gates (quality_gates.py) can filter the pool before selection.
+    """
+    recs = []; snr_num = []; plrs = []; sigmas = []
     for f in sorted(glob.glob(root + "/*.npz")):
         z = np.load(f, allow_pickle=True)
         q = np.asarray(z["qm"]); p = np.asarray(z["alloc_nof_prb"]).astype(int)
         s = np.asarray(z["snr_nominal"], dtype=float)
         it = np.asarray(z["iterations"]).astype(int)
         sv = np.asarray(z["source"]).astype(str) if "source" in z else np.array(["?"] * len(q))
+        zplr = np.asarray(z["pilot_ls_ratio"], dtype=float)
+        zsg = np.asarray(z["sigma2_over_r2"], dtype=float)
         for r in range(len(q)):
             recs.append((root, os.path.basename(f), r, int(q[r]), int(p[r]), band(s[r]), it_band(it[r]), sv[r]))
+            snr_num.append(float(s[r])); plrs.append(float(zplr[r])); sigmas.append(float(zsg[r]))
         z.close()
         if len(recs) % 500_000 < 5_000:
             print(f"scan {root}: {len(recs)} rows", flush=True)
-    return recs
+    return recs, snr_num, plrs, sigmas
 
 
 print("scanning w2 ...", flush=True)
-rw = scan_meta(W)
+rw, snrw, plrw, sigw = scan_meta(W)
 print("scanning s2_amc ...", flush=True)
-rs = scan_meta(S)
-recs = rw + rs
+rs, snrs, plrs, sigs = scan_meta(S)
+recs = rw + rs; snr_num = snrw + snrs; plrs = plrw + plrs; sigmas = sigw + sigs
 print("total rows", len(recs), flush=True)
+
+# QUALITY GATES (2026-12-07, incident m139): reject TB/capture-mismatched rows before any
+# candidate pool is built.  Both fields are in the mother, so this needs no rebuild.
+import quality_gates as QG
+mods = [MOD[r[3]] for r in recs]; prbs = [r[4] for r in recs]
+calib = QG.calibrate(mods, prbs, snr_num, plrs, sigmas)
+print("quality calib:", QG.describe(calib), flush=True)
+ok = QG.gate_mask(mods, prbs, snr_num, plrs, sigmas, calib)
+n_all = len(ok); n_rej = int((~ok).sum())
+recs = [r for r, k in zip(recs, ok) if k]
+snr_num = [x for x, k in zip(snr_num, ok) if k]
+plrs = [x for x, k in zip(plrs, ok) if k]
+sigmas = [x for x, k in zip(sigmas, ok) if k]
+print(f"quality gates: rejected {n_rej}/{n_all} rows, kept {len(recs)}", flush=True)
 
 # --- w2v3c cell distribution (the deployment reference) ---
 qw = np.load(V + "/qm.npy"); pw = np.load(V + "/alloc_nof_prb.npy"); sw = np.load(V + "/snr_nominal.npy")
@@ -178,6 +202,22 @@ by_file = collections.defaultdict(list)
 for idx in sel:
     root, f, r, q, p, b, ib, sc = recs[idx]
     by_file[(root, f)].append(r)
+
+# THE VARIABLE-LENGTH ARRAYS NEED A GLOBAL WIDTH. `bits`/`tb_bits` carry one row per sample whose
+# second dimension is nof_tb_bits, which differs between captures (1440 vs 1080). Preallocating on the
+# first file's shape fails on every later file with a different length, so the width is the max over all
+# selected files and the short rows are zero-padded to it (the valid length is still `nof_bits`/
+# `nof_tb_bits`, which the trainer reads).
+VLEN = {}
+for a in ("bits", "tb_bits"):
+    mx = 0
+    for (root, f) in by_file:
+        z = np.load(os.path.join(root, f), allow_pickle=True)
+        if a in z:
+            mx = max(mx, int(np.asarray(z[a]).shape[1]))
+        z.close()
+    VLEN[a] = mx
+    print("global width", a, mx, flush=True)
 # stream the arrays: for each output array, read each source npz and copy the selected rows
 for a in ARRAYS:
     written = 0
@@ -189,9 +229,13 @@ for a in ARRAYS:
             continue
         vals = np.asarray(z[a])[rows]
         if out is None:
+            width = (VLEN[a],) if a in VLEN else vals.shape[1:]
             out = np.lib.format.open_memmap(os.path.join(O, a + ".npy"), mode="w+", dtype=vals.dtype,
-                                            shape=(len(sel),) + vals.shape[1:])
-        out[written:written + len(rows)] = vals
+                                            shape=(len(sel),) + width)
+        if a in VLEN:
+            out[written:written + len(rows), :vals.shape[1]] = vals   # zero-padded to the global width
+        else:
+            out[written:written + len(rows)] = vals
         written += len(rows)
         z.close()
     if out is not None:
