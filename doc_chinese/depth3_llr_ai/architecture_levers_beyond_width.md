@@ -7754,3 +7754,36 @@ A6 −55 312 bit（−0.48 pp）是**真实差异**，不是测量伪影。
 | 原跑 CSV | 203 `~/ai_depth3/runs/ruler_CeV4a_e40swa.csv`；本机 `~/ai_depth3/measure_20261127/` |
 | v4a 数据集 | 211 `~/work/ai_phy_train/data/datasets_s2w2v4a/`（149 687）|
 | 构建/校验脚本 | `work_tmp/dataset_build/build_v4a.py`、`verify_v4a.py` |
+
+### 139.1 ★★★★★ 为什么 `snr_nominal` 与 `sigma2_over_r2` 会不一致（2026-12-07 追到底）
+
+★ **两者不是同一个测量**：
+
+| 字段 | 来源 | 物理含义 |
+|---|---|---|
+| **`snr_nominal`** | 采集侧车 `_ce.txt` 的 `snr=`（线性）→ `10log10`（`measured_snr_db`）| **导频/热噪声 SNR**（epre/noise_variance），描述"信道有多干净"|
+| **`sigma2_over_r2`** | `build_depth3_dataset.py::data_aided_channel` 的**数据辅助残差**：用 TB 的 `.bits` 重新编码出符号，再在 `y/x` 上拟合 TDL 信道，残差即 sigma2 | **"TB 符号与接收数据是否对得上"＋热噪声**；对得上时 ≈ 热噪声（s2：0.005 ↔ 23 dB），对不上时残差被符号错配主导 |
+
+★ **w2 1030a 2 PRB 的实例**（`cap_10525_5707_17952`）：
+
+| 量 | 值 |
+|---|---|
+| 侧车 `_ce.txt` | `noise_variance=7.15e-4`、`snr=113.5`（20.5 dB）、`epre=0.178` |
+| `snr_nominal` | 20.94 dB（与侧车一致）|
+| ★ `pilot_ls_ratio` | **0.869**（s2 同宽度 ~0.999）|
+| ★ `sigma2_over_r2` | **1.084** ⇒ sigma2≈0.097，是侧车热噪声 7.15e-4 的 **~135×** |
+| `iterations` | 3/3（打满）|
+
+⇒ ★★ **热噪声只有 7e-4，但数据辅助残差是 0.097**——多出来的 135× 不是噪声，而是**重新编码的 TB 符号与接收数据不匹配**；
+`pilot_ls_ratio` 0.87（导频 LS 与数据辅助信道差 13%）就是那个"对不上"的直接指纹。
+
+★ **根因**：这些 w2 的 256QAM 2 PRB **HARQ leg（1030a/1030d）的 TB 与采集配对错了**（TB tarball 的 `.bits` 与这次接收不是同一个 HARQ 实例/rv）；
+建库脚本的 `pilot_ls_ratio` 闸只要求 `0.5 < ratio < 2.0`，0.87 **能通过**，所以坏样本进了库；
+v4a 又按 `snr_nominal` 选中了 3 287 条这样的 2 PRB 样本 ⇒ 把"TB 标签与接收数据不匹配"的样本灌进了 20–26 dB 箱，
+模型被教了错误的 bit 标签 ⇒ cliff 右移、2 PRB −67 288 bit。**4–8 的 1030a/1030d 没有这个问题**（pilot_ls_ratio ~1、sigma2 同量级），所以 4–8 是 +22 144。
+
+★ **修正的筛选建议**（替代"按来源"）：
+1. ★★★ **加 `pilot_ls_ratio` 紧闸**：只收 `0.98 < ratio < 1.02`（当前 0.5–2.0 太松）；
+2. ★★★ **加 `sigma2_over_r2` 与侧车 `noise_variance/r²` 的一致性检查**（|差| > 3 dB 则丢弃）；
+3. ★★ 对 w2 的 256QAM 2 PRB **HARQ 腿（1030a/1030d）**，在修复 TB 配对前**整腿禁用**；
+4. ★ 这样 w2 仍然可用（4–8 与正常 2 PRB 都合格），**不需要按来源一刀切**。
