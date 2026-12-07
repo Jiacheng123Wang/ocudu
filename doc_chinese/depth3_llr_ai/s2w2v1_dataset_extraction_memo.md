@@ -1210,3 +1210,26 @@ v5 已用新闸重启（memmap 流式写盘，预计数小时）；完成后 §2
 
 - 在最终 710 580 行上训练（与 A7 同配方的 Ce，或 A1 的掩码 SE），与 v3 的 +3.20% 基线对比；
 - 若收益确认，再把该合并集作为后续训练的标准 v5。
+
+### 20.8 ★★★★★ 2026-12-07 **v5 全量 NaN/Inf 审计（训练前）**
+
+> 教训：s2w2v4 的 2 个 NaN 是**训练完 40 轮后**才发现的（`snr_nominal` NaN 毒化 SNR 加权 loss，从 e1 起 NaN）。
+> 这次在训练前把**每个数组、每个样本**都扫一遍。
+
+工具：`work_tmp/analysis/nan_audit.py <dataset_dir>`（X/H 分块 `isfinite`，不需要 50 GiB 进内存）。
+
+| 数组 | 结果 |
+|---|---|
+| `X`（710 580 × 612 × 64，float16）| ★ **nan=0，inf=0**（全量分块扫描）|
+| `H`（× 612 × 14 × 2，float16）| ★ **nan=0，inf=0** |
+| `snr_nominal`（float32）| ★ **nan=0，inf=0**；min **−39.78** / max **42.4** dB |
+| `sigma2_over_r2`（float32）| ★ **nan=0，inf=0**；min 2.30e−5 / max 11.64 |
+| `iterations` / `iterations_max` | min **1** / max 20，无 0、无 −1 |
+| `nof_bits` / `nof_tb_bits` | min 126 / 32，无 0 |
+| `qm` / `alloc_nof_prb` | 2–8 / 1–51 |
+| `units` | 无空串 |
+
+- ★ **结论：v5（710 580 行）无任何 NaN/Inf，可安全开训**；
+- ★ 注意两个**有限但极端**的值：`snr_nominal` 低至 **−39.78 dB**、高至 42.4 dB（min/max，不是 1st/99th 分位）；
+  训练时 `--snr-range` 的声明范围与 `--snr-weight` 会处理它们（不会变成 NaN）；
+- ★ **流程**：以后每个新数据集开训前跑 `nan_audit.py`，作为**训练前检查项**（不要等训练完）。
