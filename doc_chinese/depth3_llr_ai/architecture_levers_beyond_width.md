@@ -7688,3 +7688,59 @@ tf_tb_focus_weights(bce_tb, bits, tau, sigma, strength)  # 1 + strength * sigmoi
 | 分桶 bundle | 203 `~/ai_depth3/gate_ai_models/bundles/SeAllocV1_e40swa_bucket/` |
 | SWA | `work_tmp/models/s2w2v1_e40swa/`（本机；已迁出 /tmp）|
 | 桶导出 | `work_tmp/models/bucket_exports/SeAllocV1_e40/`（含 buckets、日志）|
+
+---
+
+## 139. ★★★★★ 2026-12-07 13:56 **A6（v4a）的尺子测量已复核：逐 bit 复现；失分是"2 PRB × w2 来源占比翻转"的真实回归**
+
+**(a) ★★★ 测量正确性：干净重跑逐 bit 相同**
+
+| 项 | 原跑（12:44）| 重跑（13:47）|
+|---|---|---|
+| CSV | `ruler_CeV4a_e40swa.csv` | `ruler_CeV4a_e40swa_rerun.csv` |
+| n / OK / bits | 5 000 / 4 160 / **11 724 864** | 5 000 / 4 160 / **11 724 864** |
+| 口径 | units `47dcad0d`、bin `55a6a136`、sidecar `s_llr=20`、`OTHER_REPLAYS 0`、PURE | 相同 |
+
+⇒ ★★ **测量没有错**；对照的 v4（A2）日志同样带 `OTHER_REPLAYS 0`、units/bin/sidecar 一致 ⇒ **两次测量都有效**，
+A6 −55 312 bit（−0.48 pp）是**真实差异**，不是测量伪影。
+
+**(b) ★★★ 按精确 PRB：失分几乎全在 256QAM 2 PRB**
+
+| PRB | n | v4 bits（OK）| v4a bits（OK）| Δ |
+|---|---|---|---|---|
+| 1 | 2 | 1 856（2）| 1 856（2）| **0** |
+| ★ **2** | 221 | 369 352（193）| 302 064（158）| ★ **−67 288（−35 OK）** |
+| 3 | 442 | 962 584（339）| 956 632（337）| −5 952（−2 OK）|
+| 4–8（全部）| 1 874 | 6 379 536（1 611）| 6 401 680（1 616）| **+22 144（+5 OK）** |
+
+翻转：丢 40 × PRB2 ＋ 2 × PRB3（83 360 bit），赢 5 × PRB2（10 120 bit）⇒ **净 −73 240 bit 全在 ≤3**。
+
+**(c) ★★★★★ 根因：2 PRB 的训练来源从 s2_amc 为主翻成 w2 为主**
+
+| 2 PRB × 20–26 dB | w2 | s2_amc |
+|---|---|---|
+| v4 原有 | 296（19%）| **1 289（81%）** |
+| v4a 新增 | **3 287（96%）** | 142（4%） |
+| 合并后 v4a | **3 583（71%）** | 1 431（29%） |
+
+⇒ ★★★ 尺子的 2 PRB 单元**全部来自 s2_amc**；新增的 2 PRB 样本按"w2 优先"规则**几乎全取 w2**，
+把 2 PRB 的训练分布**从 81% s2_amc 翻成 71% w2** ⇒ 模型向 w2 的 2 PRB 特征偏移，
+在 s2_amc 的 2 PRB 悬崖上右移（与排行榜 §2.1b 的 +0.17 dB 悬崖位移一致），**净 −67 288 bit**。
+4–8 的 +22 144 bit 说明补充本身能赚，**坏在 2 PRB 的来源配比**。
+
+**(d) ★★★★ 修正建议**
+
+1. ★★ **2 PRB / ≤3 的补充改用 s2_amc 为主**（尺子域），或至少 w2 : s2_amc ≤ 1:1；不要"w2 够就全 w2"；
+2. ★★ **只补 4–8 RB**（本次已 +22 144），**别动 ≤3**——v4 在 ≤3 × 256QAM 上本来就没有"CPU OK/网络 KO"要救
+   （排行榜 §2.1b：v4 的漏解集为空；v4a 反而新造 24 个）；
+3. ★ 若坚持补 2 PRB，目标应是**边界样本**（21–27 dB、大 TB、s2_amc 域），而不是把 w2 的 2 PRB 大量灌入；
+4. ★ 结论：**+12 000 的方向（4–8）是对的，2 PRB 的来源规则把收益吃掉了**；下一步优先做"4–8-only 的 v4b"或用 s2_amc 重做 2 PRB 补充。
+
+**(e) ★ 归档**
+
+| 产物 | 位置 |
+|---|---|
+| 重跑 CSV/日志 | 203 `~/ai_depth3/runs/ruler_CeV4a_e40swa_rerun.{csv,log}` |
+| 原跑 CSV | 203 `~/ai_depth3/runs/ruler_CeV4a_e40swa.csv`；本机 `~/ai_depth3/measure_20261127/` |
+| v4a 数据集 | 211 `~/work/ai_phy_train/data/datasets_s2w2v4a/`（149 687）|
+| 构建/校验脚本 | `work_tmp/dataset_build/build_v4a.py`、`verify_v4a.py` |
