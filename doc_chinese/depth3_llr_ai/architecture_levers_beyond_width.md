@@ -7853,3 +7853,47 @@ s2 4–8 = 0.0%。
 4. ★★ **上游查 TB/采集配对**：坏样本侧车显示 `rv=0/new_data=1/nof_harq_ack=0`（不是 rv/UCI 问题），
    所以是 **TB tarball 的 `.bits` 与这次 2 PRB 接收不是同一实例**（或 2 PRB 的数据 RE 映射）——需要查 w2 的 TB 打包脚本；
 5. ★ 在修复前，**不要再用这 8 条腿的 2 PRB 样本**；w2 的其余腿与 4–8 可继续用。
+
+### 139.4 ★★★★★ `sigma2_over_r2` 与 `pilot_ls_ratio` 的精确含义
+
+**(a) `r`：参考幅度 = 导频 LS 信道的 RMS**
+
+`D3.pack_input` 里 `r = reference_amplitude(ls, ls_mask) = sqrt(mean(|ls[pilots]|²))`，
+其中 `ls` 是用 **DM-RS 序列**（`n_id`/`n_scid` 生成，与 TB 无关）做的导频 LS 估计。
+输入平面按 `r` 归一化，信道头输出再乘回 `r`。
+
+**(b) `sigma2`：数据辅助信道的**拟合残差**（不是"热噪声"本身）
+
+`data_aided_channel`：
+1. 用 **TB tarball 的 `.bits`** 重新编码出**发射符号** `x`；
+2. 在每个数据 RE 上算 `y/x`；
+3. 用 16-tap TDL 基（`fit_tdl`）对 `y/x` 做最小二乘拟合，得到 `channel_alloc`；
+4. **残差** = `y/x − channel_alloc` 的功率 ⇒ `sigma2`。
+
+⇒ `sigma2_over_r2 = sigma2 / r²` 是"**数据 RE 上、扣掉拟合信道后还剩多少**"，相对导频信道功率归一化。
+**正常**（TB 与采集配对正确）：残差 = 热噪声 ⇒ s2 2 PRB 的 0.004–0.007（≈ 22–24 dB，与 CE 标签一致）。
+**异常**：`x` 与接收数据对不上 ⇒ `y/x` 不在一个光滑信道上 ⇒ 残差 ~信号功率 ⇒ `sigma2/r²` ~0.5–1.2（"实际 SNR ~0–3 dB"的假象）。
+
+**(c) `pilot_ls_ratio`：导频 LS 与数据辅助信道的**尺度无关互相关**
+
+`pilot_ls_consistency`：
+```
+ratio = |mean(pilot · conj(data))| / sqrt(mean|pilot|² · mean|data|²)
+```
+- `pilot` = DM-RS 导频 LS（正确、独立于 TB）；
+- `data` = 数据辅助信道在导频 RE 上的插值；
+- 两者**独立** ⇒ 正常应 ≈ **1**（s2：0.998–0.999）；
+- 若 `x` 错了，数据辅助信道被污染 ⇒ 与导频 LS 的相关性下降 ⇒ w2 坏样本 **0.80–0.92**。
+- 这个指标原本用于**校验 DM-RS 约定**（窗口 0.5–2.0：低于 0.5 说明"两个估计描述的不是同一个信道"）；
+  它**不是**为"TB 错了 10–15%"设计的，所以 0.87 能通过。
+
+**(d) 为什么"标签 SNR 正常、这两个量异常"**
+
+- `snr_nominal` 来自**采集侧车**（`epre/noise_variance`，导频/热噪声）——与 TB 无关，所以仍是 20–26 dB；
+- `sigma2`/`pilot_ls_ratio` 来自**数据路径**（TB 重编码 + 数据 RE）——TB 一错就同时异常；
+- ⇒ 三者的组合（CE SNR 正常 ＋ `sigma2/r²` ~1 ＋ plr 0.8–0.9）就是 **"TB 与采集配对错误"的指纹**。
+
+**(e) 对训练的二次伤害**
+
+坏样本不仅 `sigma2` 高（噪声标签错），`bits`（LLR 标签）也来自**错误的 TB** ⇒
+模型被要求"用接收数据去预测另一套比特"；这比单纯的低 SNR 样本更有害。
