@@ -71,7 +71,7 @@ print(f"files={len(files)} samples={tot} | index self={self_rows} harq_first={ha
 for line in bad: print("  BAD " + line)
 print("OK" if files and not bad else "FINDINGS — 见 §9")
 PY
-# 本腿预期：files=8 samples=41987 | index self=37599 harq_first=4436 | rejected=48，且没有 BAD 行
+# 本腿预期：files=8 samples=41987 | index self=37599 harq_first=4436 | rejected=48（★ 带建库闸后 rejected 会略增：质量闸拒的样本另计，见 §4.6/§5.2），且没有 BAD 行
 
 # ⑤ 审计（第 4 项；预期末尾是 "--- findings ---" 紧跟 "none"）
 ~/ai_ce_work/venv/bin/python lib/phy/upper/ai_signal_processors/depth3/ai_train/check_depth3_dataset.py \
