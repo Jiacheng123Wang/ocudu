@@ -7824,3 +7824,32 @@ s2 4–8 = 0.0%。
 3. ★★ s2_amc 的 2.8% 是**另一类**（高 sigma2、plr 正常）：应按 **实际 `sigma2` 重分 SNR 箱**（而不是按 `snr_nominal`），或剔除；
 4. ★ v4a 的 3 287 条 w2 2 PRB 新增样本**主要来自这 8 条坏腿**（1030a/1030d 的 self 文件），所以 cliff 右移；
    换成"排除 8 条坏腿的 2 PRB"后，w2 的 2 PRB 池仍有约 3 200 条合格样本（plr ~0.997），**w2 不必整体禁用**。
+
+### 139.3 ★★★★★ 坏样本是如何进入**全库母集**的（建库闸太松，且下游只按 `snr_nominal` 选）
+
+**母集的建库链路**（`build_depth3_dataset.py`）：
+
+| 步 | 做了什么 | 对坏样本的效果 |
+|---|---|---|
+| ① `candidate_units` | 只从 dump 索引里选 **CRC-OK** 的 capture | 坏样本的 capture **确实 CRC-OK**（iterations 打满但 CRC 通过）⇒ 通过 |
+| ② `data_aided_channel` | 用 **TB tarball 的 `.bits`** 重新编码符号，在 `y/x` 上拟合 TDL，残差 = `sigma2` | 若 TB 与采集配对错 ⇒ 残差 ~信号功率（`sigma2/r²` ~1）|
+| ③ **唯一质量闸** | `if not (0.5 < pilot_ls_ratio < 2.0): raise` | ★ 坏样本 plr **0.80–0.92**，**能通过** |
+| ④ `snr_nominal` | 取 **采集侧车 `_ce.txt` 的 `snr=`**（与 ② 独立）| 坏样本的 CE SNR 仍是 **20–26 dB**，看起来完全正常 |
+| ⑤ 写 npz | 无 `sigma2` vs `snr_nominal` 一致性检查、无 TB/采集复验、无逐宽度/逐腿 QC | ★ **坏样本被原样写进母集** |
+
+**下游为什么没拦住**：
+
+- 母集（`datasets_full_w2`/`datasets_full_s2_amc`）按设计是**raw/不限额**（"母集不改、不筛"），过滤责任在**抽取阶段**；
+- 但 v4/v4a 的抽取只用 **`snr_nominal`** 落箱（20–22/22–24/24–26），**从不看 `pilot_ls_ratio`/`sigma2_over_r2`**；
+- ⇒ 母集里的坏样本对下游是"不可见"的：它们的 `snr_nominal` 正常、`qm`/`prb` 正常，只有 `sigma2_over_r2`/`pilot_ls_ratio` 异常；
+- v4a 的"w2 优先"又把 3 287 条这样的 2 PRB 样本成批选入 ⇒ 事故。
+
+**⇒ 修复顺序**：
+
+1. ★★★ **建库闸收紧**：`0.98 < pilot_ls_ratio < 1.02`（或 0.95–1.05）**且** `|10log10(1/sigma2_over_r2) − snr_nominal| < 3 dB`；不满足即拒绝并记录；
+2. ★★★ **对已建母集做一次 QC**：给每个样本打 `quality_ok`（plr/sigma2 一致），或直接重建受影响腿；
+   —— 受影响的是 **8 条 w2 2 PRB 腿**（§139.2），其余 w2 腿与全部 4–8 不受影响；
+3. ★★ **抽取阶段加同款过滤**（不要只按 `snr_nominal`）：v4/v4a/v5 的选择脚本都加；
+4. ★★ **上游查 TB/采集配对**：坏样本侧车显示 `rv=0/new_data=1/nof_harq_ack=0`（不是 rv/UCI 问题），
+   所以是 **TB tarball 的 `.bits` 与这次 2 PRB 接收不是同一实例**（或 2 PRB 的数据 RE 映射）——需要查 w2 的 TB 打包脚本；
+5. ★ 在修复前，**不要再用这 8 条腿的 2 PRB 样本**；w2 的其余腿与 4–8 可继续用。
