@@ -786,3 +786,47 @@ h3 仅 **≤3 24-26** 因 w2 只有 67 条而用 s2_amc 补 333 条——**没�
 | 211 同步 | `~/work/ai_phy_train/`（含 `quality_gates.py`；旧脚本 `.bak_qc_20261207`）|
 | 证据 | 203 `runs/ruler_CeV4a_e40swa{.csv,.log}` 与 `_rerun`；本机 `~/ai_depth3/measure_20261127/` |
 | 关联记录 | `architecture_levers_beyond_width.md` §139.1–139.5（定义、逐腿、进入路径、闸标定）|
+
+### 18.6 ★★★★★ 现有 s2w2 数据集的 QC 结果（2026-12-07，工具 `dataset_qc.py`）
+
+★ **结论：是，现有数据集仍带着同类坏样本**——它们在闸上线之前建成，坏样本随母集被选入。
+逐数据集（211，`work_tmp/analysis/dataset_qc.py`）：
+
+| 数据集 | N | ★ Gate A（256QAM 2PRB，可靠）| Gate B（宽口径）| `delta<-10dB` |
+|---|---|---|---|---|
+| **v1** | 532 426 | ★ **7 052（1.32%）**：w2 5 824 ＋ s2 1 228 | 9 234 | 14 163 |
+| **v2** | 133 316 | **n/a（缺 selection.csv）**；按 v1 的 1/4 估计 ~1 700 | 4 924 | 3 501 |
+| **v3** | 550 441 | ★ **1 033（0.19%）**：w2 884 ＋ s2 149 | 17 001 | 6 557 |
+| **v4** | 137 687 | ★ **279（0.20%）**：w2 230 ＋ s2 49 | 6 366 | 2 415 |
+| **v4a** | 149 687 | ★ **2 429（1.62%）**：w2 2 380 ＋ s2 49 | 6 396 | 4 586 |
+
+**读法**：
+
+- ★ **Gate A 是"TB/采集配对错"的可靠判据**（`pilot_ls_ratio` 回查母集）；表中 Gate A 的计数就是这一类坏样本；
+- ★ Gate B / `delta<-10dB` 是**宽口径**：除了 TB 错，还包括 s2 的"真实低 SNR、CE 偏乐观"尾巴和少数来源/宽度的系统偏移，
+  所以**不能直接当坏样本数**；
+- ★ v1/v3/v4 的坏样本是**同一批 w2 2 PRB 腿**（与 v4a 同源），只是 v4a 的定向补充把比例放大到 1.62%；
+- ★ v2 没有 `selection.csv`，Gate A 无法回查（**v2 建库脚本应补写 selection.csv**）；它的 Gate B 4 924 条可作为粗略上限。
+
+**处置建议**：
+
+| 数据集 | 处置 |
+|---|---|
+| ★ **v4a** | **不再用于训练**；保留为事故证据 |
+| ★ **v4** | 279 条（0.20%）：用打补丁后的 builder **重建 v4b**（`make_s2w2v4.py` 已带闸），或按 `bad_rows` 删行 |
+| ★ **v1 / v3** | 1.32% / 0.19%：A1/A3 模型的成绩**仍然有效**（污染很小），但下一轮应用**带闸重建的 v1b/v3b**，或删行后重训 |
+| ★ **v2** | 补写 selection.csv 后可用 Gate A 复查；v2 是 v1 的 1/4，污染随 v1 同比例 |
+
+**如何复检（命令）**：
+
+```bash
+python dataset_qc.py ~/work/ai_phy_train/data/datasets_s2w2v1 \
+                     ~/work/ai_phy_train/data/datasets_s2w2v2 \
+                     ~/work/ai_phy_train/data/datasets_s2w2v3 \
+                     ~/work/ai_phy_train/data/datasets_s2w2v4 \
+                     ~/work/ai_phy_train/data/datasets_s2w2v4a
+```
+
+- Gate A 需要 `selection.csv`（(source,file,row) 回查母集 `pilot_ls_ratio`）；
+- Gate B 只用数据集自带的 `sigma2_over_r2`/`snr_nominal`，任何数据集都能跑；
+- 输出按 (mod,width,source) 分类，可直接得到坏样本的行清单用于删行/重建。
