@@ -48,6 +48,9 @@ cd "$REPO"
 TRAIN=$REPO DUMP_ROOT=$CORPUS CORPUS_ROOT=$CORPUS OUT=$OUT PY=$PY \
 JOBS=1 CHUNK=8000 REQUIRE_ITERATIONS=1 \
   bash "$TOOL" "$LEG" 2>&1 | tee ~/ai_depth3/logs_build_full_s2_amc/$LEG.log
+# ★ 2026-12-07 起 builder 默认带「观察级质量闸」（§4.6）：日志会多一行
+#    "N sample(s) rejected by the observation-level quality gate"；
+#    这批拒绝已计入 ④ 的 rejected 总数（§5.2）。
 
 # ④ 验收（六项里的 1–3 项：个数 / 样本数 / 字段；第 5 项见 §5.5 的 md5 diff）
 python3 - "$OUT" "$LEG" "$DUMP" <<'PY'
@@ -161,13 +164,14 @@ df -h /Volumes/T7_Corpus /Volumes/Eaget_HD | tail -2   # T7 ≥ 12 GiB、母集�
 ls -d /Volumes/T7_Corpus/corpus/tb_<leg> /Volumes/T7_Corpus/corpus/<leg>   # 两个输入都在
 ```
 
-### 2.3 三个开关（决定产物内容，不只是速度）
+### 2.3 四个开关（决定产物内容，不只是速度）
 
 | 变量 | 本批取值 | 作用 | 不这么设会怎样 |
 |---|---|---|---|
 | **`REQUIRE_ITERATIONS`** | **1** | 丢掉 `iterations`/`iterations_max` 为 `-1`（未知）的样本 | 母集里混入"难度未知"的样本；抽屉把 `-1` 当**容易**，加权会偏 |
 | **`CHUNK`** | **8000** | 单进程最多组装 8 000 样本，超出就切片 ＋ 流式合并 | 一条腿单进程峰值 ~11–25 GB；多腿并行会 OOM |
 | **`GAP_SLOTS`** | 200（默认）| 传给 `harq_backfill.py` 的链间隙护栏 | 调小会切断真链，harq 变少（文档注明：规则本身没有间隙护栏，这里故意放宽到"惰性"）|
+| ★ **`--no-quality-gate`**（builder 参数，**默认开**）| **不传** | ★ **观察级质量闸**：按 8 段 SNR 的 `pilot_ls_ratio` 下界 ＋ `sigma2`/SNR 残差 ≥ **−12 dB**，把**明显 TB/采集配对错**的样本挡在母集之外（§4.6）| 传了它就回到 2026-12-07 之前：坏样本可进入母集，只能靠抽取闸事后过滤 |
 
 `JOBS` 是**一条腿内几对同时建**；本批用 **1**（并行放在腿之间，见 §6）。
 
@@ -333,6 +337,28 @@ watch -n 30 'ls -lh /Volumes/Eaget_HD/datasets_full_s2_amc/*.npz | tail -5; echo
 
 ---
 
+### 4.6 ★★ 观察级质量闸（2026-12-07 起，默认开）
+
+建库时对**每个 real 样本**做一次保守检查，把"明显异常"的样本挡在母集之外；细标定仍由**抽取闸**
+（`quality_gates.py` v2，见 `s2w2v1_dataset_extraction_memo.md` §21/§22）负责，两层互补：
+
+| 规则 | 值 | 作用 |
+|---|---|---|
+| `pilot_ls_ratio` 下界 | 按 **8 段 SNR**：`<0` 0.75、`0-5` 0.82、`5-10` 0.91、`10-15` 0.96、`15-20` 0.985、`20-25` 0.99、`25-30` 0.995、`≥30` 0.997 | 拒 TB/采集配对错（高 SNR 的 0.80–0.92）而**不误杀**低 SNR 的正常样本（0.85–0.97）|
+| `pilot_ls_ratio` 上界 | 1.05 | 拒异常偏高 |
+| `delta_db = −10·log10(sigma2/r²) − snr_nominal` | **≥ −12 dB**（且 ≤ +40）| 残差超过 CE 隐含噪声 ~16× ⇒ TB/采集错 |
+
+- **怎么读日志**：`N sample(s) rejected by the observation-level quality gate, first few:` ＋ 前几条原因
+  （`pilot_ls_ratio 0.87 < 0.99 at 20-25 dB` / `sigma2/SNR residual −20.9 dB < −12.0 dB ...`）；
+- **正常腿的量级**：母集实测总拒绝率 **0.66%**；高 SNR 腿 ~0.3–0.8%，低 SNR 腿（`<0` 占多）~5–10%；
+- ★ **异常信号**：某条腿拒绝率 **>5%（高 SNR 腿）** 或日志里成批 `pilot_ls_ratio … < …` ⇒ 该腿的 **TB/采集配对**
+  可能有问题，**先查上游**（w2 的 `1030a/1030d`、s2 的 `1103f/g/d` 就是例子：2 PRB 的坏行 100% 被拒）；
+- **回退**：`--no-quality-gate` 只在复现 2026-12-07 之前的母集时用；正常建库不要关；
+- **与抽取闸的关系**：建库闸是"第一层"（保守、绝对阈值），抽取闸是"第二层"（按 (mod,width,seg) 细标定）；
+  旧母集是建库闸之前建的，所以抽取闸仍必须保留。
+
+---
+
 ## 5. 步骤 3：六项验收
 
 ### 5.1 契约：npz 个数 ＝ 2 × 调制数
@@ -353,6 +379,7 @@ grep -A6 'modulations present' ~/ai_depth3/logs_build_full_s2_amc/<leg>.log
 |---|---|---|
 | DM-RS 一致性检查 | **40** | `the pilot LS does not match the data-aided channel`（信道与导频的自洽检查；§18(c) 记过）|
 | 无迭代数（`REQUIRE_ITERATIONS=1`）| **8** | 见 §2.4 |
+| ★ **观察级质量闸**（2026-12-07 起）| 视腿而定（正常 ~0.3–0.8%，低 SNR 腿 ~5–10%）| §4.6；日志 `N sample(s) rejected by the observation-level quality gate` |
 
 ```bash
 python3 - /Volumes/Eaget_HD/datasets_full_s2_amc /Volumes/T7_Corpus/corpus/tb_<leg> <leg> <<'PY'
@@ -394,7 +421,8 @@ diff /tmp/<leg>_manifest_recheck.csv /Volumes/Eaget_HD/datasets_full_s2_amc/_man
   && echo "manifest matches"
 ```
 
-判据：**每个 `rejected` 都应是"DM-RS 拒 ＋ 无迭代数"的可解释数目**（日志里有 `N unit(s) skipped` 逐对记录）；
+判据：**每个 `rejected` 都应是"DM-RS 拒 ＋ 无迭代数 ＋ 观察级质量闸"的可解释数目**
+（日志里有 `N unit(s) skipped` 与 `N sample(s) rejected by the observation-level quality gate` 逐对记录）；
 出现无法解释的缺额（例如整片没写）就是失败。
 
 ### 5.3 字段验收：每个样本都要有 `iterations`/`iterations_max`/`unit`
