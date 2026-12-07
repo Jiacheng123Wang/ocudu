@@ -607,6 +607,54 @@ def measured_snr_db(prefix):
         return float("nan")
     return 10.0 * float(np.log10(max(float(match.group(1)), 1e-9)))
 
+# OBSERVATION-LEVEL QUALITY GATE (2026-12-07).  The mother set is the first place a broken
+# TB/capture pairing can be stopped: a capture whose re-encoded TB does not match the received
+# data has a low pilot-LS/data-aided correlation and a data-aided residual far above the thermal
+# noise, and once it is in the mother it is invisible to every selector that only reads
+# snr_nominal.  This gate is DELIBERATELY CONSERVATIVE -- it rejects only the obviously abnormal
+# rows, because the fine-grained calibration belongs to the extraction gate (quality_gates.py,
+# memo section 21), which stays as the second layer.  The plr bounds are the good-bulk lower
+# edges measured per SNR segment; keep them in sync with quality_gates.PLR_MIN_BY_SEG.
+BUILD_PLR_MIN = {"<0": 0.75, "0-5": 0.82, "5-10": 0.91, "10-15": 0.96,
+                 "15-20": 0.985, "20-25": 0.99, "25-30": 0.995, ">=30": 0.997}
+BUILD_PLR_MAX = 1.05
+BUILD_DELTA_MIN_DB = -12.0   # the data-aided residual may not exceed ~16x the CE-implied noise
+BUILD_DELTA_MAX_DB = 40.0
+
+
+def _build_snr_segment(snr_db):
+    if snr_db < 0.0:
+        return "<0"
+    if snr_db < 5.0:
+        return "0-5"
+    if snr_db < 10.0:
+        return "5-10"
+    if snr_db < 15.0:
+        return "10-15"
+    if snr_db < 20.0:
+        return "15-20"
+    if snr_db < 25.0:
+        return "20-25"
+    if snr_db < 30.0:
+        return "25-30"
+    return ">=30"
+
+
+def quality_gate_sample(snr_db, pilot_ls_ratio, sigma2_over_r2):
+    """Return (ok, reason) for one real observation.  Conservative, see the constants above."""
+    snr_db = float(snr_db); ratio = float(pilot_ls_ratio); sigma2 = float(sigma2_over_r2)
+    segment = _build_snr_segment(snr_db)
+    if ratio < BUILD_PLR_MIN[segment]:
+        return False, f"pilot_ls_ratio {ratio:.3f} < {BUILD_PLR_MIN[segment]} at {segment} dB"
+    if ratio > BUILD_PLR_MAX:
+        return False, f"pilot_ls_ratio {ratio:.3f} > {BUILD_PLR_MAX}"
+    delta = -10.0 * np.log10(max(sigma2, 1e-8)) - snr_db
+    if delta < BUILD_DELTA_MIN_DB:
+        return False, f"sigma2/SNR residual {delta:+.1f} dB < {BUILD_DELTA_MIN_DB} dB (TB/capture mismatch)"
+    if delta > BUILD_DELTA_MAX_DB:
+        return False, f"sigma2/SNR residual {delta:+.1f} dB > {BUILD_DELTA_MAX_DB} dB"
+    return True, "ok"
+
 def assemble(samples, keys_arrays):
     """Stack per-sample dicts into arrays, padding the packed bits to the longest sample.
 
@@ -836,6 +884,10 @@ def main():
     # so the caller can choose k without building twice.
     parser.add_argument("--count-only", action="store_true",
                         help="print the candidate count and exit, without building")
+    parser.add_argument("--no-quality-gate", dest="quality_gate", action="store_false",
+                        help="keep pre-2026-12-07 behaviour: no observation-level gate at build time "
+                             "(the extraction gate in quality_gates.py is unaffected)")
+    parser.set_defaults(quality_gate=True)
     parser.add_argument("--chunk-index", type=int, default=0)
     parser.add_argument("--chunk-count", type=int, default=1)
     parser.add_argument("--seed", type=int, default=20261013)
@@ -892,7 +944,7 @@ def main():
           f"slot >= {args.min_slot}, width >= {args.min_prb} PRB)")
 
     snrs = [float(x) for x in args.snrs.split(",") if x] if args.snrs else []
-    samples, names, skipped = [], [], []
+    samples, names, skipped, gated = [], [], [], []
     for index, (name, prefix, cfg, alloc, tb_path, iterations, iterations_max,
                 sinr_db) in enumerate(units):
         points = list(snrs) if snrs else [None]
@@ -931,12 +983,25 @@ def main():
                     skipped.append((name, "no sinr_db in the dump index (dropped)"))
                     continue
                 sample["snr_nominal"] = np.float32(sinr_db)
+                # THE OBSERVATION-LEVEL GATE: a TB/capture mismatch must not reach the mother set.
+                # Synthetic samples are not gated -- their payload is generated, not captured.
+                if args.quality_gate:
+                    ok, gate_reason = quality_gate_sample(sample["snr_nominal"],
+                                                          sample["pilot_ls_ratio"],
+                                                          sample["sigma2_over_r2"])
+                    if not ok:
+                        gated.append((name, gate_reason))
+                        continue
             samples.append(sample)
             names.append(f"{name}@{snr if snr is not None else 'natural'}")
             made += 1
         if (index + 1) % 25 == 0:
             print(f"  ... {index + 1}/{len(units)} units, {len(samples)} samples")
 
+    if gated:
+        print(f"{len(gated)} sample(s) rejected by the observation-level quality gate, first few:")
+        for name, reason in gated[:8]:
+            print(f"  {name}: {reason}")
     if skipped:
         print(f"{len(skipped)} unit(s) skipped, first few:")
         for name, reason in skipped[:8]:
