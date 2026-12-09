@@ -157,20 +157,28 @@ for LEG in "$@"; do
       [ "$POP" = "harq" ] && UNITS="$DUMP/index_harq_only.csv"
       NAME="${LEG}_${M}_${POP}"
       k=1
-      if [ "$CHUNK" -gt 0 ]; then
-        count=$("$PY" "$TOOLS/build_depth3_dataset.py" --units "$UNITS" --tb "$DUMP/tb" \
-                --corpus "$CAP" --out "$OUT" --name "$NAME" --source real --modulation "$M" \
-                --min-prb 1 --max-units 0 ${ITER_FLAG} --count-only 2>/dev/null | tail -1)
-        case "$count" in
-          ''|*[!0-9]*)
-            echo "  FAILED: could not count candidates for $NAME" >&2
-            status=1
-            continue
-            ;;
-        esac
-        if [ "$count" -gt "$CHUNK" ]; then
-          k=$(( (count + CHUNK - 1) / CHUNK ))
-        fi
+      # A PAIR WITH NO ROWS MUST NOT BE LAUNCHED. build_depth3_dataset exits non-zero when it assembles nothing
+      # ("no samples produced"), and an empty SELF pair is counted as a real failure, so one modulation that only
+      # ever appears in the harq population marked the whole leg failed -- its npz and manifest were written and its
+      # audit was clean, but the driver skipped the archive step. Measured 2026-12-09 on 21_ping_1208k/1208l and
+      # 25_ping_1209b: each built fine except an empty 64QAM_self pair. Counting first also keeps the count the
+      # chunking needs, so the --count-only pass is not extra work.
+      count=$("$PY" "$TOOLS/build_depth3_dataset.py" --units "$UNITS" --tb "$DUMP/tb" \
+              --corpus "$CAP" --out "$OUT" --name "$NAME" --source real --modulation "$M" \
+              --min-prb 1 --max-units 0 ${ITER_FLAG} --count-only 2>/dev/null | tail -1)
+      case "$count" in
+        ''|*[!0-9]*)
+          echo "  FAILED: could not count candidates for $NAME" >&2
+          status=1
+          continue
+          ;;
+      esac
+      if [ "$count" -eq 0 ]; then
+        echo "  skipping $NAME: no candidate rows"
+        continue
+      fi
+      if [ "$CHUNK" -gt 0 ] && [ "$count" -gt "$CHUNK" ]; then
+        k=$(( (count + CHUNK - 1) / CHUNK ))
       fi
       pair_idx=${#pair_names[@]}
       pair_names[$pair_idx]="$NAME"
