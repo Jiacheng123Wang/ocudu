@@ -1200,3 +1200,73 @@ for round in 1..D:
   2. 或者**解码留给经典 layered，depth4 只做"解码反馈/联合"那一段**（IDD 原型，`LV§108`）。
 - ⇒ **P1 必须把 (G, D) 的 BLER 曲线和 E1 的 (G, D) 时延放在同一张图上**；两条曲线的可行交集就是 depth4 的真实上限。
   这是本设计里**唯一可能让"单模型解码"整体不成立**的技术点，必须最先量。
+
+---
+
+## D28. S2 落地：装配与 grouped-layered 的 NumPy/TF 参考、首条 (G,D) 曲线、以及 Core ML 导出的第一道墙（2026-12-09）
+
+> 本条记录 P0 的 S2-1b / S2-4 / S3 首轮。代码在 `lib/phy/upper/ai_signal_processors/depth4/`。
+
+### (a) 装配：240 个几何与参考解速率匹配逐比特一致
+
+`ai_train/depth4_ldpc.py` 的 `assembly_layout()` 按 D25(c) 的公式生成 `source/filler/repeated`，
+在 **BG1/BG2 × Z∈{16,96,320} × Qm∈{1,2,4,6,8} × rv∈{0..3} × filler∈{0,97}** 的 240 个几何上，
+与参考实现 `ldpc_decode.dematch_indices` + `deinterleave_perm` + `rate_dematch` **逐比特一致**；
+Gold 序列与 `dd_label.gold_seq` 一致；filler/打孔/未传三种语义分开；`β=0` 时对正缩放不变。
+★ 本地 dump 是**截断图**（`n_si = 35Z/36Z`）且缺 `Qm/rv/filler`，所以 dump 校准留到有 `OCUDU_LDPC_DUMP_ITERS=1`
++ 元数据的捕获；本轮用合成几何覆盖公式本身。
+
+### (b) 一个被测试抓住的真 bug：**漏了 QC 循环移位**
+
+第一版 grouped-layered 在 check 域直接比较各边同 lane 的值，**没有 roll 移位**。syndrome 测试立即暴露：
+噪声下 BER 从 0.008 **升到** 0.11（越解越差）。补上"进 check 域 roll −s、回变量域 roll +s"后，
+scale=1.0 时 **G=8/D=10 把 BER 0.16 解到 0**。这正是 D19–D21 的"自检必须能失败"。
+
+### (c) TF/Keras 层与 NumPy 逐元素一致
+
+`ai_train/depth4_decode.py` 的 `GroupedLayered` 在 **G∈{1,4,8,46} × D∈{1,2}** 的 8 个组合上与 NumPy
+`grouped_layered` 一致（max diff ≤2e-5）。两个实现上的差别被测试钉住：
+
+| 坑 | 现象 | 修法 |
+|---|---|---|
+| `build()` 里 `tf.constant` | "defined in FuncGraph … out of scope" | 常量移到 `__init__` |
+| **整组一次 min** | G=1 与 NumPy 差 3.7（G=46 对，因为一组就是一个校验） | 组内按校验块 `tf.split`，逐块 min-sum |
+| Core ML 的 batch | 输入 `(1,68,96)` 时层按 `(68,96)` 解析 | 层接受 `[1,n,Z]` 并在输出恢复 |
+
+### (d) 首条 (G,D) 曲线（**合成 AWGN**，BG1 Z=96，100 码字，α=0.8、β=0；BLER = syndrome≠0）
+
+| σ | G=1 | G=2 | G=4 | G=8 | G=16 | G=46 |
+|---|---|---|---|---|---|---|
+| **0.95**, D=4 | 1.000 | 1.000 | 1.000 | 0.860 | 0.700 | 0.360 |
+| **0.95**, D=6 | 0.940 | 0.510 | 0.150 | **0.010** | 0.000 | 0.000 |
+| **0.95**, D=8 | 0.050 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| **1.05**, D=4 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| **1.05**, D=6 | 1.000 | 1.000 | 1.000 | 0.890 | 0.760 | 0.460 |
+| **1.05**, D=8 | 1.000 | 0.930 | 0.590 | **0.170** | 0.080 | **0.030** |
+
+读数：
+1. **G 的收益是真实的、单调的**：在 σ=1.05 的瀑布上，G=1 到 D=8 仍 100%，G=8 到 0.17、G=46 到 0.03；
+2. **D 也真实**：G=8 从 D=4 的 0.86 降到 D=6 的 0.01（σ=0.95）；
+3. **P0 的 G=8、D=5–6 在较易点够用，在瀑布上不够**——这正是 P1 要用 OTA 语料决定 (G,D) 的地方；
+4. 本曲线是**小 Z、AWGN、无经典基线**；它不是 P1 的判据，只是给 P1 一个起点（`bench_grouped_layered.py`）。
+
+### (e) S3 的第一道墙：训练图**不能**直接导出 Core ML
+
+用本机 `~/ai_ce_work/venv`（TF 2.21 + coremltools 9.0）把训练图转 `mlprogram`：
+**2248 个 MIL op 之后 `IndexError: pop from empty list`**（scatter/segment 系算子）。
+这与设计 I10 的预判一致：**导出图必须是另一份实现**——
+
+| 训练图 | 导出图（S3 要写的） |
+|---|---|
+| `unsorted_segment_*` | padding `[n_checks, max_deg, Z]` + mask + `reduce_min/prod/sum` |
+| `tensor_scatter_nd_add/update` | 每个组一个常量 **one-hot `[n_cols, n_edges_g]`** 与消息矩阵乘，得到 `[n_cols, Z]` 的 delta |
+| 先 gather 再 roll | 把移位折进**一次常量 gather**（`soft[var*Z + (z+s)%Z]`） |
+
+★ 这份导出图与训练图必须**逐比特一致**（I10），不是"近似"；测试将用同一权重、同一输入对比 hard bits。
+
+### (f) 下一步
+
+1. **S3**：写导出图（padded + one-hot matmul + 常量 gather）、转 Core ML、与训练图逐比特对比；
+2. **S1-1 E0**：一个小模型 `plane + idx(int32) → gather`，用 `MLComputePlan` 看放置（F1/F2/F3）；
+3. **S2-4b**：把 bench 换到 OTA 参考库（`soft_input` 作为输入、经典收敛码字作标签），得到真实 (G,D) 曲线。
+

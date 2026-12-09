@@ -7,10 +7,19 @@ first, offline piece lives here:
 |---|---|
 | `ai_train/depth4_ldpc.py` | NumPy reference for the two pieces P0 needs before any ANE work: the **code-word assembly** (codeword bit -> rate-matched position, known filler, or erasure) and the **grouped-layered normalized min-sum** decoder (G groups, D rounds; `G=1` is flooding, `G=46` is fully layered). |
 | `test/test_depth4_assembly.py` | The unit tests that must pass before export: the assembly against the reference rate dematcher (240 geometries), the Gold descrambling sequence, puncture/filler/erasure semantics, scale invariance at `beta=0`, `G=1`/`G=46` against independent flooding/serial references, the base graph against `nr_ldpc`, and a syndrome-drop test on a valid codeword. |
+| `ai_train/depth4_decode.py` | The Keras/TF twin of the grouped-layered layer (`trainable=True` for P1; constants at the P0 fidelity values). Checked element by element against the NumPy reference for `G` in {1,4,8,46} x `D` in {1,2}. |
+| `ai_train/bench_grouped_layered.py` | The synthetic-AWGN `(G, D)` bench: paired codewords, BLER/BER/mean-syndrome and ms/block for each schedule point. It is the starting curve for P1, not a gate. |
+| `test/test_depth4_tf.py` | TF-vs-NumPy equality (skips with a message when TensorFlow is absent). |
 
-Still to arrive (P0, in order): the grouped-layered Keras/Core ML graph, the four-input/two-output engine entry
-(`init_depth4` / `predict_depth4`), and the C++ seam that lets the model replace the CPU LDPC decode for the supported
-envelope. Those move here only when their tests pass, as before.
+Still to arrive (P0, in order): the **export** graph (the training graph uses `scatter`/`segment` ops and does not
+convert; the export graph must use padded reductions, constant gathers and a one-hot matmul for the scatter), the
+four-input/two-output engine entry (`init_depth4` / `predict_depth4`), and the C++ seam that lets the model replace the
+CPU LDPC decode for the supported envelope. Those move here only when their tests pass, as before.
+
+**Measured on 2026-12-09**: the training graph converts 2248 MIL ops and then fails with `IndexError: pop from empty
+list` under coremltools 9.0 / TF 2.21. That is the expected I10 wall, not a surprise; the export graph is the next
+piece. The first `(G, D)` sweep (synthetic AWGN, BG1 Z=96) is in design D28: `G=8, D=6` already matches `G=46` at the
+easier point, and at the waterfall `G=46` still leads (`0.03` vs `0.17` BLER at `D=8`), which is exactly the P1 question.
 
 The design record is `doc_chinese/depth4_lpdc_ai/`: the network design (`depth4_lpdc_ai_network_design_v2_draft.md`,
 v2.3), the P0 plan (`depth4_lpdc_ai_p0_integration_plan.md`), the process log
