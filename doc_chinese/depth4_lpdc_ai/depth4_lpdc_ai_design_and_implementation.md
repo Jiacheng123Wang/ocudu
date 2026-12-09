@@ -947,3 +947,256 @@ BP:      v2c = soft − c2v_prev          （先"减掉自己"）
 4. 跑通后：`--layers 4 --epochs 200 --certified-only --limit 4903`（约 1 548 条 × 200 epoch，小时级）。
 
 **今晚不追**：22:30，改到能跑再跑；明早在 107 空出后与 E 轨判据一起做。
+
+---
+
+## D25. 设计修订（v2）：**一个模型、一次调用；装配 = 一次 gather；Z 必须精确**（2026-12-08）
+
+> ★ 本条**修订** D5.1（图的四段）、D6（固定 16 层）、D8（训练策略）、D17.4（"稠密基图、Z 当 batch"的代价论证），
+> 并**取代** D23 把"4 层 ≥ 53.3%"当作 M1 主判据的用法。★ 被推翻的判断不删，见 (h)。
+
+### (a) 三条来自项目负责人的裁决（2026-12-04 / 12-08）
+
+| # | 裁决 | 对设计的影响 |
+|---|---|---|
+| 1 | **depth4 从第一天起就是一个模型、一次调用**（平面 → TB 比特）。分模型 = 多一次 ANE↔CPU 穿越 = **+404 µs**（D14.2：p50 731 → p99 1135），一票否决 | 删除"解码子网作为部署形态"；它降级为**离线 bench**（不部署、不产生穿越） |
+| 2 | **深度 D 由整个 PHY 链路的解码性能决定**，不是由截止期反推、也不是先定 16 层；**时延是记录项与部署选型项**，ANE 代际会提高 | D 在 P1 由 D∈{4,8,16,32} 的"性能 vs D"曲线选；§5 的预算表只记录"今天能跑多大" |
+| 3 | **当前主任务是嵌入 PHY 链路、手机接入、数据通路打通**；`pusch_dec_max_iterations` 保持 6，提高它不是主攻方向 | 新增 **P0 集成里程碑**（D26）；经典 20/32 次只作诊断，不作门槛 |
+
+### (b) 权威图（D4-B）
+
+```
+平面 [1,w,14,16] ＋ PHY 参数包（idx/sign/add）
+  └─ depth3 主干（CeB36_e120d，496 345 参数，可热启动）
+       └─ LLR 头（每 RE 8 通道，tanh，加扰域，fp16）
+            └─ 码字装配：一次 gather ＋ 乘 ＋ 加（零参数）
+                 └─ D 层 offset-NMS 消息传递（35D 参数，按校验度数）
+                      ├─ soft    → 训练/评估；P0 的经典回退
+                      └─ tb_bits → 部署
+host：TB CRC ＋ TB 打包 ＋ FAPI
+```
+
+### (c) 装配：v1 的"静态置换"应精确化为"**运行时索引的 gather**"
+
+v1 §1 说"保留的只有 RE→码比特的索引映射"、§3 说"静态置换（gather，零参数）"。**后半句不够准确**：
+索引是**逐接收变化**的（分配、TBS/Z、rv、Qm、RNTI/n_ID），不是静态的；静态的是**权重（零参数）**。
+
+从代码（`ldpc_rate_dematcher_impl.cpp:29-206`）可以推出唯一的一条链：
+
+```
+c（打孔后的码字位置，0…N−1，N = 66Z / 50Z）
+  n = c div Z + 2 ,  z = c mod Z
+  k = c（c < nof_info_bits）/ c − nof_filler（c ≥ nof_systematic_bits）
+  RE = k mod K ,  b = k div K          （解交织 = 转置，K = E/Qm = n_RE）
+  pos = f(RE)·112 + t(RE)·8 + b        （LLR 头的扁平位置）
+  L[c] = s_in · LLR_head[pos] · sign[c] + add[c]
+```
+
+`s_in` 是把 LLR 头的 tanh 尺度映射到解码器尺度的**常数**（由逐比特测试定）；`sign` = 解扰 ±1；
+`add` 在 **LLR 单位**（打孔位 0 / filler +1e4）。于是装配 = **一次 gather（N ≤ 25 344）＋ 一次乘 ＋ 一次加**。
+`idx/sign/add` 由 host 生成（O(N)，~10–20 µs；`idx/add` 可按配置缓存），模型只做"带索引取数"。
+⇒ **单模型只新增一个算子**：运行时索引的 gather。它的放置（ANE / CPU-但同一 predict 内）是 E0 要测的。
+
+### (d) ★★★ 订正：**Z 不能 padding——解码图必须按精确 Z 编译**
+
+v2 早期草稿（以及本文件的 D17.4）曾设想"**Z 桶 + lane 掩码**"。**这是错的**：
+QC-LDPC 的每条边移位是 **mod Z**，Z 变了就是**另一个码**——Z=96 的码字**不能**用 Z=384 的图去解。
+（`ldpc_rate_dematcher` 本身就是用 `block_length / 66` 反推 Z 的，见 `:76-78`。）
+
+| 后果 | 说明 |
+|---|---|
+| **图按 Z** | 每个实际出现的 Z 需要一份**编译**（权重相同、常量不同） |
+| **权重与 Z 无关**（I3 仍成立） | 学的是按度数的表 + λ，与 Z 无关 ⇒ **一套权重、按 Z 导出多份图**（与 depth3 "一套权重、按宽度导出 8 个桶"同构） |
+| **模型数** | = 部署包络里出现的 (平面宽度桶, Z) 对的个数。P0 用**受支持的子集**（先 1–3 对），其余路由到经典 |
+| **规模化** | E0-b：测 Core ML **flexible shape** 能否让 Z 成为运行时维度；能 ⇒ 每个宽度桶一份图 |
+
+★ 这条订正把"一个模型"精确成"**一个网络、按 (宽度, Z) 编译的若干份权重相同的图**"——仍然**一次调用**，不增加穿越。
+
+### (e) 代价与时延（记录，不作为 D 的上限）
+
+按"算子数 × 激活体积"记账（`LV§1`、`READER§7.3`），解码段随 (Z, CB 数) 变化：
+
+| 量 | Z=128, 1 CB | Z=384, 1 CB | Z=384, 4 CB |
+|---|---|---|---|
+| D=16（估） | ~0.5 ms | ~0.9 ms | ~2.9 ms |
+| D=8 | ~0.25 ms | ~0.45 ms | ~1.5 ms |
+
+现役口径：模型 w108 393 µs、整跳 900 µs、slot 500 µs（30 kHz）、HARQ RTT 8 ms（`READER§7.2`）。
+**"2 slot 只有 ~125 µs 净预算"是今天的部署事实，不是算法上限**；D 的选择在 P1 由性能定，时延记录在案。
+一条**待证实**的有利事实：547 个 KO 若集中在 2–3 PRB × 256QAM（TBS≈2 024 ⇒ Z≈92–96、单 CB），
+解码段只要 ~0.2–0.4 ms（D=8–16）——**价值所在可能正好是代价最低处**（由 P1 的 syndrome 直方图证实）。
+
+### (f) 训练：先 bench 证伪，再端到端
+
+| 阶段 | 做什么 | 判据 |
+|---|---|---|
+| P0 | **不训练**：`s_in` 由尺度契约定、`α=0.8, β=0, λ=1`、D=8（≡ CPU 解码器的归一化 min-sum，`ldpc_decoder_impl.h:192`） | 链路通、CRC 正确、模型计数 > 0 |
+| P1-a | 离线 bench（参考库码字序 LLR）训解码段，D=1→4→8→16 | KO 子集转化率；**不作部署** |
+| P1-b | 端到端（平面语料，主干冻结 → 1e-4 联合微调） | 尺子交付比特、四段报表 |
+
+损失 = 逐比特 BCE ＋ per-CB 交付 hinge ＋ **无标签 KO 块上的码字约束**（`LV§93(c)#1`、`code_loss.py:183-245`）。
+标签 = HARQ 链（首传失败、重传成功）＋ **LLR 级合成退化**（把可解块推到门限外，专补 2–3 PRB × 256QAM）。
+★ **尺度契约必须先钉死**：模型内 tanh ∈ (−1,1)、部署乘 `s_llr=20`、bench 用 dump 的 int8/40 —— 三者不对齐，`β` 就没有意义。
+★ **不用 val 选模型**（`RCP§6`、`LV§112(e)`）。
+
+### (g) 待办（按顺序）
+
+| # | 项 | 判据 |
+|---|---|---|
+| 1 | **E0**：运行时 gather 在 ANE / CPU 的放置与代价 | ≤20 µs；决定 F1/F2/F3 |
+| 2 | **E0-b**：flexible shape 的 Z | 能 ⇒ 每个宽度桶一份图 |
+| 3 | **尺度契约 + 装配逐比特测试**（用 `ldpc_decode_dump` 的 rm_buffer 与第 0 次迭代软值） | 逐比特一致 |
+| 4 | **P0 第一飞**：attach + PDU + iperf（D26） | 见 D26 |
+| 5 | **P1**：D 扫描 + KO 转化 | 见 v2 网络设计 §7.2 |
+
+### (h) 与旧条目的关系
+
+| 旧条目 | 现在怎么读 |
+|---|---|
+| D5.1 图的四段 | **保留**；第三段"码字装配"精确化为 (c) 的 gather |
+| D6 固定 16 层 | **改**：D 由 P1 的性能定；P0 用 8 |
+| D8 训练策略 | **补**：per-CB 交付项 + 码字约束 + 合成 KO + 尺度契约 |
+| D17.4 "稠密邻接、Z 当 batch、ANE 友好" | **部分订正**：Z 必须精确（d）；代价按算子数×激活体积记，不是 MAC |
+| D23 的 M1 判据 | **降级**为 P1 的能力判据（4 层 ≥53.3%）；P0 只要保真度与链路通 |
+
+---
+
+## D26. P0 实施计划：**把 LDPC 解码从 CPU 挪进 depth4 模型、在 ANE 上跑通**（2026-12-08）
+
+> 详细步骤见独立工作文档 **`depth4_lpdc_ai_p0_integration_plan.md`**。本条只记裁决与边界。
+
+### (a) P0 的目标
+
+**网络在链路上跑通、手机能接入、数据通路打通**——不是性能，不是时延。判据：
+attach → PDU 会话 → ping/iperf；模型计数 > 0；**TB CRC 正确**；时延/回退率**只记录**。
+
+### (b) 现状：CPU 端的解码路径（代码事实）
+
+```
+pusch_processor_impl::process_data
+  decoder->new_data(data, rm_buffer, notifier, cfg)        // 准备软缓冲 + TB 输出缓冲
+  demultiplex(decoder_buffer, harq_ack, csi1, demux_cfg)    // 拆 UCI + 写 LLR
+  depth3.demodulate(demodulator_buffer, ...)                // 写软比特（量化/解扰）
+  → pusch_decoder_impl: segment → 每 CB rate_match → ldpc_decoder::decode
+  → CB CRC / TB CRC（pusch_decoder_impl.cpp:464-485）
+  → on_sch_data(pusch_decoder_result)
+```
+
+### (c) 目标：D4-B 的路径
+
+| 位置 | P0 的做法 |
+|---|---|
+| 门控 | **只对受支持包络**（宽度桶、精确 Z、**单 CB**）且 **new_data && rv==0 && 无 UCI && Nref 不限** 的接收走模型；其余走经典（多 CB 放 P0-2） |
+| 调用 | `pusch_depth3_receiver` 新增 `demodulate_decode()`：装配平面 ＋ 建 `idx/sign/add` ＋ `predict_depth4` ＋ 硬判 ＋ **host 侧 TB CRC** ＋ 填 `pusch_decoder_result` |
+| 跳过 | `decoder->new_data`、`demultiplex`、`pusch_decoder`（UL-SCH 部分） |
+| 输出 | TB 比特写进 `pdu.codeword->data`；`on_sch_data` 由 processor 发；UCI/HARQ 重传走经典 |
+| 回退 | 模型 CRC 失败 ⇒ P0 允许**经典回退**（模型 `soft` → 经典解码器）；P1-f 去掉 |
+
+### (d) 模型与 ANE
+
+- **一个网络、按 (宽度桶, Z) 编译的若干份图**（D25(d)）；P0 先支持 1–3 对。
+- **输入**：`plane`（fp16）、`idx`（int32，[N]）、`sign`（fp16 ±1）、`add`（fp16）；**输出**：`soft`（fp16，[N]）、`tb_bits`（fp16/int32，[K]）。
+- **导出**：`coremltools` fp16 / iOS17 / `mlprogram`；segment 归约换 **padding 归约**；循环移位用**常量索引 gather**；唯一运行时索引是开局那一次 gather。
+- **引擎**：`ocudu_coreml_nn_engine` 加 `init_depth4/predict_depth4`（多输入多输出、int32 索引、worker job），`cpu_ne` 强制，一次 `predictionFromFeatures`。
+- **E0** 决定 gather 的放置：F1 全 ANE / F2 同一 predict 内落 CPU / F3 有限包络。
+
+### (e) 分步（详见 P0 文档）
+
+E0（gather）→ 装配单元测试（`ldpc_decode_dump` 逐比特）→ 导出校验（`coreml_latency_probe` 扩到 depth4）→ 引擎多输入跑通 → 门控 + 新 seam → 第一飞（attach/PDU/ping）→ 数据通路（iperf）→ 记录。
+
+### (f) 风险
+
+| 风险 | 处置 |
+|---|---|
+| gather 落 CPU 且超预算 | F2 记录实测；F3 包络；**不回两模型** |
+| Z 变体太多 | P0 只支持受支持集；E0-b flexible shape 作为规模化路径 |
+| 尺度契约错 | 装配逐比特测试 + 第 0 次迭代软值参照 |
+| attach 被模型拖坏 | 门控把 Msg3/UCI/rv≠0 全部路由经典；**启动宽限 30 s**（复用 depth3 的 `startup_grace`）覆盖 attach 窗口 |
+| TB CRC 写错 | 复用 `crc_calculator` 与 `pusch_decoder_impl` 的 TB CRC 逻辑，逐块对经典 |
+| **HARQ 不回写软缓冲**（P0 的已知限制） | 首传由模型处理、重传走经典的块没有软合并；P0 记录这类块数，P1 让模型吃合并后的软缓冲 |
+
+---
+
+## D27. 调度订正：**flooding 不可用，解码段必须是 layered / grouped-layered**（2026-12-09）
+
+> ★ 本条**订正** D25(b)(f) 与 v2.2 网络设计 §3.1/§4.1/§5.1 的默认假设"解码段 = D 层 flooding"。
+> ★ 触发：项目负责人指出"flooding 的 LDPC 解码性能比 layered 差"，并问是否有文献/是否要实测。
+
+### (a) 文献：方向明确，量级约"2× 迭代"
+
+| 文献 | 结论 |
+|---|---|
+| Hocevar, *A reduced complexity decoder architecture via layered decoding of LDPC codes*, SiPS 2004 | 分层解码：约 **2× 收敛速度**，内存减半；这是 layered 的奠基文献 |
+| Zhang & Fossorier, *Shuffled belief propagation decoding*, Asilomar 2002 | 串行/洗牌 BP：同样迭代数下比 flooding 收敛更快、有限迭代下通常略好 |
+| Sharon, Litsyn, Goldberger, *Efficient serial message-passing schedules for LDPC decoding*, IEEE Trans. IT 2007 | 串行调度的系统分析：收敛加速来自 Gauss-Seidel 式的信息复用；精确 BP 下两者不动点相同 |
+
+⇒ 文献能给出**方向**（layered 更快、有限迭代下更好）和**粗量级**（~2×），但**不能给出我们码/语料/量化下的因子**。
+
+### (b) ★★★ 更重要的是：**我们自己的仓库里已经量过了**
+
+`metal_ldpc/PLAN.md` §4.11（P10，2026-08-18）做过一次**洪泛 vs 分层的直接对照**（同一 NMS 家族、同一码、同一 SNR，CPU 固定 mi=6）：
+
+| 工作点 | CPU 分层 mi=6 | 洪泛 mi=10 | mi=16 | mi=20 | mi=24 | mi=30 |
+|---|---|---|---|---|---|---|
+| BG2 Z64 R1/2 @0 dB | **1986/2000** | 0 | 0 | 0 | 0 | 0 |
+| BG1 Z64 R1/2 @0 dB | **1950/2000** | 0 | 0 | 0 | 0 | 0 |
+| BG1 Z16 R2/3 @2 dB | **1914/2000** | 6 | 7 | 6 | 5 | 5 |
+
+- 补测 **mi=50：0/1000** ⇒ **迭代数从 10 到 50 零改善**，差距是**错误地板/瀑布右移（~2 dB+）**，不是"迭代不够"。
+- 交叉验证（排除移植回归）：历史归档同点 2 dB 6/2000、6 dB 198/200 —— 与当前实现一致 ⇒ **解码器健康，差距是洪泛调度固有的**。
+- E2E（同一条脏 UL）：洪泛 **180/199（90.5%）** vs 分层 **198/200（99%）**，差 ~1–2 dB。
+- 时延（BG2 Z64 R1/2 @0 dB）：洪泛 mi=30 **1538 µs** vs 分层 GPU mi=6 **870 µs** vs CPU **222–403 µs**。
+- **裁决（原文）**："洪泛出局，生产路径维持 CPU/分层。"
+
+### (c) 对 depth4 的影响：D25(f) 的"用更多迭代换回"**过于乐观**
+
+| 旧说法（D25(f) / v2.2） | 订正 |
+|---|---|
+| "flooding 需要更多迭代，trade-off 由 P1 的 D 扫描定" | **不成立**：在已测工作点上，flooding 到 mi=50 也对不齐 layered mi=6；差距是**调度结构性**的 |
+| "flooding 每次迭代只有 1 个层边界，所以图上有优势" | 边界少的优势仍在，但**不能拿 BLER 换**；必须换调度 |
+| "D=8 flooding ≈ 经典 6 次" | 很可能**远差于**经典 6 次；P0 的 D=8 flooding 会在门限附近大量 KO |
+
+### (d) 设计处置：**grouped-layered 展开**（G 是旋钮）
+
+一层（一个子步）= base graph 的**一组校验**；组内用**当前 soft**（Gauss-Seidel），组间顺序执行：
+
+```
+soft ← 输入
+for round in 1..D:
+  for group g in 1..G:                     # G = 1 是 flooding；G = 46 是全 layered
+     v2c_g  = soft[var] − c2v_g            # 用"当前"soft，不是上一轮快照
+     c2v'_g = α(deg)·max(min_{e'≠e}|v2c_g| − β(deg), 0)·sign
+     soft  += λ_round · Σ_{e∈g} (c2v'_g − c2v_g)
+```
+
+| G | 调度 | 边界数/轮 | 收敛 | 判定 |
+|---|---|---|---|---|
+| 1 | flooding | 1 | 差（见 (b)） | **否决** |
+| 4–8 | 分组 layered | 4–8 | 接近 layered | **候选**（P0 从 G=8 起） |
+| 46 | 全 layered | 46 | 最好 | 边界太多；只在 CPU/小 D 用 |
+
+- 参数仍按**校验度数**（`α/β`）+ 每轮 `λ`，与 G 无关（~35D）。
+- **保真度测试必须按 schedule 定义**：G=46 的一次**全扫**才与经典一次迭代逐位对齐；G<46 只保证"常数初始化正确"，保真度按**收敛行为**（syndrome-zero vs 经典）比，不按单轮逐位比。
+- 图上的代价从"D×~10 算子"变成"**G×D×~6–8 算子**"：G=8、D=8 ⇒ ~400–500 算子（flooding 的 ~3×），**必须由 E1 实测**；若太贵，减 G 或减 D（layered 每轮更值钱）。
+
+### (e) 还要我们自己测的（文献与旧实测都不能替代）
+
+| # | 问题 | 为什么必须测 |
+|---|---|---|
+| 1 | **G×D 的 BLER 曲线**（G=1/4/8/46 × D=2/4/8） | 内部数据是 **低 SNR、小 Z、BG1/BG2 短码**；我们的 KO 格是 **高 SNR、2–3 PRB、256QAM、Z≈92–96**，瀑布位置不同 |
+| 2 | ANE 上 **G×D 的算子数与 p50** | 边界数 × G；E1 的空壳图必测 |
+| 3 | **G<46 的收敛损失** | 分组的"信息复用"是部分的；G 多大才够，只有曲线能回答 |
+| 4 | **高 SNR 门限附近的差距**是否仍是 ~2 dB | 内部数据在 0–2 dB；高 SNR 可能缩小，但 KO 块本来就在门限附近，不能假设 |
+
+★ **一句话**：**文献支持"layered 更好"，我们自己的 Metal 实测进一步说明"flooding 的差距不是迭代数能补的"。
+所以 depth4 的解码段从 flooding 改为 grouped-layered；G 与 D 一起由 P1 的"性能 vs 代价"曲线选，P0 从 G=8、D=4–6 起。**
+
+### (f) ★★ 必须提前说清的"可能判死"：**G 要多大才够**
+
+- 内部实测的 ~2 dB 是 **G=46（全 layered）vs G=1（flooding）** 的差；**G=4/8/16 的曲线没人测过**。
+- 如果 BLER 要 **G≥16–46** 才追平经典 6 次，而 ANE 上 G×D 的算子/搬运超预算（E1），
+  那么"学习型解码器放进单模型"这条就可能不划算。那时的正解不是硬上，而是：
+  1. **F2**：在同一 `predict` 内把解码段落到 CPU（仍一次调用、无 404 µs 穿越），用 CPU 的 cache 局部性换 ANE 的算子开销；
+  2. 或者**解码留给经典 layered，depth4 只做"解码反馈/联合"那一段**（IDD 原型，`LV§108`）。
+- ⇒ **P1 必须把 (G, D) 的 BLER 曲线和 E1 的 (G, D) 时延放在同一张图上**；两条曲线的可行交集就是 depth4 的真实上限。
+  这是本设计里**唯一可能让"单模型解码"整体不成立**的技术点，必须最先量。
