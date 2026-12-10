@@ -1703,10 +1703,22 @@ cd ~/work/ai_phy_train && ./tgp_report.sh --probe   # 打印内核/驱动/上限
 # 1) 默认启动 7.0.0-43（GRUB 子菜单名要与 /boot/grub/grub.cfg 里的完全一致）
 sudo sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-43-generic"/' /etc/default/grub
 sudo update-grub
+#    核对（2026-12-11 实测本机的标题如下，一字不差才算对）：
+#      submenu 'Advanced options for Ubuntu' {
+#        menuentry 'Ubuntu, with Linux 7.0.0-44-generic' …            ← 子菜单第 0 项（默认会落到它！）
+#        menuentry 'Ubuntu, with Linux 7.0.0-43-generic' …            ← 要选这个
+#      }
+sudo grep -nE "^submenu |^[[:space:]]+menuentry " /boot/grub/grub.cfg | head -8
 
-# 2) 别让 unattended-upgrades 再把内核换回 -44（或至少别自动重启进去）
+# 2) 别让内核再自动升级/切换 —— ★ 关键是 **HWE 元包**，不是具体版本号
+sudo apt-mark hold linux-generic-hwe-24.04 linux-image-generic-hwe-24.04 linux-headers-generic-hwe-24.04
 sudo apt-mark hold linux-image-7.0.0-44-generic linux-headers-7.0.0-44-generic
+apt-mark showhold | grep -i linux          # 期望：上面这些 + linux-image-generic / linux-headers-generic
 ```
+
+★ **为什么必须 hold `*-hwe-24.04` 元包**：这台机器实际跟踪的是 `linux-image-generic-hwe-24.04`
+（当时指向 7.0.0-44）。只 hold `linux-image-7.0.0-44-generic` 挡不住**下一个月**的 `7.0.0-45`
+——regression 若仍在，重启后又会回到 45 W。**判据永远是重启后的 `uname -r` 与 `Requested Power Limit`。**
 
 **(e) ★★ 对训练的影响**
 
