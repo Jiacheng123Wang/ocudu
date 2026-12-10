@@ -75,7 +75,7 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 ## 5. 抽取步骤
 
 1. **扫描**（已完成）：`(PRB, SNR带, qm, iterations带, source)` 的可用量在 `/tmp/w2_scan.json`、`/tmp/s2_amc_scan.json`；
-   s2_mcs 的 176 箱与悬崖/hard 统计在 `/tmp/bin176_s2mcs.json`、`/tmp/cliff_s2mcs.json`（见 §9.3）；
+   s2_mcs 的 176 箱与悬崖/hard 统计用 `ai_train/census_176_bins.py`、`ai_train/census_cliff.py` 重算（见 §9.3）；
 2. **配额**：按 §3/§4 算每箱目标；`min(可用, 目标)`；缺口用相邻箱补；
 3. **easy/hard 分层**：同一箱内按 1–6 / 7–10 / 11–15 / 16–20 分层；
 4. **去重**：同一母集内按 `unit` 去重；两个母集之间**不去重**（不同批次）；
@@ -112,7 +112,7 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 | 阶段 | 工具/脚本 | 位置 | 作用 |
 |---|---|---|---|
 | **母集扫描** | `scan_w2.py` / `scan_s2_amc.py`（numpy）| 211 的 `/tmp/` | 只读元数据（`qm`/`alloc_nof_prb`/`snr_nominal`/`iterations`/`source`），统计 PRB×SNR×qm×iterations 的可用量；输出 `/tmp/w2_scan.json`、`/tmp/s2_amc_scan.json` |
-| **s2_mcs 分箱统计** | `/tmp/bin176.py` / `/tmp/cliff.py`（numpy）| 211 的 `/tmp/` | 遍历 `datasets_full_s2_mcs` 的 1,637 个 npz，按 `alloc_nof_prb`×`snr_nominal`×调制×self/harq 记 176 箱（`/tmp/bin176_s2mcs.json`），并数悬崖带与 hard（`/tmp/cliff_s2mcs.json`）；2026-12-10 |
+| **s2_mcs 分箱统计** | `census_176_bins.py` / `census_cliff.py`（numpy）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/`（2026-12-10 从 `/tmp` 移入）| `census_176_bins.py --dir <母集> --json out.json`：按 `alloc_nof_prb`×`snr_nominal`×调制×self/harq 记 §9 的 **176 箱**（11 SNR 带），并给分批次合计；`census_cliff.py --dir <母集> --json out.json`：按**精确 PRB 4–5**、24–26 dB 数悬崖带与 hard（7–20 轮）。两者都只读元数据 |
 | **配额与抽取** | `make_s2w2v1.py`（numpy）| `doc_chinese/depth3_llr_ai/work_tmp/analysis/` | 按 3× 预算和 PRB×SNR 分箱配额，从 w2 + s2_amc 的 8.6M 行选 550,872；用 `np.lib.format.open_memmap` 逐数组写 `X/H/bits/.../iterations/units`，并写 `manifest.json` + `selection.csv` |
 | **运行** | `ssh nuc5GC` + `scp` + `nohup python3 make_s2w2v1.py` | 211 | 后台运行；日志 `~/work/ai_phy_train/logs/make_s2w2v1.log` |
 | **校验** | `python3` + `numpy`（读回输出数组）| 211 | 总行数、各层量、`qm`/`prb`/`snr`/`iterations` 分布、悬崖 hard 比例、1,956 单元覆盖 |
@@ -138,6 +138,8 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 ## 9. 母集 176 箱明细（新 SNR 分箱；2026-12-10 增补 s2_mcs）
 
 **SNR 分箱（11 带）**：`<0 / 0–6 / 6–10 / 10–14 / 14–18 / 18–20 / 20–22 / 22–24 / 24–26 / 26–30 / ≥30`；
+> ⚠ **本节是 176 箱（11 带）口径**，由 `ai_train/census_176_bins.py` 统计；`census_mother_set.py`（复用 `census_bins.py`
+> 的边）用的是 **7 带 / 28 箱** 的粗口径，两者不可混用——26–28 等带只在 11 带里有，抽取配额必须按本节口径读。
 **宽度 4 带**：`≤3 / 4–8 / 9–24 / >24 PRB`；**调制 4**：QPSK/16QAM/64QAM/256QAM ⇒ **4×4×11 = 176 箱**。
 self/harq 从**文件名后缀** `_self`/`_harq` 判断（`source` 字段全是 "0"，不可用）。
 
