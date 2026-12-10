@@ -11,18 +11,20 @@ first, offline piece lives here:
 | `ai_train/bench_grouped_layered.py` | The synthetic-AWGN `(G, D)` bench: paired codewords, BLER/BER/mean-syndrome and ms/block for each schedule point. It is the starting curve for P1, not a gate. |
 | `test/test_depth4_tf.py` | TF-vs-NumPy equality (skips with a message when TensorFlow is absent). |
 | `ai_train/depth4_export.py` | The **export graph**: padded check domain, constant gathers (QC shift folded into the read), one-hot matmuls for both scatter-adds. No segment/scatter ops. It is the I10 reference side and matches NumPy on 8 (G,D) cases. |
-| `test/test_depth4_export.py` | Export graph vs NumPy (8 cases) and a **small 8-check** Core ML conversion in fp32. The full 46-check model converts but does not yet match; see design D29. |
+| `test/test_depth4_export.py` | Export graph vs NumPy (8 cases) and a **small 8-check** Core ML conversion in fp32. The full 46-check TF-frontend conversion does not match; see design D29. |
+| `ai_train/depth4_mil.py` | The **deployment build**: the same grouped-layered graph built directly in MIL (explicit gather indices, reduce axes and shapes). The full 46-check graph matches NumPy on 8 (G,D) cases in fp32, and fp16 noisy codewords decode to the same bits (design D31). |
+| `test/test_depth4_mil.py` | MIL fp32 grid vs NumPy (bits exact) and fp16-vs-fp32 on noisy valid codewords (same bits, syndrome 0). |
 
 Still to arrive (P0, in order): the **export** graph (the training graph uses `scatter`/`segment` ops and does not
 convert; the export graph must use padded reductions, constant gathers and a one-hot matmul for the scatter), the
 four-input/two-output engine entry (`init_depth4` / `predict_depth4`), and the C++ seam that lets the model replace the
 CPU LDPC decode for the supported envelope. Those move here only when their tests pass, as before.
 
-**Measured on 2026-12-09/10**: the training graph converts 2248 MIL ops and then fails with `IndexError: pop from
-empty list`; the export graph converts structurally, matches NumPy on 8 (G,D) cases, and a **small 8-check** Core ML
-model matches in fp32. The **full 46-check** model still differs (0.37 at G=1/D=1, 0.45 at G=8; design D29), so the S3
-gate is **not** passed. The next attempt is a MIL-direct build rather than the TF frontend; see D29(d). The first
-`(G, D)` sweep (synthetic AWGN, BG1 Z=96) is in D28/D28bis.
+**Measured on 2026-12-10**: the TF frontend path is rejected (four silent mis-conversions, full graph wrong; D29).
+The **MIL-direct** build (`depth4_mil.py`) makes the full 46-check graph correct: fp32 matches NumPy on all 8 (G,D)
+cases with bits exact, and fp16 noisy codewords decode to the same bits as fp32 (D31). So S3b's **model correctness**
+is closed; the remaining S3-3 work is the `depth4_engine_check` / latency / placement measurement. The first `(G, D)`
+sweep (synthetic AWGN, BG1 Z=96) is in D28/D28bis.
 
 The design record is `doc_chinese/depth4_lpdc_ai/`: the network design (`depth4_lpdc_ai_network_design_v2_draft.md`,
 v2.3), the P0 plan (`depth4_lpdc_ai_p0_integration_plan.md`), the process log

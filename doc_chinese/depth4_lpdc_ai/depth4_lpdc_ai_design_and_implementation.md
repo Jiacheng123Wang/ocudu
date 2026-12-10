@@ -1428,3 +1428,50 @@ scale=1.0 时 **G=8/D=10 把 BER 0.16 解到 0**。这正是 D19–D21 的"自�
 
 **S3b open 是正确的结果**：它挡住的是"模型在环"的 P0 与 ANE 成本决策，不挡"回退接入"、seam、E0、OTA 性能曲线；
 下一步是 MIL 直写/已测 TF 组合，限时；若仍不过，把"整图可导出性"升级为 P0 的未决风险，而不是假过。
+
+---
+
+## D31. S3b 关闭：MIL 直写修好工具链；TF 前端路径废弃（2026-12-10）
+
+> 触发：项目负责人问"是否可以先修复工具链"。答案：**可以，而且已经修好**——不是继续调 TF 前端，
+> 而是**直接建 MIL**。全 46 校验的整图在 MIL 上正确；S3b 的**模型正确性**关闭，engine check 仍待 S3-3。
+
+### (a) 结果
+
+| 检查 | 结果 |
+|---|---|
+| **fp32，8 个 (G,D)**（G∈{1,4,8,46} × D∈{1,2}） | 与 NumPy `grouped_layered` 一致：soft ≤1e-5，**bits 逐比特相同** ✅ |
+| **fp16，10 个噪声码字**（G=8、D=2、σ=0.8） | fp16 与 fp32 的 bits **相同**，两边 syndrome 均为 0 ✅ |
+| **fp16，随机 soft 输入** | 有少量位翻转——那是**近零 soft 的 tie**，不是解码失败；S3b 的判据是 bench 向量/CRC，不是随机 soft |
+| TF 前端（训练图/导出图） | 仍不建议用于部署：D29 的四个静默错误 + 整图错；**不再走这条路** |
+
+### (b) 为什么 MIL 能过、TF 不能
+
+- MIL 里每个 **gather 的 indices、每个 reduce 的 axes、每个 broadcast 的 shape 都是显式的**；
+  TF 前端在 2.21 + coremltools 9.0（未测组合）上会把标量分支 `where`、中轴广播、`reduce_prod`、
+  padding 参与 parity 这四类静默地转错（D29(c)）。
+- MIL 直接复用 `depth4_export.group_constants` 的常量（soft_idx/c2v_idx/rev_idx/min_idx、W 矩阵），
+  所以它和导出图/NumPy 是**同一套索引与同一套参数**；不是"另写一个近似"。
+
+### (c) 现在的部署路径与 I/O
+
+| 项 | 值 |
+|---|---|
+| 模型构建 | `ai_train/depth4_mil.py`（`build_program` → `ct.convert` → `.mlpackage`/`.mlmodelc`） |
+| 输入 | `soft`：`[1, 68, 96]`，fp32/fp16（全码字序；列 0–1 是打孔擦除） |
+| 输出 | `soft_out`：`[1, 68, 96]`；`bits`：`[1, 68, 96]`（`soft_out < 0`） |
+| 与参考的关系 | 导出图 `depth4_export.py` 仍是 I10 的 NumPy 参考侧；MIL 是部署侧 |
+| 判据 | hard bits/TB CRC 与 bench 一致；soft 在 fp16 容差内 |
+
+### (d) 下一步
+
+1. **S3-3 / engine check**：写 `depth4_engine_check`（仿 `depth3_engine_check`），加载 `.mlmodelc`，
+   喂真实平面 + `idx/sign/add`，与 NumPy/bench 对比 hard bits；然后测 p50/p99 与算子放置；
+2. **S4**：C++ seam 接 MIL 模型（模型名/输入名固定为 `soft`，输出 `bits`）；
+3. **P0-a/c/f**：engine 证据现在可以开始拿；
+4. **fp16 容差**：在 bench 向量/OTA 上定 soft 容差；随机 soft 的位翻不作为门。
+
+### (e) 一句话
+
+**工具链可以修，而且已经修好：MIL 直写让全 46 校验整图在 fp32/fp16 上都与参考一致；TF 前端不再用于部署。**
+S3b 的模型正确性关闭；S3-3（engine check/测速/放置）是下一步，而不是继续调 TF。
