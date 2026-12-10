@@ -2,6 +2,11 @@
 
 > ★ **全腿测量不合并**：每条腿是独立采集、独立 CPU 基线，**逐腿分列**列出；名次以 **1102a** 的实测数据排。
 > 与主排行榜（`s2w2_corpus_leaderboard.md`，尺子/分桶）分开维护。
+> ★ **口径：全腿 = 全带（612 个 subcarrier），不是分桶/全桶。** 全腿用的模型 bundle 不带 `buckets/`，
+> replay 日志明确打印 *"no narrow-band buckets bound (8 path(s) tried): every reception uses the full-band bundle"*。
+> - ★ 对**无 SE 的 Ce 臂**（A11）：全带与分桶**逐比特相同**（5 000 尺子已验证 0 差异）⇒ 全腿数据可直接当**部署口径**；
+> - ★ 对**带掩码 SE 的臂**（A1 等）：全腿是全带；若换全桶部署，预计低 **≈0.06–0.41%**（A10 −0.06%、A9 −0.41%、A1 −0.08%）；
+> - ★ **全桶口径需要时再按腿补测**，不在本表混用。
 > CPU 基线：`full_leg_cpu_baselines.md`；本机 `~/ai_depth3/full_leg_measurement/dumps/<leg>/index.csv`。
 
 ## 1. 全腿结果（名次 = 1102a）
