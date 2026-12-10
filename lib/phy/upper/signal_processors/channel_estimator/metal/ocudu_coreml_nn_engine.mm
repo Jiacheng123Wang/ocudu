@@ -99,6 +99,22 @@ struct coreml_nn_engine_impl {
   // [1, nsc, C] while its scalar head stays [1, 1, 1, 1].
   NSArray<NSNumber*>* model3_shape[4] = {nil, nil, nil, nil};
 
+  // Depth-4 decode segment: one fp16 [1, 68, Z] soft input and two [1, 68, Z] outputs
+  // (`soft_out`, `bits`). Kept apart from the depth-3 receiver for the same reason depth-3 is kept
+  // apart from depth-1: the three contracts have different input names and ranks.
+  MLModel*  model4         = nil;
+  NSString* in4_name       = nil;
+  NSString* out4_soft_name = nil;
+  NSString* out4_bits_name = nil;
+  unsigned  model4_ncols   = 0;
+  unsigned  model4_z       = 0;
+  NSArray<NSNumber*>* model4_in_shape = nil;
+  bool      job_is_depth4 = false;
+  ocudu::metal::coreml_nn_engine::depth4_input  job_in4;
+  ocudu::metal::coreml_nn_engine::depth4_output job_out4;
+  std::vector<uint16_t> keepalive_soft4;
+  std::vector<uint16_t> keepalive_bits4;
+
   // Every prediction runs on ONE dedicated worker thread: the first Core ML
   // prediction on a NEW thread pays a per-thread runtime initialization
   // (~12 ms for the ANE program - the E2E first full-bandwidth slot spike).
@@ -338,6 +354,81 @@ bool run_prediction_depth3(coreml_nn_engine_impl* e,
   return true;
 }
 
+// The depth-4 forward pass: one fp16 [1, ncols, Z] soft vector in, `soft_out` and `bits` out.
+// Both outputs are wrapped, not copied, so the receiver reads where it wants without a second copy.
+bool run_prediction_depth4(coreml_nn_engine_impl* e,
+                           const ocudu::metal::coreml_nn_engine::depth4_input&  in,
+                           const ocudu::metal::coreml_nn_engine::depth4_output& out)
+{
+  auto strides_of = [](NSArray<NSNumber*>* shape) {
+    NSMutableArray<NSNumber*>* strides = [NSMutableArray arrayWithCapacity:shape.count];
+    long                       running = 1;
+    for (NSInteger i = static_cast<NSInteger>(shape.count) - 1; i >= 0; --i) {
+      [strides insertObject:@(running) atIndex:0];
+      running *= shape[i].longValue;
+    }
+    return strides;
+  };
+  const unsigned ncols = e->model4_ncols;
+  const unsigned z     = e->model4_z;
+  NSArray<NSNumber*>* in_shape = @[ @1, @(ncols), @(z) ];
+  NSError* in_err = nil;
+  MLMultiArray* in_arr = [[MLMultiArray alloc]
+      initWithDataPointer:const_cast<uint16_t*>(in.soft)
+                    shape:in_shape
+                 dataType:MLMultiArrayDataTypeFloat16
+                  strides:strides_of(in_shape)
+              deallocator:nil
+                    error:&in_err];
+  if (in_arr == nil) {
+    std::fprintf(stderr, "AI depth-4: input soft could not be bound: shape [1,%u,%u]: %s\n", ncols, z,
+                 in_err != nil ? in_err.localizedDescription.UTF8String : "no reason given");
+    return false;
+  }
+  MLMultiArray* soft_arr = [[MLMultiArray alloc]
+      initWithDataPointer:out.soft
+                    shape:in_shape
+                 dataType:MLMultiArrayDataTypeFloat16
+                  strides:strides_of(in_shape)
+              deallocator:nil
+                    error:nil];
+  MLMultiArray* bits_arr = [[MLMultiArray alloc]
+      initWithDataPointer:out.bits
+                    shape:in_shape
+                 dataType:MLMultiArrayDataTypeFloat16
+                  strides:strides_of(in_shape)
+              deallocator:nil
+                    error:nil];
+  if (soft_arr == nil || bits_arr == nil) {
+    std::fprintf(stderr, "AI depth-4: an output backing could not be bound (soft %s, bits %s)\n",
+                 soft_arr != nil ? "ok" : "FAILED", bits_arr != nil ? "ok" : "FAILED");
+    return false;
+  }
+  NSError* provider_err = nil;
+  MLDictionaryFeatureProvider* input = [[MLDictionaryFeatureProvider alloc]
+      initWithDictionary:@{e->in4_name : in_arr}
+                   error:&provider_err];
+  if (input == nil) {
+    std::fprintf(stderr, "AI depth-4: the model refused the input named '%s': %s\n",
+                 e->in4_name.UTF8String,
+                 provider_err != nil ? provider_err.localizedDescription.UTF8String : "no reason given");
+    return false;
+  }
+  MLPredictionOptions* opts = [[MLPredictionOptions alloc] init];
+  opts.outputBackings = @{e->out4_soft_name : soft_arr, e->out4_bits_name : bits_arr};
+  const auto t0 = std::chrono::steady_clock::now();
+  NSError*   err = nil;
+  id<MLFeatureProvider> result = [e->model4 predictionFromFeatures:input options:opts error:&err];
+  const auto t1 = std::chrono::steady_clock::now();
+  e->last_predict_us = std::chrono::duration<double, std::micro>(t1 - t0).count();
+  if (result == nil) {
+    std::fprintf(stderr, "AI depth-4: prediction failed: %s\n",
+                 err != nil ? err.localizedDescription.UTF8String : "nil error");
+    return false;
+  }
+  return true;
+}
+
 // The dedicated worker thread. Both entry points start it, and both go through it, so the
 // per-thread Core ML initialization is paid once and never on a receive thread, and the idle
 // keep-alive touches whichever model the engine holds.
@@ -354,7 +445,10 @@ void start_worker(coreml_nn_engine_impl* e)
       bool         keepalive = false;
       ocudu::metal::coreml_nn_engine::depth3_input  in3;
       ocudu::metal::coreml_nn_engine::depth3_output out3;
+      ocudu::metal::coreml_nn_engine::depth4_input  in4;
+      ocudu::metal::coreml_nn_engine::depth4_output out4;
       bool         depth3 = false;
+      bool         depth4 = false;
       {
         std::unique_lock<std::mutex> lock(e->mtx);
         e->cv.wait_for(lock, coreml_nn_engine_impl::KEEPALIVE_PERIOD,
@@ -365,6 +459,7 @@ void start_worker(coreml_nn_engine_impl* e)
         if (!e->has_job) {
           keepalive = true;
           depth3    = (e->model3 != nil);
+          depth4    = (e->model4 != nil) && !depth3;
           if (depth3) {
             in3.plane            = e->keepalive_in3.data();
             in3.nof_subcarriers  = e->model3_nof_subc;
@@ -373,6 +468,11 @@ void start_worker(coreml_nn_engine_impl* e)
             out3.ch_est          = e->keepalive_ch3.data();
             out3.dmrs_noise      = &e->keepalive_dmrs3;
             out3.bits_per_symbol = 8;
+          } else if (depth4) {
+            in4.soft  = e->keepalive_soft4.data();
+            in4.z     = e->model4_z;
+            out4.soft = e->keepalive_soft4.data();
+            out4.bits = e->keepalive_bits4.data();
           } else {
             in  = e->keepalive_in.data();
             out = e->keepalive_out.data();
@@ -380,14 +480,19 @@ void start_worker(coreml_nn_engine_impl* e)
           }
         } else {
           depth3 = e->job_is_depth3;
+          depth4 = e->job_is_depth4;
           in3    = e->job_in3;
           out3   = e->job_out3;
+          in4    = e->job_in4;
+          out4   = e->job_out4;
           in     = e->job_in;
           out    = e->job_out;
           nsc    = e->job_nof_subc;
         }
       }
-      const bool ok = depth3 ? run_prediction_depth3(e, in3, out3) : run_prediction(e, in, out, nsc);
+      const bool ok = depth3 ? run_prediction_depth3(e, in3, out3)
+                             : (depth4 ? run_prediction_depth4(e, in4, out4)
+                                       : run_prediction(e, in, out, nsc));
       if (!keepalive) {
         std::lock_guard<std::mutex> lock(e->mtx);
         e->job_ok   = ok;
@@ -725,6 +830,74 @@ bool coreml_nn_engine::init_depth3(const char* modelc_path)
   return true;
 }
 
+bool coreml_nn_engine::init_depth4(const char* modelc_path)
+{
+  if (impl == nullptr) {
+    impl = new coreml_nn_engine_impl;
+  }
+  auto* e = static_cast<coreml_nn_engine_impl*>(impl);
+  if (e->model4 != nil) {
+    return true;
+  }
+  NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:modelc_path]];
+  if (url == nil || ![[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+    ocudulog::fetch_basic_logger("PHY").error("AI depth-4: model bundle not found at {}", modelc_path);
+    return false;
+  }
+  const compute_units_choice units_choice = compute_units_from_env("OCUDU_DEPTH4_COMPUTE_UNITS");
+  MLModelConfiguration* cfg = [[MLModelConfiguration alloc] init];
+  cfg.computeUnits          = units_choice.units;
+  NSError* err              = nil;
+  e->model4                 = [MLModel modelWithContentsOfURL:url configuration:cfg error:&err];
+  if (e->model4 == nil) {
+    ocudulog::fetch_basic_logger("PHY").error(
+        "AI depth-4: model load failed: {}",
+        err != nil ? err.localizedDescription.UTF8String : "nil error");
+    return false;
+  }
+  MLModelDescription* desc = e->model4.modelDescription;
+  e->in4_name              = @"soft";
+  MLFeatureDescription* in_desc = desc.inputDescriptionsByName[e->in4_name];
+  if (in_desc == nil || in_desc.type != MLFeatureTypeMultiArray || in_desc.multiArrayConstraint == nil) {
+    ocudulog::fetch_basic_logger("PHY").error("AI depth-4: the model has no multi-array input soft");
+    return false;
+  }
+  NSArray<NSNumber*>* in_shape = in_desc.multiArrayConstraint.shape;
+  // The contract is [1, 68, Z] with a positive Z; anything else is refused at load, not at the
+  // first reception (the depth-3 lesson: a partial bind reads a head the model never computed).
+  if (in_shape.count != 3 || in_shape[0].intValue != 1 || in_shape[1].intValue <= 0 ||
+      in_shape[2].intValue <= 0) {
+    ocudulog::fetch_basic_logger("PHY").error("AI depth-4: the input soft is not [1, 68, Z]");
+    return false;
+  }
+  e->model4_ncols = in_shape[1].unsignedIntValue;
+  e->model4_z     = in_shape[2].unsignedIntValue;
+  e->out4_soft_name = @"soft_out";
+  e->out4_bits_name = @"bits";
+  for (NSString* name in @[ e->out4_soft_name, e->out4_bits_name ]) {
+    MLFeatureDescription* out_desc = desc.outputDescriptionsByName[name];
+    if (out_desc == nil || out_desc.type != MLFeatureTypeMultiArray || out_desc.multiArrayConstraint == nil) {
+      ocudulog::fetch_basic_logger("PHY").error(
+          "AI depth-4: the model has no multi-array output {}", name.UTF8String);
+      return false;
+    }
+    NSArray<NSNumber*>* out_shape = out_desc.multiArrayConstraint.shape;
+    if (![out_shape isEqualToArray:in_shape]) {
+      ocudulog::fetch_basic_logger("PHY").error(
+          "AI depth-4: the output {} shape differs from the input [1, {}, {}]", name.UTF8String,
+          e->model4_ncols, e->model4_z);
+      return false;
+    }
+  }
+  e->keepalive_soft4.assign(static_cast<size_t>(e->model4_ncols) * e->model4_z, 0);
+  e->keepalive_bits4.assign(static_cast<size_t>(e->model4_ncols) * e->model4_z, 0);
+  ocudulog::fetch_basic_logger("PHY").info(
+      "AI depth-4: bundle loaded ({} columns, Z={}, compute units '{}' requested)",
+      e->model4_ncols, e->model4_z, units_choice.name);
+  start_worker(e);
+  return true;
+}
+
 unsigned coreml_nn_engine::depth3_nsc() const
 {
   auto* e = static_cast<coreml_nn_engine_impl*>(impl);
@@ -869,6 +1042,7 @@ bool coreml_nn_engine::predict_depth3(const depth3_input& in, const depth3_outpu
   {
     std::unique_lock<std::mutex> lock(e->mtx);
     e->job_is_depth3 = true;
+    e->job_is_depth4 = false;
     e->job_in3       = in;
     e->job_out3      = out;
     e->job_done      = false;
@@ -881,6 +1055,53 @@ bool coreml_nn_engine::predict_depth3(const depth3_input& in, const depth3_outpu
   }
   last_predict_us_ = e->last_predict_us;
   return e->job_ok;
+}
+
+bool coreml_nn_engine::predict_depth4(const depth4_input& in, const depth4_output& out)
+{
+  auto* e = static_cast<coreml_nn_engine_impl*>(impl);
+  if (e == nullptr || e->model4 == nil) {
+    std::fprintf(stderr, "AI depth-4: predict_depth4 called on an engine with no model bound\n");
+    return false;
+  }
+  if (in.soft == nullptr || out.soft == nullptr || out.bits == nullptr) {
+    std::fprintf(stderr, "AI depth-4: a required pointer is null (soft %s, out_soft %s, bits %s)\n",
+                 in.soft != nullptr ? "ok" : "null", out.soft != nullptr ? "ok" : "null",
+                 out.bits != nullptr ? "ok" : "null");
+    return false;
+  }
+  if (in.z != e->model4_z) {
+    std::fprintf(stderr, "AI depth-4: the caller's Z=%u differs from the bound model's Z=%u\n", in.z, e->model4_z);
+    return false;
+  }
+  {
+    std::unique_lock<std::mutex> lock(e->mtx);
+    e->job_is_depth4 = true;
+    e->job_is_depth3 = false;
+    e->job_in4       = in;
+    e->job_out4      = out;
+    e->job_done      = false;
+    e->has_job       = true;
+  }
+  e->cv.notify_all();
+  {
+    std::unique_lock<std::mutex> lock(e->mtx);
+    e->cv.wait(lock, [e]() { return e->job_done; });
+  }
+  last_predict_us_ = e->last_predict_us;
+  return e->job_ok;
+}
+
+unsigned coreml_nn_engine::depth4_z() const
+{
+  auto* e = static_cast<coreml_nn_engine_impl*>(impl);
+  return (e == nullptr) ? 0U : e->model4_z;
+}
+
+unsigned coreml_nn_engine::depth4_nof_columns() const
+{
+  auto* e = static_cast<coreml_nn_engine_impl*>(impl);
+  return (e == nullptr) ? 0U : e->model4_ncols;
 }
 
 bool coreml_nn_engine::depth3_has_reporting_heads(bool& has_ch_est, bool& has_dmrs_noise) const
@@ -904,6 +1125,7 @@ bool coreml_nn_engine::predict(const float* in, float* out, unsigned nof_subc)
   {
     std::unique_lock<std::mutex> lock(e->mtx);
     e->job_is_depth3 = false;
+    e->job_is_depth4 = false;
     e->job_in       = in;
     e->job_out      = out;
     e->job_nof_subc = nof_subc;

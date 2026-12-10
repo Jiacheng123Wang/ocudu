@@ -93,6 +93,48 @@ public:
   /// \return True on success.
   bool predict_depth3(const depth3_input& in, const depth3_output& out);
 
+  /// \brief The depth-4 decode segment's input: one codeword-order soft vector.
+  ///
+  /// The MIL build (`depth4_mil.py`) declares `soft` as [1, 68, Z] fp16. The first two columns are
+  /// the punctured prefix and are erasures (soft 0); the caller assembles the vector from the
+  /// rate-matched LLRs with the runtime `idx/sign/add` gather.
+  struct depth4_input {
+    /// [1, 68, Z] fp16 values in their bit patterns.
+    const uint16_t* soft = nullptr;
+    /// Lifting size of the reception; the model's declared shape must match it.
+    unsigned z = 96;
+  };
+
+  /// \brief The depth-4 decode segment's two outputs, both caller-owned.
+  struct depth4_output {
+    /// [1, 68, Z] fp16 decoded soft values.
+    uint16_t* soft = nullptr;
+    /// [1, 68, Z] fp16 hard decisions (`soft < 0`).
+    uint16_t* bits = nullptr;
+  };
+
+  /// \brief Loads a compiled depth-4 decode model and checks its contract.
+  ///
+  /// The bundle must carry a fp16 input named `soft` of shape [1, 68, Z] and the outputs `soft_out`
+  /// and `bits`, both [1, 68, Z]. A bundle that does not match is refused at load rather than bound
+  /// partially, so a receiver cannot read a head the model never computed.
+  ///
+  /// \param[in] modelc_path Filesystem path of the .mlmodelc bundle.
+  /// \return True when the bundle matches the contract.
+  bool init_depth4(const char* modelc_path);
+
+  /// \brief Runs one depth-4 forward pass into caller-owned buffers.
+  /// \param[in]  in  The codeword-order soft vector.
+  /// \param[out] out The decoded soft and hard-decision buffers.
+  /// \return True on success.
+  bool predict_depth4(const depth4_input& in, const depth4_output& out);
+
+  /// \brief The lifting size the bound depth-4 bundle declares, or 0 when none is bound.
+  unsigned depth4_z() const;
+
+  /// \brief The codeword length in base-graph columns the bound depth-4 bundle declares (68 for BG1).
+  unsigned depth4_nof_columns() const;
+
   /// \brief Bits per resource element the bound depth-3 model's main head was built for, or 0 if none.
   ///
   /// The contract trains ONE MODEL PER MODULATION (section 0.2(h)), so the arm has to know which one it bound

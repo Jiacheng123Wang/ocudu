@@ -1475,3 +1475,69 @@ scale=1.0 时 **G=8/D=10 把 BER 0.16 解到 0**。这正是 D19–D21 的"自�
 
 **工具链可以修，而且已经修好：MIL 直写让全 46 校验整图在 fp32/fp16 上都与参考一致；TF 前端不再用于部署。**
 S3b 的模型正确性关闭；S3-3（engine check/测速/放置）是下一步，而不是继续调 TF。
+
+---
+
+## D32. depth4_engine_check 首次通过：20 向量 0 错；**1.33 ms 暴露 500 µs 风险**（2026-12-10）
+
+> 触发：D31 之后按计划做 S3-3 / engine check。结果：**engine 集成通过**，但 decode-only 模型的延迟
+> 比 D28 的成本估计高，**P0 的时延预算出现真实风险**。
+
+### (a) engine check：通过
+
+| 检查 | 结果 |
+|---|---|
+| `init_depth4` | ✅ 绑定 `.mlmodelc`，输入 `soft [1,68,96]`、输出 `soft_out/bits` 形状一致 |
+| 输出真的写了吗 | ✅ soft 6528/6528、bits 6528/6528 全写；bits 只有 0/1；`bits == (soft<0)` 0 处不一致 |
+| 20 个参考向量（噪声码字，fp16 模型） | ✅ **0 个 bit 不一致**；`reference: PASS` |
+| 工具 | `depth4_engine_check <model> <vectors.bin|-> [repeats]`；向量由 `make_depth4_engine_vectors.py` 生成 |
+
+★ 这是**decode-only** 模型（`soft → soft_out/bits`），不是完整 D4-B（plane+idx/sign/add → tb_bits）；
+完整模型的 engine check 仍待 S4-1..S4-3。
+
+### (b) 延迟：decode-only G=8、D=2、Z=96 的实测（M4 Pro，engine worker 线程）
+
+| compute units（请求值） | p50 | p99 |
+|---|---|---|
+| `all`（默认） | **1326.5 µs** | **1379.2 µs** |
+| `cpu_gpu` | 2297.6 µs | 2374.6 µs |
+| `cpu` | 1341.6 µs | 2304.5 µs |
+
+读数：
+1. **`all` 比 `cpu_gpu` 快 ~1.7×** ⇒ ANE（或 GPU）在参与；但 `cpu` 的 p50 与 `all` 接近，
+   **不能**据此断言"整图在 ANE"——放置要用 `MLComputePlan` 测（S3-3 的下一半）。
+2. **1.33 ms 已经超过 500 µs 的 slot 预算**，而这是 **D=2**、decode-only，不含 trunk/装配；
+   D28 的"G=8/D=6 0.3–1.0 ms"估计**没有兑现**（D=6 只会更慢）。
+3. 原因候选：one-hot `matmul`（`w_var[68,874]`、`w_edge[316,874]`）比 op 计数模型贵；
+   padded `[n_checks,19,96]` 的 reduce；每轮 G 组边界；或 `all` 实际落在 GPU/CPU。
+   **L 形代价模型要用实测替换**（D28 的 60/90/170/340/1900 op 只是下界）。
+
+### (c) 影响与判断
+
+| 项 | 判断 |
+|---|---|
+| engine 集成 | ✅ 通过（decode-only） |
+| S3b 模型正确性 | ✅ 仍成立（D31）；engine 侧也对上了 |
+| P0 "链路通" | 模型路径的**时延**可能不满足 slot；但 P0 的判据是链路通，不是时延（D32 只记录） |
+| P1 成本决策 | **被实测修正**：G=8/D=2 已 1.33 ms；G=2/D=12 的"少边界"未必能救，需实测 |
+| 下一步 | ① `MLComputePlan` 放置；② 成本分解（one-hot matmul vs padded reduce vs 组边界）；③ 完整 D4-B 的 engine check 前，先决定是否需要更省的导出表示 |
+
+★ **不要**把 1.33 ms 当成"P0 失败"：P0 只要求链路通；但它**确实**推翻了"D28 的 op 数估计够用"的假设，
+必须把实测写进 P1 的成本表。
+
+### (d) 构建备注
+
+- CMake 目标 `depth4_engine_check` 已加；但本机 `cmake --build` 因 **Metal Toolchain 缺失**
+  （`xcodebuild -downloadComponent MetalToolchain`）在 shader 目标失败；本次用**手工编译 engine `.mm` + 重打 `.a` + 重链工具**绕过。
+  这是环境问题，不是代码问题；CI/正常构建需要装 Metal Toolchain。
+- 手工构建步骤（本机）：
+  1. 用 `ocudu_channel_estimator_metal.dir/flags.make` 编译 `ocudu_coreml_nn_engine.mm`；
+  2. `ar r libocudu_channel_estimator_metal.a <新对象>`；
+  3. 用 `depth3_engine_check.dir/link.txt` 的链接行，替换对象/输出为 `depth4_engine_check`。
+
+### (e) 下一步
+
+1. **放置**：`coreml_latency_probe` / `compute_plan_tool`（或 Swift `MLComputePlan`）读 `all` 的实际放置；
+2. **成本分解**：把 one-hot matmul 换成更省的表示（per-group gather/子矩阵），或验证训练图的 segment 算子在 MIL 里是否更快；
+3. **完整 D4-B**：trunk + 装配 + decode 的 engine check（S4）；
+4. 在 P1 的成本表里用**实测**替换 D28 的 op 数估计。

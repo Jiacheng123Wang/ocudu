@@ -122,6 +122,11 @@ add_executable(depth3_engine_check test/depth3_engine_check.cpp)
 target_include_directories(depth3_engine_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(depth3_engine_check PRIVATE ocudu_channel_estimator_metal ocudu_support)
 
+# ---- Depth-4 engine check: binds the decode model, proves outputs were written, compares bits --
+add_executable(depth4_engine_check test/depth4_engine_check.cpp)
+target_include_directories(depth4_engine_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(depth4_engine_check PRIVATE ocudu_channel_estimator_metal ocudu_support)
+
 # ---- Core ML bundle latency: one number per bundle, on the engine's own measurement point ----
 # Two shipped networks are compared with it (AI CE HELENA against the depth-3 receiver), so the comparison shares
 # the engine, the machine and the measurement: `coreml_latency_probe --model <bundle>`.
