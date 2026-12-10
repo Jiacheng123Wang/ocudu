@@ -1662,6 +1662,59 @@ mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo "$KEY" >> ~/.ssh/authorized_keys && 
 
 ---
 
+## 4.5 ★★★★★ 2026-12-11 **内核 `7.0.0-44-generic` 把 107 的 GPU TGP 压到 45 W；`7.0.0-43` 是 80 W**
+
+**(a) ★★★★ 现象与排除过程**
+
+107（RTX 3060 Laptop）的 `nvidia-smi` 显示 `44.7 W / 45 W`（Cap），而卡的 `Default 80 W / Max 95 W`；
+此前跑 36 块模型时曾读到约 **86 W**。逐条排除：
+
+| 假设 | 实验 | 结果 |
+|---|---|---|
+| ★ "CPU 热 → 压 GPU" | 把训练进程 `SIGSTOP` 暂停 **150 s**（supervisor 无感），CPU 封装从 **91 °C → 62 °C** | ★ `Requested Power Limit` **仍是 45 W** ⇒ **排除** |
+| ★ "负载轻所以功耗低" | 纯 **GEMM** 满载（不经过数据加载器）| 功耗 42.2–42.6 W、时钟 1417–1732 MHz、**上限仍 45 W** ⇒ **排除** |
+| "软件设了功耗墙" | `nvidia-smi -pl` / `power.limit` | **`[N/A]` 不可设**；`nvidia-powerd` 在 apt 历史里**从未安装** ⇒ **排除** |
+| "适配器/电池分走功率" | `ACAD online=1`、电池 **Full**、USB-C PD `online=0`、适配器为原装 | ⇒ **排除** |
+| GPU 自身热限 | 76 °C、`HW Thermal Slowdown: Not Active` | ⇒ **排除** |
+
+**(b) ★★★★★ 判定：换内核**
+
+12-04 13:39 那次（修驱动不匹配的）重启把机器带到了 **7.0.0-44-generic**；`7.0.0-43-generic` 仍在 `/boot`。
+2026-12-11 07:14 从 GRUB 的 *Advanced options* 启动 **7.0.0-43** 后，**同一台机器、同一驱动（580.196.07）**：
+
+| 内核 | `Requested Power Limit` | 纯 GEMM 满载 | SM 时钟 | 温度 |
+|---|---|---|---|---|
+| **7.0.0-44-generic** | ★ **45 W** | 42.2–42.6 W，P3 | 1417–1732 MHz | 70–74 °C |
+| ★ **7.0.0-43-generic** | ★★ **80 W** | ★ **63–65 W，P0** | ★ **1927–1972 MHz** | 63–76 °C |
+
+⇒ ★★★ **结论：`7.0.0-44` 的 ACPI/ASUS-WMI 路径没有把 EC 的 GPU TGP 协商上去，卡被卡在 45 W 基础档**；
+`7.0.0-43` 正常给到 80 W（Dynamic Boost 档）。**与负载、温度、适配器、软件设置都无关**，也不需要人工改配置。
+
+**(c) ★★★ 复现脚本（已装在 107：`~/work/ai_phy_train/tgp_report.sh`）**
+
+```bash
+cd ~/work/ai_phy_train && ./tgp_report.sh --probe   # 打印内核/驱动/上限，并跑 60 s GEMM 看实际功耗
+```
+判据：**`Requested Power Limit` 一行**是唯一要看的东西（45 W = 中招，80 W = 正常）。
+
+**(d) ★★★★ 固化建议（否则下次重启又回 45 W）**
+
+```bash
+# 1) 默认启动 7.0.0-43（GRUB 子菜单名要与 /boot/grub/grub.cfg 里的完全一致）
+sudo sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-43-generic"/' /etc/default/grub
+sudo update-grub
+
+# 2) 别让 unattended-upgrades 再把内核换回 -44（或至少别自动重启进去）
+sudo apt-mark hold linux-image-7.0.0-44-generic linux-headers-7.0.0-44-generic
+```
+
+**(e) ★★ 对训练的影响**
+
+- 45 W（-44）与 80 W（-43）对**当前 18 块 v6 模型**的每轮时间影响有限（1 708 s vs 1 744 s，~2%）——因为它是**数据/延迟受限**，并不吃满预算；
+- 但把上限放回 80 W 后，**纯 GPU 吞吐提高约 35%**（GEMM 满载 42.5 W→64 W、时钟 ~1700→~1950 MHz）⇒ 对更重的模型（36 块、更大 batch）会有明显收益，**值得钉住 -43**。
+
+---
+
 ## 附录 B（2026-11-11）：221 的一次死机与 72 块深模型的处置
 
 **(a) 事故**
