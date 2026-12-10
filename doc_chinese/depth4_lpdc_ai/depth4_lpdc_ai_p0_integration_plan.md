@@ -33,6 +33,10 @@
 ★ P0 **允许**：① 只对**受支持包络**走模型（其余走经典）；② 模型 CRC 失败时**回退经典解码**（§7）。
 两条都必须在日志里可数，且 P1 有预登记的去除计划。
 
+★ **S3b open（2026-12-10）**：P0-a/c/f 的 engine 证据要等 S3b；P0-d/e 可用经典回退先跑，
+但只能记为"**回退接入**"。**回退不是 S3b 的替代**：模型若整图错，受支持包会全部回退（覆盖率 0），
+模型只增加时延、不产生价值。
+
 ### 0.3 不在 P0 范围
 
 性能（KO→OK）、D 调优、int8/QAT、多 ANE、窄带桶优化、UCI 头、多 CB、HARQ 软合并。
@@ -435,13 +439,15 @@ E1 会直接把它显示成"p50 vs D"的斜率。
 
 ### S3. 导出与引擎跑通（1–1.5 天）
 
-| 步 | 做什么 | 判据 |
-|---|---|---|
-| S3-1 | `depth4_decode.py` 建 **grouped-layered** 图（G 是**静态常量**；组内 scatter/mask；组间顺序）；`--depth4 --export-only` 出 `.mlpackage` → `xcrun coremlcompiler` → `.mlmodelc` | 编译成功；算子直方图里无 segment/动态 shape |
-| S3-2 | `depth4_engine_check`（新工具，仿 `depth3_engine_check`）：喂一段真实平面 + `idx/sign/add`，G/D 作参数 | 输出 `soft/tb_bits`，与 bench 的同输入结果**逐比特一致** |
-| S3-3 | 测 p50/p99（按 **Z、CB、G、D**）与算子放置 | 记录；不设门槛（P0） |
+| 步 | 做什么 | 判据 | 状态（2026-12-10） |
+|---|---|---|---|
+| **S3a 导出图** | `depth4_export.py` 建**导出图**（padding check 域 + 常量 gather 把 QC 移位折进读地址 + one-hot matmul 做两处 scatter；不用 segment/scatter）；`.mlpackage` → `xcrun coremlcompiler` → `.mlmodelc` | 编译成功；算子直方图无 segment/动态 shape；**导出图 vs NumPy 逐比特**（8 个 (G,D)） | ✅ **过**：8 个 (G,D) 与 NumPy 一致；8 校验小图 Core ML fp32 一致 |
+| **S3b 整图 Core ML** | `depth4_engine_check`（仿 `depth3_engine_check`）：喂真实平面 + `idx/sign/add`，G/D 作参数；**整图 46 校验** | **hard bits / TB CRC 与 bench 同输入一致**；soft 在 **fp16 容差**内（不是逐比特） | ❌ **open**：整图 G=1/8/46 均不一致（soft 0.34–1.12）；小图 8 校验通过 |
+| S3-3 测速/放置 | p50/p99（按 **Z、CB、G、D**）与算子放置 | **S3b 过了才有意义**；之前只记"形状级"数字，**不用于 P1 成本决策** | 待 S3b |
 
-**判据**：同输入下 **Keras 图 == Core ML 图**（逐比特），否则不许上链。★ **G=46 只做保真度对照，不进 P0 的部署图**（边界太多，§3.7）。
+**判据**：同输入下 **Keras/NumPy 图 == Core ML 图**（hard bits / TB CRC；soft 在 fp16 容差内），否则不许上链。
+★ **S3b open 的影响（见 D30）**：P0-a/c/f 的 engine 证据不可得；P0-d/e 可以用**经典回退**先跑通，但报告必须写"**回退接入**"，不是"模型在环"。
+★ **G=46 只做保真度对照，不进 P0 的部署图**（边界太多，§3.7）。
 
 ### S4. C++ 接缝（1.5–2 天）
 
