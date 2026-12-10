@@ -74,8 +74,9 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 
 ## 5. 抽取步骤
 
-1. **扫描**（已完成）：`(PRB, SNR带, qm, iterations带, source)` 的可用量在 `/tmp/w2_scan.json`、`/tmp/s2_amc_scan.json`；
-   s2_mcs 的 176 箱与悬崖/hard 统计用 `ai_train/census_176_bins.py`、`ai_train/census_cliff.py` 重算（见 §9.3）；
+1. **扫描**（已完成）：`(PRB, SNR带, qm, iterations带, source)` 的每箱可用量由 `ai_train/census_scan.py` 产出
+   （`--dir <母集> --csv out.csv --json out.json`，可用 `--tables` 直接打印每个迭代档的 176 箱表）；
+   176 箱与悬崖/hard 的快速统计另见 `ai_train/census_176_bins.py`、`ai_train/census_cliff.py`（§9.3）；
 2. **配额**：按 §3/§4 算每箱目标；`min(可用, 目标)`；缺口用相邻箱补；
 3. **easy/hard 分层**：同一箱内按 1–6 / 7–10 / 11–15 / 16–20 分层；
 4. **去重**：同一母集内按 `unit` 去重；两个母集之间**不去重**（不同批次）；
@@ -111,7 +112,7 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 
 | 阶段 | 工具/脚本 | 位置 | 作用 |
 |---|---|---|---|
-| **母集扫描** | `scan_w2.py` / `scan_s2_amc.py`（numpy）| 211 的 `/tmp/` | 只读元数据（`qm`/`alloc_nof_prb`/`snr_nominal`/`iterations`/`source`），统计 PRB×SNR×qm×iterations 的可用量；输出 `/tmp/w2_scan.json`、`/tmp/s2_amc_scan.json` |
+| **母集扫描** | `census_scan.py`（numpy）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/` | 只读元数据（`qm`/`alloc_nof_prb`/`snr_nominal`/`iterations`），按 **11 SNR 带（s2w2v5 口径）× 4 宽度 × 4 调制 × 迭代档（1–6/7–10/11–15/16–20）× self/harq** 统计可用量；`--csv` / `--json` 落盘供配额脚本读，`--tables` 打印每档 176 箱表。**替代了旧的在 `/tmp` 的 `scan_w2.py` / `scan_s2_amc.py`（已丢失）** |
 | **s2_mcs 分箱统计** | `census_176_bins.py` / `census_cliff.py`（numpy）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/`（2026-12-10 从 `/tmp` 移入）| `census_176_bins.py --dir <母集> --json out.json`：按 `alloc_nof_prb`×`snr_nominal`×调制×self/harq 记 §9 的 **176 箱**（11 SNR 带），并给分批次合计；`census_cliff.py --dir <母集> --json out.json`：按**精确 PRB 4–5**、24–26 dB 数悬崖带与 hard（7–20 轮）。两者都只读元数据 |
 | **配额与抽取** | `make_s2w2v1.py`（numpy）| `doc_chinese/depth3_llr_ai/work_tmp/analysis/` | 按 3× 预算和 PRB×SNR 分箱配额，从 w2 + s2_amc 的 8.6M 行选 550,872；用 `np.lib.format.open_memmap` 逐数组写 `X/H/bits/.../iterations/units`，并写 `manifest.json` + `selection.csv` |
 | **运行** | `ssh nuc5GC` + `scp` + `nohup python3 make_s2w2v1.py` | 211 | 后台运行；日志 `~/work/ai_phy_train/logs/make_s2w2v1.log` |
