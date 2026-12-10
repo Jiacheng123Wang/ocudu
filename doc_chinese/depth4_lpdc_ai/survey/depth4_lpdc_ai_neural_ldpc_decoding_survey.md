@@ -2,7 +2,9 @@
 
 > **本文档只放文献调研**。设计决策与实测在 `../depth4_lpdc_ai_design_and_implementation.md`，
 > 状态与里程碑在 `../depth4_lpdc_ai_high_level_status_and_plan.md`。
-> ★ 原文 15 篇已下载至 `../ref_paper/`（按"作者_年份_标题"命名，见 §7）。
+> ★ 原文已下载至 `../ref_paper/`（按"标题_作者_时间_来源"命名，见 §7）。
+> ★ **纯前向 / 无 BP / 长码可扩展性**的专题补充见 `depth4_pure_feedforward_ldpc_survey.md`（v1.0, 2026-12-10）；
+> 本文件仍是"方法家族 × schedule × 码长"的全局调研，两者不重复。
 
 版本：**v1.2** ｜ 日期：**2026-12-09**（v1.1：2026-10-21；v1.2 补 §5.1 的 schedule 维度并回填 §7 待核对项）｜ 范围：神经网络在 LDPC/线性分组码解码中的应用，以及端到端学习中"解码作为一层"的做法
 
