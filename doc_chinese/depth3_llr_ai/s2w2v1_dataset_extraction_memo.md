@@ -110,6 +110,8 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 
 ### 8.1 工具链（谁在什么阶段做了什么）
 
+> 母集统计工具的完整对照（口径、维度、输出）集中在 **§8.3**；本表只列流水线各阶段用到的入口。
+
 | 阶段 | 工具/脚本 | 位置 | 作用 |
 |---|---|---|---|
 | **母集扫描** | `census_scan.py`（numpy）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/` | 只读元数据（`qm`/`alloc_nof_prb`/`snr_nominal`/`iterations`），按 **11 SNR 带（s2w2v5 口径）× 4 宽度 × 4 调制 × 迭代档（1–6/7–10/11–15/16–20）× self/harq** 统计可用量；`--csv` / `--json` 落盘供配额脚本读，`--tables` 打印每档 176 箱表。**替代了旧的在 `/tmp` 的 `scan_w2.py` / `scan_s2_amc.py`（已丢失）** |
@@ -126,13 +128,46 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 | 项 | 值 |
 |---|---|
 | 抽取脚本 | `doc_chinese/depth3_llr_ai/work_tmp/analysis/make_s2w2v1.py` |
-| 扫描脚本 | `/tmp/scan_w2.py`、`/tmp/scan_s2_amc.py`（211）|
+| 扫描脚本 | `ai_train/census_scan.py`（入库版；旧的 `/tmp/scan_w2.py`、`/tmp/scan_s2_amc.py` 已丢失，见 §8.3）|
 | 产物路径（211）| `~/work/ai_phy_train/data/datasets_s2w2v1` |
 | 总行数 | **532,426**（选中；目标 550,872，少 3.3%）|
 | 全带基座 / 悬崖 / hard / >8 / easy | 待填（目标 485,872 / 20K / 10K / 20K / 15K）|
 | 悬崖 hard 比例 | 待填（目标 ≥50%）|
 | 与 w2v3c 的分布偏差 | 待填 |
 | 状态 | 2026-12-04 16:00 抽取运行中（`X.npy` 21 GB / 约 66 GB）|
+
+---
+
+### 8.3 census 工具族（2026-12-10 入库，**两套分箱口径不可混用**）
+
+母集统计此前散落在 `/tmp` 的一次性脚本里（机器重启即丢），2026-12-10 起全部收进
+`lib/phy/upper/ai_signal_processors/depth3/ai_train/`。它们回答的是**不同粒度**的问题，读表前先认清口径：
+
+| 工具 | 分箱口径 | 维度 | 回答的问题 | 输出 |
+|---|---|---|---|---|
+| **`census_scan.py`** | **11 SNR 带**（s2w2v5）× 4 宽度 | ＋ **迭代档**（1–6 / 7–10 / 11–15 / 16–20）× 4 调制 × self/harq；可选 `--prb exact` 到 1–51、`--iter-exact` 原始直方 | **抽取前每箱可用多少**（配额步的直接输入）| `--csv`（每箱一行）、`--json`（总数/分调制/分档/分宽度）、`--tables`（每个迭代档的 176 箱 self/harq 表）|
+| **`census_176_bins.py`** | **11 SNR 带** × 4 宽度 | 4 调制 × self/harq；含分批次合计（按腿名前缀 `s2_mcs<NN>_`）| **§9 的 176 箱表**（母集全貌）| 打印表；`--json` 落盘 |
+| **`census_cliff.py`** | **精确 PRB 4–5** × 24–26 dB | 256QAM，且给出 `iterations 7–20` 的 hard 份额；分批次 | **悬崖带到底有多少**（宽度箱 4–8 会把它算大，必须按精确 PRB 数）| 打印表；`--json` |
+| `census_mother_set.py` | **7 SNR 带**（来自 `census_bins.py` 的边）× 4 宽度 | 4 调制 × self/harq；可给各 cap 下的均匀抽样投影 | 粗粒度的**覆盖度/可抽性** | 打印 + `--csv` |
+| `census_bins.py` | 同上的 7 带边（被上面的脚本 import）| 采集语料（含不可解样本）| **采集覆盖度** | 打印 / `--csv` / `--ledger` |
+
+**口径警告**：11 带里有 18–20 / 20–22 / 22–24 / 24–26 / 26–30 这些细分，7 带里没有（只有 `14-20`、`20-30`）。
+用 7 带工具去核 §9/§11 的表会得到"看起来对、对不上"的数字；**抽取配额一律按 11 带（`census_scan.py` / `census_176_bins.py`）读**。
+
+```bash
+# 抽取前：每箱可用量（11 带 × 4 宽度 × 迭代档 × self/harq）
+census_scan.py --dir /mnt/corpus/datasets_full_s2_mcs --csv scan.csv --json scan.json
+# 每个迭代档的 176 箱表（直接贴进文档）
+census_scan.py --dir /mnt/corpus/datasets_full_s2_mcs --tables
+# 母集 176 箱（§9 口径）与悬崖带
+census_176_bins.py --dir /mnt/corpus/datasets_full_s2_mcs --json bins.json
+census_cliff.py    --dir /mnt/corpus/datasets_full_s2_mcs --json cliff.json
+```
+
+**落库时的验证**（同一份 `datasets_full_s2_mcs`，2026-12-10）：
+`census_scan.py` 与 `census_176_bins.py` 给出完全相同的总数 **16,551,567**（self 14,768,814 / harq 1,782,753），
+迭代档 **1–6 16,227,861 / 7–10 236,197 / 11–15 69,820 / 16–20 17,689**（hard 合计 323,706）；
+`census_cliff.py` 给出悬崖 **102,543**、其中 hard **12,404** —— 与 §2、§9.3 的数字一致。
 
 ---
 
