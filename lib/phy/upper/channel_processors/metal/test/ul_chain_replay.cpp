@@ -1470,7 +1470,14 @@ int main(int argc, char** argv)
     return (env != nullptr) && (std::strtoul(env, nullptr, 10) != 0);
   }();
 
-  for (const std::string& capture_prefix : prefixes) {
+  for (const std::string& capture_arg : prefixes) {
+    // THE UNIT NAME IS ACCEPTED WITH OR WITHOUT ".txt".  The measurement tools pass the bare unit
+    // name (the replay appends the extension itself); older local scripts passed "<unit>.txt",
+    // which used to become "<unit>.txt.txt".  One binary must be correct on every host.
+    std::string capture_prefix = capture_arg;
+    if (capture_prefix.size() > 4 && capture_prefix.compare(capture_prefix.size() - 4, 4, ".txt") == 0) {
+      capture_prefix.resize(capture_prefix.size() - 4);
+    }
     // In hop mode the round index IS the slot offset: one round per slot the front end produces.
     for (unsigned rep = 0; rep != ((hop_td_slots != 0) ? hop_td_slots : repeat); ++rep) {
     unsigned  i       = 0;
