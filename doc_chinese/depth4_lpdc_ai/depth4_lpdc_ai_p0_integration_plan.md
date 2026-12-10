@@ -442,7 +442,7 @@ E1 会直接把它显示成"p50 vs D"的斜率。
 |---|---|---|---|
 | **S3a 导出图** | `depth4_export.py` 建**导出图**（padding check 域 + 常量 gather 把 QC 移位折进读地址 + one-hot matmul 做两处 scatter；不用 segment/scatter）；`.mlpackage` → `xcrun coremlcompiler` → `.mlmodelc` | 编译成功；算子直方图无 segment/动态 shape；**导出图 vs NumPy 逐比特**（8 个 (G,D)） | ✅ **过**：8 个 (G,D) 与 NumPy 一致；8 校验小图 Core ML fp32 一致 |
 | **S3b 整图 Core ML** | **MIL 直写**（`depth4_mil.py`，绕开 TF 前端）；`depth4_engine_check` 喂真实平面 + `idx/sign/add`，G/D 作参数；**整图 46 校验** | **hard bits / TB CRC 与 bench 同输入一致**；soft 在 **fp16 容差**内（不是逐比特） | ✅ **模型正确性（D31）**：fp32 8 个 (G,D) 与 NumPy 一致、bits exact；fp16 10 个噪声码字与 fp32 bits 相同、syndrome 0；**engine check 仍待 S3-3** |
-| S3-3 测速/放置 | p50/p99（按 **Z、CB、G、D**）与算子放置 | **S3b 过了才有意义**；之后才开始记可用数字 | **decode-only（D32/D33）**：engine check 20 向量 0 错；G=8/D=2 p50 **1.29–1.33 ms**、D=4 **3.72 ms** ⇒ **远超 500 µs**；`compute_plan_tool` 对所有 op 返回 other（depth3 资产也一样）⇒ 放置探针不可用；tier 对比提示 **CPU-bound**，不能声称 ANE |
+| S3-3 测速/放置 | p50/p99（按 **Z、CB、G、D**）与算子放置 | **S3b 过了才有意义**；之后才开始记可用数字 | **decode-only（D32–D34）**：engine check 20 向量 0 错；降本后 D=1 最好 **543 µs**（G=8）、D=2 **1.33 ms**、D=4 **4.03 ms** ⇒ **500 µs 不可达，手机接入的模型在环有风险**；放置探针不可用；tier 对比提示 **CPU-bound**，不能声称 ANE |
 
 **判据**：同输入下 **Keras/NumPy 图 == Core ML 图**（hard bits / TB CRC；soft 在 fp16 容差内），否则不许上链。
 ★ **S3b open 的影响（见 D30）**：P0-a/c/f 的 engine 证据不可得；P0-d/e 可以用**经典回退**先跑通，但报告必须写"**回退接入**"，不是"模型在环"。

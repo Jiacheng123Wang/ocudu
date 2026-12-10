@@ -51,6 +51,11 @@ def group_constants(graph: BaseGraph, nof_groups: int, z: int, alpha: float, bet
         slot = np.arange(n_slots).reshape(n_checks, max_deg)[:, :, None]
         rev_idx = slot * z + (lane - shift[:, :, None]) % z
         min_idx = np.broadcast_to((np.arange(n_checks) * z)[:, None, None] + lane, shape).copy()
+        c2v_plain = edge[:, :, None] * z + lane  # variable-domain c2v, no QC shift
+        real_slot = []
+        for c in range(n_checks):
+            for s in range(int(counts[c])):
+                real_slot.append(c * max_deg + s)
         w_var = np.zeros((graph.n_cols, n_slots), np.float32)
         w_edge = np.zeros((graph.nof_edges, n_slots), np.float32)
         w_inc = np.zeros((graph.n_cols, graph.nof_edges), np.float32)
@@ -73,6 +78,9 @@ def group_constants(graph: BaseGraph, nof_groups: int, z: int, alpha: float, bet
                 "alpha_full": np.full(shape, alpha, np.float32),
                 "beta_full": np.full(shape, beta, np.float32),
                 "min_idx": min_idx.astype(np.int32).reshape(-1),
+                "c2v_plain": c2v_plain.astype(np.int32).reshape(-1),
+                "edges": group_edges.astype(np.int32),
+                "real_slot_idx": np.asarray(real_slot, np.int32),
                 "soft_idx": soft_idx.astype(np.int32).reshape(-1),
                 "c2v_idx": c2v_idx.astype(np.int32).reshape(-1),
                 "rev_idx": rev_idx.astype(np.int32).reshape(-1),
@@ -86,7 +94,8 @@ def group_constants(graph: BaseGraph, nof_groups: int, z: int, alpha: float, bet
 
 
 def build_program(graph: BaseGraph, nof_groups: int, rounds: int, z: int,
-                  alpha: float = 0.8, beta: float = 0.0, damping: float = 1.0):
+                  alpha: float = 0.8, beta: float = 0.0, damping: float = 1.0,
+                  optimized: bool = False):
     groups = group_constants(graph, nof_groups, z, alpha, beta)
     nc, ne = graph.n_cols, graph.nof_edges
 
@@ -151,11 +160,26 @@ def build_program(graph: BaseGraph, nof_groups: int, rounds: int, z: int,
                     x=mb.reshape(x=msg, shape=[g["n_slots"] * z]), indices=I(g["rev_idx"]), axis=0
                 ), shape=list(g["shape"]))
                 msg2 = mb.reshape(x=msg_var, shape=[g["n_slots"], z])
-                new_c2v = mb.matmul(x=C(g["w_edge"]), y=msg2)
-                delta = mb.sub(x=mb.matmul(x=C(g["w_var"]), y=msg2),
-                               y=mb.matmul(x=C(g["w_inc"]), y=c2v))
+                if optimized:
+                    # D=1 has no second round, so c2v is dead: skip it.  For D>1,
+                    # fetch c2v at the group's edges and subtract before w_var; the
+                    # c2v update is a scatter, not a [316, n_slots] matmul.
+                    if rounds == 1:
+                        delta = mb.matmul(x=C(g["w_var"]), y=msg2)
+                    else:
+                        c2v_slots = mb.reshape(
+                            x=mb.gather(x=mb.reshape(x=c2v, shape=[ne * z]), indices=I(g["c2v_plain"]), axis=0),
+                            shape=[g["n_slots"], z],
+                        )
+                        delta = mb.matmul(x=C(g["w_var"]), y=mb.sub(x=msg2, y=c2v_slots))
+                        msg_real = mb.gather(x=msg2, indices=I(g["real_slot_idx"]), axis=0)
+                        c2v = mb.scatter(data=c2v, indices=I(g["edges"]), updates=msg_real, axis=0, mode="update")
+                else:
+                    new_c2v = mb.matmul(x=C(g["w_edge"]), y=msg2)
+                    delta = mb.sub(x=mb.matmul(x=C(g["w_var"]), y=msg2),
+                                   y=mb.matmul(x=C(g["w_inc"]), y=c2v))
+                    c2v = mb.add(x=c2v, y=mb.mul(x=C(g["edge_mask"]), y=mb.sub(x=new_c2v, y=c2v)))
                 x = mb.add(x=x, y=mb.mul(x=C(damping), y=delta))
-                c2v = mb.add(x=c2v, y=mb.mul(x=C(g["edge_mask"]), y=mb.sub(x=new_c2v, y=c2v)))
         soft_out = mb.reshape(x=x, shape=[1, nc, z], name="soft_out")
         bits = mb.reshape(x=mb.cast(x=mb.less(x=x, y=C(0.0)), dtype="fp32"),
                           shape=[1, nc, z], name="bits")

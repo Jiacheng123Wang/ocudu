@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--sigma", type=float, default=0.8)
     ap.add_argument("--out", default="/tmp/depth4_engine")
     ap.add_argument("--precision", choices=("fp16", "fp32"), default="fp16")
+    ap.add_argument("--optimized", action="store_true", help="skip dead c2v; scatter instead of w_edge matmul")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -49,7 +50,7 @@ def main():
     z = args.z
     set_index = int(np.load(NPZ)["lsindex"][z])
     graph = D.load_base_graph_npz(NPZ, set_index)
-    prog = M.build_program(graph, args.groups, args.rounds, z)
+    prog = M.build_program(graph, args.groups, args.rounds, z, optimized=args.optimized)
     precision = ct.precision.FLOAT16 if args.precision == "fp16" else ct.precision.FLOAT32
     ml = ct.convert(
         prog,
