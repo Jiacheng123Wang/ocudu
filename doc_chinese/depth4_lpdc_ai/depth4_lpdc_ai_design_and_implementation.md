@@ -2123,3 +2123,24 @@ Z=192/208/224/240）；M4-multiCB（后续）；M4-rv（rv≠0 当前走经典�
 结论：**Z=96 包络能命中**（M4-Z96 的第一步），但这次没有数据，还没看到 `depth4 helper`/模型 CRC。
 下一步：手机 attach、PDU、iperf 都起来后再看 gate→helper→CRC；若 gate 命中而 helper 不出现，
 检查 `depth4_decode_bits` 是否被提前返回（`rm_buffer.size()`/模型调用）并加一行诊断。
+
+---
+
+## D52. 代码逻辑检查：gate 行是"候选"不是"通过"；helper 提前返回无日志；已加决策/原因（2026-12-11）
+
+用户确认 MCS18 腿的 iperf/ping 是通的；`.gnb` 6 KB / PDU/PDCP/GTPU 0 是 `LOG_LEVEL=warning` 的假象。
+
+代码检查：
+1. `depth4_eligible` 的 gate 行**打印在检查之前**：`full=6336 rm=2592 msg=2112 crc=69665` 只是输入；
+   后面任何检查（最可能是 **startup grace 30 s**，从第一次调用计时）返回 false，helper 就不出现。MCS18 的 2 行就是候选。
+2. `depth4_decode_bits` 的提前返回（`depth4_ready`/`crc`/`rm_buffer.size()`）**没有日志**，
+   "gate 后没调用"与"调用了但提前返回"无法区分。
+3. gate 检查本身正确：bg=1、rv=0、full=6336、rm=2592≤6336、Nref=25344≥6336、msg=2112=full/3、CRC16。
+
+已修：
+- gate 改打印**决策**：`eligible=0/1 reason=...`（model_not_ready/not_new_data/bg/rv/full_length/rm_length/nref/
+  msg_length/crc/startup_grace），仍只对 Z=96 打印；
+- `depth4_decode_bits` 增加 `enter` 与 `early_return` 日志（z/rm/crc/ready/expected）。
+
+下一步：重建 gnb；M4-Z96 用 `LOG_LEVEL=info`、`OCUDU_DEPTH4_DEBUG=1`、`OCUDU_DEPTH4_STARTUP_GRACE_S=0`
+（测试时绕过 grace，或让数据在 30 s 后），看 gate eligible=1 → helper enter → helper crc=1/0。

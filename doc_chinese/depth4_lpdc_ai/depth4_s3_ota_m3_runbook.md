@@ -358,6 +358,36 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
 结论：**Z=96 包络已经能命中**，这是 M4-Z96 需要的第一步；但这次没有数据（手机/attach/iperf 没跑起来），
 所以还没看到 `depth4 helper`/模型 CRC。下一次需要：手机 attach、PDU 会话、iperf，再观察 gate→helper→CRC。
 
+### 5.1l 代码逻辑检查：gate 的 2 行是"候选"不是"通过"；已加决策/提前返回诊断
+
+用户确认这腿 iperf/ping 是通的；`.gnb` 6 KB、`PDUSession*/PDCP/GTPU` 0 是 **`LOG_LEVEL=warning`** 压掉了 info，
+不是没有数据。代码逻辑检查结果：
+
+1. **`depth4_eligible` 的 gate 行原本打印在检查之前**：`full=6336 rm=2592 msg=2112 crc=69665` 只是输入，
+   后面任何一项（最可能是 **startup grace 30s**）返回 false，helper 就不会出现；MCS18 的 2 行就是这种"候选"。
+2. **`depth4_decode_bits` 的提前返回没有日志**（`depth4_ready`/`crc`/`rm_buffer.size()`），
+   所以"gate 后没调用"和"调用了但提前返回"分不清。
+3. gate 的各项检查本身正确：bg=1、rv=0、full=6336、rm=2592≤6336、Nref=25344≥6336、msg=2112=full/3、CRC16；
+   **startup grace 从第一次调用开始计 30 s**，attach 的 Z=96 CB 很可能就落在里面。
+
+已修：
+- gate 行改为打印 **决策**：`eligible=0/1 reason=...`（model_not_ready/not_new_data/bg/rv/full_length/rm_length/
+  nref/msg_length/crc/startup_grace），仍只对 Z=96 打印；
+- `depth4_decode_bits` 增加 `enter` 和 `early_return` 日志（z/rm/crc/ready/expected）。
+
+**下一次 M4-Z96**（要重建 gnb、让数据在 grace 之后，或测试时直接 `GRACE=0`）：
+
+```bash
+cmake --build build --target gnb -j8
+LOG_LEVEL=info OCUDU_DEPTH4_DEBUG=1 OCUDU_DEPTH4_STARTUP_GRACE_S=0 \
+LEG_CONFIG=configs/pinned_mcs18.yml \
+OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m4_z96b 180
+```
+
+看 `depth4 gate ... eligible=1`、`depth4 helper: enter ...`、`depth4 helper: nof_bits ... crc=1/0`；
+`LOG_LEVEL=info` 让摘要能数 PDU/GTP-U（长 iperf 日志大，可用 `LOG_LEVEL=warning` 只丢 PDCP/MAC 的 info 版本）。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
