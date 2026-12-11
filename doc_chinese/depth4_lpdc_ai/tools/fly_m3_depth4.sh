@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# M3: one on-air leg with the depth-4 decode-only model.
+#
+# The B leg (default) is the CPU front-end plus the depth-4 model in the PUSCH codeblock decoder:
+#     --expert_phy.phy_pipeline cpu --expert_phy.pusch_receiver_backend classic
+# The C leg is the depth-3 network front-end plus the same depth-4 decode model:
+#     --expert_phy.phy_pipeline npu --expert_phy.pusch_receiver_model <depth3 bundle>
+#
+# The first `GRACE` seconds are deliberately classical (OCUDU_DEPTH4_STARTUP_GRACE_S): the attach
+# window is the narrow-band case and must not depend on the model. The phone attaches first; after the
+# grace the model path is allowed and the operator starts ping/iperf. One SIGINT stops the leg and the
+# summary is printed; the log is the evidence.
+#
+# Usage: fly_m3_depth4.sh [name] [seconds]
+#   name     log name (default m3_b_leg)
+#   seconds  leg length (default 180; attach in the first ~30 s, data after the grace)
+#
+# Environment:
+#   OCUDU_DEPTH4_MODEL          required, the D=8 .mlmodelc
+#   CFG                         gNB YAML (default configs/pinned_mcs04.yml)
+#   LEG                         b (default) or c
+#   DEPTH3_BUNDLE               required for LEG=c, the depth3 .mlmodelc
+#   OCUDU_DEPTH4_STARTUP_GRACE_S default 30
+#   SKIP_BUILD=1                use the binary already built
+#   DRYRUN=1                    only run the gNB --dryrun (argument check, no radio)
+set -u
+
+NAME="${1:-m3_b_leg}"
+SECS="${2:-180}"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+CFG="${CFG:-$ROOT/configs/pinned_mcs04.yml}"
+GNB="${GNB:-$ROOT/build/apps/gnb/gnb}"
+MODEL="${OCUDU_DEPTH4_MODEL:-}"
+LEG="${LEG:-b}"
+DEPTH3_BUNDLE="${DEPTH3_BUNDLE:-}"
+GRACE="${OCUDU_DEPTH4_STARTUP_GRACE_S:-30}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
+DRYRUN="${DRYRUN:-0}"
+LOGDIR="${LOGDIR:-$HOME/ai_depth3/flight_logs}"
+STAMP=$(date +%Y%m%d_%H%M%S)
+LOG="$LOGDIR/m3_depth4_${LEG}_${NAME}_${STAMP}.log"
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+[ -n "$MODEL" ] || die "set OCUDU_DEPTH4_MODEL to the D=8 .mlmodelc"
+[ -d "$MODEL" ] || die "no such model bundle: $MODEL"
+[ -f "$CFG" ] || die "no such config: $CFG"
+[ -x "$GNB" ] || die "no gNB at $GNB"
+if [ "$LEG" = "c" ]; then
+  [ -n "$DEPTH3_BUNDLE" ] || die "LEG=c needs DEPTH3_BUNDLE (the depth3 .mlmodelc)"
+  [ -d "$DEPTH3_BUNDLE" ] || die "no such depth3 bundle: $DEPTH3_BUNDLE"
+fi
+mkdir -p "$LOGDIR"
+
+# One leg at a time: a stray gNB from an earlier leg would take the radio and confuse the attach.
+if pgrep -f "$GNB -c" >/dev/null 2>&1; then
+  die "another gNB is running ($(pgrep -f "$GNB -c" | tr '\n' ' ')); stop it before a new leg"
+fi
+
+if [ "$SKIP_BUILD" != "1" ]; then
+  echo "=== building gnb (depth4 seam) ==="
+  cmake --build "$ROOT/build" --target gnb -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 8)" || die "gnb build failed"
+fi
+
+if [ "$LEG" = "c" ]; then
+  MODE_ARGS=(--expert_phy.phy_pipeline npu --expert_phy.pusch_receiver_model "$DEPTH3_BUNDLE")
+  LEG_DESC="C: depth3 network front-end (npu) + depth4 decode"
+else
+  MODE_ARGS=(--expert_phy.phy_pipeline cpu --expert_phy.pusch_receiver_backend classic)
+  LEG_DESC="B: CPU front-end + depth4 decode"
+fi
+
+ENV_ARGS=(env
+  "OCUDU_DEPTH4_MODEL=$MODEL"
+  "OCUDU_DEPTH4_COMPUTE_UNITS=${OCUDU_DEPTH4_COMPUTE_UNITS:-all}"
+  "OCUDU_DEPTH4_STARTUP_GRACE_S=$GRACE"
+  "OCUDU_DEPTH4_DEBUG=${OCUDU_DEPTH4_DEBUG:-1}")
+
+{
+  echo "# M3 depth4 leg: $NAME"
+  echo "# leg:          $LEG_DESC"
+  echo "# config:       $CFG"
+  echo "# depth4 model: $MODEL"
+  if [ "$LEG" = "c" ]; then echo "# depth3 model: $DEPTH3_BUNDLE"; fi
+  echo "# gnb:          $GNB sha256 $(shasum -a 256 "$GNB" | cut -c1-16)"
+  echo "# grace:        ${GRACE}s; length: ${SECS}s"
+  echo "# started:      $(date "+%Y-%m-%dT%H:%M:%S%z")"
+} > "$LOG"
+
+if [ "$DRYRUN" = "1" ]; then
+  echo "=== dryrun: $GNB -c $CFG ${MODE_ARGS[*]} --dryrun"
+  "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --dryrun >> "$LOG" 2>&1
+  rc=$?
+  echo "dryrun rc=$rc; log: $LOG"
+  exit "$rc"
+fi
+
+echo "=== M3 leg $NAME ($LEG_DESC) ==="
+echo "log: $LOG"
+echo "1) power on the phone / toggle airplane mode NOW, and watch for InitialUL / RRC Setup / SRB1"
+echo "2) after ${GRACE}s the depth4 model path is allowed; run ping and iperf from the phone"
+echo "3) the leg stops with ONE SIGINT after ${SECS}s (or Ctrl-C once, then wait for the summary)"
+echo
+
+# One SIGINT at the end: SIGINT, never SIGKILL, because the summary comes from the normal shutdown path.
+( sleep "$SECS"; pkill -INT -f "$GNB -c" 2>/dev/null ) &
+KILLER=$!
+( sleep "$GRACE"; echo "=== ${GRACE}s grace over: depth4 model path is now allowed; start the data test ===" ) &
+GRACE_PID=$!
+
+# script(1) gives the app a pty (line buffering) while tee records every byte; the gNB is stopped by
+# the pkill above, so this script survives to print the summary.
+script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.all_level info 2>&1 | tee -a "$LOG" &
+GNB_PID=$!
+trap 'pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
+wait "$GNB_PID" 2>/dev/null
+kill "$KILLER" "$GRACE_PID" 2>/dev/null
+wait "$KILLER" "$GRACE_PID" 2>/dev/null
+
+echo
+echo "=== M3 summary: $LOG ==="
+echo "--- attach markers ---"
+for k in "InitialUL" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "SRB1" "SRB2"; do
+  n=$(grep -ac "$k" "$LOG" 2>/dev/null || true)
+  printf '  %-32s %s\n' "$k" "${n:-0}"
+done
+echo "--- depth4 ---"
+printf '  model bound:        %s\n' "$(grep -ac 'depth4: decode-only model bound' "$LOG" 2>/dev/null || true)"
+printf '  gate lines:         %s\n' "$(grep -ac 'depth4 gate:' "$LOG" 2>/dev/null || true)"
+printf '  model calls:        %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$LOG" 2>/dev/null || true)"
+printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$LOG" 2>/dev/null | grep -ac 'crc=1' || true)"
+printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
+grep -a "depth4: attempts=" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+echo "--- radio ---"
+grep -a "radio sample continuity" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+echo "--- ul pipeline (shutdown summary) ---"
+grep -a "\[ul_pipeline\]" "$LOG" 2>/dev/null | tail -3 | sed 's/^/  /'
+echo "--- degradation / failures (should be 0) ---"
+printf '  lines: %s\n' "$(grep -acE 'reception FAILED|degrad' "$LOG" 2>/dev/null || true)"
+echo "=== saved: $LOG ==="
+if ! grep -qa "\[ul_pipeline\]" "$LOG" 2>/dev/null; then
+  echo "WARNING: no [ul_pipeline] summary in this log -- the gNB was killed before its normal shutdown." >&2
+  echo "         Stop with one Ctrl-C and wait for 'Stopping...' / the summary." >&2
+fi

@@ -253,6 +253,16 @@ soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
 - 接缝新增：**filler 位按已知 0 写强正 LLR**（经典解码器有 `nof_filler_bits`，模型只能从 soft 知道）；
 - 下一步 M3 attach / M4 iperf；D=8 的 ~8 ms 是参考臂的已知代价。
 
+### 5.3 M3 接入/数据（脚本就绪，空口待跑）
+
+工具 `tools/fly_m3_depth4.sh`；runbook `depth4_s3_ota_m3_runbook.md`。
+- B 腿（先跑）：`--phy_pipeline cpu --pusch_receiver_backend classic` + `OCUDU_DEPTH4_MODEL`；
+  前 30 s 经典（`OCUDU_DEPTH4_STARTUP_GRACE_S=30`）覆盖 attach，之后模型路径打开；
+- C 腿：`--phy_pipeline npu --pusch_receiver_model <depth3 bundle>` + 同一个 depth4 decode；
+- 脚本做 stray-gNB 检查、默认重建 gNB、一次 SIGINT、摘要（attach 标记/depth4 覆盖/无线/`[ul_pipeline]`）；
+- gNB `--dryrun` 已在 B200 配置上通过；**空口 attach/数据待跑**（需要电台/核心/手机）；
+- M3 的 depth4 覆盖预计为 0（`pinned_mcs04` 的 TBS 小，attach 是 3-PRB Msg3）；覆盖留给 M4 的更高 MCS。
+
 ---
 
 ## 6. 风险

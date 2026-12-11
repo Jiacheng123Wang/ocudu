@@ -1,0 +1,138 @@
+# depth4 S3-OTA M3 runbook（v1.0）：先让手机接入、能跑数据
+
+> 日期：2026-12-11；状态：**脚本已就绪，gNB `--dryrun` 已过；空口 attach/数据待跑**（需要电台、核心网和手机）。
+> B 腿 = CPU 前端 + depth4 decode（`--phy_pipeline cpu --pusch_receiver_backend classic`）；
+> C 腿 = depth3 网络前端 + depth4 decode（`--phy_pipeline npu --pusch_receiver_model <depth3 bundle>`）。
+
+---
+
+## 0. 一分钟版
+
+```bash
+# 0) 构建带 depth4 seam 的 gNB（脚本默认会构建；SKIP_BUILD=1 可跳过）
+cmake --build build --target gnb -j8
+
+# 1) B 腿：CPU 前端 + D=8 模型；前 30 s 经典（attach 窗口），之后模型路径打开
+OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_leg 180
+```
+
+运行后：
+1. **立刻给手机上电/切飞行模式**，看日志里的 `InitialUL` / `RRC Setup Procedure` / `SRB1`；
+2. 30 s 宽限结束后，从手机跑 `ping` 和 `iperf3`（数据测试）；
+3. 180 s 到点脚本发一次 SIGINT，打印摘要（attach 标记、depth4 覆盖、无线连续性、`[ul_pipeline]`），日志在 `~/ai_depth3/flight_logs/`。
+
+---
+
+## 1. 目标与判据
+
+M3 只回答一件事：**在 depth4 二进制/模型已就位的链路上，手机能不能接入、能不能跑数据**。它不是模型覆盖率测量。
+
+| 判据 | 通过条件 |
+|---|---|
+| attach | 日志出现 `InitialUL`、`RRC Setup Procedure`、`RRC Reconfiguration Procedure`、`SRB1`（`SRB2` 视网络配置） |
+| 数据 | 手机拿到 IP，`ping` 通；`iperf3` 有上行/下行吞吐（M3 先看通，M4 再看量） |
+| 链路 | `radio sample continuity: 0 gaps`；`reception FAILED|degrad` 行为 0（或可解释） |
+| depth4 | `depth4: decode-only model bound` 出现；gate/模型调用/CRC/回退行被记录（**可以为 0**，见 §5） |
+| 收尾 | 日志里有 `[ul_pipeline]` 摘要（说明是正常 SIGINT，不是 SIGKILL） |
+
+---
+
+## 2. 前置
+
+| 项 | 说明 |
+|---|---|
+| 电台/核心/手机 | B200 + 核心网（AMF `192.168.31.211`）+ 测试 SIM（PLMN `00101`）；手机在 gNB 启动后上电 |
+| gNB 配置 | 默认 `configs/pinned_mcs04.yml`（MCS 4，attach 稳）；`CFG=` 可换 |
+| 模型 | **D=8** `.mlmodelc`（D=4 在速率匹配块上 0/5，见 M2 runbook） |
+| 二进制 | `build/apps/gnb/gnb`，必须带 depth4 seam；脚本默认重建 |
+| 权限 | `sudo` 可免密（gNB 要拿电台）；`script(1)` 在 PATH |
+| 端口/核心 | gNB 的 `cu_cp.amf.addrs` / `bind_addrs` 与现场一致；不在本脚本内改 |
+
+---
+
+## 3. B 腿（先跑这条）
+
+```bash
+export OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc
+bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_leg 180
+```
+
+脚本做的事：
+- 检查模型/配置/二进制；拒绝在**残留 gNB** 上启动（`pgrep -f "$GNB -c"`）；
+- 默认 `cmake --build build --target gnb`；`SKIP_BUILD=1` 跳过；
+- 设 `OCUDU_DEPTH4_COMPUTE_UNITS=all`、`OCUDU_DEPTH4_STARTUP_GRACE_S=30`、`OCUDU_DEPTH4_DEBUG=1`；
+- 以 `script -q /dev/null sudo env ... gnb -c <cfg> --expert_phy.phy_pipeline cpu --expert_phy.pusch_receiver_backend classic --log.all_level info` 启动；
+- 到点发**一次 SIGINT**（绝不 SIGKILL），然后打印摘要。
+
+`DRYRUN=1` 只跑 gNB 的 `--dryrun`（参数检查，不开电台）：
+
+```bash
+OCUDU_DEPTH4_MODEL=... DRYRUN=1 SKIP_BUILD=1 \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_dryrun 10
+```
+
+---
+
+## 4. 手机接入与数据
+
+1. **gNB 起来后再给手机上电**（或切一次飞行模式），让 attach 落在前 30 s 的经典窗口里；
+2. 看日志（`tail -f <log>`）：
+   - `InitialUL` / `RRC Setup Procedure` / `RRC Reconfiguration Procedure` / `SRB1`；
+   - gNB 的 `depth-3 receiver arm: classic`（B 腿）；
+3. 手机拿到 IP 后先 `ping`（例如 `ping -c 20 8.8.8.8` 或核心网网关），再 `iperf3 -c <server> -t 20`；
+4. 到点（或按一次 Ctrl-C）停止；等脚本打印摘要。**只按一次**；第二次会杀掉 gNB、没有 `[ul_pipeline]` 摘要。
+
+---
+
+## 5. 日志里看什么
+
+| 行 | 含义 |
+|---|---|
+| `depth4: decode-only model bound from '<model>'` | 模型已加载；没有这行 → `OCUDU_DEPTH4_MODEL` 没传进 sudo |
+| `depth4 gate: model=1 new_data=1 bg=... rv=... full=... rm=... Nref=... msg=... crc=...` | 每个 CB 的 gate；attach 的 3-PRB Msg3/小 TB 通常是 **BG2/其它 Z**，`gate` 不命中是正常的 |
+| `depth4 helper: nof_bits=... filler=... significant=... ones=... crc=1` | 模型路径 CRC 通过（`last_depth4=true`） |
+| `depth4 helper: ... crc=0` | 模型 CRC 失败 → 经典回退（安全网） |
+| `depth4: attempts=... successes=...` | 每 100 次/首次的覆盖计数 |
+| `radio sample continuity: 0 gaps ...` | 无线没丢样 |
+| `[ul_pipeline]` | 正常关机的 PHY 摘要 |
+
+★ **M3 的 depth4 覆盖很可能是 0**：`pinned_mcs04` 的 TBS 很小，attach 的 Msg3 只有 3 PRB，基本不进 Z=96/BG1/TBS 261 的包络。
+这**不是 M3 失败**：M3 证明"带 depth4 的链路上手机能接入、能跑数据"，模型覆盖留给 M4（换更高的 pinned MCS/更大 TBS）。
+
+---
+
+## 6. C 腿（depth3 前端 + depth4 decode）
+
+```bash
+LEG=c DEPTH3_BUNDLE=$HOME/ai_depth3/gate_ai_models/bundles/<bundle>/<bundle>.mlmodelc \
+OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_c_leg 180
+```
+
+- C 腿是 `--phy_pipeline npu --pusch_receiver_model <depth3 bundle>`；depth3 前端在 ANE，depth4 decode 仍在 CPU 侧；
+- **先跑 B 腿**：attach 的窄带小 TB 是 depth3 最弱的地方（3-PRB Msg3 曾被拒收），B 腿先证明"经典前端 + depth4"能接入；
+- C 腿的 attach 若失败，回退 B 腿/`OCUDU_DEPTH3_FALLBACK`，不要用 C 腿的 attach 结果否定 depth4 decode。
+
+---
+
+## 7. 坑
+
+| 坑 | 症状 | 避免 |
+|---|---|---|
+| 旧 gNB 没有 depth4 seam | 日志没有 `depth4` 行 | 脚本默认重建；`SKIP_BUILD=1` 前先确认 |
+| 模型路径没进 sudo | `model=0` / 没有 `model bound` | 脚本用 `sudo env OCUDU_DEPTH4_MODEL=...`；不要只 export |
+| 宽限把 attach 交给模型 | attach 失败/不稳 | 保持 `OCUDU_DEPTH4_STARTUP_GRACE_S=30`；M3 的 attach 用经典 |
+| 残留 gNB | 起不来/电台被占 | 脚本的 stray 检查；`pkill -INT -f "build/apps/gnb/gnb"` |
+| 两次 Ctrl-C | 没有 `[ul_pipeline]` 摘要 | 只按一次，等 `Stopping...` |
+| 并发回放/并发 gNB | 假 SINR、结果翻转 | 一次一个 leg |
+| 用 M3 判断模型覆盖 | 覆盖 0 被当成失败 | M3 只看 attach/数据；覆盖用 M4 的更高 MCS |
+| 手机太晚开 | attach 落到模型窗口 | gNB 起来后立刻上电；或把宽限设更大（记录） |
+
+---
+
+## 8. 下一步 M4（iperf 对比）
+
+- 同一脚本，B 腿 vs C 腿；`CFG=configs/pinned_mcs18.yml`（或 `pinned_mcs16` 等 64QAM 档）让 TBS 落进
+  Z=96/BG1/TBS 261 的包络，记录 depth4 覆盖率/回退率/整跳时延/iperf 吞吐；
+- M4 的判据：交付比特/吞吐 vs 经典；模型覆盖/回退；D=8 的 ~8 ms 代价；P0 的经典回退仍是安全网。

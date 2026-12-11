@@ -1732,3 +1732,34 @@ M1 才是真实码字验证。
   （更多 Z/BG）或从全腿挑 Z=96 单元；不要用块数，用交付比特。
 - 下一步 **M3 attach**（B 腿 CPU 前端 + D=8）与 **M4 iperf**（B 腿 vs C 腿 `--phy_pipeline npu` depth3 前端），
   记录覆盖率/回退率/整跳时延/吞吐；D=8 的 ~8 ms 是参考臂的已知代价，P0 attach 仍以经典回退为安全网。
+
+---
+
+## D37. S3-OTA M3：接入/数据脚本就绪（B 腿先跑）；gNB dryrun 通过；空口待跑（2026-12-11）
+
+### (a) 脚本
+
+`doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh`，按 depth3 的 leg 纪律（一次 SIGINT、stray-gNB 拒绝、
+日志/provenance、正常关机摘要）：
+
+- **B 腿**（默认）：`--expert_phy.phy_pipeline cpu --expert_phy.pusch_receiver_backend classic`，
+  `OCUDU_DEPTH4_MODEL` + `OCUDU_DEPTH4_COMPUTE_UNITS=all` + `OCUDU_DEPTH4_STARTUP_GRACE_S=30` +
+  `OCUDU_DEPTH4_DEBUG=1`，前 30 s 经典覆盖 attach；
+- **C 腿**：`LEG=c DEPTH3_BUNDLE=...` → `--phy_pipeline npu --pusch_receiver_model <depth3 bundle>`，
+  同一个 depth4 decode；
+- 默认重建 `gnb`；`SKIP_BUILD=1` 跳；`DRYRUN=1` 只跑 gNB `--dryrun`；
+- 摘要：attach 标记（InitialUL/RRC Setup/Reconfig/SRB1/SRB2）、depth4 model bound/gate/helper CRC/回退、
+  无线连续性、`[ul_pipeline]`、degradation。
+
+### (b) 状态
+
+- `gnb` 已按 `d3cea80ce9` 重建，B 腿参数在 `configs/pinned_mcs04.yml` 上 `--dryrun` **rc=0**；
+- **空口 attach/数据待跑**（需要 B200、核心网、测试 SIM 手机）；M3 的判据是 attach 标记 + 手机 IP + ping/iperf
+  + 无线连续性 + 正常 `[ul_pipeline]` 摘要，不是模型覆盖率；
+- M3 的 depth4 覆盖预计为 0：`pinned_mcs04` 的 TBS 很小，attach 是 3-PRB Msg3，不进 Z=96/BG1/TBS 261 包络；
+  覆盖留给 M4（`CFG=configs/pinned_mcs18.yml` 等更高 MCS）。
+
+### (c) 下一步
+
+跑 M3 B 腿 → 记录 attach/数据/日志 → 跑 C 腿对照 → M4 iperf（B vs C，更高 MCS，记录交付比特/吞吐/
+覆盖/回退/整跳时延）。
