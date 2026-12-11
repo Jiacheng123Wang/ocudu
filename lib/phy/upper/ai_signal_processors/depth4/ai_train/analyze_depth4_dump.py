@@ -79,8 +79,15 @@ def main():
           f"predicted={predicted} degenerate={degenerate} rm={rm_len} soft={soft_len} out={out_len}")
     print(f"rm: n={rm.size} nonzero={np.count_nonzero(rm)} neg={np.count_nonzero(rm < 0)} "
           f"zero={np.count_nonzero(rm == 0)} min={rm.min()} max={rm.max()}")
-    print(f"soft: first2Z nonzero={np.count_nonzero(soft[:2 * z])} filler(+64)={np.count_nonzero(soft[:K].reshape(-1)[K - filler:K] > 50)} "
-          f"transmitted nonzero={np.count_nonzero(soft[2 * z:])}")
+    # soft is [68, Z] = [2Z punctured][66Z rate-matched], so index 2Z+i is cb_data bit i. The previous
+    # version sliced rows (soft[:2*z] is the whole array) and read the filler from the wrong window, which
+    # printed "transmitted nonzero=0" on every dump even though most of the transmitted part was non-zero.
+    # cb_data bit i is codeword bit i, so the known-zero filler (the last `filler` information bits) sits
+    # at flat[msg - filler : msg]; the transmitted part is the 66Z after the 2Z puncture.
+    flat = soft.reshape(-1)
+    print(f"soft: first2Z nonzero={np.count_nonzero(flat[:2 * z])} "
+          f"filler(+64)={np.count_nonzero(flat[msg - filler:msg] > 50)} "
+          f"transmitted nonzero={np.count_nonzero(flat[2 * z:])}")
     print(f"model: ones={int(bits_model.sum())} crc={crc_remainder(bits_model[:sig], poly)}")
     print(f"cb_data: ones={int(bits.sum())} crc={crc_remainder(bits[:sig], poly)}")
 
