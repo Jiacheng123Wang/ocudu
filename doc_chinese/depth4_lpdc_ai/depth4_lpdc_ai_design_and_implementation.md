@@ -1983,3 +1983,19 @@ PDU 会话稳定（`PDUSessionResourceReleaseResponse=0`）；首轮 UE 1 次 RL
 
 M4：C 腿（`--phy_pipeline npu` + depth3 bundle）对照；Z=96 配置（5 PRB/64QAM/TBS 261）测 depth4
 gate/CRC/回退/时延；下行弱单独查 CQI/CSI/PDSCH/DL 功率；`ul_ldpc_decode` 的 135 ms 离群值一起记录。
+
+---
+
+## D45. D44 归因修正：gNB 未按 SECS 停是延长了停止时间，不是 pkill 权限；已手动强制退出（2026-12-11）
+
+现场确认：这次 gNB 跑得久，是**把停止时间加长了**，随后**手动强制退出**；不是 D44 里写的
+"`pkill` 是普通用户、gNB 是 root 所以信号发不过去"。
+
+修正：
+- D44 的 (b) 归因错误；实际是延长停止时间 + 强制退出；
+- 强制退出跳过了正常关机，所以这次**没有** `[ul_pipeline]`/`ul_ldpc_decode` 摘要；UL 434.5 MB / DL 8.2 MB
+  的 iperf 数据来自 GTP-U 计数，不受影响；
+- 脚本的 `sudo -v` + `sudo pkill -INT` 仍是防御性修正（gNB 是 root，普通 `pkill` 确实发不过去），
+  但**不是本次原因**；`LOG_LEVEL=warning`、Z=96-only 的 gate 调试保留，用于长 iperf 腿。
+
+下一步 M4：C 腿对照、Z=96（5 PRB/64QAM/TBS 261）测 depth4 覆盖、下行弱和 `ul_ldpc_decode` 135 ms 一起记录。

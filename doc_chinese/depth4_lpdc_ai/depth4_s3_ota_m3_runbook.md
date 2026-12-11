@@ -224,15 +224,10 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
 - **上行 9.8 Mbps、下行 0.19 Mbps**：上行好，**下行明显弱**；`pinned_mcs27` 是 256QAM，下行受
   手机 CQI/CSI、PDSCH 调度或 DL 功率影响，M4 要单独看下行。
 - depth4 仍然 **0 命中**：gate 是 `full=13728`（Z=208），没有 `full=6336`；模型覆盖要等 Z=96 的配置。
-- **gNB 没有在 180 s 停**：脚本里的 `pkill` 是普通用户发的，而 gNB 是 sudo/root，信号发不过去
-  （`.gnb` 涨到 414 MB，console 43.9 MB）。已修：脚本现在 `sudo -v` + `sudo pkill -INT`，并把
-  `depth4 gate` 调试限制在 Z=96 候选、加 `LOG_LEVEL=warning` 选项；**当前这个 gNB 需要手动停**：
-
-```bash
-sudo pkill -INT -f "build/apps/gnb/gnb"
-```
-
-停后会打印 `[ul_pipeline]`/`ul_ldpc_decode` 摘要（正常关机路径）。
+- **gNB 这次跑得久是因为把停止时间加长了（现场确认），随后手动强制退出；不是脚本 `pkill` 权限问题。**
+  强制退出跳过了正常关机，所以这次**没有** `[ul_pipeline]`/`ul_ldpc_decode` 摘要；UL/DL 数据来自
+  GTP-U 计数。脚本的 `sudo -v` + `sudo pkill -INT` 仍是**防御性**修正（gNB 是 root，普通 `pkill` 发不过去），
+  长 iperf 腿用 `LOG_LEVEL=warning` 压掉逐包日志；`depth4 gate` 调试已限制在 Z=96 候选。
 
 ### 5.2 增益调整（2026-12-11）
 
