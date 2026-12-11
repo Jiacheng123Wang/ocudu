@@ -13,7 +13,8 @@
 #
 # Usage: fly_m3_depth4.sh [name] [seconds]
 #   name     log name (default m3_b_leg)
-#   seconds  leg length (default 180; attach in the first ~30 s, data after the grace)
+#   seconds  optional auto-stop; default 0 = run until a manual Ctrl-C. Keep 0 when waiting for enough
+#            depth4 Z=96 blocks: the log grows, so stop when the helper count is sufficient.
 #
 # Environment:
 #   OCUDU_DEPTH4_MODEL          required, the D=8 .mlmodelc
@@ -28,7 +29,7 @@
 set -u
 
 NAME="${1:-m3_b_leg}"
-SECS="${2:-180}"
+SECS="${2:-0}"
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 # LEG_CONFIG is the collection runner's name for the same knob; CFG is the M3 name. If both are set,
 # LEG_CONFIG wins because it is the one the collection legs use. Default: MCS 4 with the collection's
@@ -115,7 +116,11 @@ echo "=== M3 leg $NAME ($LEG_DESC) ==="
 echo "log: $LOG"
 echo "1) power on the phone / toggle airplane mode NOW, and watch for InitialUL / RRC Setup / SRB1"
 echo "2) after ${GRACE}s the depth4 model path is allowed; run ping and iperf from the phone"
-echo "3) the leg stops with ONE SIGINT after ${SECS}s (or Ctrl-C once, then wait for the summary)"
+if [ "$SECS" -gt 0 ]; then
+  echo "3) the leg auto-stops with ONE SIGINT after ${SECS}s; a manual Ctrl-C still works"
+else
+  echo "3) no auto-stop: press Ctrl-C once when enough depth4 blocks are seen, then wait for the summary"
+fi
 echo
 
 # One SIGINT at the end: SIGINT, never SIGKILL, because the summary comes from the normal shutdown path.
@@ -128,8 +133,11 @@ sudo -v || { echo "ERROR: sudo authentication failed" >&2; exit 1; }
 # gNB running (measured 2026-12-11 on the 380 s free-AMC leg: the user had to Ctrl-C).
 ( while :; do sleep 240; sudo -v || exit 1; done ) &
 SUDO_REFRESH_PID=$!
-( sleep "$SECS"; sudo pkill -INT -f "$GNB -c" 2>/dev/null ) &
-KILLER=$!
+KILLER=""
+if [ "$SECS" -gt 0 ]; then
+  ( sleep "$SECS"; sudo pkill -INT -f "$GNB -c" 2>/dev/null ) &
+  KILLER=$!
+fi
 ( sleep "$GRACE"; echo "=== ${GRACE}s grace over: depth4 model path is now allowed; start the data test ===" ) &
 GRACE_PID=$!
 
@@ -139,8 +147,8 @@ script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --l
 GNB_PID=$!
 trap 'sudo pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
 wait "$GNB_PID" 2>/dev/null
-kill "$KILLER" "$GRACE_PID" "$SUDO_REFRESH_PID" 2>/dev/null
-wait "$KILLER" "$GRACE_PID" 2>/dev/null
+kill ${KILLER:+"$KILLER"} "$GRACE_PID" "$SUDO_REFRESH_PID" 2>/dev/null
+wait ${KILLER:+"$KILLER"} "$GRACE_PID" 2>/dev/null
 
 {
 echo

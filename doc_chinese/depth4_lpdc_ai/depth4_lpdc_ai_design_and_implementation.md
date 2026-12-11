@@ -2298,3 +2298,23 @@ B 腿经典同口径对比；C 腿；扩 Z。
 
 已修：启动时 `sudo -v` 之外，再加一个每 240 s 的 `sudo -v` 刷新（`SUDO_REFRESH_PID`），保证 380 s 的
 `sudo pkill` 仍在时间戳内；结束摘要前 kill 掉刷新循环。这样 `SECS` 到点应正常 SIGINT 关机，而不是靠人 Ctrl+C。
+
+---
+
+## D64. M3 默认取消自动停止，人工 Ctrl+C；为等足够多的 depth4 解码（2026-12-11）
+
+用户要求：不要按 `SECS` 自动退出 gNB，改用人工 Ctrl+C，因为需要等待足够多的 depth4 Z=96 解码。
+
+改动：
+- `fly_m3_depth4.sh` 的第二个参数默认 **0 = 不自动停止**；`SECS > 0` 时才保留原来的定时 `sudo pkill -INT`；
+- 提示改为“没有自动停止：看到足够多的 depth4 块后按一次 Ctrl+C，等正常关机摘要”；
+- Ctrl+C 仍走 `trap` 的 `sudo pkill -INT`（正常 SIGINT 关机，打印 `[ul_pipeline]`/`sudo` 摘要）；
+- 原来的 240 s `sudo -v` 刷新保留，长跑时 Ctrl+C 的 `sudo pkill` 不会因时间戳过期失败。
+
+用法：
+```bash
+# 跑到满意为止，Ctrl-C 结束
+bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m4_z96_long
+```
+
+这样可以在 depth4 helper 的 `crc=1` 累计到足够样本后再停，而不是被 380 s 截断。

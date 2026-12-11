@@ -511,6 +511,13 @@ PDCP 18 657/18 567 说明数据是通的。
   密码提示 ⇒ 静默失败；启动时的 `sudo -v` 只覆盖那一刻；
 - 已修：脚本加每 240 s 的 `sudo -v` 刷新（`SUDO_REFRESH_PID`），结束摘要前 kill；`SECS` 到点应能正常 SIGINT 关机。
 
+### 5.1t 默认取消自动停止：人工 Ctrl+C，等足够多的 depth4 解码
+
+- `fly_m3_depth4.sh` 第二参数默认 **0 = 不自动停止**；`SECS > 0` 才定时 `sudo pkill -INT`；
+- 手动 Ctrl+C 走 `trap` 的 `sudo pkill -INT`，正常 SIGINT 关机，打印 `[ul_pipeline]` 摘要；
+- 240 s `sudo -v` 刷新保留，长跑时 Ctrl+C 的 `sudo pkill` 不会因 sudo 时间戳过期而失败；
+- 用法：`bash fly_m3_depth4.sh m4_z96_long`（无秒数），看到足够的 `depth4 helper ... crc=1` 后 Ctrl-C。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
