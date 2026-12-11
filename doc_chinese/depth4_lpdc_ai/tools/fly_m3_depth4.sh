@@ -123,6 +123,11 @@ echo
 # the iperf leg kept running past SECS and the .gnb grew to 414 MB). Authenticate once for the outer tty;
 # the sudo inside script(1) still asks for the password once on its own pty.
 sudo -v || { echo "ERROR: sudo authentication failed" >&2; exit 1; }
+# Keep the sudo timestamp alive: the stop fires at SECS (e.g. 380 s), which is beyond the default 5-minute
+# sudo timestamp; a background `sudo pkill` cannot answer a password prompt and silently fails, leaving the
+# gNB running (measured 2026-12-11 on the 380 s free-AMC leg: the user had to Ctrl-C).
+( while :; do sleep 240; sudo -v || exit 1; done ) &
+SUDO_REFRESH_PID=$!
 ( sleep "$SECS"; sudo pkill -INT -f "$GNB -c" 2>/dev/null ) &
 KILLER=$!
 ( sleep "$GRACE"; echo "=== ${GRACE}s grace over: depth4 model path is now allowed; start the data test ===" ) &
@@ -134,7 +139,7 @@ script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --l
 GNB_PID=$!
 trap 'sudo pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
 wait "$GNB_PID" 2>/dev/null
-kill "$KILLER" "$GRACE_PID" 2>/dev/null
+kill "$KILLER" "$GRACE_PID" "$SUDO_REFRESH_PID" 2>/dev/null
 wait "$KILLER" "$GRACE_PID" 2>/dev/null
 
 {

@@ -2285,3 +2285,16 @@ B 腿经典同口径对比；C 腿；扩 Z。
 `fly_m3_depth4.sh` 的摘要原来用固定字符串 `GTPU UL TX`/`GTPU DL RX` 计数，而 `.gnb` 的实际行是
 `[GTPU] lif=... UL teid=...: TX PDU`，所以摘要显示 0；数据其实在（PDCP 18 657/18 567，phone ping/iperf 正常）。
 已改为 `GTPU.*TX PDU`/`GTPU.*RX SDU`、`PDCP.*DRB1 UL: RX SDU`/`PDCP.*DRB1 DL: TX PDU`，并用 `grep -acE`。
+
+---
+
+## D63. 380 s 的自动停止没有生效：sudo 时间戳过期；已加定时刷新（2026-12-11）
+
+现场补充：虽然传了 `380` 秒，gNB 没有自动退出，用户用 Ctrl+C 结束。**Ctrl+C 是 SIGINT，走的是正常关机路径**，
+所以 `[ul_pipeline]`/`[debug]` 摘要和 D61 的 124/126 统计仍然有效。
+
+原因：停止是 `(sleep 380; sudo pkill -INT ...)` 在后台执行；默认 sudo 时间戳只有 5 分钟，380 s > 5 min，
+后台 `sudo pkill` 无法弹密码提示（stdin 不是终端）⇒ 静默失败，gNB 继续跑。脚本里的 `sudo -v` 只覆盖启动那一刻。
+
+已修：启动时 `sudo -v` 之外，再加一个每 240 s 的 `sudo -v` 刷新（`SUDO_REFRESH_PID`），保证 380 s 的
+`sudo pkill` 仍在时间戳内；结束摘要前 kill 掉刷新循环。这样 `SECS` 到点应正常 SIGINT 关机，而不是靠人 Ctrl+C。
