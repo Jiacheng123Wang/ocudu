@@ -1892,3 +1892,36 @@ LEG_CONFIG=configs/pinned_mcs04_rx60.yml \
   主机/USB 的偶发 stall，不是本次 release 的原因，M4 时一并记录；
 - M3 脚本的摘要原来只打到 stdout、不在日志里；已改成 `| tee -a "$LOG"`，并加了
   `PDUSessionResourceReleaseResponse`/`UEContextReleaseCommand`/`rrcRelease` 计数。
+
+---
+
+## D42. M3 第二次：UPF 证实 SMF 删了 N4；SMF log 是旧的；历史 `OLD Session`/重复激活（2026-12-11）
+
+### (a) UPF 证据
+
+`upf.log`（active）：
+- 11:54:45.528 `[Added]` 10.45.0.5；11:54:51.634 `[Removed]`（**6.1 s**）；
+- 11:53:15.868 `[Added]` 10.45.0.4；11:53:16.159 `[Removed]`（0.29 s）；
+- 11:53:14.515 `[Removed]`（11:34 建立的 10.45.0.3）。
+
+⇒ **SMF 删了 N4 会话**并发 `N2-RELEASED`；AMF/gNB 只是跟随；gNB 的 `PDUSessionResourceReleaseResponse`
+是响应，不是 gNB 自己释放。
+
+### (b) SMF log 是旧的
+
+`./install/var/log/open5gs/smf.log` 最后一条是 **12/07 12:06**，12/11 11:54 的会话不在里面；当前 SMF 的
+active log 在别处（`ps`/`lsof`/`journalctl`/`logger.file.path`/rotate）。需要先找到 active SMF log 才能看到
+11:54:45–51 的 `N2 release`/`N4` 原因。
+
+### (c) 历史 SMF 日志的模式
+
+`OLD Session Will Release [SUPI:imsi-001010123456789, PDU Session identity:1]` +
+`PDU Session had already been ACTIVATED`：同一个 SUPI/PDU session id 1 重新建立时，SMF 清理旧会话。
+12/11 的 6.1 s 释放很可能就是同一模式（手机重入/PDU id 复用）。
+
+### (d) 下一步
+
+1. 找 active SMF log，grep 11:54:4x/5x；
+2. **重启 SMF** 清掉内存里的旧 session；手机切飞行模式/重新注册，等 AMF/UE 旧上下文消失；再 attach；
+3. 若 `OLD Session Will Release`/重复激活仍出现，按 Open5GS 旧会话/PDU id 复用问题处理（重启/升级）；
+4. 80/75 已把 gNB 的 UL 修好（`SE_PHR` 正、PUSCH CRC OK、无 RLF），不要再动 gNB；depth4 仍未命中（Z≠96），M4 再进包络。

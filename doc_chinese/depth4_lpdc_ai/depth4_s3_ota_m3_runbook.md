@@ -154,6 +154,37 @@ gNB 侧没有可修的；`depth4` 也不是原因（所有 gate 仍是 `full=137
 ★ 另外 `ul_ldpc_decode` 有一次 `max=135041us`（p99 55ms，median 34us）的离群值；模型路径 0 命中，
 所以是经典链/主机或 USB 的偶发 stall，和这次 PDU 会话释放不是同一件事，但值得在 M4 时一起记录。
 
+### 5.1c SMF/UPF 证据（2026-12-11 12:00 补）
+
+- **你 tail 的 `smf.log` 是旧的**：最后一条 12/07 12:06，12/11 11:54 的会话不在里面。当前 SMF 的 active log
+  在别处（`ps`/`lsof`/`journalctl`/`logger.file.path`/被 rotate）。
+- **UPF 日志是活的**，它把会话寿命说清楚了：
+
+| 时间 | UPF 事件 |
+|---|---|
+| 11:53:14.515 | `[Removed]`（11:34 建立的 10.45.0.3 旧会话） |
+| 11:53:15.868 → 11:53:16.159 | `[Added]` 10.45.0.4 → 0.29 s 后 `[Removed]` |
+| **11:54:45.528 → 11:54:51.634** | `[Added]` **10.45.0.5** → **6.1 s** 后 `[Removed]` |
+
+⇒ **SMF 删了 N4 会话**，然后给 AMF 发 `N2-RELEASED`；AMF 再通知 gNB（gNB 的
+`PDUSessionResourceReleaseResponse` 只是响应）；**gNB/AMF 都是跟随者，SMF 是源头**。
+
+- **历史 SMF 日志已经给出很可能的模式**：
+  `OLD Session Will Release [SUPI:imsi-001010123456789, PDU Session identity:1]` 和
+  `PDU Session had already been ACTIVATED`。同一个 SUPI + PDU session id 1 重新建立时，SMF 会清理旧会话；
+  12/11 的 6.1 s 释放很可能就是同一模式（手机重入/PDU id 复用）。
+- **先找 active SMF log**：
+
+```bash
+ps -ef | grep -E "open5gs-(smf|upf|amf)"
+sudo lsof -p <smf-pid> | grep -i log
+ls -lt ./install/var/log/open5gs/
+# 然后 grep 11:54:4x / 11:54:5x，看 OLD Session / N2 release / N4 的原因
+```
+
+- **先清旧会话再测**：重启 SMF（清掉内存里的旧 session），手机切飞行模式/重新注册，等 AMF/UE 旧上下文消失，
+  再 attach；如果 `OLD Session Will Release`/重复激活仍出现，就是 Open5GS 的旧会话/PDU id 复用问题，需要重启或升级。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
