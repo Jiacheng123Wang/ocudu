@@ -2503,9 +2503,19 @@ attach 计数、GTP-U/PDCP 计数、以及模型覆盖率（预测/退化/CRC）
 - **`OCUDU_DEPTH4_SAMPLE=N`**（默认 1 = 每个合格块都走模型）：只对每第 N 个**合格**块调模型，其余走经典。
   Z=96 一次调用在 `cpu` 上约 5 ms，而一个时隙 1 ms，持续 iperf 不可能每 TB 都过模型；这个旋钮是**覆盖率测量**，
   不是"模型跟得上"的结论。bind 日志现在带 `(compute units: ..., sample: ...)`。
-- **`configs/pinned_bw5_mcs05.yml`**：5 MHz（11 PRB）+ `min_ue_mcs = max_ue_mcs = 5`（16QAM 0.369）。
-  11 PRB × 120–132 RE × 4 bit × 0.369 ⇒ N_info 1948–2143 ⇒ TBS 1928–2088（Z=96 窗口）、rm 5280–5808（≤6336）。
-  两种 N_RE 假设都落在 Z=96，所以从 MCS 5 起调：几何行出现 `z=104` 就把 pin 降到 4，`z=88` 就升到 6。
+- 试过用 5 MHz 把 grant 压到 11 PRB，但 **30 kHz SCS 下 gNB 的最小带宽是 10 MHz**（`--dryrun` 直接拒绝：
+  `Minimum supported Channel BW with SCS common 30kHz is 10MHz`），所以这条路只有 10 MHz（24 PRB）。而 24 PRB
+  下 QPSK 的 rm 已到 5760–6336（16QAM 就 11.5k+，必拒），QPSK 的 TBS 档位又正好跨过 Z=96 窗口
+  （tcr 0.301 → TBS≈1864 → Z=88；tcr 0.438 → TBS≈2728 → Z=128），所以**改带宽不能稳定命中**，该配置已删除。
 
-下一步：用 `pinned_bw5_mcs05.yml` 跑一条 iperf 腿（先 `SAMPLE=1` 看首个命中，再用 `SAMPLE=20` 看吞吐），
-拿到"持续业务下模型真实参与"的第一个数字。
+真正的杠杆是**业务速率**，不是带宽：`rm` = grant 的 RE×Qm，跟 PRB 数走；只要让 UL 缓冲只够几个 PRB，
+Z 就回到 96。2000 bit 的 TB 每 5 ms 一个 ⇒ UL ≈ 0.4 Mbit/s 时，模型（5 ms/次）刚好跟得上：
+
+```bash
+# 手机侧：限速 UDP 上行，保持小 BSR、小 grant
+iperf3 -c 192.168.31.211 -u -b 400k -t 60
+```
+
+这样每条 TB 仍是完整模型解码（`SAMPLE=1`），iperf 报的是 ~0.4 Mbit/s——这是"持续业务 + 模型全程参与"的数字；
+满速 51 PRB 的 iperf 与当前 P0 包络**结构上不共存**（rm 6–8 倍），要它共存必须先扩 Z/宽度（且 4 CB × ~5 ms 的
+代价会把同步 seam 压垮，得走异步，D4-B）。

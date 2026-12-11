@@ -593,8 +593,10 @@ PDCP 18 657/18 567 说明数据是通的。
   gate 在 `full_length` 拒绝，**且旧日志只在 Z=96 时打印**，所以看不到任何几何信息。
 - 新二进制每 500 个包络外 CB 打一条 `depth4 gate: other bg=1 z=.. full=.. rm=.. msg=.. reason=..`；
   下一条腿先看这条线的 Z 分布。
-- 窄带腿：`configs/pinned_bw5_mcs05.yml`（5 MHz = 11 PRB，MCS 5 = 16QAM 0.369）⇒ TBS 1928–2088、Z=96、
-  `rm` 5280–5808。调法：`z=104` 降到 MCS 4，`z=88` 升到 MCS 6。
+- 5 MHz 不可用：**30 kHz SCS 的最小带宽是 10 MHz**（dryrun 直接拒）；10 MHz（24 PRB）下 QPSK 的 TBS 档位
+  跨过 Z=96 窗口（Z≈88 或 128），所以改带宽这条路不通。
+- 真正的杠杆是业务速率：`rm` 随 grant 的 PRB 数走，只要 UL 缓冲小、grant 窄，Z 就回到 96。
+  **限速 UDP 上行** `iperf3 -c <CN> -u -b 400k -t 60`：2000 bit 的 TB 每 5 ms 一个，模型（5 ms/次）刚好跟上。
 - 持续业务要配 `OCUDU_DEPTH4_SAMPLE=N`（默认 1）：Z=96 一次调用约 5 ms，1 ms 时隙装不下每 TB；
   `SAMPLE=20` 表示每 20 个合格块用一次模型，其余经典，用来量覆盖率而不是吞吐。
 - bind 行现在带 `(compute units: ..., sample: ...)`，配合日志头 `# log levels: all=... markers=...`，一条腿自证。
