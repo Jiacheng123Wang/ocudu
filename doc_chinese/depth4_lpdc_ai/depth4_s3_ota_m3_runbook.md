@@ -43,7 +43,7 @@ M3 只回答一件事：**在 depth4 二进制/模型已就位的链路上，手
 | 项 | 说明 |
 |---|---|
 | 电台/核心/手机 | B200 + 核心网（AMF `192.168.31.211`）+ 测试 SIM（PLMN `00101`）；手机在 gNB 启动后上电 |
-| gNB 配置 | 默认 **`configs/pinned_mcs04_rx60.yml`**（MCS 4；`tx_gain 60`、`rx_gain 60`，见 §5.2）；`CFG=` 可换 |
+| gNB 配置 | 默认 **`configs/pinned_mcs04_tx80_rx75.yml`**（MCS 4；采集用的 `tx_gain 80`、`rx_gain 75`，见 §5.2）；`LEG_CONFIG=`（采集脚本同名）或 `CFG=` 可换，两者都设时 `LEG_CONFIG` 优先 |
 | 模型 | **D=8** `.mlmodelc`（D=4 在速率匹配块上 0/5，见 M2 runbook） |
 | 二进制 | `build/apps/gnb/gnb`，必须带 depth4 seam；脚本默认重建 |
 | 权限 | `sudo` 可免密（gNB 要拿电台）；`script(1)` 在 PATH |
@@ -128,22 +128,30 @@ OCUDU_DEPTH4_MODEL=... DRYRUN=1 SKIP_BUILD=1 \
 
 ### 5.2 增益调整（2026-12-11）
 
-| 项 | 旧（首跑） | 新（M3 默认） | 说明 |
+| 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
 |---|---|---|---|
-| config | `configs/pinned_mcs04.yml` | **`configs/pinned_mcs04_rx60.yml`** | 只改 `ru_sdr.rx_gain` |
-| `tx_gain` | 60 | **60** | 不动：抬高 tx 会让手机把路损估低、**减小** UL 功率（DL/UL 跷跷板） |
-| `rx_gain` | 50 | **60** | +10 dB UL 接收；PUCCH/CSI 的直接杠杆 |
-| `p0_nominal_with_grant` | -76 | **-76** | 不动：调低只会让手机更省功率、gNB 收得更弱 |
+| config | `configs/pinned_mcs04.yml` | `configs/pinned_mcs04_rx60.yml` | **`configs/pinned_mcs04_tx80_rx75.yml`** |
+| `tx_gain` | 60 | 60 | **80** |
+| `rx_gain` | 50 | 60 | **75** |
+| `p0_nominal_with_grant` | -76 | -76 | **-76** |
+| MCS | 4 | 4 | **4** |
 
-新 config 的 header 记录了首跑的 `RLF: 100 consecutive undecoded CSIs`、`SE_PHR -27 dB` 和这条推理。
-`--dryrun` 已通过。看 `epre/rsrp`：若 epre 变正/B200 过载，回 55；若手机仍 -27 dB，试 65 和/或把手机移近。
+- 采集腿（`pinned_mcs02`/`gnb_rf_b200_tdd_n78_20mhz_llr_collect_p0default`）用 **tx 80 / rx 75**，
+  是长期稳定的组合；`pinned_mcs04` 带的是交付配置的 60/50。首跑证明 60/50 下手机在最大功率
+  （`SE_PHR -27 dB`）仍听不到 PUCCH/CSI，所以 M3 默认直接回到采集的 80/75。
+- `p0` 不动（调低只会让手机更省功率、gNB 收得更弱）；`tx` 先跟采集一致，不和 `rx` 同时调，
+  否则无法归因。
+- 观察 `epre/rsrp`：若 epre 变正/B200 过载，`rx_gain` 回 70；若手机仍 -23 dB 以下，再移近。
 
 ```bash
-# 新默认（脚本已切到 pinned_mcs04_rx60.yml）
+# M3 默认（pinned_mcs04_tx80_rx75.yml：MCS4 + tx80/rx75）
 OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
   bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_leg2 180
 
-# 想试更高 tx（DL 提升）时，自己复制一份改 tx_gain: 64，再 CFG=... 传入
+# 想换 config（采集脚本同名变量；与 CFG 同时设置时 LEG_CONFIG 优先）
+LEG_CONFIG=configs/pinned_mcs04_rx60.yml \
+OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_rx60 180
 ```
 
 ---

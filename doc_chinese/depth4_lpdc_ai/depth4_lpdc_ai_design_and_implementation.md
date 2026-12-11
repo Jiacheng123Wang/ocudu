@@ -1828,3 +1828,40 @@ fprintf、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
 - M3 脚本默认已切到它；`CFG=...` 可覆盖；
 - 观察 `epre/rsrp` 和 `SE_PHR`：若 epre 变正/B200 过载，回 55；若手机仍 -27 dB，试 65 和/或把手机移近；
   只有 UE 不再 RLF，ping/iperf 才有意义。
+
+---
+
+## D40. M3 脚本支持 `LEG_CONFIG`；默认改用采集稳定的 tx80/rx75（2026-12-11）
+
+### (a) 配置变量
+
+M3 脚本现在同时接受：
+- **`LEG_CONFIG`**（采集脚本 `run_collect_leg.sh` 的同名变量；两者都设时**优先**）；
+- `CFG`（M3 原来的名字）。
+
+```bash
+# 默认：MCS4 + 采集稳定的 tx80/rx75
+bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_leg2 180
+
+# 换配置（相对路径会先解析成绝对路径，避免 sudo 下 cwd 不同）
+LEG_CONFIG=configs/pinned_mcs04_rx60.yml \
+  OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_rx60 180
+```
+
+### (b) 默认增益改为采集值
+
+| config | tx | rx | 用途 |
+|---|---|---|---|
+| `pinned_mcs04.yml` | 60 | 50 | 交付值；M3 首跑用的，RLF（`SE_PHR -27 dB`） |
+| `pinned_mcs04_rx60.yml` | 60 | 60 | 中间试验（只加 rx 10 dB） |
+| **`pinned_mcs04_tx80_rx75.yml`** | **80** | **75** | **M3 新默认**；采集腿（`pinned_mcs02`）长期稳定的组合 |
+
+采集配置 `gnb_rf_b200_tdd_n78_20mhz_llr_collect_p0default.yml` 是 tx80/rx70，`pinned_mcs02` 是 tx80/rx75；
+按现场经验取 **80/75**。`p0_nominal_with_grant` 保持 -76，MCS 保持 4；先不和 tx 同时调，便于归因。
+新 config 的 header 记录首跑证据和 `epre/SE_PHR` 的观察项；`--dryrun` 已通过（默认和 `LEG_CONFIG` 两条路径）。
+
+### (c) 下一步
+
+用默认 80/75 重跑 M3（`m3_b_leg2`），看 `RLF detected` 是否消失、`SE_PHR` 是否改善；UE 稳定后再 ping/iperf，
+然后 C 腿，最后 M4（更高 MCS 进 Z=96 包络）。

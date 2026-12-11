@@ -28,9 +28,11 @@ set -u
 NAME="${1:-m3_b_leg}"
 SECS="${2:-180}"
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
-# M3 default: MCS 4 + rx_gain 60 (the 2026-12-11 flight RLF'd on PUCCH/CSI with the
-# phone at -27 dB SE_PHR; the receive gain is the direct lever). CFG=... overrides.
-CFG="${CFG:-$ROOT/configs/pinned_mcs04_rx60.yml}"
+# LEG_CONFIG is the collection runner's name for the same knob; CFG is the M3 name. If both are set,
+# LEG_CONFIG wins because it is the one the collection legs use. Default: MCS 4 with the collection's
+# stable Tx/Rx gains (80/75 dB), not the delivery config's 60/50 (first flight RLF'd at 60/50 with the
+# phone at -27 dB SE_PHR; see D39/D40).
+CFG="${LEG_CONFIG:-${CFG:-$ROOT/configs/pinned_mcs04_tx80_rx75.yml}}"
 GNB="${GNB:-$ROOT/build/apps/gnb/gnb}"
 MODEL="${OCUDU_DEPTH4_MODEL:-}"
 LEG="${LEG:-b}"
@@ -48,6 +50,9 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -n "$MODEL" ] || die "set OCUDU_DEPTH4_MODEL to the D=8 .mlmodelc"
 [ -d "$MODEL" ] || die "no such model bundle: $MODEL"
 [ -f "$CFG" ] || die "no such config: $CFG"
+# Resolve before sudo: the gNB is started through sudo/script, and a relative LEG_CONFIG/CFG must not
+# depend on the caller's working directory (the collection runner uses absolute paths for the same reason).
+CFG="$(cd "$(dirname "$CFG")" && pwd)/$(basename "$CFG")"
 [ -x "$GNB" ] || die "no gNB at $GNB"
 if [ "$LEG" = "c" ]; then
   [ -n "$DEPTH3_BUNDLE" ] || die "LEG=c needs DEPTH3_BUNDLE (the depth3 .mlmodelc)"

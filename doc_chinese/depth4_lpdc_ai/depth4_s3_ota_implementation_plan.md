@@ -263,7 +263,8 @@ soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
 - gNB `--dryrun` 已在 B200 配置上通过；**空口 attach/数据待跑**（需要电台/核心/手机）；
 - M3 的 depth4 覆盖预计为 0（`pinned_mcs04` 的 TBS 小，attach 是 3-PRB Msg3）；覆盖留给 M4 的更高 MCS；
 - 首跑诊断（D38）：attach/PDU 成功，ping 失败在 RLF/CSI（`SE_PHR -27 dB`）；**M3 默认 config 改为
-  `pinned_mcs04_rx60.yml`**（`tx_gain 60`、`rx_gain 60`；tx/p0 不动，避免 UL 跷跷板）。
+  `pinned_mcs04_tx80_rx75.yml`**（MCS4 + 采集稳定的 tx 80/rx 75）；脚本支持 `LEG_CONFIG`（采集同名，
+  优先于 `CFG`）；tx/p0 先不动，避免 UL 跷跷板。
 
 ---
 
