@@ -253,6 +253,15 @@ soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
 - 接缝新增：**filler 位按已知 0 写强正 LLR**（经典解码器有 `nof_filler_bits`，模型只能从 soft 知道）；
 - 下一步 M3 attach / M4 iperf；D=8 的 ~8 ms 是参考臂的已知代价。
 
+### 5.3 M4-Z96 实链：接缝/回退 PASS，模型覆盖要换 `cpu` 重测（2026-12-11）
+
+`m3_depth4_b_m4_z96_long_20261211_165132`：46 次 gate/预测里 **42 次全零退化 → 经典回退**，4 次进 CRC 且 4/4 OK；
+数据面 55.7k GTP-U UL/DL 正常。dump 证据链（D68）：NumPy 与 TF 导出图对同一 `soft` 全对（42/42 CRC 0），
+Core ML `cpu` 42/42 一致，Core ML `all`（ANE/GPU fp16）42/42 全零。
+
+结论：**M4 的"模型在链上"只证明了接缝、回退和 4 个块；覆盖率 PASS 需要 `OCUDU_DEPTH4_COMPUTE_UNITS=cpu` 重跑**。
+脚本默认已改 `cpu`（日志头 `# depth4 units:`），`all` 仅作性能对照；Z=96 单块 `cpu` p50 4.98 ms。
+
 ### 5.3 M3 接入/数据（脚本就绪，空口待跑）
 
 工具 `tools/fly_m3_depth4.sh`；runbook `depth4_s3_ota_m3_runbook.md`。

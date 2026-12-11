@@ -36,6 +36,10 @@
 ★ **S3b 模型正确性已由 MIL 直写关闭（D31，2026-12-10）**：TF 前端路径废弃；engine check 待 S3-3。
 P0-a/c/f 的 engine 证据现在可以开始拿；P0-d/e 仍可用经典回退先跑（标"回退接入"）。
 
+★ **实链正确性腿必须 `OCUDU_DEPTH4_COMPUTE_UNITS=cpu`（D68，2026-12-11）**：`all` 让 Core ML 选到 fp16 的
+ANE/GPU 路径，同一批 42 个真实 Z=96 块 **42/42 全零输出**；`cpu` 42/42 与 NumPy 一致（274 176 bit 差 61 bit）。
+M3 脚本默认已改 `cpu`，`all` 只作性能对照。ANE 放置是 P1 的显式目标（E1/F1），不能再用"默认跑绿"代替测量。
+
 ### 0.3 不在 P0 范围
 
 性能（KO→OK）、D 调优、int8/QAT、多 ANE、窄带桶优化、UCI 头、多 CB、HARQ 软合并。

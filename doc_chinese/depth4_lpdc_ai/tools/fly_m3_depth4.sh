@@ -41,6 +41,11 @@ MODEL="${OCUDU_DEPTH4_MODEL:-}"
 LEG="${LEG:-b}"
 DEPTH3_BUNDLE="${DEPTH3_BUNDLE:-}"
 GRACE="${OCUDU_DEPTH4_STARTUP_GRACE_S:-30}"
+# `all` (the old default) lets Core ML choose the ANE/GPU and the fp16 graph returns all-zero soft AND
+# bits on real partly-erased Z=96 blocks; the same inputs are bit-exact on `cpu`. Measured 2026-12-11:
+# 42 of 42 dumped OTA blocks decode exactly on `cpu` and 0 of 42 on `all` (D68). CPU is also not slower
+# at this size (p50 4.98 ms vs 6.82 ms), so correctness runs use `cpu` unless overridden.
+COMPUTE_UNITS="${OCUDU_DEPTH4_COMPUTE_UNITS:-cpu}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 DRYRUN="${DRYRUN:-0}"
 LOGDIR="${LOGDIR:-$HOME/ai_depth3/flight_logs}"
@@ -84,7 +89,7 @@ fi
 
 ENV_ARGS=(env
   "OCUDU_DEPTH4_MODEL=$MODEL"
-  "OCUDU_DEPTH4_COMPUTE_UNITS=${OCUDU_DEPTH4_COMPUTE_UNITS:-all}"
+  "OCUDU_DEPTH4_COMPUTE_UNITS=$COMPUTE_UNITS"
   "OCUDU_DEPTH4_STARTUP_GRACE_S=$GRACE"
   "OCUDU_DEPTH4_DEBUG=${OCUDU_DEPTH4_DEBUG:-1}"
   "OCUDU_DEPTH4_DUMP_DIR=$DUMP_DIR")
@@ -99,6 +104,7 @@ done
   echo "# leg:          $LEG_DESC"
   echo "# config:       $CFG"
   echo "# depth4 model: $MODEL"
+  echo "# depth4 units: $COMPUTE_UNITS"
   if [ "$LEG" = "c" ]; then echo "# depth3 model: $DEPTH3_BUNDLE"; fi
   echo "# gnb:          $GNB sha256 $(shasum -a 256 "$GNB" | cut -c1-16)"
   echo "# gnb log:      $GNB_LOG"
@@ -178,11 +184,19 @@ echo "--- last RLF / power headroom ---"
 grep -a "RLF detected" "$SUMMARY_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
 grep -a "SE_PHR" "$SUMMARY_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
 echo "--- depth4 (console + gNB file log) ---"
+# `model calls` used to count only `nof_bits` lines, which are printed AFTER the all-zero rejection:
+# 42 degenerate calls on 2026-12-11 were invisible and the leg read as "4 calls, 0 fallback" (D68).
+# Count the steps separately: gate candidate -> prediction -> rejected degenerate -> CRC-checked.
 printf '  model bound:        %s\n' "$(grep -ac 'depth4: decode-only model bound' "$DEPTH4_LOG" 2>/dev/null || true)"
 printf '  gate lines:         %s\n' "$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  model calls:        %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  model predictions:  %s\n' "$(grep -ac 'predicted=1' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  predict failed:     %s\n' "$(grep -ac 'predicted=0\|model_call=FAIL' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  degenerate (all-zero on non-zero input): %s\n' \
+  "$(grep -ac 'all-zero output with non-zero input' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  model calls (CRC checked): %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null || true)"
 printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=1' || true)"
 printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
+printf '  dumps written:      %s\n' "$(ls -1 "$DUMP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
 grep -a "depth4: attempts=" "$DEPTH4_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
 rm -f "$DEPTH4_LOG"
 echo "--- radio ---"

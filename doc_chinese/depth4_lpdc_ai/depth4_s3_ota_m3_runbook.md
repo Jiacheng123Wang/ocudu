@@ -1,6 +1,7 @@
 # depth4 S3-OTA M3 runbook（v1.0）：先让手机接入、能跑数据
 
-> 日期：2026-12-11；状态：**脚本已就绪，gNB `--dryrun` 已过；空口 attach/数据待跑**（需要电台、核心网和手机）。
+> 日期：2026-12-11；状态：**B 腿 attach/数据已通，C 腿数据也通；M4-Z96 的模型覆盖率要用 `cpu` 重跑**
+> （`all` 的 fp16 路径会把 42/42 个真实块算成全零，见 §5.1x 与 D68）。
 > B 腿 = CPU 前端 + depth4 decode（`--phy_pipeline cpu --pusch_receiver_backend classic`）；
 > C 腿 = depth3 网络前端 + depth4 decode（`--phy_pipeline npu --pusch_receiver_model <depth3 bundle>`）。
 
@@ -21,6 +22,9 @@ OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
 1. **立刻给手机上电/切飞行模式**，看日志里的 `InitialUL` / `RRC Setup Procedure` / `SRB1`；
 2. 30 s 宽限结束后，从手机跑 `ping` 和 `iperf3`（数据测试）；
 3. 180 s 到点脚本发一次 SIGINT，打印摘要（attach 标记、depth4 覆盖、无线连续性、`[ul_pipeline]`），日志在 `~/ai_depth3/flight_logs/`。
+
+> **depth4 正确性腿必须用 `OCUDU_DEPTH4_COMPUTE_UNITS=cpu`**（脚本现在默认 `cpu`，日志头 `# depth4 units:`）。
+> `all`/`cpu_gpu` 走 fp16 的 ANE/GPU 路径，2026-12-11 实测同 42 个真实块全零输出（D68）；`all` 只用于性能对照。
 
 ---
 
@@ -504,6 +508,9 @@ B 腿经典同口径对比；C 腿；扩 Z。
 另：摘要脚本的 `GTPU UL TX`/`DL RX` 固定串匹配不到 `.gnb` 的 `[GTPU] ... TX PDU`，已改 pattern；
 PDCP 18 657/18 567 说明数据是通的。
 
+> 注：该腿跑在 `all` 上，126 次预测 **0 退化**，所以 124/126 是真数字；但 `all` 的单元选择不可见，
+> 2026-12-11 晚些时候的同配置腿 42/46 全零（§5.1x/D68）。此后正确性腿统一 `cpu`，这条只作为历史参考。
+
 ### 5.1s 380 s 自动停止失效：sudo 时间戳过期；已加刷新
 
 - 现场：传了 380 s，gNB 没自动退出，Ctrl+C 结束；Ctrl+C 是 SIGINT，**正常关机摘要有效**（D61 的 124/126 仍成立）；
@@ -531,6 +538,32 @@ PDCP 18 657/18 567 说明数据是通的。
 - 不设 `OCUDU_DEPTH4_DUMP_DIR` 时默认 **`/tmp/depth4_dump`**（代码自己 mkdir）；
 - M3 脚本仍设成 `$LOG.dump`，便于和该腿日志放一起；
 - env 存在时以 env 为准。
+
+### 5.1x 长腿的真相：42/46 是"退化→经典回退"，不是 4/4（2026-12-11）
+
+`m3_depth4_b_m4_z96_long_20261211_165132`（9 min，人工 Ctrl+C）：
+
+| 指标 | 值 |
+|---|---|
+| gate 候选 / 模型预测 | 46 / **46** |
+| 全零退化 → 经典回退 | **42** |
+| 进 CRC / CRC OK / CRC 失败 | 4 / **4** / 0 |
+| dump | 42 |
+| 数据面 | GTP-U UL 55 736 / DL 55 581；PDCP UL 55 736 / DL 55 581 |
+| 收尾 | `ue=1 rnti=0x4602`，`SE_PHR [13..14) dB`，RLF 2（前一个 UE），radio 0 gaps |
+| `ul_pipeline` | median 584 µs / p99 815，stale 47 |
+
+旧摘要报 "4 calls / 4 CRC ok / 0 fallback"，因为 `model calls` 只数 `nof_bits` 行，而退化在它之前 return；
+已改成八项计数（`gate lines` / `model predictions` / `predict failed` / `degenerate` / `model calls (CRC checked)` /
+`model CRC ok` / `model CRC fallback` / `dumps written`）。看到 **degenerate 不为 0** 就说明这条腿的模型覆盖不算数。
+
+根因（细节见 D68）：**Core ML 的 fp16 ANE/GPU 路径**把 42 个真实块算成 `soft_out`/`bits` 全 0。
+同一批 `soft`：NumPy 42/42 CRC 0；TF 导出图逐 bit 一致；Core ML `cpu` 42/42 一致，`all` 42/42 全零。
+`all` 有时落在正确路径（`m4_z96b_20261211_160900` 的 126 次预测 0 退化），但 Core ML 不回报它选了哪个单元，
+所以"`all` 跑绿"不能证明 fp16 路径可用。
+
+下一步：**用默认 `cpu` 重跑同一条腿**，预期 46/46 预测进 CRC；覆盖 PASS 后再谈 ANE 修法（fp32 导出/常量收敛/拆图）
+和性能（Z=96 单块 `cpu` p50 4.98 ms、`all` p50 6.82 ms）。
 
 ### 5.2 增益调整（2026-12-11）
 

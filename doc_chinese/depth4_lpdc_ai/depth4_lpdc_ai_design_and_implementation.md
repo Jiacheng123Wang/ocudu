@@ -2356,3 +2356,70 @@ depth4 helper: all-zero output with non-zero input; classical fallback
 
 现在 `dump_depth4_call` 在 env 未设/为空时默认用 **`/tmp/depth4_dump`**，并自己 `mkdir`；`OCUDU_DEPTH4_DUMP_DIR`
 （或 M3 脚本的 `$LOG.dump`）仍然覆盖。这样直接起 gNB 也能抓到退化/CRC 失败块，不用记着设路径。
+
+---
+
+## D68. M4-Z96 长腿复查：42/46 是"全零退化→经典回退"，根因是 Core ML 的 fp16 执行路径（2026-12-11）
+
+### 现场数字（`m3_depth4_b_m4_z96_long_20261211_165132`，9 min，人工 Ctrl+C）
+
+| 指标 | 摘要原报 | **实际** |
+|---|---|---|
+| gate 候选（`new_data=1, rv=0, Z=96`） | 46 | 46 |
+| 模型预测（`predicted=1`） | —（未统计） | **46** |
+| 全零退化 → 经典回退 | —（未统计） | **42** |
+| 进 CRC 的模型调用（`nof_bits`） | 4 | 4 |
+| 模型 CRC OK | 4 | 4（`ones=816/902/926/966`） |
+| 模型 CRC 失败 | 0 | 0 |
+| dump | — | 42 |
+
+数据面：GTP-U UL 55 736 / DL 55 581，PDCP DRB1 UL 55 736 / DL 55 581，RRC Setup 4、Reconfig 2、
+PDU setup 1；最后 `ue=1 rnti=0x4602`、`SE_PHR ph=[13..14) dB`；`ul_pipeline` median 584 µs/p99 815，
+stale 47，radio 0 gaps；RLF 2（0x4601 在 08:52:03，随后 0x4602 起来并稳定到结束）。
+
+**判读修正**：这条腿不是"4/4、0 回退"，而是 **46 次预测里 42 次退化**；数据能通是因为 42 次都回退到经典，
+不是模型在解码。`M4-Z96 PASS` 只能按"接缝/回退/数据面 PASS，模型覆盖 FAIL"记。
+
+### 摘要为什么少报
+
+`model calls` 数的是 `depth4 helper: nof_bits` 行，而这行在**全零保护 return 之后**才打印；退化路径只打印
+`all-zero output ...; classical fallback`，于是 42 次预测和回退全部消失，`fallback` 只数到 `nof_bits` 里的
+`crc=0`（本腿 0 个）。已把摘要拆成 gate / predictions / predict failed / degenerate / CRC checked / ok /
+fallback / dumps 八项，并用这条腿的日志回验：46/46/0/42/4/4/0/42。
+
+### 根因：不是模型、不是接缝、不是输入，是 fp16 的 ANE/GPU 执行
+
+42 个 dump 的证据链（`soft` 就是模型输入，`rm_buffer` 是接缝给的 6336 LLR）：
+
+1. dump 头 `ones=0 crc_ok=0 predicted=1 degenerate=1`，且 **`out_soft` 与 `out_bits` 两项都恰好全 0**
+   （6528 个值，非 NaN、非旧值）——不是"解错"，是输出被算成 0；
+2. 输入合法：2375 个非零 LLR（±120）、3961 个 0（E=2304 < 66Z，速率匹配后未传的擦除）、前 2Z 打孔为 0、
+   filler 72 位 +64；这是 rv=0、E<66Z 的正常布局；
+3. NumPy 参考（G=8/D=8，α=0.8）重放同一 `soft`：**42/42 非零且 CRC 0**；
+4. TF 导出图（`depth4_export.py`，同一 α/β/λ）重放同一 `soft`：**与 NumPy 逐 bit 一致**（mismatch 0）——
+   图里的数学、filler、打孔、QC 移位都对；
+5. 同一批 42 个向量喂 Core ML 包：
+   - `OCUDU_DEPTH4_COMPUTE_UNITS=cpu`：**42/42 与 NumPy 实质一致**（274 176 bit 中 61 bit 差，全是 fp16 舍入）；
+   - `all` / `cpu_gpu`：**42/42 全零输出**（每块的 mismatch 恰好等于 NumPy 的 ones，即模型 bits 全 0）；
+6. 触发条件不是幅度也不是擦除长度：clean 码字 ×60（max 242）全对；clean 把尾部 2400 之后清零全对；
+   clean ×30 再把打孔头 192 位清零也全对；但真实 OTA 图样（部分 E + filler + ±120）在 `all` 下塌成 0，
+   同一图样在 `cpu` 下全对。把打孔头改成 +1 又能让 `all` 对——像 fp16 溢出/NaN 的临界路径，具体 op 未定位。
+
+为什么之前的腿是绿的：`m4_z96b_20261211_160900`（380 s）126 次预测、**0 次退化**（E=2304 54 个 + E=2592 72 个）。
+Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时落在坏路径，所以"`all` 跑绿"不能证明 fp16 路径可用。
+
+### 改动
+
+- `fly_m3_depth4.sh` 默认 `OCUDU_DEPTH4_COMPUTE_UNITS=cpu`（可用 env 覆盖），日志头记录该值；
+- 摘要八项计数（见上），并打印 dump 数；
+- 纠正 D61/D62/5.1r 的"4/4"读法：那条 380 s 腿的 124/126 仍是真数字，但**今后正确性腿一律 `cpu`**，
+  `all` 只用于性能对照。
+
+### 下一步
+
+1. **重跑 M4-Z96 长腿（默认 cpu）**：预期 46/46 预测都进 CRC；若真如此，模型覆盖率才算 PASS；
+2. 再决定 ANE 修法：`--precision fp32` 重新导出、或把 `1e6` 类常量/中间量改成 fp16 安全范围、或拆图；
+   `cpu` 保留为正确性臂；
+3. 性能：Z=96 单块 `cpu` p50 **4.98 ms**、`all` p50 6.82 ms，都远于 1 ms 时隙；P0 只承担正确性，
+   下一档性能靠 (G,D)/bucket，不靠换单元；
+4. 全零保护按设计生效：42 次退化全部拒绝，没有一次"`ones=0 crc=1`"混进成功。
