@@ -2144,3 +2144,21 @@ Z=192/208/224/240）；M4-multiCB（后续）；M4-rv（rv≠0 当前走经典�
 
 下一步：重建 gnb；M4-Z96 用 `LOG_LEVEL=info`、`OCUDU_DEPTH4_DEBUG=1`、`OCUDU_DEPTH4_STARTUP_GRACE_S=0`
 （测试时绕过 grace，或让数据在 30 s 后），看 gate eligible=1 → helper enter → helper crc=1/0。
+
+---
+
+## D53. M4-Z96 重跑：数据通了，但实际 PUSCH 6 PRB/TBS 512 → Z=24，不是 Z=96（2026-12-11）
+
+`m4_z96b_20261211_153720`（`pinned_mcs18`，grace=0，commit `a12012c15e`）：
+
+- **数据通**：PDU Setup 1；PDCP DRB1 UL 12 240 / DL 11 797；GTP-U UL 12 240 / DL 11 797；`SE_PHR` 5 579；
+  `.gnb` 31.9 MB（`LOG_LEVEL=info`）；
+- **gate/helper 0 行**；`.gnb` 只有 `depth4: decode-only model bound`；
+- 实际 PUSCH：`prb=[1,7)`（6 PRB）、64QAM、tcr=0.8027、**tbs=512**、rv=0 ⇒ CB≈528/536，**Z≈24，full≈1584**，
+  不是 6336；gate 的 Z=96 分支一次没进；
+- PHY 正常：`ul_pipeline` 5 938，median **558 µs**、p99 731；`ul_ldpc_decode` median 19、p99 76、
+  max 134 897 µs；`stale` 1（max 55.8 ms）。
+
+结论：**M4-Z96 还没真正跑到**——`pinned_mcs18` 的 6 PRB/TBS 512 产生 Z≈24。要命中 `full=6336` 需要
+**5 PRB 左右、TBS≈261 B**（5000 尺子的 64QAM/3–6 PRB/rate≈0.6–0.82 单元）。下一步收 PRB/换配置，
+让 PUSCH 的 tbs=261 B、CB=2112（Z=96），再看 gate→helper→CRC。

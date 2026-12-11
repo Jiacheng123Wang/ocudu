@@ -388,6 +388,24 @@ OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
 看 `depth4 gate ... eligible=1`、`depth4 helper: enter ...`、`depth4 helper: nof_bits ... crc=1/0`；
 `LOG_LEVEL=info` 让摘要能数 PDU/GTP-U（长 iperf 日志大，可用 `LOG_LEVEL=warning` 只丢 PDCP/MAC 的 info 版本）。
 
+### 5.1m M4-Z96 重跑：数据通了，但实际 PUSCH 是 6 PRB/TBS 512 → Z=24，不是 Z=96
+
+`m4_z96b_20261211_153720`（`pinned_mcs18`，grace=0，commit `a12012c15e`）：
+
+- **数据通**：`PDUSessionResourceSetupResponse` 1；PDCP DRB1 UL 12 240 / DL 11 797；GTP-U UL 12 240 /
+  DL 11 797；`SE_PHR` 5 579；`.gnb` 31.9 MB（`LOG_LEVEL=info`）；
+- **gate/helper 0 行**；`.gnb` 里只有 `depth4: decode-only model bound`；
+- 实际 PUSCH 行：**`prb=[1,7)`（6 PRB）、64QAM、tcr=0.8027、tbs=512、rv=0** ⇒ CB 长度≈528/536，
+  **Z≈24，full_length≈1584**，不是 6336；所以 gate 的 Z=96 分支一次都没进；
+- PHY 正常：`ul_pipeline` 5 938，median **558 µs**、p99 731；`ul_ldpc_decode` median 19、p99 76、
+  max 134 897 µs；`stale` 1（max 55.8 ms）。
+
+结论：M4-Z96 还没真正跑到——**`pinned_mcs18` 的 6 PRB + TBS 512 产生的是 Z≈24**，不是 Z=96。
+要命中 `full=6336`，需要 **5 PRB 左右且 TBS≈261 B**（5000 尺子里那 5 个 64QAM/3–6 PRB/rate≈0.6–0.82 的单元）。
+
+下一步：把 `alloc_nof_rb`/PRB 收到 5（或直接按 5000 尺子的 261 B 单元回放/找对应 MCS/PRB），
+让 PUSCH 的 `tbs` 落在 261 B、CB 长度 2112（Z=96），再看 `depth4 gate ... eligible=1` → helper → CRC。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
