@@ -1,0 +1,232 @@
+# S3-OTA：把 depth4 decode-only 模型接进 PUSCH 实链的实施方案（v1.0）
+
+> 日期：2026-12-11；状态：**实施规划（待 M1 代码）**。
+> 背景：S3 的 engine check 已通过（`depth4_engine_check`，20 向量 0 错，D32），decode-only 模型
+> G=8/D=2 实测 p50 **1.33 ms**（D32/D33）。虽然时间成本贵，但项目决定**至少在空中实链中实现**，
+> 提供一个可对照的"AI 解码"参考臂；不是最终 D4-B，不改变 P0 的经典回退。
+
+---
+
+## 0. 目标与边界
+
+### 0.1 目标
+
+把**已经验证正确的 decode-only MIL 模型**接进 PUSCH 解码路径，在空中实链（attach + ping + iperf）
+上产生一组可对照的数据：
+
+| 对照项 | 经典臂 | 模型臂（本方案） |
+|---|---|---|
+| LDPC 解码 | CPU/Metal 经典解码 | Core ML `depth4` decode-only |
+| 模型输入 | — | 码字序 `soft [1,68,96]`（fp16） |
+| 模型输出 | — | `bits [1,68,96]`（fp16） |
+| TB CRC | 经典解码器算 | host 用模型 bits 算；失败回退经典 |
+| 记录 | `ldpc_decoder_type="classic"` | `ldpc_decoder_type="depth4"`、覆盖率、回退率、p50/p99 |
+
+### 0.2 不是最终 D4-B
+
+- 本方案是 **decode-only**：模型只做 LDPC 解码段，不含 depth3 trunk、不含平面/`idx/sign/add` 装配；
+- 模型仍是**独立的一次 Core ML 调用**，不是 D4-B 的"一个模型/一次调用"；
+- 它的价值是**尽快拿到空中实链的对照数据**，证明"AI 解码段能在真实链路里跑"，而不是证明最终时延/集成。
+
+### 0.3 支持包络（先做一格）
+
+| 条件 | 取值 | 不满足 |
+|---|---|---|
+| BG | **BG1** | 经典 |
+| Z | **96**（精确；模型 `[1,68,96]`） | 经典 |
+| CB 数 | **1** | 经典 |
+| `new_data` | true | 经典 |
+| `rv` | 0 | 经典 |
+| UCI | 无 HARQ-ACK、无 CSI Part1/2 | 经典 |
+| `E ≤ N_cb` | true（无重复） | 经典 |
+| TBS/CRC | 单 CB 的 CB CRC（crc16/crc24A，按 TBS） | 经典 |
+| 启动宽限 | 前 30 s 全经典 | 经典 |
+
+★ 先用**一个 MCS/分配**打通；不要一开始覆盖多 MCS/多 Z。
+
+---
+
+## 1. 接缝：放在 `pusch_decoder_impl::codeblock_decode`
+
+### 1.1 为什么不是 `process_data` 最前面
+
+P0 文档 §2 的最终目标是"在 `decoder->new_data` 之前分支"以跳过 CPU 解码器的准备；
+但 decode-only 模型需要 **rate-matched `rm_buffer`**（码字序软值），它是在
+`pusch_decoder_impl::codeblock_decode` 里由 `decoder_ptr->rate_match(...)` 产生的
+（`pusch_decoder_impl.cpp:337-350` 附近）。
+
+所以 **参考臂的第一版接在 `rate_match` 之后、经典 `decode` 之前**：
+
+```
+codeblock_decode(cb_id)
+  ├─ get_cblk_bit_breakdown(cb_meta) → cb_length, msg_length, nof_data_bits
+  ├─ rm_buffer = unique_rm_buffer->get_codeblock_soft_bits(cb_id, cb_length)
+  ├─ cb_crcs = ...
+  ├─ if (cb_crcs[cb_id]) { rate_match(...); return; }     // 已有 CRC，不变
+  ├─ rate_match(rm_buffer, cb_llrs, ...)                   // 合并/解速率匹配
+  ├─ ★ if (depth4_eligible(cb_meta, current_config)) {
+  │       depth4_try_decode(message, rm_buffer, cb_meta, block_crc, ...)
+  │         ├─ assemble soft[1,68,96]（host）
+  │         ├─ engine.predict_depth4 → bits[1,68,96]
+  │         ├─ bits[0..msg_length] → message
+  │         ├─ host CRC（§3）
+  │         └─ 成功：cb_crcs[cb_id]=true, cb_stats[cb_id]=0, return（跳过经典 decode）
+  │       // 失败：落回经典 decode
+  │   }
+  ├─ decoder_ptr->decode(message, rm_buffer, ...)           // 经典（回退）
+  └─ ...
+```
+
+★ 这个接缝**不跳过** `new_data`/demux/demod，因此会多一次 CPU 解码器准备；对"参考臂"可接受，
+且改动最小、回退最容易。等参考数据拿到后，再评估 P0 §2 的"真正跳过"版本。
+
+### 1.2 模型输入装配
+
+`rm_buffer` 是 **码字序**、长度 `cb_length = 66Z`（BG1；从打孔后第 2 列算起）。
+模型要 `[1,68,Z]` 全码字序：
+
+```
+soft_full[0 .. 2Z)      = 0          // 打孔擦除
+soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
+```
+
+- `rm_buffer` 是 `log_likelihood_ratio`（整数 LLR）；转 `__fp16`；
+- 模型对整体正缩放不变（β=0，D31/T4），不需要精确的 scale；先 **1:1**，必要时再除 40；
+- 前 2Z 是擦除；模型会通过校验恢复它们（这正是 LDPC 解码）。
+
+### 1.3 模型输出 → TB bits
+
+- 模型 `bits[0 .. 68Z)` 是硬判决（`soft < 0`）；
+- 系统比特是前 `msg_length = 22Z` 个码字位（BG1；含前 2Z 打孔位，模型通过校验恢复）；
+- `message[0 .. msg_length)` = `bits[0 .. msg_length)`；
+- `nof_data_bits = msg_length - nof_crc_bits - nof_filler_bits`（`get_cblk_bit_breakdown`）；
+- CRC 位在 `message[nof_data_bits .. nof_data_bits+nof_crc_bits)`；filler 在最后；
+- CRC 计算照 `pusch_decoder_impl` 的 `block_crc`（crc16/crc24A），与经典一致。
+
+### 1.4 回退
+
+- 模型 CRC 失败（或模型调用失败）⇒ **直接落回** `decoder_ptr->decode(...)`；
+- `rm_buffer` 已由 `rate_match` 合并/去匹配，经典解码可直接用；
+- 回退计入 `classic_fallback`，**不**把该块标成模型成功；
+- 模型路径**不写**经典解码器解出的软缓冲（HARQ 软合并限制，P0 已记录）；`rate_match` 已把接收 LLR
+  合并进 `rm_buffer`，重传的接收侧合并不受影响，但没有"模型解码后的软值"可合并。
+
+---
+
+## 2. 引擎与构建
+
+### 2.1 引擎
+
+- 复用 `coreml_nn_engine` 的 `init_depth4`/`predict_depth4`（D32 已加）；
+- 模型路径：环境变量 `OCUDU_DEPTH4_MODEL` 指向 `.mlmodelc`；未设置 ⇒ 整个路径禁用（经典）；
+- compute units：`OCUDU_DEPTH4_COMPUTE_UNITS`（`all`/`cpu_gpu`/`cpu`），与 D32 一致；
+- 引擎单例（`static` + `std::once_flag`），避免每个 CB 重新加载模型。
+
+### 2.2 构建
+
+- `pusch_decoder_impl` 在 `channel_processors`，引擎在 `channel_estimator/metal`；
+  需要给 `pusch_decoder` 目标加 `ocudu_channel_estimator_metal` 链接（**仅 Apple**）；
+- 用 `#ifdef __APPLE__` 包住 include/调用；非 Apple 平台走经典，零影响；
+- 若链接方向造成循环依赖，把 depth4 调用抽到 `metal/` 下的一个小接口
+  `depth4_divider`（header-only 接口 + Apple 实现），`pusch_decoder` 只依赖接口；
+- 模型 `.mlmodelc` 不进 repo；用 env 指定，OTA 时放在 `/tmp` 或 `ai_assets`。
+
+### 2.3 模型版本
+
+| 模型 | 用途 | 备注 |
+|---|---|---|
+| MIL G=8、D=2、Z=96 | **首选参考臂** | 1.33 ms（D32）；已验证 20/20 |
+| MIL G=8、D=1、Z=96 | 高吞吐/attach 备选 | 543 µs；BLER 可能不够，OTA 先试 D=2 |
+| 经典 | 基线/回退 | 25–403 µs |
+
+★ OTA 先固定 G=8/D=2；不要一边换 G/D 一边看 OTA 数据。
+
+---
+
+## 3. host CRC
+
+单 CB 时 CB CRC = TB CRC（`pusch_decoder_impl.cpp:455-485`）。照抄：
+
+1. `nof_crc_bits` = `cb_meta.cb_specific.nof_crc_bits`（0/16/24）；
+2. `nof_data_bits` = `msg_length - nof_crc_bits - nof_filler_bits`；
+3. 用 `block_crc->calculate(message.first(nof_data_bits))` 得到校验子；
+4. 与 `message[nof_data_bits .. nof_data_bits+nof_crc_bits)` 的 CRC 位比较；
+5. 一致 ⇒ `cb_crcs[cb_id]=true`；`join_and_notify` 的 `transport_block` 拷贝走原逻辑（单 CB）；
+6. 不一致 ⇒ 回退经典；经典成功则用经典；经典也失败 ⇒ TB CRC KO，照原逻辑。
+
+★ 这一段的位序/CRC 位位置必须用 **离线回放** 对照经典解码器验证，不能只靠读代码。
+
+---
+
+## 4. 记录与指标
+
+| 指标 | 来源 |
+|---|---|
+| 模型覆盖率 | 模型尝试次数 / 受支持包数 |
+| 模型成功率 | 模型 CRC OK / 模型尝试 |
+| 经典回退率 | 回退次数 / 模型尝试 |
+| 模型 p50/p99 | `predict_depth4` 的 `last_predict_us`（或包一层计时） |
+| 整跳时延 | 现有 `ul_pipeline_probe`/`pusch_decoder_result` |
+| 吞吐/attach | iperf、attach 日志 |
+| 失败样本 | 保存 `soft`/bits/CRC 的失败块（可选，小文件） |
+
+日志里必须能区分 `ldpc_decoder_type="depth4"` 与 `"classic"`；模型路径的 `cb_stats[cb_id]` 可记 0，
+不要伪装成经典迭代数。
+
+---
+
+## 5. 测试阶梯
+
+| 里程碑 | 做什么 | 通过判据 |
+|---|---|---|
+| **M1 离线单元** | 用已知 `rm_buffer`/`cb_meta`（从 dump 或合成）跑模型 + CRC；与经典 bits/CRC 对比 | 模型 bits/CRC 与经典一致（或 CRC 失败时回退正确） |
+| **M2 回放** | `ul_chain_replay`/现有捕获，开 `OCUDU_DEPTH4_MODEL`；对比 TB CRC/块数 | 受支持块走模型；CRC 与经典一致；回退路径正确 |
+| **M3 attach** | 空中实链 attach + ping；单 MCS/单分配 | attach 成功；日志有 depth4 覆盖/回退；无崩溃 |
+| **M4 iperf** | 固定 MCS 的 iperf；经典臂 vs 模型臂 | 跑通、无归零；记录吞吐/时延/覆盖率/回退率 |
+| **M5 报告** | 对照报告 | 数据齐全；明确"参考臂"不是最终 D4-B |
+
+★ M1 不过，不上 OTA；M2 不过，不上 M3。
+
+---
+
+## 6. 风险
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| CRC 位序/`nof_data_bits` 理解错 | 模型误判/回退 | M1 用经典解码器 bits 对照；不靠读代码 |
+| `rm_buffer` 列偏移（2Z） | 模型输入错、全回退 | 用 dump 的 `soft_input` 对照；前 2Z 置零；离线验证 |
+| LLR scale | 硬判决不变（β=0），但 fp16 极端值 | 1:1 先试；必要时除 40；记录 |
+| 模型 1.33 ms | slot 超时/吞吐下降 | 参考臂可接受；记录 p50/p99；D=1 备选 |
+| 引擎/链接依赖 | 编译失败/循环依赖 | 抽接口；`#ifdef __APPLE__`；非 Apple 经典 |
+| HARQ 软缓冲 | 重传可靠性下降 | 只跑 `new_data`/`rv=0`；记录"模型处理后重传"块数 |
+| UCI/多 CB/其他 Z | 误用模型 | 门控严格；不满足走经典 |
+| 模型 `.mlmodelc` 未加载 | 全经典 | 启动日志明确；覆盖率 0 可见 |
+
+---
+
+## 7. 交付物
+
+1. 代码：`pusch_decoder_impl` 的 depth4 分支（Apple 守卫）、引擎单例、装配/CRC/回退；
+2. 单元/回放测试：M1/M2 的输入/期望/结果；
+3. OTA 腿：M3/M4 的命令、日志、CSV；
+4. 对照报告：经典 vs 模型（覆盖率、成功率、回退率、p50/p99、吞吐、attach）；
+5. 文档更新：D35（S3-OTA 参考臂结果）、P0 §5 S4/S5 状态。
+
+---
+
+## 8. 与 P0/最终 D4-B 的关系
+
+- 本方案是 **P0 的参考臂**，不是 P0 的"模型在环"最终目标；P0 的 attach 仍以经典回退为安全网；
+- 它证明"depth4 的解码段能在真实链路里跑"，但**不证明** D4-B 的"一个模型/一次调用"和 500 µs；
+- 若参考臂数据有价值（模型成功率/回退率/吞吐可接受），再评估：
+  1. 把 trunk + 装配 + decode 合成 D4-B（S4-1..S4-3）；
+  2. 或把 decode 段换成更省的表示（GNN/线性 Transformer，见 GNN 可行性计划）；
+- 参考臂的失败样本（模型 CRC 失败块）是后续改进的直接输入。
+
+---
+
+## 9. 变更记录
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v1.0 | 2026-12-11 | 首版：decode-only 模型接进 `codeblock_decode`；Z=96/BG1/单 CB/new_data/rv=0；M1–M5 测试阶梯 |

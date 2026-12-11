@@ -450,6 +450,10 @@ E1 会直接把它显示成"p50 vs D"的斜率。
 
 ### S4. C++ 接缝（1.5–2 天）
 
+> ★ **decode-only 参考臂的实链方案**（先做最小接缝、不跳过 new_data/demux/demod）见
+> `depth4_s3_ota_implementation_plan.md`（v1.0, 2026-12-11）；它把 S3 模型接到 `codeblock_decode`
+> 的 `rate_match` 之后、经典 `decode` 之前，M1–M5 逐级验证后再上 OTA。
+
 | 步 | 文件 | 做什么 |
 |---|---|---|
 | S4-1 | `pusch_depth3_receiver.h` | 加 `demodulate_decode()` + `depth4_result`（或新接口 `pusch_depth4_receiver`） |
