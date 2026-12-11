@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Census the mother corpora into modulation x deployment-bucket x SNR bins (352) x self/harq.
+
+WHY THE BUCKET AXIS AND NOT PRB. The runtime picks the smallest CoreML bucket that covers
+12*PRB + 96 subcarriers (train_depth3.py, the export comment states the same rule). Every PRB
+value inside one bucket therefore yields the SAME input width, so splitting PRB further adds no
+geometric diversity -- it only re-splits identical tensors. Splitting at the bucket boundaries
+does: each bin is one deployment geometry.
+
+SNR edges and labels are imported from census_176_bins.py, so this table and the memo's 176-bin
+tables agree by construction. self/harq comes from the file suffix (`_self` / `_harq`), which is
+the only reliable marker: the npz `source` field is all zeros.
+
+Usage:
+  census_352_bins.py --dir <mother> [--dir <mother> ...] [--json OUT] [--jobs N]
+"""
+import argparse
+import glob
+import json
+import os
+from multiprocessing import Pool
+
+import numpy as np
+
+from census_176_bins import SNR_EDGES, SNR_LABELS
+
+BUCKETS = [108, 180, 252, 324, 396, 468, 540, 612]
+PRB_RANGES = ["1", "2-7", "8-13", "14-19", "20-25", "26-31", "32-37", "38-51"]
+MODS = ["QPSK", "16QAM", "64QAM", "256QAM"]
+QM_TO_MOD = {2: 0, 4: 1, 6: 2, 8: 3}
+NOF_BINS = len(MODS) * len(BUCKETS) * len(SNR_LABELS)
+
+
+def bucket_index(prb):
+    """Deployment bucket index for one PRB count: smallest bucket covering 12*prb + 96."""
+    need = 12 * int(prb) + 96
+    for i, b in enumerate(BUCKETS):
+        if b >= need:
+            return i
+    return len(BUCKETS) - 1
+
+
+# PRB 0..51 -> bucket index, so the per-file work is one clip + one gather
+PRB_TO_BUCKET = np.array([bucket_index(n) for n in range(0, 52)], dtype=np.int64)
+# SNR band index per edge pair
+SNR_LO = np.array([-np.inf if lo is None else lo for lo, _ in SNR_EDGES], dtype=np.float64)
+SNR_HI = np.array([hi for _, hi in SNR_EDGES], dtype=np.float64)
+
+
+def snr_index(snr_db):
+    """Band index: first band whose [lo, hi) holds the value; >=30 for anything past the last.
+
+    Non-finite values are NOT banded here: searchsorted would send NaN past the last edge and it
+    would land in ">=30", which is exactly how the v3/v4 NaN incident hid a bad sample behind a
+    "high SNR" label (memo section 9). The caller filters them out and reports the count.
+    """
+    idx = np.searchsorted(SNR_LO, snr_db, side="right") - 1
+    return np.clip(idx, 0, len(SNR_LABELS) - 1)
+
+
+def census_file(path):
+    """Return (self_counts, harq_counts, rows) for one npz, without touching X/H."""
+    name = os.path.basename(path)
+    if name.endswith("_self.npz"):
+        col = 0
+    elif name.endswith("_harq.npz"):
+        col = 1
+    else:
+        col = -1
+    try:
+        z = np.load(path, mmap_mode="r")
+        prb = np.asarray(z["alloc_nof_prb"]).astype(np.int64)
+        qm = np.asarray(z["qm"]).astype(np.int64)
+        snr = np.asarray(z["snr_nominal"]).astype(np.float64)
+    except Exception as error:  # noqa: BLE001 - a broken file must not stop the census
+        return None, None, -1, f"{name}: {str(error)[:80]}"
+    mod = np.zeros(qm.shape, dtype=np.int64)
+    for value, index in QM_TO_MOD.items():
+        mod[qm == value] = index
+    finite = np.isfinite(snr)
+    flat = (mod[finite] * len(BUCKETS) + PRB_TO_BUCKET[np.clip(prb[finite], 0, 51)]) * len(SNR_LABELS) + snr_index(snr[finite])
+    counts = np.bincount(flat, minlength=NOF_BINS)
+    invalid = int((~finite).sum())
+    note = f"{name}: {invalid} non-finite SNR row(s) excluded" if invalid else None
+    if col == 0:
+        return counts, np.zeros(NOF_BINS, dtype=np.int64), len(prb), note
+    if col == 1:
+        return np.zeros(NOF_BINS, dtype=np.int64), counts, len(prb), note
+    return None, None, len(prb), f"{name}: neither _self nor _harq"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dir", action="append", required=True, help="mother set directory (repeatable)")
+    parser.add_argument("--json", default="")
+    parser.add_argument("--jobs", type=int, default=8)
+    args = parser.parse_args()
+
+    files = []
+    per_corpus = {}
+    for directory in args.dir:
+        found = sorted(glob.glob(os.path.join(directory, "*.npz")))
+        per_corpus[os.path.basename(os.path.normpath(directory))] = len(found)
+        files.extend(found)
+        print(f"# {directory}: {len(found)} npz", flush=True)
+
+    self_counts = np.zeros(NOF_BINS, dtype=np.int64)
+    harq_counts = np.zeros(NOF_BINS, dtype=np.int64)
+    rows = 0
+    bad = []
+    with Pool(args.jobs) as pool:
+        for done, (a, b, n, err) in enumerate(pool.imap_unordered(census_file, files, chunksize=8), 1):
+            if err:
+                bad.append(err)
+            if a is not None:
+                self_counts += a
+            if b is not None:
+                harq_counts += b
+            if n > 0:
+                rows += n
+            if done % 500 == 0:
+                print(f"  {done}/{len(files)}", flush=True)
+
+    print(f"rows {rows}  self {int(self_counts.sum())}  harq {int(harq_counts.sum())}  bad {len(bad)}", flush=True)
+    for line in bad[:10]:
+        print(f"  BAD {line}", flush=True)
+
+    table = {}
+    for mi, mod in enumerate(MODS):
+        for bi, bucket in enumerate(BUCKETS):
+            for si, label in enumerate(SNR_LABELS):
+                flat = (mi * len(BUCKETS) + bi) * len(SNR_LABELS) + si
+                table[f"{mod}|{bucket}|{label}"] = [int(self_counts[flat]), int(harq_counts[flat])]
+
+    # markdown: one row per modulation x bucket, one column per SNR band, cell = self/harq
+    print("\n| 调制 | 桶(PRB) | " + " | ".join(SNR_LABELS) + " |")
+    print("|---|---|" + "|".join(["---"] * len(SNR_LABELS)) + "|")
+    for mod in MODS:
+        for bucket, prb_range in zip(BUCKETS, PRB_RANGES):
+            cells = []
+            for label in SNR_LABELS:
+                s, h = table[f"{mod}|{bucket}|{label}"]
+                cells.append(f"{s:,}/{h:,}")
+            print(f"| {mod} | {bucket} ({prb_range}) | " + " | ".join(cells) + " |")
+
+    if args.json:
+        json.dump({"buckets": BUCKETS, "prb_ranges": PRB_RANGES, "mods": MODS,
+                   "snr_labels": SNR_LABELS, "corpora": per_corpus, "rows": rows,
+                   "bins": table}, open(os.path.expanduser(args.json), "w"), indent=1)
+        print(f"\nwrote {args.json}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
