@@ -190,6 +190,68 @@ def load_excluded(dirs):
     return have
 
 
+# THE WRITE CONTEXT. `write_part` must live at module level: a Pool worker pickles the function
+# by reference, and a function defined inside main() cannot be pickled (that was the first v7
+# crash -- "Can't pickle local object 'main.<locals>.write_part'").
+FILES = []
+PARTS_DIR = ""
+
+
+def write_part(job):
+    fi, items = job
+    d = f"{PARTS_DIR}/{fi:05d}"
+    os.makedirs(d, exist_ok=True)
+    n = len(items)
+    X = np.lib.format.open_memmap(d + "/X.npy", mode="w+", dtype=np.float16, shape=(n, 612, 64))
+    H = np.lib.format.open_memmap(d + "/H.npy", mode="w+", dtype=np.float16, shape=(n, 612, 14, 2))
+    bits = np.lib.format.open_memmap(d + "/bits.npy", mode="w+", dtype=np.uint8, shape=(n, 7344))
+    tbits = np.lib.format.open_memmap(d + "/tb_bits.npy", mode="w+", dtype=np.uint8, shape=(n, 6787))
+    units = np.empty(n, dtype=object)
+    is_harq = np.zeros(n, np.uint8)
+    small = {k: np.zeros(n, dt) for k, dt in SMALL.items()}
+    src, path = FILES[fi]
+    base = os.path.basename(path)
+    z = np.load(path, allow_pickle=True)
+    zs = {k: z[k] for k in SMALL}
+    zu = z["unit"]
+    z.close()
+    rows_out = []
+    for ii, (row, kind, origin) in enumerate(items):
+        for k in SMALL:
+            small[k][ii] = zs[k][row]
+        units[ii] = zu[row]
+        is_harq[ii] = 1 if kind == "harq" else 0
+        rows_out.append((src, base, row, int(zs["qm"][row]), int(zs["alloc_nof_prb"][row]),
+                         sbin(float(zs["snr_nominal"][row])), kind, origin))
+    tgt = sorted([(row, ii) for ii, (row, kind, origin) in enumerate(items)])
+    stream_member(path, "X.npy", tgt, lambda jj, a: X.__setitem__(jj, a))
+    stream_member(path, "H.npy", tgt, lambda jj, a: H.__setitem__(jj, a))
+
+    def _bits(jj, a, rows_out=rows_out, zs=zs):
+        row = rows_out[jj][2]
+        nb = (int(zs["nof_bits"][row]) + 7) // 8
+        bits[jj, :nb] = a[:nb]
+
+    def _tb(jj, a, rows_out=rows_out, zs=zs):
+        row = rows_out[jj][2]
+        nt = (int(zs["nof_tb_bits"][row]) + 7) // 8
+        tbits[jj, :nt] = a[:nt]
+
+    stream_member(path, "bits.npy", tgt, _bits)
+    stream_member(path, "tb_bits.npy", tgt, _tb)
+    for a in (X, H, bits, tbits):
+        a.flush()
+    del X, H, bits, tbits
+    for k, a in small.items():
+        np.save(d + "/" + k + ".npy", a)
+    np.save(d + "/is_harq.npy", is_harq)
+    np.save(d + "/units.npy", units)
+    with open(d + "/selection.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["source", "file", "row", "qm", "prb", "snr_band", "kind", "origin"])
+        w.writerows(rows_out)
+    return fi, n
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", choices=sorted(PLANS), required=True)
@@ -336,61 +398,10 @@ def main():
         groups[fi].append((row, kind, origin))
     parts = out + "/_parts"
     os.makedirs(parts, exist_ok=True)
+    global FILES, PARTS_DIR
+    FILES = files
+    PARTS_DIR = parts
 
-    def write_part(job):
-        fi, items = job
-        d = f"{parts}/{fi:05d}"
-        os.makedirs(d, exist_ok=True)
-        n = len(items)
-        X = np.lib.format.open_memmap(d + "/X.npy", mode="w+", dtype=np.float16, shape=(n, 612, 64))
-        H = np.lib.format.open_memmap(d + "/H.npy", mode="w+", dtype=np.float16, shape=(n, 612, 14, 2))
-        bits = np.lib.format.open_memmap(d + "/bits.npy", mode="w+", dtype=np.uint8, shape=(n, 7344))
-        tbits = np.lib.format.open_memmap(d + "/tb_bits.npy", mode="w+", dtype=np.uint8, shape=(n, 6787))
-        units = np.empty(n, dtype=object)
-        is_harq = np.zeros(n, np.uint8)
-        small = {k: np.zeros(n, dt) for k, dt in SMALL.items()}
-        src, path = files[fi]
-        base = os.path.basename(path)
-        z = np.load(path, allow_pickle=True)
-        zs = {k: z[k] for k in SMALL}
-        zu = z["unit"]
-        z.close()
-        rows_out = []
-        for ii, (row, kind, origin) in enumerate(items):
-            for k in SMALL:
-                small[k][ii] = zs[k][row]
-            units[ii] = zu[row]
-            is_harq[ii] = 1 if kind == "harq" else 0
-            rows_out.append((src, base, row, int(zs["qm"][row]), int(zs["alloc_nof_prb"][row]),
-                             sbin(float(zs["snr_nominal"][row])), kind, origin))
-        tgt = sorted([(row, ii) for ii, (row, kind, origin) in enumerate(items)])
-        stream_member(path, "X.npy", tgt, lambda jj, a: X.__setitem__(jj, a))
-        stream_member(path, "H.npy", tgt, lambda jj, a: H.__setitem__(jj, a))
-
-        def _bits(jj, a, rows_out=rows_out, zs=zs):
-            row = rows_out[jj][2]
-            nb = (int(zs["nof_bits"][row]) + 7) // 8
-            bits[jj, :nb] = a[:nb]
-
-        def _tb(jj, a, rows_out=rows_out, zs=zs):
-            row = rows_out[jj][2]
-            nt = (int(zs["nof_tb_bits"][row]) + 7) // 8
-            tbits[jj, :nt] = a[:nt]
-
-        stream_member(path, "bits.npy", tgt, _bits)
-        stream_member(path, "tb_bits.npy", tgt, _tb)
-        for a in (X, H, bits, tbits):
-            a.flush()
-        del X, H, bits, tbits
-        for k, a in small.items():
-            np.save(d + "/" + k + ".npy", a)
-        np.save(d + "/is_harq.npy", is_harq)
-        np.save(d + "/units.npy", units)
-        with open(d + "/selection.csv", "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["source", "file", "row", "qm", "prb", "snr_band", "kind", "origin"])
-            w.writerows(rows_out)
-        return fi, n
 
     tasks = list(groups.items())
     t0 = time.time()
@@ -420,6 +431,10 @@ def main():
         units.append(np.load(d + "/units.npy", allow_pickle=True))
         rows_all += list(csv.DictReader(open(d + "/selection.csv")))
         off += n
+        # free each part as soon as it is merged: at v7's ~87 GB the parts plus the final
+        # arrays would otherwise need twice the disk (211's home has ~179 GB free)
+        import shutil as _shutil
+        _shutil.rmtree(d, ignore_errors=True)
     for a in (X, H, bits, tbits):
         a.flush()
     del X, H, bits, tbits
