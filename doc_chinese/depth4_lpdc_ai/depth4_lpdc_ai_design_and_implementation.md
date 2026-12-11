@@ -2176,3 +2176,28 @@ Z=192/208/224/240）；M4-multiCB（后续）；M4-rv（rv≠0 当前走经典�
 - 正确方向是 **小 PRB + 低码率**：6 PRB/64QAM/tcr≈0.6（MCS 16/17）≈ TBS 261，或 5 PRB/64QAM/tcr≈0.72；
   5000 尺子的 261 B 单元就是 3–6 PRB/64QAM/rate 0.6–0.82；
 - 看 `.gnb` 的 `PUSCH: ... prb= ... tcr= ... tbs= ...`，目标 **tbs≈261 B、CB=2 112（Z=96）**。
+
+---
+
+## D55. M4-Z96 PASS：depth4 在实链 PUSCH 上第一次解码成功（CRC OK）（2026-12-11）
+
+现场日志：
+
+```
+depth4 gate: model=1 new_data=1 bg=1 rv=0 full=6336 rm=2592 Nref=25344 msg=2112 crc=69665 eligible=1 reason=ok
+depth4 helper: enter z=96 rm=6336 crc=0x988c67d50 ready=1
+depth4 helper: z=96 rm=6336 predicted=1
+depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
+```
+
+- `eligible=1 reason=ok`：gate 全部检查通过（bg1/rv0/full6336/rm2592≤6336/Nref25344/msg2112/CRC16/grace 已过）；
+- `enter ... ready=1`：`depth4_decode_bits` 真正被调用，模型已加载，`rm=6336` 是完整码字顺序 soft buffer；
+- `predicted=1`：Core ML 模型（D=8，Z=96）调用成功；
+- `nof_bits=2112 filler=8 significant=2104 ones=870 crc=1`：模型输出 2112 bit，filler 8，CRC 覆盖 2104 bit，
+  **CB CRC 通过**。
+
+⇒ **depth4 在实链 PUSCH 上第一次完整解码成功**：gate → 模型 → bits → CB CRC 全通；`last_depth4=true`，
+`pusch_decoder_impl` 的 `stats.ldpc_decoder_type` 会标成 `"depth4"`，经典 LDPC 不再执行。
+
+下一步：跑一整腿（TBS 261 流量 + iperf/ping），确认 `ldpc_decoder_type="depth4"` 块数/覆盖率/模型时延/
+`ul_pipeline`/TB CRC；B 腿经典链同口径对比；再上 C 腿；之后扩 Z（BG1 Z=192/208/224/240、BG2 Z=18/288）。

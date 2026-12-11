@@ -426,6 +426,36 @@ OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
 
 结论：**PRB=17 + MCS18 到不了 Z=96**；把 PRB 收小、把码率降到 ~0.6（MCS 16/17）才有 TBS 261。
 
+### 5.1o **M4-Z96 PASS：depth4 在实链上第一次解码成功（CRC OK）**
+
+现场日志：
+
+```
+depth4 gate: model=1 new_data=1 bg=1 rv=0 full=6336 rm=2592 Nref=25344 msg=2112 crc=69665 eligible=1 reason=ok
+depth4 helper: enter z=96 rm=6336 crc=0x988c67d50 ready=1
+depth4 helper: z=96 rm=6336 predicted=1
+depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
+```
+
+逐行读：
+
+| 行 | 含义 |
+|---|---|
+| `eligible=1 reason=ok` | gate 的全部检查通过（bg1/rv0/full6336/rm2592≤6336/Nref25344/msg2112/CRC16/grace 已过） |
+| `enter ... ready=1` | `depth4_decode_bits` 真正被调用，模型已加载；`rm=6336` 是完整的码字顺序 soft buffer |
+| `predicted=1` | Core ML 模型调用成功（D=8，Z=96） |
+| `nof_bits=2112 filler=8 significant=2104 ones=870 crc=1` | 模型输出 2112 bit，filler 8，CRC 覆盖 2104 bit；**CRC 通过** |
+
+⇒ 这是 **depth4 在实链 PUSCH 上第一次完整解码成功**：gate → 模型 → bits → CB CRC 全通；
+`last_depth4=true`，`pusch_decoder_impl` 会把 `stats.ldpc_decoder_type` 标成 `"depth4"`，经典 LDPC 不再执行。
+
+**这是 M4-Z96 的关键里程碑**。下一步：
+1. 跑一整腿（TBS 261 的流量 + iperf/ping），确认 `ldpc_decoder_type="depth4"` 的块数、覆盖率、
+   模型时延（D=8 冷/稳态）、`ul_pipeline`、以及 TB 级 CRC；
+2. 和 B 腿的经典链同口径对比（同一 TBS 261 流量）；
+3. 再上 C 腿（depth3 前端 + depth4 decode）；
+4. 之后才是扩 Z（BG1 Z=192/208/224/240，BG2 Z=18/288）的模型工作。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
