@@ -2106,3 +2106,20 @@ Z=192/208/224/240）；M4-multiCB（后续）；M4-rv（rv≠0 当前走经典�
 
 结论：**应该扩大 TB 覆盖面，但分两步**——先 M4-Z96 证明实链解码，再按实际 Z/BG 分布扩模型 Top 3–4，
 不要先在测试里堆任意 TB。
+
+---
+
+## D51. MCS18 跑完：Z=96 的 gate 命中了（2 次），但这腿无用户面数据、无 helper（2026-12-11）
+
+`m4_z96_20261211_135436`（`pinned_mcs18`，B 腿）：
+
+- **`depth4 gate` 2 行**：`model=1 new_data=1 bg=1 rv=0 full=6336 rm=2592 Nref=25344 msg=2112 crc=69665`
+  ⇒ TB 形状进了 **Z=96/BG1** 包络，gate 候选；
+- 但**没有 `depth4 helper` 行**；`.gnb` 6 KB，`PDUSession*`/`PDCP`/`GTPU`/`SE_PHR` 全 0、RLF 0
+  ⇒ 这腿没有 attach/PDU/用户面；2 次 gate 可能只是 RRC 信令的 CB，模型路径没走到 helper；
+- PHY 正常：`ul_pipeline` 20 308，median **615 µs**、p99 768；`ul_ldpc_decode` median 52、p99 103、
+  max 134 892 µs；`stale` 1（max 55.9 ms）。
+
+结论：**Z=96 包络能命中**（M4-Z96 的第一步），但这次没有数据，还没看到 `depth4 helper`/模型 CRC。
+下一步：手机 attach、PDU、iperf 都起来后再看 gate→helper→CRC；若 gate 命中而 helper 不出现，
+检查 `depth4_decode_bits` 是否被提前返回（`rm_buffer.size()`/模型调用）并加一行诊断。
