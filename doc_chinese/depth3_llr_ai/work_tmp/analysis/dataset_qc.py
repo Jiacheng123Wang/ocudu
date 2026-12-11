@@ -34,7 +34,16 @@ def check(name, d):
     n = len(q)
     selpath = d + "/selection.csv"
     sel = list(csv.DictReader(open(selpath))) if os.path.exists(selpath) else None
-    source = np.array(["w2" if (r and "datasets_full_w2" in r["source"]) else ("s2_amc" if r else "?") for r in sel]) if sel else np.array(["?"] * n)
+    def _src(r):
+        if not r:
+            return "?"
+        name = r["source"]
+        for known in ("w2", "s2_amc", "s2_mcs"):
+            if known in name:
+                return known
+        return name
+
+    source = np.array([_src(r) for r in sel]) if sel else np.array(["?"] * n)
     delta = -10.0 * np.log10(np.clip(sg, 1e-8, None)) - s
     ok_b = np.ones(n, bool)
     groups = collections.defaultdict(list)

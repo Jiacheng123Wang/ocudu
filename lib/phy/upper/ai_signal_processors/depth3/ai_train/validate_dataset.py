@@ -136,7 +136,7 @@ def main():
         missed = []
         worst = []
         for (mod, bucket, sb), (q, d, s) in plan.items():
-            i = MODS.index(mod) * len(BUCKETS) * len(SNRS) + BUCKETS.index(bucket) * len(SNRS) + SNRS.index((sb,))
+            i = MODS.index(mod) * len(BUCKETS) * len(SNRS) + BUCKETS.index(bucket) * len(SNRS) + SNR_INDEX[sb]
             got = int(drawn[i])
             if got < q:
                 missed.append((mod, bucket, sb, q, got))
