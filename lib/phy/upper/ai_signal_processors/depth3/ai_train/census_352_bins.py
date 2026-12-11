@@ -29,6 +29,8 @@ PRB_RANGES = ["1", "2-7", "8-13", "14-19", "20-25", "26-31", "32-37", "38-51"]
 MODS = ["QPSK", "16QAM", "64QAM", "256QAM"]
 QM_TO_MOD = {2: 0, 4: 1, 6: 2, 8: 3}
 NOF_BINS = len(MODS) * len(BUCKETS) * len(SNR_LABELS)
+HARD_LO, HARD_HI = 7, 20   # the hard band of the v1/v5 design: iterations 7-20
+EASY_HARD = False          # set by --easy-hard
 
 
 def bucket_index(prb):
@@ -59,7 +61,11 @@ def snr_index(snr_db):
 
 
 def census_file(path):
-    """Return (self_counts, harq_counts, rows) for one npz, without touching X/H."""
+    """Return (self_counts, harq_counts, rows, note) for one npz, without touching X/H.
+
+    With EASY_HARD the returned counts are [easy, hard] pairs interleaved as
+    [easy_count, hard_count] per bin, so the caller can split the popu lation further.
+    """
     name = os.path.basename(path)
     if name.endswith("_self.npz"):
         col = 0
@@ -80,12 +86,19 @@ def census_file(path):
     finite = np.isfinite(snr)
     flat = (mod[finite] * len(BUCKETS) + PRB_TO_BUCKET[np.clip(prb[finite], 0, 51)]) * len(SNR_LABELS) + snr_index(snr[finite])
     counts = np.bincount(flat, minlength=NOF_BINS)
+    if EASY_HARD:
+        it = np.asarray(z["iterations"]).astype(np.int64)
+        itmax = np.asarray(z["iterations_max"]).astype(np.int64)
+        hard = (it >= HARD_LO) & (it <= HARD_HI) & (it <= itmax)
+        hard_counts = np.bincount(flat[hard[finite]], minlength=NOF_BINS)
+        easy_counts = counts - hard_counts
+        counts = np.stack([easy_counts, hard_counts], axis=1).reshape(-1)
     invalid = int((~finite).sum())
     note = f"{name}: {invalid} non-finite SNR row(s) excluded" if invalid else None
     if col == 0:
-        return counts, np.zeros(NOF_BINS, dtype=np.int64), len(prb), note
+        return counts, np.zeros_like(counts), len(prb), note
     if col == 1:
-        return np.zeros(NOF_BINS, dtype=np.int64), counts, len(prb), note
+        return np.zeros_like(counts), counts, len(prb), note
     return None, None, len(prb), f"{name}: neither _self nor _harq"
 
 
@@ -94,7 +107,11 @@ def main():
     parser.add_argument("--dir", action="append", required=True, help="mother set directory (repeatable)")
     parser.add_argument("--json", default="")
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--easy-hard", action="store_true",
+                        help="also split every bin into iterations 1-6 (easy) and 7-20 (hard)")
     args = parser.parse_args()
+    global EASY_HARD
+    EASY_HARD = args.easy_hard
 
     files = []
     per_corpus = {}
@@ -104,8 +121,9 @@ def main():
         files.extend(found)
         print(f"# {directory}: {len(found)} npz", flush=True)
 
-    self_counts = np.zeros(NOF_BINS, dtype=np.int64)
-    harq_counts = np.zeros(NOF_BINS, dtype=np.int64)
+    width = 2 if EASY_HARD else 1
+    self_counts = np.zeros(NOF_BINS * width, dtype=np.int64)
+    harq_counts = np.zeros(NOF_BINS * width, dtype=np.int64)
     rows = 0
     bad = []
     with Pool(args.jobs) as pool:
@@ -130,7 +148,11 @@ def main():
         for bi, bucket in enumerate(BUCKETS):
             for si, label in enumerate(SNR_LABELS):
                 flat = (mi * len(BUCKETS) + bi) * len(SNR_LABELS) + si
-                table[f"{mod}|{bucket}|{label}"] = [int(self_counts[flat]), int(harq_counts[flat])]
+                if EASY_HARD:
+                    table[f"{mod}|{bucket}|{label}"] = [int(self_counts[flat * 2]), int(self_counts[flat * 2 + 1]),
+                                                        int(harq_counts[flat * 2]), int(harq_counts[flat * 2 + 1])]
+                else:
+                    table[f"{mod}|{bucket}|{label}"] = [int(self_counts[flat]), int(harq_counts[flat])]
 
     # markdown: one row per modulation x bucket, one column per SNR band, cell = self/harq
     print("\n| 调制 | 桶(PRB) | " + " | ".join(SNR_LABELS) + " |")
@@ -139,8 +161,11 @@ def main():
         for bucket, prb_range in zip(BUCKETS, PRB_RANGES):
             cells = []
             for label in SNR_LABELS:
-                s, h = table[f"{mod}|{bucket}|{label}"]
-                cells.append(f"{s:,}/{h:,}")
+                cell = table[f"{mod}|{bucket}|{label}"]
+                if len(cell) == 4:            # easy/hard mode: print self/harq totals
+                    cells.append(f"{cell[0] + cell[1]:,}/{cell[2] + cell[3]:,}")
+                else:
+                    cells.append(f"{cell[0]:,}/{cell[1]:,}")
             print(f"| {mod} | {bucket} ({prb_range}) | " + " | ".join(cells) + " |")
 
     if args.json:
