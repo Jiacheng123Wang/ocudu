@@ -2032,3 +2032,19 @@ LEG_CONFIG=configs/pinned_mcs27.yml \
 
 C 腿的 3-PRB Msg3 是 depth3 最弱的地方；先确认能 attach，再跑 iperf。B 腿对照用同一
 `pinned_mcs27`、同一 iperf、正常停止，比较 `ul_pipeline`/`ul_ldpc_decode` 的 median/p99/stale/长尾。
+
+---
+
+## D47. C 腿 iperf：AI 臂起来但数据没通；`SeAllocV6_e120swa` 缺窄带 buckets（2026-12-11）
+
+`m3_depth4_c_m4_c_iperf_20261211_130152`（`pinned_mcs27`，depth3 `SeAllocV6_e120swa`，PURE，TIMING=1）：
+
+- 控制台：`backend=ai`、`cpu_ne`（CPU+ANE）、PURE、4 个 Qm、full-band bundle；
+- **`.gnb` 8 KB；PDCP/GTPU/SE_PHR 全 0；RLF 2** ⇒ **C 腿没有用户面数据**，iperf 没通；
+- `.gnb` 错误：`SeAllocV6_e120swa/buckets/base_w*.mlmodelc` 不存在；控制台
+  "no narrow-band buckets bound (8 paths tried): every reception uses the full-band bundle"；
+  3-PRB Msg3/窄带接收走 full-band，PURE 下 classical 不参与，attach 很可能失败/被擦除；
+- B 腿同 config/同 iperf 是 9.8 Mbps，C 腿 0 ⇒ 问题在 C 腿 depth3 前端的窄带路径，不是手机/核心。
+
+下一步：确认 C 腿 attach 标记；换带窄带 buckets 的 bundle（如 `CeB36_e120d`）；或先让
+`OCUDU_DEPTH3_FALLBACK` 用默认值兜住 attach、把 iperf 跑通，再切回 PURE 测 AI 臂。

@@ -246,6 +246,25 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
 的离群值（p99 只有 168µs），和 5 个 stale、16.1ms 的 TF、12.9ms 的均衡、14.6ms 的 rx_wait 同属长尾事件，
 不是模型（depth4 0 命中）。
 
+### 5.1g C 腿 iperf：depth3 前端起来了，但数据没通（2026-12-11 13:01）
+
+运行 `m3_depth4_c_m4_c_iperf_20261211_130152`，config `pinned_mcs27`，depth3 bundle `SeAllocV6_e120swa`，
+`OCUDU_DEPTH3_FALLBACK=none`（PURE），`OCUDU_DEPTH3_TIMING=1`。
+
+- 控制台确认 AI 臂生效：`backend=ai`、`cpu_ne`（CPU+ANE）、`PURE`、4 个 Qm、full-band bundle；
+- **但 `.gnb` 8 KB、PDCP/GTPU/SE_PHR 全 0、RLF 2**：**C 腿没有拿到用户面数据**；iperf 没通到 gNB。
+- 关键错误：`SeAllocV6_e120swa` 没有 `buckets/base_w*.mlmodelc`，控制台说
+  "no narrow-band buckets bound (8 paths tried): every reception uses the full-band bundle"。
+  3-PRB 的 Msg3/窄带接收走 full-band 模型，PURE 下 classical 不参与，attach 很可能因此失败/被擦除。
+- B 腿同一 config/同一 iperf 是 9.8 Mbps；C 腿 0 ⇒ 不是手机/核心，是 **C 腿 depth3 前端的窄带路径**。
+
+**下一步**：
+1. 先确认 C 腿能否 attach：日志里 `InitialUL`/`RRC Setup`/`SRB1`；若没有，先解决 3-PRB Msg3；
+2. 用带窄带 buckets 的 bundle（`CeB36_e120d` 等），或显式 `OCUDU_DEPTH3_BUCKETS=...`；
+3. 若只是要 C 腿的 iperf 对照、暂时不追窄带，可把 `OCUDU_DEPTH3_FALLBACK` 从 `none` 改成默认，
+   让经典链兜住 attach，先把 iperf 跑通，再切回 PURE 测 AI 臂；
+4. 任一步都要看 `depth3 timing`/`ul_pipeline`，和 B 腿同口径对比。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
