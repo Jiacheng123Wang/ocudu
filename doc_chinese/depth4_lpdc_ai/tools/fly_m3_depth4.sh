@@ -150,12 +150,12 @@ echo
 echo "=== M3 summary: console $LOG | gNB $GNB_LOG ==="
 echo "--- attach / NG / PDU (gNB file log) ---"
 for k in "NG Setup Procedure" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "PDUSessionResourceSetupRequest" "PDUSessionResourceSetupResponse" "PDUSessionResourceReleaseResponse" "SRB1" "SRB2"; do
-  n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
+  n=$(grep -acE "$k" "$SUMMARY_LOG" 2>/dev/null || true)
   printf '  %-34s %s\n' "$k" "${n:-0}"
 done
 echo "--- UE / data path (gNB file log) ---"
-for k in "F1 UE context created" "GTPU UL TX" "GTPU DL RX" "RLF detected" "UEContextReleaseRequest" "UEContextReleaseCommand" "rrcRelease"; do
-  n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
+for k in "F1 UE context created" "GTPU.*TX PDU" "GTPU.*RX SDU" "PDCP.*DRB1 UL: RX SDU" "PDCP.*DRB1 DL: TX PDU" "RLF detected" "UEContextReleaseRequest" "UEContextReleaseCommand" "rrcRelease"; do
+  n=$(grep -acE "$k" "$SUMMARY_LOG" 2>/dev/null || true)
   printf '  %-34s %s\n' "$k" "${n:-0}"
 done
 echo "--- last RLF / power headroom ---"

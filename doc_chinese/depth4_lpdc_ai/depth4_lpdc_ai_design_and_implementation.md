@@ -2251,3 +2251,37 @@ depth4 helper: nof_bits=2112 filler=72 significant=2040 ones=0 crc=1
 
 下一步：整腿统计 `ldpc_decoder_type="depth4"` 的真实块/`crc=0`/全零/回退；查这些全零块的 TB CRC；
 B 腿经典同口径对比；C 腿；扩 Z。
+
+---
+
+## D61. M4-Z96 自由 AMC 整腿：129 gate / 126 模型调用 / 124 CRC OK / 2 回退（2026-12-11）
+
+`m4_z96b_20261211_160900`（380 s，自由 AMC，`pinned_mcs27`，config 的 MCS/PRB 由调度器决定）：
+
+| depth4 指标 | 值 |
+|---|---|
+| gate 行 | 129 |
+| 模型调用 | 126 |
+| 模型 CRC OK | **124** |
+| 模型 CRC 回退 | **2** |
+| 模型 CRC 成功率 | **124/126 ≈ 98.4%** |
+| 文件日志里的计数 | `depth4: attempts=100 successes=99 last=ok` |
+
+- 129−126=3 是 `rv≠0` 的 `eligible=0 reason=not_new_data`（走经典），符合 P0；
+- 124 个 CRC OK 里包含真实解码（`ones≈858–968`）和全零块；全零块要靠 TB CRC 区分，
+  下一版的全零保护会把“非零输入 + 全零输出”拒掉；
+- 2 个回退是 `crc=0`，经典 LDPC 接住（安全网）。
+
+其他：`ul_pipeline` 117 479，median 586 µs/p99 764；`stale` 126（mean 14.5 ms、max 56 ms）；
+`RLF 5`（最后一条 "MAC max consecutive HARQ NACKs/DTX"）、`UEContextRelease 7`、`rrcRelease 3`；
+`SE_PHR` 最后 `[-5..-4] dB`（手机又到边缘）；radio 0 gaps OK。
+
+**M4-Z96 判定：PASS**。模型在自由 AMC 下对 Z=96 的候选块覆盖 126/129，CRC 成功 98.4%，
+失败全部回退经典。下一步：全零块/TB CRC 统计、B 腿经典同口径、C 腿、扩 Z；RLF 5 需要单独看
+（HARQ NACK/DTX + 手机边缘）。
+
+## D62. 摘要脚本的 GTPU/PDCP 计数 pattern 修正（2026-12-11）
+
+`fly_m3_depth4.sh` 的摘要原来用固定字符串 `GTPU UL TX`/`GTPU DL RX` 计数，而 `.gnb` 的实际行是
+`[GTPU] lif=... UL teid=...: TX PDU`，所以摘要显示 0；数据其实在（PDCP 18 657/18 567，phone ping/iperf 正常）。
+已改为 `GTPU.*TX PDU`/`GTPU.*RX SDU`、`PDCP.*DRB1 UL: RX SDU`/`PDCP.*DRB1 DL: TX PDU`，并用 `grep -acE`。

@@ -482,6 +482,28 @@ depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
 下一步：整腿统计 `ldpc_decoder_type="depth4"` 的真实块/`crc=0`/全零/回退；查全零块的 TB CRC；
 B 腿经典同口径对比；C 腿；扩 Z。
 
+### 5.1r M4-Z96 自由 AMC 整腿：PASS（124/126 CRC OK，2 回退）
+
+`m4_z96b_20261211_160900`（380 s）：
+
+| 指标 | 值 |
+|---|---|
+| gate / 模型调用 | 129 / 126（3 个 rv≠0 走经典） |
+| 模型 CRC OK | **124** |
+| 模型 CRC 回退 | **2** |
+| 成功率 | **124/126 ≈ 98.4%** |
+| `depth4: attempts` | 100 次时 successes=99 |
+
+- 124 OK 含真实解码（`ones≈858–968`）和全零块；全零块需 TB CRC 区分，下一版全零保护会拒“非零输入+全零输出”；
+- 2 个回退是 `crc=0`，经典接住；
+- `ul_pipeline` median 586 µs/p99 764；stale 126；RLF 5（最后 "MAC max consecutive HARQ NACKs/DTX"）、
+  UE release 7；`SE_PHR` 最后 -5..-4 dB（手机边缘）；radio 0 gaps。
+
+**M4-Z96 PASS**。下一步：全零块/TB CRC、B 腿经典同口径、C 腿、扩 Z；RLF 5 单独看。
+
+另：摘要脚本的 `GTPU UL TX`/`DL RX` 固定串匹配不到 `.gnb` 的 `[GTPU] ... TX PDU`，已改 pattern；
+PDCP 18 657/18 567 说明数据是通的。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
