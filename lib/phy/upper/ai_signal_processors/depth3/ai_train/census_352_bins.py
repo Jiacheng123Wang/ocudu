@@ -104,7 +104,10 @@ def census_file(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", action="append", required=True, help="mother set directory (repeatable)")
+    parser.add_argument("--dir", action="append", default=[], help="mother set directory (repeatable)")
+    parser.add_argument("--dataset", action="append", default=[],
+                        help="BUILT dataset directory (qm/alloc_nof_prb/snr_nominal/is_harq npy); "
+                             "censuses what the extractor actually selected")
     parser.add_argument("--json", default="")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--easy-hard", action="store_true",
@@ -115,6 +118,77 @@ def main():
 
     files = []
     per_corpus = {}
+
+    if args.dataset:
+        # THE BUILT DATASET: the same 352 bins, but over the extracted rows. Reading the npy
+        # arrays is enough -- no zip decompression, so this is seconds even for v7's 720k rows.
+        width = 2 if EASY_HARD else 1
+        self_counts = np.zeros(NOF_BINS * width, dtype=np.int64)
+        harq_counts = np.zeros(NOF_BINS * width, dtype=np.int64)
+        rows = 0
+        for directory in args.dataset:
+            d = os.path.expanduser(directory)
+            q = np.load(d + "/qm.npy")
+            prb = np.asarray(np.load(d + "/alloc_nof_prb.npy")).astype(np.int64)
+            snr = np.asarray(np.load(d + "/snr_nominal.npy"), dtype=np.float64)
+            is_harq = np.asarray(np.load(d + "/is_harq.npy")).astype(bool)
+            mod = np.zeros(q.shape, dtype=np.int64)
+            for value, index in QM_TO_MOD.items():
+                mod[q == value] = index
+            flat = (mod * len(BUCKETS) + PRB_TO_BUCKET[np.clip(prb, 0, 51)]) * len(SNR_LABELS) + snr_index(snr)
+            counts = np.bincount(flat, minlength=NOF_BINS)
+            if EASY_HARD:
+                it = np.asarray(np.load(d + "/iterations.npy")).astype(np.int64)
+                hard = (it >= HARD_LO) & (it <= HARD_HI)
+                hard_counts = np.bincount(flat[hard], minlength=NOF_BINS)
+                easy_counts = counts - hard_counts
+                sel = np.stack([easy_counts, hard_counts], axis=1).reshape(-1)
+                harq_sel = np.stack([np.bincount(flat[is_harq & ~hard], minlength=NOF_BINS),
+                                     np.bincount(flat[is_harq & hard], minlength=NOF_BINS)], axis=1).reshape(-1)
+                self_counts += sel - harq_sel
+                harq_counts += harq_sel
+                rows += len(q)
+                per_corpus[os.path.basename(os.path.normpath(d))] = len(q)
+            else:
+                self_counts += np.bincount(flat[~is_harq], minlength=NOF_BINS)
+                harq_counts += np.bincount(flat[is_harq], minlength=NOF_BINS)
+                rows += len(q)
+                per_corpus[os.path.basename(os.path.normpath(d))] = len(q)
+            print(f"# dataset {d}: rows {len(q)}", flush=True)
+            del q, prb, snr, is_harq, mod, flat, counts
+	    # fall through to the shared table printer
+        table = {}
+        for mi, modname in enumerate(MODS):
+            for bi, bucket in enumerate(BUCKETS):
+                for si, label in enumerate(SNR_LABELS):
+                    flat_i = (mi * len(BUCKETS) + bi) * len(SNR_LABELS) + si
+                    if EASY_HARD:
+                        table[f"{modname}|{bucket}|{label}"] = [int(self_counts[flat_i * 2]),
+                                                                int(self_counts[flat_i * 2 + 1]),
+                                                                int(harq_counts[flat_i * 2]),
+                                                                int(harq_counts[flat_i * 2 + 1])]
+                    else:
+                        table[f"{modname}|{bucket}|{label}"] = [int(self_counts[flat_i]), int(harq_counts[flat_i])]
+        print(f"rows {rows:,}  self {int(self_counts.sum()):,}  harq {int(harq_counts.sum()):,}", flush=True)
+        print("\n| 调制 | 桶(PRB) | " + " | ".join(SNR_LABELS) + " |")
+        print("|---|---|" + "|".join(["---"] * len(SNR_LABELS)) + "|")
+        for modname in MODS:
+            for bucket, prb_range in zip(BUCKETS, PRB_RANGES):
+                cells = []
+                for label in SNR_LABELS:
+                    cell = table[f"{modname}|{bucket}|{label}"]
+                    if len(cell) == 4:
+                        cells.append(f"{cell[0] + cell[1]:,}/{cell[2] + cell[3]:,}")
+                    else:
+                        cells.append(f"{cell[0]:,}/{cell[1]:,}")
+                print(f"| {modname} | {bucket} ({prb_range}) | " + " | ".join(cells) + " |")
+        if args.json:
+            json.dump({"buckets": BUCKETS, "prb_ranges": PRB_RANGES, "mods": MODS,
+                       "snr_labels": SNR_LABELS, "corpora": per_corpus, "rows": rows,
+                       "bins": table}, open(os.path.expanduser(args.json), "w"), indent=1)
+            print(f"\nwrote {args.json}", flush=True)
+        return
+
     for directory in args.dir:
         found = sorted(glob.glob(os.path.join(directory, "*.npz")))
         per_corpus[os.path.basename(os.path.normpath(directory))] = len(found)
