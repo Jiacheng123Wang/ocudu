@@ -108,6 +108,9 @@ pusch_decoder_buffer& pusch_decoder_impl::new_data(span<uint8_t>                
   // Reset the number of iterations per codeblock.
   ocuduvec::zero(cb_stats);
 
+  // Reset the depth-4 usage flag: it is set again by decode() if the model served any codeblock.
+  depth4_used = false;
+
   // Unset the expected number of UL-SCH softbits.
   nof_ulsch_softbits.reset();
 
@@ -371,6 +374,9 @@ void pusch_decoder_impl::codeblock_decode(unsigned cb_id)
                                       current_config.use_early_stop,
                                       current_config.nof_ldpc_iterations,
                                       cb_meta);
+      if (nof_iters.has_value() && decoder_ptr->last_decode_used_depth4()) {
+        depth4_used = true;
+      }
 
       // Sum the Metal library call durations of the individual codeblock decodes (one Metal command buffer per
       // codeblock, regardless of the CRC outcome); CPU decoders report no value and contribute nothing.
@@ -432,7 +438,7 @@ void pusch_decoder_impl::join_and_notify()
 
   // Record the LDPC decoder implementation type and the uncoded payload (MAC PDU) size for every decoding attempt,
   // regardless of the CRC outcome.
-  stats.ldpc_decoder_type = ldpc_decoder_type;
+  stats.ldpc_decoder_type = depth4_used ? "depth4" : ldpc_decoder_type;
   stats.mac_pdu_bytes     = transport_block.size();
 
   // RX phase-segment elapsed times (time-frequency transform, channel estimation, equalization+demodulation),

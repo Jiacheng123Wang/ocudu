@@ -48,34 +48,37 @@
 
 ## 1. 接缝：放在 `pusch_decoder_impl::codeblock_decode`
 
-### 1.1 为什么不是 `process_data` 最前面
+### 1.1 为什么不是 `process_data` 最前面；最终接缝在 `pusch_codeblock_decoder::decode`
 
 P0 文档 §2 的最终目标是"在 `decoder->new_data` 之前分支"以跳过 CPU 解码器的准备；
 但 decode-only 模型需要 **rate-matched `rm_buffer`**（码字序软值），它是在
-`pusch_decoder_impl::codeblock_decode` 里由 `decoder_ptr->rate_match(...)` 产生的
-（`pusch_decoder_impl.cpp:337-350` 附近）。
+`pusch_codeblock_decoder::decode` 开头由 `rate_match(...)` 产生的
+（`pusch_codeblock_decoder.cpp`）。把接缝放在这里比放在 `pusch_decoder_impl::codeblock_decode`
+更干净：`cb_data`、`rm_buffer`、`metadata`、`crc` 都已经在手边，回退就是继续执行同一个
+`ldpc_decoder::decode`，不会重复 `rate_match`。
 
-所以 **参考臂的第一版接在 `rate_match` 之后、经典 `decode` 之前**：
+所以 **参考臂的第一版接在 `rate_match` 之后、经典 `ldpc_decoder::decode` 之前**：
 
 ```
-codeblock_decode(cb_id)
-  ├─ get_cblk_bit_breakdown(cb_meta) → cb_length, msg_length, nof_data_bits
-  ├─ rm_buffer = unique_rm_buffer->get_codeblock_soft_bits(cb_id, cb_length)
-  ├─ cb_crcs = ...
-  ├─ if (cb_crcs[cb_id]) { rate_match(...); return; }     // 已有 CRC，不变
-  ├─ rate_match(rm_buffer, cb_llrs, ...)                   // 合并/解速率匹配
-  ├─ ★ if (depth4_eligible(cb_meta, current_config)) {
-  │       depth4_try_decode(message, rm_buffer, cb_meta, block_crc, ...)
-  │         ├─ assemble soft[1,68,96]（host）
-  │         ├─ engine.predict_depth4 → bits[1,68,96]
-  │         ├─ bits[0..msg_length] → message
-  │         ├─ host CRC（§3）
-  │         └─ 成功：cb_crcs[cb_id]=true, cb_stats[cb_id]=0, return（跳过经典 decode）
-  │       // 失败：落回经典 decode
+pusch_codeblock_decoder::decode(cb_data, rm_buffer, cb_llrs, new_data, crc_poly, ...)
+  ├─ rate_match(rm_buffer, cb_llrs, new_data, metadata)     // 合并/解速率匹配
+  ├─ ★ if (depth4_eligible(metadata, cb_data.size(), new_data, crc_poly)) {
+  │       depth4_decode(cb_data, rm_buffer, metadata, crc)
+  │         ├─ assemble soft[1,68,96]（host；前 2Z=0，2Z..68Z=rm_buffer）
+  │         ├─ engine.predict_depth4 → out_bits[1,68,96]
+  │         ├─ out_bits[0..msg_length] → cb_data
+  │         ├─ host CRC（§3；crc->calculate(cb_data.first(nof_significant))==0）
+  │         └─ 成功：last_depth4=true, return 0（经典 decode 不再执行）
+  │       // 失败：落回经典 ldpc_decoder::decode（同一个 rm_buffer，不重复 rate_match）
   │   }
-  ├─ decoder_ptr->decode(message, rm_buffer, ...)           // 经典（回退）
+  ├─ crc = select_crc(crc_poly); ldpc_decoder::decode(...)  // 经典（回退）
   └─ ...
 ```
+
+`pusch_decoder_impl` 只做两件事：
+- `new_data` 里重置 `depth4_used`；
+- 每次 `decode` 后，若 `nof_iters.has_value() && decoder_ptr->last_decode_used_depth4()`，
+  置 `depth4_used=true`，并在 `join_and_notify` 里把 `stats.ldpc_decoder_type` 设为 **"depth4"**。
 
 ★ 这个接缝**不跳过** `new_data`/demux/demod，因此会多一次 CPU 解码器准备；对"参考臂"可接受，
 且改动最小、回退最容易。等参考数据拿到后，再评估 P0 §2 的"真正跳过"版本。

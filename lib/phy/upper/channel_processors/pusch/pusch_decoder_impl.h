@@ -173,6 +173,9 @@ private:
   unsigned nof_codeblocks;
   /// CRC calculator for inner codeblock checks.
   crc_calculator* block_crc;
+
+  /// Whether any codeblock of the current TB was decoded by the depth-4 decode-only model.
+  bool depth4_used = false;
   /// \brief LDPC decoder implementation type, as configured (e.g. "auto", "neon", "metal").
   ///
   /// Copied into the decoder statistics for log observability.

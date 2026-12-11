@@ -116,6 +116,13 @@ public:
     return decoder->get_last_decode_metal_elapsed();
   }
 
+  /// \brief Whether the last decode() call was served by the depth-4 decode-only model.
+  ///
+  /// False for the classical decoder, for a non-Apple build and for a depth-4 attempt that failed its CRC
+  /// and fell back to the classical LDPC decoder. The caller uses it only for the reported
+  /// \c ldpc_decoder_type, never to decide the CRC.
+  bool last_decode_used_depth4() const { return last_depth4; }
+
 private:
   /// Pointer to an LDPC rate-dematcher.
   std::unique_ptr<ldpc_rate_dematcher> dematcher;
@@ -126,6 +133,9 @@ private:
   /// Only the CRC calculator with generator polynomial crc_generator_poly::CRC24A, used for long transport blocks, is
   /// needed. Indeed, if a transport block is short enough not to be segmented, the CRC is verified by the decoder.
   sch_crc crc_set;
+
+  /// Set by decode() when the depth-4 model produced the accepted bits, cleared on every call.
+  bool last_depth4 = false;
 };
 
 } // namespace ocudu
