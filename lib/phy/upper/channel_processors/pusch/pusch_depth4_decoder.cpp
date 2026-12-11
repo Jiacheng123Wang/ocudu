@@ -64,7 +64,16 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   constexpr unsigned Z             = 96;
 
   std::call_once(depth4_once, init_depth4_engine);
+  const bool debug = (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr);
+  if (debug) {
+    std::fprintf(stderr, "depth4 helper: enter z=%u rm=%zu crc=%p ready=%d\n", Z, rm_buffer.size(),
+                 static_cast<const void*>(crc), depth4_ready);
+  }
   if (!depth4_ready || (crc == nullptr) || (rm_buffer.size() != 66U * Z)) {
+    if (debug) {
+      std::fprintf(stderr, "depth4 helper: early_return ready=%d crc=%p rm=%zu expected=%u\n", depth4_ready,
+                   static_cast<const void*>(crc), rm_buffer.size(), 66U * Z);
+    }
     return false;
   }
 
@@ -90,8 +99,7 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   metal::coreml_nn_engine::depth4_output out;
   out.soft = reinterpret_cast<uint16_t*>(out_soft.data());
   out.bits = reinterpret_cast<uint16_t*>(out_bits.data());
-  const uint64_t attempt = ++depth4_attempts;
-  const bool     debug   = (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr);
+  const uint64_t attempt   = ++depth4_attempts;
   const bool     predicted = depth4_engine->predict_depth4(in, out);
   if (debug) {
     std::fprintf(stderr, "depth4 helper: z=%u rm=%zu predicted=%d\n", Z, rm_buffer.size(), predicted);
