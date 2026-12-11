@@ -100,6 +100,32 @@ OCUDU_DEPTH4_MODEL=... DRYRUN=1 SKIP_BUILD=1 \
 ★ **M3 的 depth4 覆盖很可能是 0**：`pinned_mcs04` 的 TBS 很小，attach 的 Msg3 只有 3 PRB，基本不进 Z=96/BG1/TBS 261 的包络。
 这**不是 M3 失败**：M3 证明"带 depth4 的链路上手机能接入、能跑数据"，模型覆盖留给 M4（换更高的 pinned MCS/更大 TBS）。
 
+### 5.1 M3 首跑（2026-12-11）与诊断
+
+首跑：B 腿、`pinned_mcs04`、D=8 模型、180 s。**attach + PDU 会话成功，ping 失败**；根因不是 depth4。
+
+| 证据（`/tmp/gnb.log`） | 结论 |
+|---|---|
+| `NG Setup Procedure` 成功，`PDUSessionResourceSetupRequest/Response`，`RRC Reconfiguration Procedure` 成功 | 手机确实接入了，且建立了 PDU 会话 |
+| `SRB1`/`DRB1` 配置，`PDCP DRB1 UL`，`GTPU UL TX`（teid `0x00fc0f`/`0x005595`） | 上行用户面通到 UPF |
+| `GTPU DL RX SDU` 4×1378 B（03:33:37） | 下行 GTP-U 至少通了一次；随后 `Tunnel removed` |
+| **`RLF detected. Cause: 100 consecutive undecoded CSIs`**（03:34:18）；`SE_PHR ph=[-27..-26]dB` | **UE 在最大功率仍不满足 UL 目标**；gNB 的 PUCCH/CSI 连续 100 次解不出，触发 RLF，4 s 后释放 UE |
+| 48 次 `UE Create`、24 次 `F1 UE context created` | 手机在 attach/RLF 之间反复重入（3-PRB Msg3 也多次 HARQ 超时） |
+| `depth4 gate: ... full=900/14400/12672/13728 ...`（BG2/BG1），**没有 `full=6336`** | depth4 模型路径一次都没命中（Z≠96）；**ping 失败与模型无关** |
+
+诊断：
+1. **主因是 UL 覆盖/PUCCH**：`ph=-27 dB` 表示手机已在最大功率（还差 27 dB），PUCCH/CSI 解不出 → RLF → UE 释放；
+   手机可能离天线太远/路径损耗太大；先把手机移近，或核 `pinned_mcs04` 的 `p0_nominal_with_grant`/`rx_gain`。
+2. **下行**：`GTPU DL RX` 出现过（4×1378 B），说明核心/UPF 到 gNB 的 N3 至少通；但 ping 的 DL 回包没有稳定出现，
+   且 UE 被 RLF 释放；需要在核心侧看 UPF 的 N3/路由/NAT，以及 ping 的目标（先 ping 网关，再 ping 8.8.8.8）。
+3. **UE churn**：3-PRB Msg3 反复 HARQ 超时，手机重入；先解决 UL 覆盖，再谈数据。
+4. **depth4 未命中**：attach/data 的 TB 是 BG2（full 900/14400）或 BG1 Z=192/208（full 12672/13728），
+   不是 Z=96；M4 要用 5 PRB/64QAM/TBS 261 的 pinned MCS 才能进包络。
+
+脚本修正：首跑的摘要读的是**console 日志**，而 CU-CP/NGAP/RRC/PDU/GTP-U 在配置的 `log.filename`
+（`/tmp/gnb.log`）里，所以摘要把 attach 显示成 0。现在脚本给 gNB 传 `--log.filename "$LOG.gnb"`，
+摘要同时读 console（depth4 的 fprintf 调试、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
+
 ---
 
 ## 6. C 腿（depth3 前端 + depth4 decode）

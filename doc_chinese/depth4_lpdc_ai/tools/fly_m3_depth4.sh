@@ -39,6 +39,7 @@ DRYRUN="${DRYRUN:-0}"
 LOGDIR="${LOGDIR:-$HOME/ai_depth3/flight_logs}"
 STAMP=$(date +%Y%m%d_%H%M%S)
 LOG="$LOGDIR/m3_depth4_${LEG}_${NAME}_${STAMP}.log"
+GNB_LOG="$LOG.gnb"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -83,13 +84,14 @@ ENV_ARGS=(env
   echo "# depth4 model: $MODEL"
   if [ "$LEG" = "c" ]; then echo "# depth3 model: $DEPTH3_BUNDLE"; fi
   echo "# gnb:          $GNB sha256 $(shasum -a 256 "$GNB" | cut -c1-16)"
+  echo "# gnb log:      $GNB_LOG"
   echo "# grace:        ${GRACE}s; length: ${SECS}s"
   echo "# started:      $(date "+%Y-%m-%dT%H:%M:%S%z")"
 } > "$LOG"
 
 if [ "$DRYRUN" = "1" ]; then
   echo "=== dryrun: $GNB -c $CFG ${MODE_ARGS[*]} --dryrun"
-  "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --dryrun >> "$LOG" 2>&1
+  "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --dryrun >> "$LOG" 2>&1
   rc=$?
   echo "dryrun rc=$rc; log: $LOG"
   exit "$rc"
@@ -110,7 +112,7 @@ GRACE_PID=$!
 
 # script(1) gives the app a pty (line buffering) while tee records every byte; the gNB is stopped by
 # the pkill above, so this script survives to print the summary.
-script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.all_level info 2>&1 | tee -a "$LOG" &
+script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --log.all_level info 2>&1 | tee -a "$LOG" &
 GNB_PID=$!
 trap 'pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
 wait "$GNB_PID" 2>/dev/null
@@ -118,26 +120,43 @@ kill "$KILLER" "$GRACE_PID" 2>/dev/null
 wait "$KILLER" "$GRACE_PID" 2>/dev/null
 
 echo
-echo "=== M3 summary: $LOG ==="
-echo "--- attach markers ---"
-for k in "InitialUL" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "SRB1" "SRB2"; do
-  n=$(grep -ac "$k" "$LOG" 2>/dev/null || true)
-  printf '  %-32s %s\n' "$k" "${n:-0}"
+# The gNB config writes CU-CP/NGAP/RRC/PDU/GTP-U to log.filename (default /tmp/gnb.log); the console log
+# only carries the PHY summaries and the depth4 fprintf debug. Read BOTH, or an attach that worked reads
+# as zero markers (measured 2026-12-11: the phone attached and got a PDU session, the M3 summary said 0).
+SUMMARY_LOG="$GNB_LOG"
+[ -s "$SUMMARY_LOG" ] || SUMMARY_LOG="$LOG"
+DEPTH4_LOG=$(mktemp)
+cat "$LOG" "$GNB_LOG" 2>/dev/null > "$DEPTH4_LOG"
+echo
+echo "=== M3 summary: console $LOG | gNB $GNB_LOG ==="
+echo "--- attach / NG / PDU (gNB file log) ---"
+for k in "NG Setup Procedure" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "PDUSessionResourceSetupRequest" "SRB1" "SRB2"; do
+  n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
+  printf '  %-34s %s\n' "$k" "${n:-0}"
 done
-echo "--- depth4 ---"
-printf '  model bound:        %s\n' "$(grep -ac 'depth4: decode-only model bound' "$LOG" 2>/dev/null || true)"
-printf '  gate lines:         %s\n' "$(grep -ac 'depth4 gate:' "$LOG" 2>/dev/null || true)"
-printf '  model calls:        %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$LOG" 2>/dev/null || true)"
-printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$LOG" 2>/dev/null | grep -ac 'crc=1' || true)"
-printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
-grep -a "depth4: attempts=" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+echo "--- UE / data path (gNB file log) ---"
+for k in "F1 UE context created" "GTPU UL TX" "GTPU DL RX" "RLF detected" "UEContextReleaseRequest"; do
+  n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
+  printf '  %-34s %s\n' "$k" "${n:-0}"
+done
+echo "--- last RLF / power headroom ---"
+grep -a "RLF detected" "$SUMMARY_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+grep -a "SE_PHR" "$SUMMARY_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+echo "--- depth4 (console + gNB file log) ---"
+printf '  model bound:        %s\n' "$(grep -ac 'depth4: decode-only model bound' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  gate lines:         %s\n' "$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  model calls:        %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null || true)"
+printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=1' || true)"
+printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
+grep -a "depth4: attempts=" "$DEPTH4_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+rm -f "$DEPTH4_LOG"
 echo "--- radio ---"
 grep -a "radio sample continuity" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
 echo "--- ul pipeline (shutdown summary) ---"
 grep -a "\[ul_pipeline\]" "$LOG" 2>/dev/null | tail -3 | sed 's/^/  /'
 echo "--- degradation / failures (should be 0) ---"
 printf '  lines: %s\n' "$(grep -acE 'reception FAILED|degrad' "$LOG" 2>/dev/null || true)"
-echo "=== saved: $LOG ==="
+echo "=== saved: console $LOG | gNB $GNB_LOG ==="
 if ! grep -qa "\[ul_pipeline\]" "$LOG" 2>/dev/null; then
   echo "WARNING: no [ul_pipeline] summary in this log -- the gNB was killed before its normal shutdown." >&2
   echo "         Stop with one Ctrl-C and wait for 'Stopping...' / the summary." >&2

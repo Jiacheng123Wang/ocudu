@@ -1763,3 +1763,40 @@ M1 才是真实码字验证。
 
 跑 M3 B 腿 → 记录 attach/数据/日志 → 跑 C 腿对照 → M4 iperf（B vs C，更高 MCS，记录交付比特/吞吐/
 覆盖/回退/整跳时延）。
+
+---
+
+## D38. M3 空口首跑：attach + PDU 成功；ping 失败在 RLF/CSI（ph=-27 dB）与 DL；depth4 未命中；M3 摘要日志修正（2026-12-11）
+
+### (a) 首跑结果
+
+B 腿、`pinned_mcs04`、D=8、180 s。手机**确实接入**：`NG Setup`、`PDUSessionResourceSetupRequest/Response`、
+`RRC Reconfiguration`、`SRB1`/`DRB1`、`PDCP DRB1 UL`、`GTPU UL TX` 都出现；`GTPU DL RX` 也出现过
+（4×1378 B，03:33:37）。**ping 失败**，但原因不是 depth4。
+
+### (b) 失败链
+
+- **`RLF detected. Cause: 100 consecutive undecoded CSIs`**（03:34:18）；最后一次 `SE_PHR ph=[-27..-26]dB`
+  ⇒ 手机已在最大功率仍差 27 dB，gNB 的 PUCCH/CSI 连续 100 次解不出 → RLF，4 s 后释放 UE；
+- 48 次 `UE Create`、24 次 `F1 UE context created`、3-PRB Msg3 多次 HARQ 超时 ⇒ 手机在 attach/RLF 间反复重入；
+- DL GTP-U 只见到 4×1378 B 后 `Tunnel removed`；ping 的 DL 回包没有稳定出现，需查 UPF 的 N3/路由/NAT 与 ping 目标。
+
+### (c) depth4 与 M3
+
+- 所有 gate 行都是 `full=900/14400/12672/13728`（BG2/BG1，Z≠96），**没有 `full=6336`**；
+  depth4 模型路径 0 命中 ⇒ ping 失败与模型无关；M4 需要 5 PRB/64QAM/TBS 261 才能进 Z=96 包络。
+
+### (d) M3 脚本的日志修正
+
+首跑摘要读的是 console 日志，但 CU-CP/NGAP/RRC/PDU/GTP-U 在配置的 `log.filename`（`/tmp/gnb.log`），
+所以 attach 标记显示为 0。脚本现在给 gNB 传 `--log.filename "$LOG.gnb"`，摘要同时读 console（depth4 的
+fprintf、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
+
+### (e) 下一步
+
+1. **UL 覆盖**：手机移近/降低路径损耗，或调 `p0_nominal_with_grant`/`rx_gain`；先让 `SE_PHR` 不再到 -27 dB，
+   让 PUCCH/CSI 稳定，UE 不再 RLF；
+2. **核心/UPF**：在 211 上看 UPF 的 N3/路由/NAT；手机先 ping 网关，再 ping 8.8.8.8；看 gNB 的 `GTPU DL RX`
+   与 `PDCP DRB1 DL` 是否成对出现；
+3. **UE churn**：3-PRB Msg3 的 HARQ 超时要随 UL 覆盖改善；若仍失败，再查 `pinned_mcs04` 的 Msg3 功率/PRB；
+4. UL 稳定后跑 M3 的 ping/iperf；再跑 C 腿；M4 用更高 MCS 进 Z=96 包络。
