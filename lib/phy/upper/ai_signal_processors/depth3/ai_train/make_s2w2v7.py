@@ -47,8 +47,8 @@ SNRS = [("<0", -1e9, 0), ("0-6", 0, 6), ("6-10", 6, 10), ("10-14", 10, 14), ("14
 CLIFF_BINS = [("256QAM", 180, "24-26")]
 REGION_BINS = [("256QAM", 612, "24-26"), ("256QAM", 612, "26-30")]
 PLANS = {
-    "v7": dict(budget=710_580, floor=1_300, cliff=30_000, region=20_000),
-    "v8": dict(budget=164_346, floor=300, cliff=5_000, region=4_000),
+    "v7": dict(budget=720_000, floor=1_300, cliff=30_000, region=20_000),
+    "v8": dict(budget=180_000, floor=300, cliff=5_000, region=4_000),
 }
 # the gain-per-unit weights of memo sections 16.4 / 19.3 P2, on the bucket axis
 def cell_weight(mod, bucket, snr):
@@ -196,8 +196,10 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--limit-files", type=int, default=0, help="debug: cap the file count")
-    parser.add_argument("--no-unit-dedupe", action="store_true",
-                        help="keep every row even when a (source, unit, kind) repeats")
+    parser.add_argument("--unit-dedupe", action="store_true",
+                        help="keep one row per (source, unit, kind); OFF by default because a "
+                             "repeated unit is the same TB replayed under another channel/noise/PRB "
+                             "-- a different sample, and the diversity is wanted")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
@@ -234,7 +236,7 @@ def main():
     # one pass: collect the qualified candidates per bin/class, and remember excluded ones for reuse
     pref = collections.defaultdict(list)
     fallback = collections.defaultdict(list)
-    unit_seen = set()      # one row per (source, unit, kind): the same capture appears in several legs
+    unit_seen = set()      # only used with --unit-dedupe
     for fi, (src, path) in enumerate(files):
         base = os.path.basename(path)
         kind = "self" if base.endswith("_self.npz") else ("harq" if base.endswith("_harq.npz") else None)
@@ -255,7 +257,7 @@ def main():
             mod = MOD.get(int(qm[i]))
             if mod is None:
                 continue
-            if not args.no_unit_dedupe:
+            if args.unit_dedupe:
                 ukey = (src, str(units_arr[i]), kind)
                 if ukey in unit_seen:
                     continue
