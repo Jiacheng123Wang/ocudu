@@ -2411,6 +2411,7 @@ Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时
 ### 改动
 
 - `fly_m3_depth4.sh` 默认 `OCUDU_DEPTH4_COMPUTE_UNITS=cpu`（可用 env 覆盖），日志头记录该值；
+- `depth4: decode-only model bound from '...'` 现在带 `(compute units: ...)`，每条腿的日志自己说明档位；
 - 摘要八项计数（见上），并打印 dump 数；
 - 纠正 D61/D62/5.1r 的"4/4"读法：那条 380 s 腿的 124/126 仍是真数字，但**今后正确性腿一律 `cpu`**，
   `all` 只用于性能对照。
