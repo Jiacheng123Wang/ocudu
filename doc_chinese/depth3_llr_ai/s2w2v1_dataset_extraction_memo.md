@@ -119,6 +119,10 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 | **配额与抽取** | `make_s2w2v1.py`（numpy）| `doc_chinese/depth3_llr_ai/work_tmp/analysis/` | 按 3× 预算和 PRB×SNR 分箱配额，从 w2 + s2_amc 的 8.6M 行选 550,872；用 `np.lib.format.open_memmap` 逐数组写 `X/H/bits/.../iterations/units`，并写 `manifest.json` + `selection.csv` |
 | **运行** | `ssh nuc5GC` + `scp` + `nohup python3 make_s2w2v1.py` | 211 | 后台运行；日志 `~/work/ai_phy_train/logs/make_s2w2v1.log` |
 | **校验** | `python3` + `numpy`（读回输出数组）| 211 | 总行数、各层量、`qm`/`prb`/`snr`/`iterations` 分布、悬崖 hard 比例、1,956 单元覆盖 |
+| **母集扫描（8 桶）** | `census_352_bins.py`（numpy）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/` | 按**部署分桶**（108–612）× 11 SNR 带 × 4 调制 × self/harq 统计 352 箱；`--easy-hard` 再按 `iterations 1–6 / 7–20` 拆 easy/hard。只读元数据。**§9.5 的表就是它出的** |
+| **配额推演** | `plan_quota_easyhard.py` | 同上 | 在 352 箱家底上推演 floor＋比例配额、箱内稀缺优先（hard-harq → easy-harq → self，hard 有 50%/30% 上限）、harq 不足回补 self、self 不足回补 harq；输出每箱配额与实际组成 |
+| **配额与抽取（v7/v8）** | `make_s2w2v7.py` | 同上 | `--version v7/v8` 一套代码建两个集：质量闸 v2 → 逐箱 floor＋比例＋悬崖/失分区补充 → 箱内稀缺优先 → **互斥复用**（v7 先排 v5、v8 先排 v7∪v5）→ 6 worker 按文件组并行写、合并一片删一片 |
+| **验收** | `validate_dataset.py` | 同上 | 五项检查：352 箱覆盖 vs `plan.csv`、精确 PRB 分布 vs 旧集、**1,956 个 256QAM≤8 尺子单元覆盖**、与部署集（w2v3c）的分布差、完整性（重复 key/origin/重复 unit）|
 | **训练** | `train_depth3.py`（b18 + `--se-squeeze alloc`）| `lib/phy/upper/ai_signal_processors/depth3/ai_train/` | 用 s2w2v1 训练全带模型 |
 | **桶导出** | `make_bucket_bundle.sh`（8 宽度）| `doc_chinese/depth3_llr_ai/` | 导出 108–612 的 8 个桶 |
 | **测量** | `measure_arm.py`（203 官方二进制）| `doc_chinese/depth3_llr_ai/` | 5,000 全带 + 1,956 桶/全带 |
@@ -151,8 +155,12 @@ s2w2v1 就是围绕“**全带基座 + 悬崖带**”重抽，规模定在 w2v3c
 | `census_mother_set.py` | **7 SNR 带**（来自 `census_bins.py` 的边）× 4 宽度 | 4 调制 × self/harq；可给各 cap 下的均匀抽样投影 | 粗粒度的**覆盖度/可抽性** | 打印 + `--csv` |
 | `census_bins.py` | 同上的 7 带边（被上面的脚本 import）| 采集语料（含不可解样本）| **采集覆盖度** | 打印 / `--csv` / `--ledger` |
 
-**口径警告**：11 带里有 18–20 / 20–22 / 22–24 / 24–26 / 26–30 这些细分，7 带里没有（只有 `14-20`、`20-30`）。
-用 7 带工具去核 §9/§11 的表会得到"看起来对、对不上"的数字；**抽取配额一律按 11 带（`census_scan.py` / `census_176_bins.py`）读**。
+**口径警告（现在有 3 套，务必区分）**：
+① **176 箱** = 4 宽度（≤3/4–8/9–24/>24）× 11 SNR，`census_scan.py` / `census_176_bins.py`（§9.1–9.3）；
+② **352 箱** = **8 个部署分桶**（108/180/252/324/396/468/540/612）× 11 SNR，`census_352_bins.py`（§9.5），桶宽 = 运行时实际图宽（覆盖 `12·PRB+96` 的最小桶）；
+③ **28 箱** = 7 SNR 带 × 4 宽度，`census_bins.py` / `census_mother_set.py`（采集覆盖度用）。
+11 带里有 18–20/20–22/22–24/24–26/26–30 的细分，7 带里没有（只有 `14-20`、`20-30`）。
+**v7/v8 的配额一律按 352 箱（部署桶）读**；用 176 箱或 7 带去核 §9.5/§25 的数会得到"看起来对、对不上"的结果。
 
 ```bash
 # 抽取前：每箱可用量（11 带 × 4 宽度 × 迭代档 × self/harq）
@@ -168,6 +176,43 @@ census_cliff.py    --dir /mnt/corpus/datasets_full_s2_mcs --json cliff.json
 `census_scan.py` 与 `census_176_bins.py` 给出完全相同的总数 **16,551,567**（self 14,768,814 / harq 1,782,753），
 迭代档 **1–6 16,227,861 / 7–10 236,197 / 11–15 69,820 / 16–20 17,689**（hard 合计 323,706）；
 `census_cliff.py` 给出悬崖 **102,543**、其中 hard **12,404** —— 与 §2、§9.3 的数字一致。
+
+### 8.4 2026-12-11 新增工具（v7/v8 工具链）
+
+v7/v8 这一轮把"普查 → 配额推演 → 构建 → 验收"整条链路都落成了可复跑的工具，全部在
+`lib/phy/upper/ai_signal_processors/depth3/ai_train/`：
+
+| 工具 | 作用 | 关键参数 | 本轮实测输出 |
+|---|---|---|---|
+| **`census_prb_buckets.py`** | 三母集按**部署分桶**统计（行/256QAM/24–30 dB）| `--dir`×3 | 25,155,535 行；桶 612（38–51）= 299,668 个 256QAM×24–30（§24.6）|
+| **`census_352_bins.py`** | **352 箱家底**（调制 × 8 桶 × 11 SNR × self/harq）；`--easy-hard` 拆 easy/hard | `--json` / `--easy-hard` / `--jobs` | self 22,804,338 / harq 2,351,197；easy/hard：self 22,456,093 / 348,245、harq 2,232,617 / **118,580**（§9.5、§25.5）|
+| **`census_cliff_v7.py`** | 悬崖带（256QAM×4–5×24–26）、A10 失分区（256QAM×38–51×24–30×rv0）、精确 PRB 4/5/6 | — | 悬崖 **251,704**（hard **25,978**）；失分区 **299,668**（hard 2,640、PRB=51 **101,627**）；**PRB 4 的 hard 率 16.7%**（§25.2）|
+| **`plan_quota_easyhard.py`** | 配额推演：floor ＋ 比例（权重 = 实测增益/单元）＋ 悬崖/失分区补充 ＋ 箱内稀缺优先 | `--base/--budget/--cliff/--region`、`--harq-share 0.14`、`--hard-harq-cap 0.5`、`--hard-self-cap 0.3` | v7：配额 720,000 / 实抽 719,895；v8：180,000 / 179,977 |
+| **`make_s2w2v7.py`** | v7/v8 构建器（一套代码两个版本）| `--version v7\|v8`、`--dry-run`、`--workers N`、`--unit-dedupe`（**默认关**）、`--limit-files` | v7 干跑 **719,895**、v8 干跑 **179,977**；v7 全量构建中 |
+| **`validate_dataset.py`** | 验收五项：352 箱 vs `plan.csv`、精确 PRB、1,956 单元覆盖、部署分布、完整性 | `--dataset`、`--plan`、`--reference`、`--deploy`、`--ruler-units` | v6 基线：PRB 差 0.53 pp、单元覆盖 **147/1,956（7.5%）**、部署 max Δ **7.78 pp**、0 重复 key |
+
+```bash
+# 1) 352 箱家底（含 easy/hard）
+census_352_bins.py --dir /mnt/corpus/datasets_full_w2 \
+                   --dir /mnt/corpus/datasets_full_s2_amc \
+                   --dir /mnt/corpus/datasets_full_s2_mcs \
+                   --json census_352_eh.json --jobs 8 --easy-hard
+# 2) 配额推演（floor＋比例＋悬崖/失分区）
+plan_quota_easyhard.py --json census_352_eh.json --budget 720000 --base 1300 \
+                       --cliff 30000 --region 20000 --out quota_v7.json
+# 3) 构建（先干跑，再全量；6 worker、低优先级）
+nice -n 19 make_s2w2v7.py --version v7 --dry-run
+nice -n 19 make_s2w2v7.py --version v7 --workers 6
+# 4) 验收
+validate_dataset.py --dataset data/datasets_s2w2v7 --plan data/datasets_s2w2v7/plan.csv \
+                    --reference data/datasets_s2w2v5 --deploy data/datasets_train_w2v3c \
+                    --ruler-units ruler_256qam_narrow_units.txt
+```
+
+**两条踩过的坑（写进工具了）**：
+1. `Pool` 的 worker 函数必须是**模块级**（`write_part` 一度定义在 `main()` 里 → `Can't pickle local object`，
+   v7 第一次构建因此崩在写入前）；
+2. 合并要**边合并边删分片**，否则 v7 的 87 GB 产物会同时占"分片＋成品"约 174 GB 磁盘。
 
 ---
 
