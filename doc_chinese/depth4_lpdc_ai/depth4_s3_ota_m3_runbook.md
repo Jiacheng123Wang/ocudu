@@ -526,6 +526,12 @@ PDCP 18 657/18 567 说明数据是通的。
 - 分析：`python3 lib/phy/upper/ai_signal_processors/depth4/ai_train/analyze_depth4_dump.py <dump>`，
   用 NumPy G=8/D=8 复算，对比模型 bits/CRC；判读见 D66。
 
+### 5.1w dump 默认路径
+
+- 不设 `OCUDU_DEPTH4_DUMP_DIR` 时默认 **`/tmp/depth4_dump`**（代码自己 mkdir）；
+- M3 脚本仍设成 `$LOG.dump`，便于和该腿日志放一起；
+- env 存在时以 env 为准。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

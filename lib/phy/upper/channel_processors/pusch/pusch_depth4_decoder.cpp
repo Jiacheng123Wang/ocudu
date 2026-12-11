@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <sys/stat.h>
 #include <vector>
 
 using namespace ocudu;
@@ -50,9 +51,12 @@ void dump_depth4_call(const char*                       dir,
                       const std::vector<__fp16>&        out_bits,
                       const bit_buffer&                 cb_data)
 {
+  // Default to /tmp/depth4_dump so a manually started gNB still captures the degenerate/CRC-fail calls;
+  // OCUDU_DEPTH4_DUMP_DIR (or the M3 script's $LOG.dump) overrides it.
   if ((dir == nullptr) || (*dir == '\0')) {
-    return;
+    dir = "/tmp/depth4_dump";
   }
+  ::mkdir(dir, 0755);
   static std::atomic<uint64_t> dump_seq{0};
   char                         path[1024];
   std::snprintf(path,

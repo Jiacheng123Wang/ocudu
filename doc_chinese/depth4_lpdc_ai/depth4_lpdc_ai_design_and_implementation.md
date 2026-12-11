@@ -2346,3 +2346,13 @@ depth4 helper: all-zero output with non-zero input; classical fallback
 
 下一步：重跑一条腿（`OCUDU_DEPTH4_DUMP_DIR` 已自动），抓到退化块后用 analyzer 分析，再决定是修模型/输入
 还是限制 P0 只放行 E=2592。
+
+---
+
+## D67. depth4 dump 加默认路径 `/tmp/depth4_dump`（2026-12-11）
+
+之前 dump 是纯 opt-in：不设 `OCUDU_DEPTH4_DUMP_DIR` 就不写；M3 脚本会自动设成 `$LOG.dump`，直接起 gNB
+则不会 dump。
+
+现在 `dump_depth4_call` 在 env 未设/为空时默认用 **`/tmp/depth4_dump`**，并自己 `mkdir`；`OCUDU_DEPTH4_DUMP_DIR`
+（或 M3 脚本的 `$LOG.dump`）仍然覆盖。这样直接起 gNB 也能抓到退化/CRC 失败块，不用记着设路径。
