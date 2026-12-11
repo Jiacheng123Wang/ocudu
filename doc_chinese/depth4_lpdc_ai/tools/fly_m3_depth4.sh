@@ -126,6 +126,7 @@ wait "$GNB_PID" 2>/dev/null
 kill "$KILLER" "$GRACE_PID" 2>/dev/null
 wait "$KILLER" "$GRACE_PID" 2>/dev/null
 
+{
 echo
 # The gNB config writes CU-CP/NGAP/RRC/PDU/GTP-U to log.filename (default /tmp/gnb.log); the console log
 # only carries the PHY summaries and the depth4 fprintf debug. Read BOTH, or an attach that worked reads
@@ -137,12 +138,12 @@ cat "$LOG" "$GNB_LOG" 2>/dev/null > "$DEPTH4_LOG"
 echo
 echo "=== M3 summary: console $LOG | gNB $GNB_LOG ==="
 echo "--- attach / NG / PDU (gNB file log) ---"
-for k in "NG Setup Procedure" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "PDUSessionResourceSetupRequest" "SRB1" "SRB2"; do
+for k in "NG Setup Procedure" "RRC Setup Procedure" "RRC Reconfiguration Procedure" "PDUSessionResourceSetupRequest" "PDUSessionResourceSetupResponse" "PDUSessionResourceReleaseResponse" "SRB1" "SRB2"; do
   n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
   printf '  %-34s %s\n' "$k" "${n:-0}"
 done
 echo "--- UE / data path (gNB file log) ---"
-for k in "F1 UE context created" "GTPU UL TX" "GTPU DL RX" "RLF detected" "UEContextReleaseRequest"; do
+for k in "F1 UE context created" "GTPU UL TX" "GTPU DL RX" "RLF detected" "UEContextReleaseRequest" "UEContextReleaseCommand" "rrcRelease"; do
   n=$(grep -ac "$k" "$SUMMARY_LOG" 2>/dev/null || true)
   printf '  %-34s %s\n' "$k" "${n:-0}"
 done
@@ -168,3 +169,4 @@ if ! grep -qa "\[ul_pipeline\]" "$LOG" 2>/dev/null; then
   echo "WARNING: no [ul_pipeline] summary in this log -- the gNB was killed before its normal shutdown." >&2
   echo "         Stop with one Ctrl-C and wait for 'Stopping...' / the summary." >&2
 fi
+} | tee -a "$LOG"

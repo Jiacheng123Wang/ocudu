@@ -1865,3 +1865,30 @@ LEG_CONFIG=configs/pinned_mcs04_rx60.yml \
 
 用默认 80/75 重跑 M3（`m3_b_leg2`），看 `RLF detected` 是否消失、`SE_PHR` 是否改善；UE 稳定后再 ping/iperf，
 然后 C 腿，最后 M4（更高 MCS 进 Z=96 包络）。
+
+---
+
+## D41. M3 第二次：80/75 修好 UL；release 是 SMF 的 PDU 会话释放，不是 gNB RLF（2026-12-11）
+
+### (a) 第二次结果（`pinned_mcs04_tx80_rx75.yml`）
+
+- `PUSCH ... tbs=528 crc=OK sinr=20.4dB`；`SE_PHR ph=[3..25)dB` ⇒ **80/75 把 UL 覆盖修好了**；
+- 新 UE（rnti 0x4603）**没有 RLF**；`PDUSessionResourceSetupResponse` 03:54:45.496 成功；
+- 03:54:51.573 `RRC Reconfiguration Procedure`，03:54:51.606 **`PDUSessionResourceReleaseResponse`**；
+- AMF 11:54:51.671 `Receive Update SM context(N2-RELEASED)`（来自 **SMF**），11:54:51.793 `N1-RELEASED`，
+  11:54:51.798 `Release SM Context`；UE 仍注册，**PDU 会话/DRB 被释放**。
+
+### (b) 结论
+
+- 首跑的 gNB RLF（60/50、`SE_PHR -27 dB`）**已被 80/75 解决**；
+- 第二次的 release 是 **SMF → AMF → gNB** 的 PDU 会话释放（gNB 只是响应），不是 gNB/UL/depth4；
+- ping 失败是因为 PDU 会话建立约 6 s 后就被核心释放；手机会重新注册/重建会话（AMF 日志开头是下一次 InitialUEMessage）；
+- 需要 211 上的 `smf.log`/`upf.log` 看 SMF 为什么发 `N2-RELEASED`（手机主动释放/SMF 策略/N4-UPF/N3 路由）；
+  gNB 侧没有可修项。
+
+### (c) 附带发现
+
+- `ul_ldpc_decode` 出现一次 `max=135041us`（p99 55ms，median 34us）；depth4 模型路径 0 命中，所以是经典链/
+  主机/USB 的偶发 stall，不是本次 release 的原因，M4 时一并记录；
+- M3 脚本的摘要原来只打到 stdout、不在日志里；已改成 `| tee -a "$LOG"`，并加了
+  `PDUSessionResourceReleaseResponse`/`UEContextReleaseCommand`/`rrcRelease` 计数。

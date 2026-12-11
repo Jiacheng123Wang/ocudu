@@ -126,6 +126,34 @@ OCUDU_DEPTH4_MODEL=... DRYRUN=1 SKIP_BUILD=1 \
 （`/tmp/gnb.log`）里，所以摘要把 attach 显示成 0。现在脚本给 gNB 传 `--log.filename "$LOG.gnb"`，
 摘要同时读 console（depth4 的 fprintf 调试、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
 
+### 5.1b 第二次（tx80/rx75）：UL 已好；release 来自 SMF 的 PDU 会话释放
+
+第二次（`m3_b_leg2`，`pinned_mcs04_tx80_rx75.yml`，2026-12-11 11:52）结果：
+
+| 证据（gNB 文件日志） | 结论 |
+|---|---|
+| `PUSCH: ... tbs=528 crc=OK sinr=20.4dB`；`SE_PHR ph=[3..25)dB` | **80/75 把 UL 修好了**；手机不再在最大功率 |
+| 新 UE（rnti 0x4603）没有 `RLF detected`；`PDUSessionResourceSetupResponse` 03:54:45.496 | attach + PDU 会话建立成功；首跑的 RLF 消失 |
+| 03:54:51.573 `RRC Reconfiguration Procedure`；03:54:51.606 **`PDUSessionResourceReleaseResponse`** | **gNB 是在响应 PDU 会话释放**，不是自己 RLF |
+| AMF 11:54:51.671 `Receive Update SM context(N2-RELEASED)`（来自 **SMF**）；11:54:51.793 `N1-RELEASED`；`Release SM Context` | **SMF → AMF → gNB** 的 PDU 会话释放；UE 仍注册，PDU 会话/DRB 被释放 |
+
+⇒ 这次不是 gNB/UL 的问题，而是**核心侧 SMF 发起的 PDU 会话释放**（会话建立约 6 s 后）。ping 失败是因为
+PDU 会话已经没了；手机会重新注册/重建会话（AMF 日志的开头就是下一次 `InitialUEMessage`）。
+
+需要查 **211 上的 SMF/UPF**：
+
+```bash
+ssh <user>@192.168.31.211
+grep -nE "PDU Session|N2 release|N4|Release|cause" /var/log/open5gs/smf.log | tail -50
+tail -50 /var/log/open5gs/upf.log
+```
+
+看 SMF 为什么发 `N2-RELEASED`：是手机主动释放、SMF 的策略/计时器，还是 N4/UPF 关联或 N3 路由问题。
+gNB 侧没有可修的；`depth4` 也不是原因（所有 gate 仍是 `full=13728` 等，Z≠96，模型 0 命中）。
+
+★ 另外 `ul_ldpc_decode` 有一次 `max=135041us`（p99 55ms，median 34us）的离群值；模型路径 0 命中，
+所以是经典链/主机或 USB 的偶发 stall，和这次 PDU 会话释放不是同一件事，但值得在 M4 时一起记录。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
