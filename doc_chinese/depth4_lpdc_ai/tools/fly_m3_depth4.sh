@@ -28,7 +28,9 @@ set -u
 NAME="${1:-m3_b_leg}"
 SECS="${2:-180}"
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
-CFG="${CFG:-$ROOT/configs/pinned_mcs04.yml}"
+# M3 default: MCS 4 + rx_gain 60 (the 2026-12-11 flight RLF'd on PUCCH/CSI with the
+# phone at -27 dB SE_PHR; the receive gain is the direct lever). CFG=... overrides.
+CFG="${CFG:-$ROOT/configs/pinned_mcs04_rx60.yml}"
 GNB="${GNB:-$ROOT/build/apps/gnb/gnb}"
 MODEL="${OCUDU_DEPTH4_MODEL:-}"
 LEG="${LEG:-b}"

@@ -1800,3 +1800,31 @@ fprintf、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
    与 `PDCP DRB1 DL` 是否成对出现；
 3. **UE churn**：3-PRB Msg3 的 HARQ 超时要随 UL 覆盖改善；若仍失败，再查 `pinned_mcs04` 的 Msg3 功率/PRB；
 4. UL 稳定后跑 M3 的 ping/iperf；再跑 C 腿；M4 用更高 MCS 进 Z=96 包络。
+
+---
+
+## D39. M3 增益：config 从 `pinned_mcs04`（tx60/rx50）切到 `pinned_mcs04_rx60`（tx60/rx60）；只动 rx（2026-12-11）
+
+### (a) 当时用的是哪个
+
+2026-12-11 M3 首跑用的是 **`configs/pinned_mcs04.yml`**（M3 脚本的默认；日志 header 也是它）：
+- `ru_sdr.tx_gain: 60`、`ru_sdr.rx_gain: 50`；
+- `cell_cfg.pusch.p0_nominal_with_grant: -76`；MCS 4（`min_ue_mcs = max_ue_mcs = 4`）。
+
+### (b) 为什么只动 rx，不动 tx
+
+首跑的证据是：手机已接入、PDU 会话已建、UL GTP-U 通，但最后 `RLF: 100 consecutive undecoded CSIs`、
+`SE_PHR -27 dB` ⇒ **手机在最大功率，gNB 听不到 PUCCH/CSI**。这是 **UL 接收**问题：
+
+- 提高 **`rx_gain` 50 → 60**（+10 dB）是直接杠杆；
+- **`tx_gain` 不动（60）**：抬高 tx 会让手机把 DL 路损估低、**减小** UL 功率（DL/UL 跷跷板），
+  正好和这里要的相反；
+- **`p0_nominal_with_grant` 不动（-76）**：调低只会让手机更省功率、gNB 收得更弱。
+
+### (c) 新 config 与用法
+
+- 新文件 **`configs/pinned_mcs04_rx60.yml`**：`pinned_mcs04.yml` 的副本，只把 `rx_gain: 50 → 60`；
+  header 记录首跑证据与推理；`--dryrun` 通过；
+- M3 脚本默认已切到它；`CFG=...` 可覆盖；
+- 观察 `epre/rsrp` 和 `SE_PHR`：若 epre 变正/B200 过载，回 55；若手机仍 -27 dB，试 65 和/或把手机移近；
+  只有 UE 不再 RLF，ping/iperf 才有意义。

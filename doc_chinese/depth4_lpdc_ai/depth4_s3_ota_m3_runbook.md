@@ -43,7 +43,7 @@ M3 只回答一件事：**在 depth4 二进制/模型已就位的链路上，手
 | 项 | 说明 |
 |---|---|
 | 电台/核心/手机 | B200 + 核心网（AMF `192.168.31.211`）+ 测试 SIM（PLMN `00101`）；手机在 gNB 启动后上电 |
-| gNB 配置 | 默认 `configs/pinned_mcs04.yml`（MCS 4，attach 稳）；`CFG=` 可换 |
+| gNB 配置 | 默认 **`configs/pinned_mcs04_rx60.yml`**（MCS 4；`tx_gain 60`、`rx_gain 60`，见 §5.2）；`CFG=` 可换 |
 | 模型 | **D=8** `.mlmodelc`（D=4 在速率匹配块上 0/5，见 M2 runbook） |
 | 二进制 | `build/apps/gnb/gnb`，必须带 depth4 seam；脚本默认重建 |
 | 权限 | `sudo` 可免密（gNB 要拿电台）；`script(1)` 在 PATH |
@@ -125,6 +125,26 @@ OCUDU_DEPTH4_MODEL=... DRYRUN=1 SKIP_BUILD=1 \
 脚本修正：首跑的摘要读的是**console 日志**，而 CU-CP/NGAP/RRC/PDU/GTP-U 在配置的 `log.filename`
 （`/tmp/gnb.log`）里，所以摘要把 attach 显示成 0。现在脚本给 gNB 传 `--log.filename "$LOG.gnb"`，
 摘要同时读 console（depth4 的 fprintf 调试、PHY）和 gNB 文件日志（attach/NG/PDU/GTP-U/RLF/PH）。
+
+### 5.2 增益调整（2026-12-11）
+
+| 项 | 旧（首跑） | 新（M3 默认） | 说明 |
+|---|---|---|---|
+| config | `configs/pinned_mcs04.yml` | **`configs/pinned_mcs04_rx60.yml`** | 只改 `ru_sdr.rx_gain` |
+| `tx_gain` | 60 | **60** | 不动：抬高 tx 会让手机把路损估低、**减小** UL 功率（DL/UL 跷跷板） |
+| `rx_gain` | 50 | **60** | +10 dB UL 接收；PUCCH/CSI 的直接杠杆 |
+| `p0_nominal_with_grant` | -76 | **-76** | 不动：调低只会让手机更省功率、gNB 收得更弱 |
+
+新 config 的 header 记录了首跑的 `RLF: 100 consecutive undecoded CSIs`、`SE_PHR -27 dB` 和这条推理。
+`--dryrun` 已通过。看 `epre/rsrp`：若 epre 变正/B200 过载，回 55；若手机仍 -27 dB，试 65 和/或把手机移近。
+
+```bash
+# 新默认（脚本已切到 pinned_mcs04_rx60.yml）
+OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m3_b_leg2 180
+
+# 想试更高 tx（DL 提升）时，自己复制一份改 tx_gain: 64，再 CFG=... 传入
+```
 
 ---
 

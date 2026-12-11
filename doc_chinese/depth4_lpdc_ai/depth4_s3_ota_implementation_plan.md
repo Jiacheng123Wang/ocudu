@@ -261,7 +261,9 @@ soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
 - C 腿：`--phy_pipeline npu --pusch_receiver_model <depth3 bundle>` + 同一个 depth4 decode；
 - 脚本做 stray-gNB 检查、默认重建 gNB、一次 SIGINT、摘要（attach 标记/depth4 覆盖/无线/`[ul_pipeline]`）；
 - gNB `--dryrun` 已在 B200 配置上通过；**空口 attach/数据待跑**（需要电台/核心/手机）；
-- M3 的 depth4 覆盖预计为 0（`pinned_mcs04` 的 TBS 小，attach 是 3-PRB Msg3）；覆盖留给 M4 的更高 MCS。
+- M3 的 depth4 覆盖预计为 0（`pinned_mcs04` 的 TBS 小，attach 是 3-PRB Msg3）；覆盖留给 M4 的更高 MCS；
+- 首跑诊断（D38）：attach/PDU 成功，ping 失败在 RLF/CSI（`SE_PHR -27 dB`）；**M3 默认 config 改为
+  `pinned_mcs04_rx60.yml`**（`tx_gain 60`、`rx_gain 60`；tx/p0 不动，避免 UL 跷跷板）。
 
 ---
 
