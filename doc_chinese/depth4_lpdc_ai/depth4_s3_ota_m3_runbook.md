@@ -210,6 +210,30 @@ ls -lt ./install/var/log/open5gs/
 3. 再跑 C 腿（`--phy_pipeline npu` + depth3 bundle）对照；D=8 的 ~8 ms 和 `ul_ldpc_decode` 的
    135 ms 离群值一起记录。
 
+### 5.1e M4 B 腿 iperf（2026-12-11 12:26，`pinned_mcs27` 80/75）
+
+运行：`m3_b_leg2_20261211_122654`，config **`pinned_mcs27.yml`**（MCS27/256QAM，tx80/rx75），
+commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU 会话稳定
+（`PDUSessionResourceReleaseResponse=0`）；首轮 UE 有 1 次 RLF/4 次 release，重入后稳定。
+
+| 方向 | GTP-U 字节 | 包数 | 约吞吐（354 s） |
+|---|---|---|---|
+| UL | **434.5 MB** | 307 175 | **≈9.8 Mbps** |
+| DL | **8.2 MB** | 154 920 | **≈0.19 Mbps** |
+
+- **上行 9.8 Mbps、下行 0.19 Mbps**：上行好，**下行明显弱**；`pinned_mcs27` 是 256QAM，下行受
+  手机 CQI/CSI、PDSCH 调度或 DL 功率影响，M4 要单独看下行。
+- depth4 仍然 **0 命中**：gate 是 `full=13728`（Z=208），没有 `full=6336`；模型覆盖要等 Z=96 的配置。
+- **gNB 没有在 180 s 停**：脚本里的 `pkill` 是普通用户发的，而 gNB 是 sudo/root，信号发不过去
+  （`.gnb` 涨到 414 MB，console 43.9 MB）。已修：脚本现在 `sudo -v` + `sudo pkill -INT`，并把
+  `depth4 gate` 调试限制在 Z=96 候选、加 `LOG_LEVEL=warning` 选项；**当前这个 gNB 需要手动停**：
+
+```bash
+sudo pkill -INT -f "build/apps/gnb/gnb"
+```
+
+停后会打印 `[ul_pipeline]`/`ul_ldpc_decode` 摘要（正常关机路径）。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

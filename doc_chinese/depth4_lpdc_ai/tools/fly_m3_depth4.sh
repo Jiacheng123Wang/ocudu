@@ -21,6 +21,8 @@
 #   LEG                         b (default) or c
 #   DEPTH3_BUNDLE               required for LEG=c, the depth3 .mlmodelc
 #   OCUDU_DEPTH4_STARTUP_GRACE_S default 30
+#   LOG_LEVEL                   gNB logger level (default info; set warning for a long iperf leg so the
+#                               per-packet PDCP/MAC lines do not grow the .gnb to hundreds of MB)
 #   SKIP_BUILD=1                use the binary already built
 #   DRYRUN=1                    only run the gNB --dryrun (argument check, no radio)
 set -u
@@ -112,16 +114,20 @@ echo "3) the leg stops with ONE SIGINT after ${SECS}s (or Ctrl-C once, then wait
 echo
 
 # One SIGINT at the end: SIGINT, never SIGKILL, because the summary comes from the normal shutdown path.
-( sleep "$SECS"; pkill -INT -f "$GNB -c" 2>/dev/null ) &
+# The gNB runs as root via sudo, so a plain pkill from this user cannot signal it (measured 2026-12-11:
+# the iperf leg kept running past SECS and the .gnb grew to 414 MB). Authenticate once for the outer tty;
+# the sudo inside script(1) still asks for the password once on its own pty.
+sudo -v || { echo "ERROR: sudo authentication failed" >&2; exit 1; }
+( sleep "$SECS"; sudo pkill -INT -f "$GNB -c" 2>/dev/null ) &
 KILLER=$!
 ( sleep "$GRACE"; echo "=== ${GRACE}s grace over: depth4 model path is now allowed; start the data test ===" ) &
 GRACE_PID=$!
 
 # script(1) gives the app a pty (line buffering) while tee records every byte; the gNB is stopped by
 # the pkill above, so this script survives to print the summary.
-script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --log.all_level info 2>&1 | tee -a "$LOG" &
+script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --log.all_level "${LOG_LEVEL:-info}" 2>&1 | tee -a "$LOG" &
 GNB_PID=$!
-trap 'pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
+trap 'sudo pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
 wait "$GNB_PID" 2>/dev/null
 kill "$KILLER" "$GRACE_PID" 2>/dev/null
 wait "$KILLER" "$GRACE_PID" 2>/dev/null

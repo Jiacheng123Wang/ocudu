@@ -17,7 +17,10 @@ namespace {
 bool depth4_eligible(const codeblock_metadata& metadata, unsigned msg_length, bool new_data, crc_generator_poly crc_poly)
 {
   const bool model_ready = depth4_model_ready();
-  if (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr) {
+  // The debug line is printed for the Z=96 candidates only: every other geometry is a guaranteed gate
+  // reject, and printing it per codeblock turns a multi-minute iperf leg into tens of MB of noise
+  // (measured 2026-12-11: 43.9 MB of console for a 5.9 min leg).
+  if ((std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr) && (metadata.cb_specific.full_length == 66U * 96U)) {
     std::fprintf(stderr,
                  "depth4 gate: model=%d new_data=%d bg=%d rv=%u full=%u rm=%u Nref=%u msg=%u crc=%u\n",
                  model_ready, new_data, static_cast<int>(metadata.tb_common.base_graph), metadata.tb_common.rv,

@@ -1951,3 +1951,35 @@ M3 只证明"带 depth4 seam 的 B 腿能接入、能跑数据"；模型覆盖�
 12:17 那次失败是 `sudo: a password is required`（`script` 里的 sudo 要现场输密码）；12:18 输入后正常。
 runbook §5.1d 记录；M4 先跑 `pinned_mcs27` 的 iperf（B 腿吞吐/稳定性），再换 Z=96 配置测 depth4 覆盖，
 最后 C 腿（`--phy_pipeline npu` + depth3 bundle）对照。
+
+---
+
+## D44. M4 B 腿 iperf：UL 9.8 Mbps / DL 0.19 Mbps；depth4 仍 0；gNB 停止/日志修正（2026-12-11）
+
+### (a) iperf（B 腿，`pinned_mcs27`，tx80/rx75）
+
+`m3_b_leg2_20261211_122654`，commit `7dbf970893`，最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`，
+PDU 会话稳定（`PDUSessionResourceReleaseResponse=0`）；首轮 UE 1 次 RLF/4 次 release，重入后稳定。
+
+| 方向 | GTP-U 字节 | 包数 | 约吞吐（354 s） |
+|---|---|---|---|
+| UL | **434.5 MB** | 307 175 | **≈9.8 Mbps** |
+| DL | **8.2 MB** | 154 920 | **≈0.19 Mbps** |
+
+- **上行好、下行明显弱**（256QAM；下行受 CQI/CSI、PDSCH 调度/DL 功率影响）；M4 要单独看下行；
+- depth4 仍然 0 命中：gate 是 `full=13728`（Z=208），没有 `full=6336`；模型覆盖留给 Z=96 配置。
+
+### (b) gNB 没有按 SECS 停止
+
+脚本的 `pkill` 是普通用户发的，而 gNB 通过 sudo 以 root 运行，信号发不过去；iperf 腿继续跑，
+`.gnb` 414 MB、console 43.9 MB。已修：
+- 脚本 `sudo -v` + `sudo pkill -INT`（外层 tty；`script(1)` 里的 sudo 仍会单独要一次密码）；
+- `depth4 gate` 调试只打印 **Z=96 候选**（`full_length == 6336`）；`LOG_LEVEL=warning` 可压掉逐包的
+  PDCP/MAC 日志（iperf 腿用）。
+当前这次 gNB 需要手动停：`sudo pkill -INT -f "build/apps/gnb/gnb"`；停后会走正常关机并打印
+`[ul_pipeline]`/`ul_ldpc_decode`。
+
+### (c) 下一步
+
+M4：C 腿（`--phy_pipeline npu` + depth3 bundle）对照；Z=96 配置（5 PRB/64QAM/TBS 261）测 depth4
+gate/CRC/回退/时延；下行弱单独查 CQI/CSI/PDSCH/DL 功率；`ul_ldpc_decode` 的 135 ms 离群值一起记录。
