@@ -53,7 +53,11 @@ PLANS = {
     # v7a: the incremental supplement. The 59 measured regressions of A10/A11 fall in
     # 256QAM x 38-51 PRB, and 5 of them BELOW 24 dB (22-24: 4, 20-22: 1), which the v7 plan left
     # unsupplemented. This set adds only those cells, to be trained as the union "v7,v7a".
-    "v7a": dict(budget=15_000, floor=0, cliff=0, region=0,
+    # Only the cells that the measurements point at. `file_pool` keeps the draw inside the files
+    # that actually hold those cells: 15k rows spread over 2 800 files would decompress every leg in
+    # the corpus for a handful of rows each (measured: ~8 h), while the candidates are concentrated
+    # -- two files already hold 15,474 of them.
+    "v7a": dict(budget=15_000, floor=0, cliff=0, region=0, file_pool=2.0,
                 explicit={"256QAM|612|22-24": 10_000, "256QAM|612|20-22": 5_000}),
 }
 # the gain-per-unit weights of memo sections 16.4 / 19.3 P2, on the bucket axis
@@ -342,6 +346,30 @@ def main():
     total_pref = sum(len(v) for v in pref.values())
     print(f"preferred candidates {total_pref:,}", flush=True)
 
+    # THE FILE POOL OF AN EXPLICIT PLAN. Candidates for a single cell cluster in a few legs, and the
+    # write cost is per FILE (four zip members are decompressed to reach the selected rows), not per
+    # row. Keeping the draw inside the densest files turns an eight-hour build into minutes.
+    if plan.get("explicit"):
+        cells = set(plan["explicit"])
+        per_file = collections.Counter()
+        for (mod, bi, sb, kind, hard), codes in pref.items():
+            if f"{mod}|{BUCKETS[bi]}|{sb}" in cells:
+                for code in codes:
+                    per_file[code // 2_000_000] += 1
+        need = int(sum(plan["explicit"].values()) * plan.get("file_pool", 2.0))
+        allowed, acc = set(), 0
+        for fi, count in per_file.most_common():
+            allowed.add(fi)
+            acc += count
+            if acc >= need or len(allowed) >= 40:
+                break
+        for key in list(pref):
+            mod, bi, sb, kind, hard = key
+            if f"{mod}|{BUCKETS[bi]}|{sb}" in cells:
+                pref[key] = [code for code in pref[key] if code // 2_000_000 in allowed]
+        print(f"file pool {len(allowed)} files holding {acc:,} candidates for {sum(plan['explicit'].values()):,} rows",
+              flush=True)
+
     # availability per bin, then the quota plan
     bins = collections.defaultdict(lambda: [0, 0, 0, 0])   # self_easy, self_hard, harq_easy, harq_hard
     for (mod, bi, sb, kind, hard), rows in pref.items():
@@ -357,7 +385,7 @@ def main():
     quota = {}
     for key, (se, sh, he, hh) in bins.items():
         mod, bi, sb = key
-        k = f"{mod}|{bi}|{sb}"
+        k = f"{mod}|{BUCKETS[bi]}|{sb}"     # the plan keys carry the bucket WIDTH, not its index
         q = quota_str.get(k, 0)
         if plan.get("explicit"):
             quota[key] = min(q, se + sh + he + hh)
@@ -416,6 +444,9 @@ def main():
 
 
     tasks = list(groups.items())
+    if not tasks:
+        raise SystemExit("nothing selected: check that the quota keys match the plan "
+                         "(bucket WIDTH in the key, not the bucket index)")
     t0 = time.time()
     with Pool(args.workers) as pool:
         results = dict(pool.map(write_part, tasks))
