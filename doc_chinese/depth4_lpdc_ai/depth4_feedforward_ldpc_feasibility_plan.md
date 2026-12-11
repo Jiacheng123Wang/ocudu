@@ -64,11 +64,12 @@ IEEE 11460731（2026）：**Graph Neural Network Approaches to LDPC Decoding in 
 
 ### 1.3 全文获取（Phase 0 的第一件事）
 
-- #8 在 IEEE 付费墙；**Phase 0 必须拿到全文**（机构 VPN/图书馆/作者主页/ResearchGate），提取：
-  T（迭代/层数）、d（隐藏维）、消息函数（MLP/GRU/LSTM）、节点更新、训练数据/SNR、码型/Z、BP 基线迭代数、时延。
-- 若拿不到全文：用 **Cammerer GNN（arXiv 2207.14742，已下载）** 复现同族架构，明确标注"非 #8 精确复现"；
-  这仍是有效的可行性判据，但不能声称"复现了 #8"。
-- 备选：给作者发邮件要 preprint；或找同作者的其他开放版本。
+★ **#8 全文已获取**：`ref_paper/Graph_Neural_Network_Approaches_to_LDPC_Decoding_in_5G_6G_Communications_2026_IEEE.pdf`。
+Phase 0 直接从全文提取：T（迭代/层数）、d（隐藏维）、消息函数（MLP/GRU/LSTM）、节点更新、训练数据/SNR、
+码型/Z、BP 基线迭代数、时延。
+
+- 若全文中的某些细节仍缺失，用 **Cammerer GNN（arXiv 2207.14742，已下载）** 补同族实现，并明确标注差异；
+- #8 的"时延未知"仍需在 Phase 1 实测（论文很可能只报 GPU 训练/复杂度）。
 
 ---
 

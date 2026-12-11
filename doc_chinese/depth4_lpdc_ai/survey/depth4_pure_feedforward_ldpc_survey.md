@@ -51,7 +51,7 @@
 | 5 | **ECCM** `Hybrid_Mamba_Transformer_Decoder_for_Error_Correcting_Codes_Cohen_Nachmani_2025_arXiv.pdf` | Mamba + Transformer 混合 | BCH/LDPC/Polar/MacKay | BP、AR BP、ECCT、AECCT、CrossMPT | 在长码上优于 ECCT/CrossMPT | 仍是码结构/迭代；不是纯前向；码长仍有限 |
 | 6 | **TransCoder** `TransCoder_A_Transformer_Based_Neural_Enhancement_Framework_for_Channel_Codes_Kurmukova_Gunduz_2025_arXiv.pdf` | block-attention 增强，**不替代**经典解码器 | LDPC/BCH/Polar/Turbo | 经典解码器、AECCT、CrossMPT | 提升现有 ECC 的 BLER | 不是独立解码器；依赖经典解码器；不是纯前向 |
 | 7 | **Model-Free BICM**（IEEE 11790352，未下载） | SBND；MLP/RNN/transformer | 短码 + BICM | 经典/神经 | 短码上有效；给出延迟对比 | 综述段明确：MLP 全码本只到 **~20 bit**；不是 5G NR 长度 |
-| 8 | **GNN for 5G/6G LDPC**（IEEE 11460731，未下载） | GNN + MLP/GRU/LSTM 消息传递 | 5G NR LDPC | BP/MS | 声称在 5G NR LDPC 上优于 BP | 仍是图消息传递；不是纯前向；成本/码长细节需看全文 |
+| 8 | **GNN for 5G/6G LDPC**（IEEE 11460731，本地 PDF） | GNN + MLP/GRU/LSTM 消息传递 | 5G NR LDPC | BP/MS | 声称在 5G NR LDPC 上优于 BP | 仍是图消息传递；不是纯前向；成本/码长细节需看全文 |
 | 9 | **5G-NR 卷积 LDPC**（Elsevier 2025，未下载） | 卷积/神经 BP，绑定 Tanner 图 | 5G-NR PB-QC LDPC，Nakagami-m | BP | 衰落信道下更稳 | 仍是 BP 类/图结构；不是纯前向 |
 | 10 | **博士论文** `Contribution_to_Neural_Decoding_of_Linear_Block_Codes_Ahmad_2025_PhD_Thesis.pdf` | 校验子神经解码 + BP 增强 | 线性分组码 | BP | 系统综述 SBND/MRBP | 主要在短/中码；不是 5G NR 纯前向 |
 | 11 | **JICCE GNN** `Intelligent_LDPC_Decoding_Using_Graph_Neural_Networks_for_Beyond_5G_2025_JICCE.pdf` | GNN 消息传递 | LDPC（B5G） | BP | 大 SNR 范围更好 | 仍是图消息传递；不是纯前向 |
@@ -128,7 +128,7 @@
 | ECCM, Cohen & Nachmani, 2025 | https://arxiv.org/abs/2505.17834 | `Hybrid_Mamba_Transformer_Decoder_for_Error_Correcting_Codes_Cohen_Nachmani_2025_arXiv.pdf` |
 | TransCoder, Kurmukova & Gündüz, 2025 | https://arxiv.org/abs/2511.22539 | `TransCoder_A_Transformer_Based_Neural_Enhancement_Framework_for_Channel_Codes_Kurmukova_Gunduz_2025_arXiv.pdf` |
 | Model-Free Neural Decoding for BICM, 2026 | https://ieeexplore.ieee.org/document/11790352 | 未下载（IEEE 付费墙）；仅 URL |
-| GNN Approaches to LDPC in 5G/6G, 2026 | https://ieeexplore.ieee.org/document/11460731 | 未下载（IEEE 付费墙）；仅 URL |
+| GNN Approaches to LDPC in 5G/6G, 2026 | https://ieeexplore.ieee.org/document/11460731 | `Graph_Neural_Network_Approaches_to_LDPC_Decoding_in_5G_6G_Communications_2026_IEEE.pdf` |
 | Efficient convolutional LDPC for 5G-NR, 2025 | https://www.sciencedirect.com/science/article/abs/pii/S1874490725003556 | 未下载（Elsevier 付费墙）；仅 URL |
 | PhD thesis, Ahmad, 2025 | https://theses.hal.science/tel-05422608v1/file/2025IMTA0515_Ismail_Ahmad.pdf | `Contribution_to_Neural_Decoding_of_Linear_Block_Codes_Ahmad_2025_PhD_Thesis.pdf` |
 | JICCE GNN, 2025 | https://www.jicce.org/journal/download_pdf.php?doi=10.56977/jicce.2025.23.4.227 | `Intelligent_LDPC_Decoding_Using_Graph_Neural_Networks_for_Beyond_5G_2025_JICCE.pdf` |
