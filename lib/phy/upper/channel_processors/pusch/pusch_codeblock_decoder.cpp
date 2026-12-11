@@ -6,6 +6,7 @@
 
 #include "ocudu/ocudulog/ocudulog.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <mutex>
@@ -28,6 +29,11 @@ namespace {
 std::once_flag depth4_once;
 std::unique_ptr<metal::coreml_nn_engine> depth4_engine;
 bool depth4_ready = false;
+
+/// Coverage counters for the OTA report: eligible attempts and model-CRC successes. An eligible attempt that
+/// fails its CRC falls back to the classical decoder, so it is an attempt but not a success.
+std::atomic<uint64_t> depth4_attempts{0};
+std::atomic<uint64_t> depth4_successes{0};
 
 void init_depth4_engine()
 {
@@ -113,7 +119,11 @@ bool depth4_decode(bit_buffer&                       cb_data,
   metal::coreml_nn_engine::depth4_output out;
   out.soft = reinterpret_cast<uint16_t*>(out_soft.data());
   out.bits = reinterpret_cast<uint16_t*>(out_bits.data());
+  const uint64_t attempt = ++depth4_attempts;
   if (!depth4_engine->predict_depth4(in, out)) {
+    if ((attempt == 1) || ((attempt % 100U) == 0)) {
+      ocudulog::fetch_basic_logger("PHY").info("depth4: attempt={} model_call=FAIL (classical fallback)", attempt);
+    }
     return false;
   }
 
@@ -125,7 +135,15 @@ bool depth4_decode(bit_buffer&                       cb_data,
     cb_data.insert((static_cast<float>(out_bits[i]) >= 0.5F) ? 1U : 0U, i, 1);
   }
   const unsigned nof_significant = nof_bits - metadata.cb_specific.nof_filler_bits;
-  return crc->calculate(cb_data.first(nof_significant)) == 0;
+  const bool     crc_ok        = (crc->calculate(cb_data.first(nof_significant)) == 0);
+  if (crc_ok) {
+    ++depth4_successes;
+  }
+  if ((attempt == 1) || ((attempt % 100U) == 0)) {
+    ocudulog::fetch_basic_logger("PHY").info("depth4: attempts={} successes={} last={}",
+                                             attempt, depth4_successes.load(), crc_ok ? "ok" : "fallback");
+  }
+  return crc_ok;
 }
 
 } // namespace
