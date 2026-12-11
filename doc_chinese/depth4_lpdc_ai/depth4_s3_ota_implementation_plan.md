@@ -80,6 +80,36 @@ codeblock_decode(cb_id)
 ★ 这个接缝**不跳过** `new_data`/demux/demod，因此会多一次 CPU 解码器准备；对"参考臂"可接受，
 且改动最小、回退最容易。等参考数据拿到后，再评估 P0 §2 的"真正跳过"版本。
 
+### 1.1b 前端 switch：复用现有 gNB 配置（不新增开关）
+
+T-F 网格 → LLR 这一段，代码里**已经有** depth3 与 CPU/classic 的切换，不需要新造环境变量：
+
+| 开关 | 取值 | 含义 |
+|---|---|---|
+| `--phy_pipeline` | `cpu` / `cpu_gpu` / `gpu` / `npu` | PHY 模块（FFT/CE/EQ/demod）的 CPU/GPU 分配；`npu` = **整个 PHY 在 CPU + 网络在 ANE** |
+| `--pusch_receiver_backend` | `auto` / `classic` / `ai` | T-F→LLR 用经典（CPU/按模块）还是 depth3 网络 |
+| `--pusch_receiver_model` | `.mlmodelc` | depth3 模型；`ai` 未给时用 build 默认 |
+| `OCUDU_DEPTH4_MODEL` | `.mlmodelc` | **decode-only** 模型；未设 = 解码走经典 |
+| `OCUDU_DEPTH4_COMPUTE_UNITS` | `all` / `cpu_gpu` / `cpu_ne` / `cpu` | decode-only 模型的 Core ML 请求档位（与 `--phy_pipeline` 独立） |
+
+★ 关键约束（代码已实现，见 `du_low_phy_pipeline.h`）：
+
+- `--phy_pipeline npu` **隐含 `pusch_receiver_backend=ai`**（PHY 在 CPU、depth3 在 ANE）；此时再显式 `--pusch_receiver_backend classic` 是**冲突**，不是覆盖；
+- `--phy_pipeline cpu` **禁止** depth3 AI 接收机（AI 是 offload）；但 **decode-only 模型不在这个矩阵里**——它是解码段的一次 Core ML 调用，可以用 `OCUDU_DEPTH4_MODEL` 单独打开；
+- 因此"CPU 前端 + decode-only 模型"= `--phy_pipeline cpu --pusch_receiver_backend classic` + `OCUDU_DEPTH4_MODEL=...`，不需要新开关。
+
+### 1.1c OTA 四条腿（建议按这个顺序）
+
+| 腿 | 前端（T-F→LLR） | decode | 用途 |
+|---|---|---|---|
+| **A 基线** | `--phy_pipeline cpu --pusch_receiver_backend classic` | 经典 | 全 CPU 经典基线；整跳时延下界 |
+| **B 目标折衷** | 同 A（CPU 前端） | **decode-only** + 失败回退经典 | 用户要的"CPU 前端省总时间 + AI 解码"参考臂 |
+| **C 最终目标对照** | `--phy_pipeline npu`（depth3 在 ANE，PHY 在 CPU） | **decode-only** + 回退 | 最终目标的前端 + AI 解码；与 B 比总时间 |
+| **D 可选** | `--phy_pipeline cpu_gpu`（按模块 GPU） | 经典 | 只用于确认"GPU 前端不一定更快" |
+
+★ B 是本次 OTA 的主腿；C 是"最终目标"的对照；A 是基线；D 可选。
+★ 每条腿都记录：前端实现、decode 后端、整跳 p50/p99、模型覆盖率/回退率、attach/iperf。
+
 ### 1.2 模型输入装配
 
 `rm_buffer` 是 **码字序**、长度 `cb_length = 66Z`（BG1；从打孔后第 2 列算起）。
@@ -166,7 +196,7 @@ soft_full[2Z .. 68Z)    = rm_buffer  // 66Z，码字序
 | 模型成功率 | 模型 CRC OK / 模型尝试 |
 | 经典回退率 | 回退次数 / 模型尝试 |
 | 模型 p50/p99 | `predict_depth4` 的 `last_predict_us`（或包一层计时） |
-| 整跳时延 | 现有 `ul_pipeline_probe`/`pusch_decoder_result` |
+| 整跳时延 | 现有 `ul_pipeline_probe`/`pusch_decoder_result`；按前端腿（A/B/C）分开 |
 | 吞吐/attach | iperf、attach 日志 |
 | 失败样本 | 保存 `soft`/bits/CRC 的失败块（可选，小文件） |
 
