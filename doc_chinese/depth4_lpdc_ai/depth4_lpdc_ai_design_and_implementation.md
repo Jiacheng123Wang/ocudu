@@ -2048,3 +2048,20 @@ C 腿的 3-PRB Msg3 是 depth3 最弱的地方；先确认能 attach，再跑 ip
 
 下一步：确认 C 腿 attach 标记；换带窄带 buckets 的 bundle（如 `CeB36_e120d`）；或先让
 `OCUDU_DEPTH3_FALLBACK` 用默认值兜住 attach、把 iperf 跑通，再切回 PURE 测 AI 臂。
+
+---
+
+## D48. C 腿跑完：RRC 起来但无 PDU/数据；depth3 612-wide 预测 2.3–2.6 ms、UL pipeline 3.3 ms（2026-12-11）
+
+`m3_depth4_c_m4_c_iperf_20261211_130152`（13:01–13:04，正常退出）：
+
+- `RRC Setup Procedure` 2，但 **`PDUSessionResourceSetup*`/`GTPU`/`PDCP DRB1`/`SE_PHR` 全 0**，`RLF detected` 2
+  ⇒ C 腿只到 RRC，**没有 PDU 会话/用户面**，iperf 没通；
+- `depth3-timing`：612×27 500 / 54 000 forwards，**mean predict 2281 / 2651 µs**；
+- `ul_pipeline` median **3353 µs**、p99 4589、p99.9 5917，`>=4ms` **24 643**；`stale` **12**（mean 12.3ms、max 50.3ms）；
+  B 腿同 config/iperf 是 642 µs/821/885、`>=4ms` 2、stale 5 ⇒ **C 腿慢约 5.2×**；
+- `ul_ldpc_decode` 76/159/**126 406 µs**；126 ms 仍是经典/主机长尾，不是 depth3；
+- 与“`SeAllocV6_e120swa` 缺窄带 buckets、3-PRB Msg3 走 full-band、PURE 不兜底”一致。
+
+下一步：换带窄带 buckets 的 bundle（`CeB36_e120d`）或让 `OCUDU_DEPTH3_FALLBACK` 默认兜住 attach，先把 C 腿用户面
+跑通；再评估 612-wide depth3 的 2.3–2.6 ms 是否需要 bucketed/更快的模型。**当前 C 腿不能作为 iperf 对照。**

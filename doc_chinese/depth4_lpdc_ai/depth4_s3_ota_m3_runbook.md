@@ -265,6 +265,31 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
    让经典链兜住 attach，先把 iperf 跑通，再切回 PURE 测 AI 臂；
 4. 任一步都要看 `depth3 timing`/`ul_pipeline`，和 B 腿同口径对比。
 
+### 5.1h C 腿跑完：RRC 起来了但无 PDU/数据；depth3 612-wide 预测 2.3–2.6 ms，UL pipeline 3.3 ms
+
+`m3_depth4_c_m4_c_iperf_20261211_130152`（13:01–13:04，正常退出）：
+
+| 指标 | C 腿 | B 腿（同 config/iperf） |
+|---|---|---|
+| `RRC Setup Procedure` | 2 | — |
+| `PDUSessionResourceSetup*` / `GTPU` / `PDCP DRB1` / `SE_PHR` | **全 0** | 有（9.8 Mbps） |
+| `RLF detected` | **2** | 1（首轮） |
+| `ul_pipeline` median / p99 / p99.9 | **3353 / 4589 / 5917 µs** | 642 / 821 / 885 µs |
+| `ul_pipeline` `>=4ms` | **24 643** | 2 |
+| `stale`（span>8ms） | **12**；mean 12.3ms；max 50.3ms | 5 |
+| `ul_ldpc_decode` median / p99 / max | 76 / 159 / **126 406 µs** | 73 / 168 / 132 353 µs |
+| `depth3-timing` | 612×27 500 / 54 000 forwards；**mean predict 2281 / 2651 µs** | — |
+
+结论：
+- **C 腿 attach 只到 RRC，没有 PDU 会话/用户面**；iperf 没通。RRC Setup 2 后 RLF，和“`SeAllocV6_e120swa` 缺窄带 buckets、
+  3-PRB Msg3 走 full-band、PURE 不兜底”一致；
+- **C 腿的 depth3 前端本身很慢**：612-wide full-band 预测 2.3–2.6 ms，UL pipeline 中位 3.3 ms（B 腿 642 µs，约 5.2×），
+  `>=4ms` 24 643 个，stale 12；1 ms slot 下这个前端不可能带 iperf；
+- `126 ms` 的 `ul_ldpc_decode` 仍是经典/主机长尾（和 B 腿同类），不是 depth3。
+
+下一步：先换带窄带 buckets 的 bundle（`CeB36_e120d`）或让 `OCUDU_DEPTH3_FALLBACK` 默认兜住 attach，
+把 C 腿的用户面跑通；再评估 612-wide depth3 的 2.3–2.6 ms 是否需要 bucketed/更快的模型。**当前 C 腿不能作为 iperf 对照**。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
