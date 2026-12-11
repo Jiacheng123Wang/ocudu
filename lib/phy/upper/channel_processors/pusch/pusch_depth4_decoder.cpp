@@ -119,12 +119,32 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
     cb_data.insert((static_cast<float>(out_bits[i]) >= 0.5F) ? 1U : 0U, i, 1);
   }
   const unsigned nof_significant = nof_bits - nof_filler_bits;
-  const bool     crc_ok          = (crc->calculate(cb_data.first(nof_significant)) == 0);
-  if (debug) {
-    unsigned ones = 0;
-    for (unsigned i = 0; i != nof_bits; ++i) {
-      ones += cb_data.extract<uint8_t>(i, 1);
+  unsigned       ones            = 0;
+  for (unsigned i = 0; i != nof_bits; ++i) {
+    ones += cb_data.extract<uint8_t>(i, 1);
+  }
+  // The all-zero CB is a valid CRC codeword (its CRC is 0), so a crc=1 on all-zero bits does not prove the
+  // model decoded the transmitted data. If the input carries any negative LLR (a transmitted 1) and the model
+  // still returns all-zero, reject and let the classical decoder run; the all-zero padding CB has a
+  // non-negative input and is still accepted. (Measured 2026-12-11: free-AMC Z=96 legs produced repeated
+  // ones=0 crc=1 blocks with non-zero input while real blocks had ones~900.)
+  if (ones == 0) {
+    bool any_negative = false;
+    for (unsigned i = 0; i != rm_buffer.size(); ++i) {
+      if (rm_buffer[i].to_int() < 0) {
+        any_negative = true;
+        break;
+      }
     }
+    if (any_negative) {
+      if (debug) {
+        std::fprintf(stderr, "depth4 helper: all-zero output with non-zero input; classical fallback\n");
+      }
+      return false;
+    }
+  }
+  const bool crc_ok = (crc->calculate(cb_data.first(nof_significant)) == 0);
+  if (debug) {
     std::fprintf(stderr, "depth4 helper: nof_bits=%u filler=%u significant=%u ones=%u crc=%d\n",
                  nof_bits, nof_filler_bits, nof_significant, ones, crc_ok);
   }

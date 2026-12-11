@@ -2214,3 +2214,40 @@ depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
 - 想给 23–24 PRB（Z=96）不能直接设，只能间接：更大 BSR（连续 iperf）、换更小的小区带宽/更低 MCS，
   或换 **6 PRB + MCS16/17** 让 TBS≈261（Z=96）。
 - 以 `.gnb` 的 `PUSCH: ... prb= ... tcr= ... tbs= ...` 为准，目标 `full=6336`。
+
+---
+
+## D58. 自由 AMC 的 Z=96：gate/helper 成功，但出现 `ones=0 crc=1` 全零块（2026-12-11）
+
+自由 AMC 腿（`pinned_mcs27`，MCS/PRB 由调度器决定）开始产生 Z=96：
+
+```
+depth4 gate: ... full=6336 rm=2304/2592 ... eligible=1 reason=ok
+depth4 helper: enter z=96 rm=6336 ready=1; predicted=1
+depth4 helper: nof_bits=2112 filler=72 significant=2040 ones=0 crc=1
+```
+
+- 成功的是 `eligible=1 → predicted=1 → crc=1`；
+- 但有些块 `ones=0`：**全零 CB 的 CRC 恒为 0**，`crc=1` 不能证明模型解出了真实数据；
+  可能是空/填充 TB，也可能是模型退化为全零。判据是 **TB 级 CRC**；
+- 之前 `ones=870 crc=1` 是真实解码。
+
+## D59. 更多 Z=96：真实解码 + 一次模型 CRC 失败 + rv≠0 正确拒绝（2026-12-11）
+
+- 真实解码：`ones=966/922/960/890/...`、`crc=1`；
+- **模型失败**：`ones=892 crc=0` ⇒ `depth4_decode_bits` 返回 false，经典 LDPC 回退（安全网生效）；
+- **rv≠0**：`depth4 gate ... rv=2/3/1 ... eligible=0 reason=not_new_data` ⇒ 走经典，符合 P0 只支持
+  `new_data + rv=0`；
+- 仍有 `ones=0 crc=1` 的块（全零，TB CRC 待查）。
+
+## D60. 自由 AMC 稳定出 Z=96；加“全零输出保护”（2026-12-11）
+
+最新一批：真实解码 `ones=888–968`、`crc=1` 多次；`ones=0 crc=1` 仍多次；AMC grant 覆盖 QPSK/16QAM/64QAM/
+256QAM、2–51 PRB。
+
+已加保护（`depth4_decode_bits`）：若模型输出全零 (`ones==0`) 且输入 `rm_buffer` 中存在负 LLR（发送过 1），
+则**拒绝并回退经典**；全零填充 CB（输入非负）仍然接受。这样 `ones=0` 的退化结果不会因“全零 CRC=0”被
+`last_depth4=true` 误当成功。
+
+下一步：整腿统计 `ldpc_decoder_type="depth4"` 的真实块/`crc=0`/全零/回退；查这些全零块的 TB CRC；
+B 腿经典同口径对比；C 腿；扩 Z。

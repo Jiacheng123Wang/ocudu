@@ -468,6 +468,20 @@ depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
   更低的 MCS 让同样的 TBS 落在 24 PRB 内；或者换 **6 PRB + MCS16/17** 让 TBS≈261（Z=96）。
 - 最终仍以 `.gnb` 的 `PUSCH: ... prb= ... tcr= ... tbs= ...` 为准，目标 `full=6336`。
 
+### 5.1q 自由 AMC 的 Z=96：真实解码、模型失败、rv≠0、全零块
+
+- **真实解码**：`ones=888–968`、`crc=1`，多个 AMC grant（QPSK/16QAM/64QAM/256QAM、2–51 PRB）；
+- **模型失败**：`ones=892 crc=0` ⇒ 经典 LDPC 回退（安全网）；
+- **rv≠0**：`eligible=0 reason=not_new_data` ⇒ 经典，符合 P0；
+- **`ones=0 crc=1`**：全零 CB 的 CRC 恒为 0，不能证明解码正确；可能是空/填充 TB，也可能是模型退化。
+  判据是 **TB 级 CRC**。
+
+已加**全零输出保护**：模型输出全零且输入 `rm_buffer` 有负 LLR（发送过 1）时拒绝、回退经典；
+全零填充 CB（输入非负）仍接受。这样不会把退化的全零结果当成成功。
+
+下一步：整腿统计 `ldpc_decoder_type="depth4"` 的真实块/`crc=0`/全零/回退；查全零块的 TB CRC；
+B 腿经典同口径对比；C 腿；扩 Z。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
