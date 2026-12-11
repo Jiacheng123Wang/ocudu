@@ -36,6 +36,7 @@ W2 = "/mnt/corpus/datasets_full_w2"
 S2 = "/mnt/corpus/datasets_full_s2_amc"
 MCS = "/mnt/corpus/datasets_full_s2_mcs"
 V5 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v5"
+V7 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v7"
 V6 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v6"
 
 BUCKETS = [108, 180, 252, 324, 396, 468, 540, 612]
@@ -49,6 +50,11 @@ REGION_BINS = [("256QAM", 612, "24-26"), ("256QAM", 612, "26-30")]
 PLANS = {
     "v7": dict(budget=720_000, floor=1_300, cliff=30_000, region=20_000),
     "v8": dict(budget=180_000, floor=300, cliff=5_000, region=4_000),
+    # v7a: the incremental supplement. The 59 measured regressions of A10/A11 fall in
+    # 256QAM x 38-51 PRB, and 5 of them BELOW 24 dB (22-24: 4, 20-22: 1), which the v7 plan left
+    # unsupplemented. This set adds only those cells, to be trained as the union "v7,v7a".
+    "v7a": dict(budget=15_000, floor=0, cliff=0, region=0,
+                explicit={"256QAM|612|22-24": 10_000, "256QAM|612|20-22": 5_000}),
 }
 # the gain-per-unit weights of memo sections 16.4 / 19.3 P2, on the bucket axis
 def cell_weight(mod, bucket, snr):
@@ -268,7 +274,7 @@ def main():
     plan = PLANS[args.version]
     out = os.path.expanduser(args.out or f"/home/jwang/work/ai_phy_train/data/datasets_s2w2{args.version}")
 
-    excluded_dirs = [V5] if args.version == "v7" else [V5, V6]
+    excluded_dirs = {"v7": [V5], "v8": [V5, V6], "v7a": [V5, V6, V7]}[args.version]
     have = load_excluded(excluded_dirs)
     print(f"excluded keys from {[os.path.basename(d) for d in excluded_dirs]}: {len(have):,}", flush=True)
 
@@ -343,13 +349,19 @@ def main():
         bins[(mod, bi, sb)][idx] += len(rows)
 
     avail = {f"{mod}|{bi}|{sb}": sum(v) for (mod, bi, sb), v in bins.items()}
-    supplement = plan["cliff"] * len(CLIFF_BINS) + plan["region"] * len(REGION_BINS)
-    quota_str = allocate(avail, plan["budget"] - supplement, plan["floor"])
+    if plan.get("explicit"):
+        quota_str = dict(plan["explicit"])
+    else:
+        supplement = plan["cliff"] * len(CLIFF_BINS) + plan["region"] * len(REGION_BINS)
+        quota_str = allocate(avail, plan["budget"] - supplement, plan["floor"])
     quota = {}
     for key, (se, sh, he, hh) in bins.items():
         mod, bi, sb = key
         k = f"{mod}|{bi}|{sb}"
         q = quota_str.get(k, 0)
+        if plan.get("explicit"):
+            quota[key] = min(q, se + sh + he + hh)
+            continue
         if (mod, BUCKETS[bi], sb) in CLIFF_BINS:
             q = min(se + sh + he + hh, q + plan["cliff"])
         if (mod, BUCKETS[bi], sb) in REGION_BINS:

@@ -1074,6 +1074,53 @@ class _GeometryCache:
             return value
 
 
+class ConcatArray:
+    """Two or more memory-mapped arrays read as one, without copying a byte.
+
+    WHY IT EXISTS. A base corpus plus a small targeted supplement is the normal shape of a training set
+    (720k base + a few thousand rows that fix one cell). Materialising the union would rewrite the whole
+    86 GB dataset for a 2% addition. The batch loader only needs `len`, `shape`, `dtype` and
+    `array[i]`, so a thin index translation over the per-directory mappings is enough -- and a sample
+    costs the same read either way.
+
+    Only integer indexing is offered: a slice would have to copy, and a caller that wants one should
+    concatenate explicitly instead of getting a quiet 86 GB materialisation.
+    """
+
+    def __init__(self, arrays):
+        self._arrays = list(arrays)
+        self._cuts = np.cumsum([0] + [len(a) for a in self._arrays])
+        self.shape = (int(self._cuts[-1]),) + tuple(self._arrays[0].shape[1:])
+        self.dtype = self._arrays[0].dtype
+        self.ndim = len(self.shape)
+        self.nbytes = sum(int(a.nbytes) for a in self._arrays)
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, index):
+        if not isinstance(index, (int, np.integer)):
+            raise TypeError("ConcatArray supports integer indexing only")
+        i = int(index)
+        if i < 0:
+            i += len(self)
+        if not 0 <= i < len(self):
+            raise IndexError(i)
+        part = int(np.searchsorted(self._cuts, i, side="right") - 1)
+        return self._arrays[part][i - int(self._cuts[part])]
+
+
+def open_dataset_paths(path):
+    """Split a `--train`/`--val` value into dataset paths.
+
+    A comma separates several datasets ("base,extra"); a single path keeps working unchanged, which is
+    what every existing command line does.
+    """
+    if isinstance(path, (list, tuple)):
+        return [str(p) for p in path]
+    return [part for part in str(path).split(",") if part]
+
+
 class Batches:
     """Builds training tensors from a dataset file, on the fly.
 
@@ -1126,7 +1173,10 @@ class Batches:
         # memory-mapped even when the members are stored uncompressed, because `np.load` goes through
         # `zipfile` and needs the whole member in memory. Reading it once and keeping it is cheaper
         # than decompressing a 200 MB array on every sample, which is what per-sample access would do.
-        if os.path.isdir(path):
+        paths = open_dataset_paths(path)
+        if len(paths) > 1:
+            self._open_union(paths)
+        elif os.path.isdir(path):
             def load(name):
                 return np.load(os.path.join(path, name + ".npy"), mmap_mode="r")
             self.data = {name: load(name) for name in self.ARRAYS}
@@ -1191,6 +1241,36 @@ class Batches:
         # The per-allocation constants (see `_geometry`). Per instance, because `cond` changes what the
         # validity mask is and the training and validation sets are separate files.
         self._geometry_cache = _GeometryCache(self.GEOMETRY_ENTRIES)
+
+    def _open_union(self, paths):
+        """Open several dataset directories as one (see `ConcatArray`).
+
+        The one-dimensional columns are concatenated once: they are a few megabytes in total and the
+        SNR/PRB/Qm filters read them as plain arrays. `X`, `H`, `bits` and `tb_bits` stay mapped.
+        """
+        per_path = []
+        for one in paths:
+            if not os.path.isdir(one):
+                raise SystemExit(f"with several datasets every path must be a .npy directory, got {one}")
+            per_path.append({name: np.load(os.path.join(one, name + ".npy"), mmap_mode="r")
+                             for name in self.ARRAYS})
+        self.data = {}
+        for name in self.ARRAYS:
+            columns = [d[name] for d in per_path]
+            if columns[0].ndim == 1 and columns[0].nbytes <= 32 * 1024 * 1024:
+                self.data[name] = np.concatenate([np.asarray(c) for c in columns])
+            else:
+                self.data[name] = ConcatArray(columns)
+        uci_paths = [os.path.join(one, self.UCI_ARRAYS[0] + ".npy") for one in paths]
+        if all(os.path.exists(u) for u in uci_paths):
+            self.uci = {}
+            for name in self.UCI_ARRAYS:
+                columns = [np.load(os.path.join(one, name + ".npy"), mmap_mode="r") for one in paths]
+                self.uci[name] = (np.concatenate([np.asarray(c) for c in columns])
+                                  if columns[0].nbytes <= 32 * 1024 * 1024 else ConcatArray(columns))
+        else:
+            self.uci = None
+        self.mmap = True
 
     def _load_small_columns(self):
         """Copy every one-dimensional column into RAM, leaving the per-sample planes mapped.
@@ -2132,6 +2212,10 @@ def load_snr_nominal(path):
     directly, and they were the last to know about only the archive -- a directory reached them as
     `IsADirectoryError` after three epochs had already been trained.
     """
+    paths = open_dataset_paths(path)
+    if len(paths) > 1:
+        return np.concatenate([np.asarray(load_snr_nominal(one)) for one in paths])
+    path = paths[0]
     if os.path.isdir(path):
         return np.load(os.path.join(path, "snr_nominal.npy"), mmap_mode="r")
     return np.load(path, allow_pickle=True)["snr_nominal"]
@@ -2140,8 +2224,11 @@ def load_snr_nominal(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--train", default="", help="training dataset; not needed with --export-only")
-    parser.add_argument("--val", default="", help="validation dataset; not needed with --export-only")
+    parser.add_argument("--train", default="",
+                        help="training dataset; comma-separate several directories to train on their "
+                             "union (e.g. base,added) without rebuilding one dataset")
+    parser.add_argument("--val", default="",
+                        help="validation dataset; comma-separated directories are unioned the same way")
     parser.add_argument("--out", default="", help="run directory; not needed with --export-only")
     parser.add_argument("--modulation", default="256QAM")
     parser.add_argument("--modcond", action="store_true",
