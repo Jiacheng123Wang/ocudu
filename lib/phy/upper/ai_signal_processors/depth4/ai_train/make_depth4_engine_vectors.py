@@ -70,7 +70,7 @@ def main():
     for _ in range(args.count):
         u = rng.integers(0, 2, size=22 * z, dtype=np.uint8)
         cw = NL.ldpc_encode(1, z, u).reshape(68, z)
-        soft = ((1 - 2 * cw) + rng.normal(scale=args.sigma, size=(68, z))).astype(np.float32)
+        soft = ((1.0 - 2.0 * cw.astype(np.float32)) + rng.normal(scale=args.sigma, size=(68, z))).astype(np.float32)
         ref = D.grouped_layered(soft, graph, nof_groups=args.groups, rounds=args.rounds, alpha=0.8, beta=0.0).soft
         bits = D.hard_bits(ref).astype(np.uint8)
         vectors.append((soft.astype(np.float16), bits))

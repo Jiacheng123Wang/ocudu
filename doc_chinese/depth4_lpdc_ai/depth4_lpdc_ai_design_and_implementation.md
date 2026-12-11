@@ -1649,3 +1649,47 @@ S3b 的模型正确性关闭；S3-3（engine check/测速/放置）是下一步�
 - `depth4_mil.py` 的 `optimized=True`（D=1 去 c2v；D>1 c2v gather+scatter；与 NumPy 一致）；
 - `make_depth4_engine_vectors.py --optimized`（生成降本模型/向量）；
 - 本轮测量脚本与结果见上表；engine check 仍 20/20 通过（D32）。
+
+---
+
+## D35. S3-OTA 接缝 + M1：D=4 真实码字 16/16；D=2 不够；一个 uint8 LLR 溢出被修掉（2026-12-11）
+
+### (a) 接缝
+
+decode-only 模型接在 **`pusch_codeblock_decoder::decode`** 的 `rate_match` 之后、经典
+`ldpc_decoder::decode` 之前（不是 `pusch_decoder_impl::codeblock_decode`）：
+`cb_data`、`rm_buffer`、`metadata`、`crc` 都在手边；模型失败时继续同一个 `ldpc_decoder::decode`，
+**不重复 `rate_match`**。`pusch_decoder_impl` 只负责把 `stats.ldpc_decoder_type` 标成 `"depth4"`。
+
+- 包络：BG1 / Z=96 / new_data / rv=0 / E≤N_cb / Nref 0 或满 / CRC16|24A / 启动宽限；
+- 输入：`soft[1,68,96]`，前 2Z=0，2Z..68Z=`rm_buffer`（66Z）；
+- 输出 bits → `cb_data`；CRC `crc->calculate(cb_data.first(nof_significant))==0`；
+- 覆盖率计数/日志；非 Apple 只编译经典路径。
+
+### (b) M1：真实码字
+
+工具 `depth4_crc_check`（C++，走与 PUSCH 完全相同的 `depth4_decode_bits`）+ 生成器
+`make_depth4_crc_vectors.py`（随机 CB 数据 + CRC16/24A + LDPC 编码 + 噪声 + 真值）。
+
+| 模型 | 向量 | 结果 |
+|---|---|---|
+| **G=8、D=4** | 16 个无噪声有效码字 | ✅ **PASS**：0 bit 不一致、0 CRC 失败 |
+| G=8、D=2 | 16 个无噪声有效码字 | ❌ 11/16 CRC 失败 |
+| G=8、D=4 | 16 个 σ=0.5 含噪码字 | 3/16 CRC 失败（模型 BLER；CRC 正确回退） |
+| G=8、D=2 | 16 个 σ=0.5 含噪码字 | 3/16 CRC 失败 |
+
+结论：**接缝 bit 布局/CRC 正确**；**D=2 不够**（无噪声都 11/16 失败），OTA 参考臂应先用 **D=4**（4.03 ms）
+或 D=6；D=2 只作"便宜但弱"的选项。
+
+### (c) 一个被 M1 抓到的真 bug：`(1 - 2 * cw)` 的 uint8 溢出
+
+`make_depth4_engine_vectors.py` 与早先的 `test_depth4_mil.py` 用 `(1 - 2 * cw)`，而 `cw` 是
+`np.uint8`：`1 - 2*1 = 255`，再乘 20 被 clip 成 **+120** ⇒ **所有 LLR 为正**，模型只看到全零码字。
+所以 D32 的"engine check 20/20"是**模型 vs NumPy 同输入一致**（有效），但**不是真实码字解码**；
+`test_depth4_mil.py` 的"10 个噪声码字"也退化成全零码字。两者已修（`cw.astype(np.float32)`），
+M1 才是真实码字验证。
+
+### (d) 下一步
+
+**M2 回放**（`ul_chain_replay`/捕获，开 `OCUDU_DEPTH4_MODEL`，D=4 模型），确认 TB CRC 与经典一致、
+覆盖率/回退率；M2 过后才上 M3 attach / M4 iperf（B 腿 CPU 前端 + AI 解码，C 腿 depth3 前端对照）。

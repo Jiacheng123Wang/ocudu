@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+#include "pusch_depth4_decoder.h"
+
+#if defined(OCUDU_HAVE_DEPTH3_ENGINE)
+
+#include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu_coreml_nn_engine.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+using namespace ocudu;
+
+namespace {
+
+/// The decode-only depth-4 model: one engine per process, loaded on first eligible reception.
+std::once_flag depth4_once;
+std::unique_ptr<metal::coreml_nn_engine> depth4_engine;
+bool depth4_ready = false;
+
+/// Coverage counters for the OTA report: eligible attempts and model-CRC successes. An eligible attempt that
+/// fails its CRC falls back to the classical decoder, so it is an attempt but not a success.
+std::atomic<uint64_t> depth4_attempts{0};
+std::atomic<uint64_t> depth4_successes{0};
+
+void init_depth4_engine()
+{
+  const char* path = std::getenv("OCUDU_DEPTH4_MODEL");
+  if ((path == nullptr) || (*path == '\0')) {
+    return;
+  }
+  auto engine = std::make_unique<metal::coreml_nn_engine>();
+  if (!engine->init_depth4(path)) {
+    ocudulog::fetch_basic_logger("PHY").error("depth4: model '{}' could not be bound; LDPC decode stays classical",
+                                              path);
+    return;
+  }
+  depth4_engine = std::move(engine);
+  depth4_ready  = true;
+  ocudulog::fetch_basic_logger("PHY").info("depth4: decode-only model bound from '{}'", path);
+}
+
+} // namespace
+
+bool ocudu::depth4_model_ready()
+{
+  std::call_once(depth4_once, init_depth4_engine);
+  return depth4_ready;
+}
+
+bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
+                               span<const log_likelihood_ratio>  rm_buffer,
+                               unsigned                          nof_filler_bits,
+                               crc_calculator*                   crc)
+{
+  constexpr unsigned NOF_COLUMNS   = 68;
+  constexpr unsigned NOF_PUNCTURED = 2;
+  constexpr unsigned Z             = 96;
+
+  std::call_once(depth4_once, init_depth4_engine);
+  if (!depth4_ready || (crc == nullptr) || (rm_buffer.size() != 66U * Z)) {
+    return false;
+  }
+
+  // The model takes the FULL codeword order: the first 2Z systematic bits are punctured (erasures), then
+  // the 66Z rate-matched soft buffer. This is the same convention as depth4_ldpc.assembly_layout.
+  std::vector<__fp16> soft(NOF_COLUMNS * Z, static_cast<__fp16>(0));
+  for (unsigned i = 0; i != rm_buffer.size(); ++i) {
+    soft[NOF_PUNCTURED * Z + i] = static_cast<__fp16>(rm_buffer[i].to_int());
+  }
+  std::vector<__fp16> out_soft(NOF_COLUMNS * Z);
+  std::vector<__fp16> out_bits(NOF_COLUMNS * Z);
+
+  metal::coreml_nn_engine::depth4_input in;
+  in.soft = reinterpret_cast<const uint16_t*>(soft.data());
+  in.z    = Z;
+  metal::coreml_nn_engine::depth4_output out;
+  out.soft = reinterpret_cast<uint16_t*>(out_soft.data());
+  out.bits = reinterpret_cast<uint16_t*>(out_bits.data());
+  const uint64_t attempt = ++depth4_attempts;
+  if (!depth4_engine->predict_depth4(in, out)) {
+    if ((attempt == 1) || ((attempt % 100U) == 0)) {
+      ocudulog::fetch_basic_logger("PHY").info("depth4: attempt={} model_call=FAIL (classical fallback)", attempt);
+    }
+    return false;
+  }
+
+  const unsigned nof_bits = cb_data.size();
+  if (nof_bits > NOF_COLUMNS * Z) {
+    return false;
+  }
+  for (unsigned i = 0; i != nof_bits; ++i) {
+    cb_data.insert((static_cast<float>(out_bits[i]) >= 0.5F) ? 1U : 0U, i, 1);
+  }
+  const unsigned nof_significant = nof_bits - nof_filler_bits;
+  const bool     crc_ok          = (crc->calculate(cb_data.first(nof_significant)) == 0);
+  if (crc_ok) {
+    ++depth4_successes;
+  }
+  if ((attempt == 1) || ((attempt % 100U) == 0)) {
+    ocudulog::fetch_basic_logger("PHY").info("depth4: attempts={} successes={} last={}",
+                                             attempt, depth4_successes.load(), crc_ok ? "ok" : "fallback");
+  }
+  return crc_ok;
+}
+
+#endif // OCUDU_HAVE_DEPTH3_ENGINE

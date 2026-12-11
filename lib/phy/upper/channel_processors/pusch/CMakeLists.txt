@@ -25,6 +25,7 @@ target_link_libraries(ocudu_pusch_demodulator PUBLIC ocudu_support ocudu_macos_c
 add_library(ocudu_pusch_processor STATIC
         processor_factories.cpp
         pusch_codeblock_decoder.cpp
+        pusch_depth4_decoder.cpp
         pusch_decoder_empty_impl.cpp
         pusch_decoder_hw_impl.cpp
         pusch_decoder_impl.cpp
@@ -67,6 +68,14 @@ if(ENABLE_DEPTH3_AI AND ENABLE_METAL_CHEST)
     target_include_directories(ocudu_pusch_processor PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../../signal_processors/channel_estimator/metal)
     target_compile_definitions(ocudu_pusch_processor PRIVATE OCUDU_HAVE_DEPTH3_ENGINE=1)
+endif()
+
+# ---- Depth-4 M1: checks the decode seam's bit layout and CRC on known codewords (Apple only) ----
+if(ENABLE_DEPTH3_AI AND ENABLE_METAL_CHEST)
+add_executable(depth4_crc_check test/depth4_crc_check.cpp)
+target_include_directories(depth4_crc_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(depth4_crc_check PRIVATE ocudu_pusch_processor ocudu_channel_coding ocudu_support)
+target_compile_definitions(depth4_crc_check PRIVATE OCUDU_HAVE_DEPTH3_ENGINE=1)
 endif()
 
 # ---- Depth-3 input plane check: compares the assembler against the Python packer's fixture ----
