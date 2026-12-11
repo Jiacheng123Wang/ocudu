@@ -102,6 +102,11 @@
 5. **kill 判据**：小码都打不过 BP-5/6 ⇒ 5G NR 长度更不可能，停止；小码可行 ⇒ 再评估 per-Z 模型与训练成本；
 6. **工具**：Sionna（5G Linear Transformer 用 Sionna 复现）；数据用现有 LLR/码字语料。
 
+★ **详细计划（以文献 #8 的 5G/6G GNN 为首选候选）**：
+见 `../depth4_feedforward_ldpc_feasibility_plan.md`（v1.0, 2026-12-11）。
+它把本节的建议展开为 BG2 Z=32 → BG1 Z=64 → BG1 Z=96 三阶段、BP-6 主基线、G1–G3 预注册 gate，
+并明确"#8 不是纯前向，而是 code-aware + O(T·E·d) 的消息传递；先测时间成本"。
+
 ---
 
 ## 6. 与现有 survey 的关系
@@ -127,6 +132,7 @@
 | Efficient convolutional LDPC for 5G-NR, 2025 | https://www.sciencedirect.com/science/article/abs/pii/S1874490725003556 | 未下载（Elsevier 付费墙）；仅 URL |
 | PhD thesis, Ahmad, 2025 | https://theses.hal.science/tel-05422608v1/file/2025IMTA0515_Ismail_Ahmad.pdf | `Contribution_to_Neural_Decoding_of_Linear_Block_Codes_Ahmad_2025_PhD_Thesis.pdf` |
 | JICCE GNN, 2025 | https://www.jicce.org/journal/download_pdf.php?doi=10.56977/jicce.2025.23.4.227 | `Intelligent_LDPC_Decoding_Using_Graph_Neural_Networks_for_Beyond_5G_2025_JICCE.pdf` |
+| Cammerer et al., GNN for Channel Decoding, 2022 | https://arxiv.org/abs/2207.14742 | `Graph_Neural_Networks_for_Channel_Decoding_Cammerer_et_al_2022_arXiv.pdf` |
 | Lacuna 综述, 2026 | https://lacuna.tiptreesystems.com/direction/scaling-neural-decoders-for-long-block-length-codes/rdr_653f051831c245d4a4ec0b8032c44776 | 无 PDF（web） |
 
 ★ **付费墙说明**：Model-Free BICM、GNN 5G/6G、5G-NR 卷积三篇只有 URL，未下载 PDF；本调研只用了它们的摘要/公开片段，
