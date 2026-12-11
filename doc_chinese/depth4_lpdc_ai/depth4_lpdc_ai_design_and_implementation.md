@@ -2460,9 +2460,13 @@ Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时
 - attach：第一次 `0x4601` 的 ConRes 64 ms 内没排上 msg4 → RRC Setup 超时；之后 `0x4602` 出现
   （18:54:11、18:56:53、19:06 的 UL HARQ 警告），第二次 attach 成功。第一次和 depth4 的关系未定（当时还没有
   Z=96 解码；msg3 的 TBS 未必落进包络）。
-- 摘要"看起来不一样"的原因：这条腿用了 `--log.all_level warning`（.gnb 从 178 MB 降到 37 KB），
-  NG/RRC/PDU/GTP-U/PDCP 和 `model bound` 都是 info 行，全被压掉 ⇒ attach/数据行全 0。**不是链路变了，是没记录**。
-  这与 D49（C 腿 `LOG_LEVEL=warning` 误报 0）是同一类坑，第二次踩。
+- 数据面（用户确认）：手机拿到 IP，核心网 → 手机 `ping -p 5a3cdab45 -i 0.005 -s 1280 10.45.0.22`
+  正常回包。所以这条腿是 **attach + ping + 12 次 Z=96 解码**，M3 判据全过。
+- 摘要"看起来不一样"的原因：这条腿**实际生效**的是 `--log.all_level warning`（.gnb 从 178 MB 降到 37 KB，
+  整个文件除 3 条启动 banner 外没有一条 `[I]`；16:51 腿有 39 万条 RLC/34 万条 PHY info）。
+  命令里没写 `LOG_LEVEL`，所以多半是同一个 shell 里还 export 着上一腿的 `LOG_LEVEL=warning`——脚本只从
+  环境变量取这个值。NG/RRC/PDU/GTP-U/PDCP 和 `model bound` 都是 info 行，全被压掉 ⇒ attach/数据行全 0。
+  **不是链路变了，是没记录**。这与 D49（C 腿 `LOG_LEVEL=warning` 误报 0）是同一类坑，第二次踩。
 
 改动：
 - M3 脚本把 **CU/NGAP/RRC/F1AP/GTP-U/PDCP/SDAP 固定 `MARKER_LEVEL=info`**，`LOG_LEVEL` 只控制默认（PHY）级别；

@@ -579,8 +579,10 @@ PDCP 18 657/18 567 说明数据是通的。
 | RF real-time failures | 428（历史腿 370/864，抖动指标） |
 
 - attach：`0x4601` 第一次 ConRes 超时（msg4 没在 64 ms 内排上）→ RRC Setup 超时；`0x4602` 之后出现
-  （18:54 起的 UL HARQ 日志），第二次 attach 成功；但 PDU/GTP-U/PDCP 是 info 行，被 warning 级别压掉，看不到。
-- **这条腿用了 `LOG_LEVEL=warning`，所以 attach/数据行全 0 是"没记录"，不是"没发生"**（同 D49）。
+  （18:54 起的 UL HARQ 日志），第二次 attach 成功；PDU/GTP-U/PDCP 是 info 行，被压掉看不到。
+- 数据面（用户确认）：手机拿到 IP，核心网 → 手机 `ping -i 0.005 -s 1280`（payload `5a3cdab45`）正常回包。
+- **这条腿实际生效的是 warning 级**（整个 .gnb 除启动 banner 外没有一条 `[I]`），所以 attach/数据行全 0 是
+  "没记录"，不是"没发生"（同 D49）；命令里没写 `LOG_LEVEL`，多半是 shell 里还 export 着上一腿的值。
 - 已改：CU/NGAP/RRC/F1AP/GTP-U/PDCP/SDAP 固定 `MARKER_LEVEL=info`，`LOG_LEVEL` 只管 PHY；头里记录两级；
   摘要加 NOTE；新增 `RF real-time failures` 与 `reception FAILED` 分开计数。
 - 12 个 Z=96 块 / 20 min（16:51 腿 46 / 9 min）说明流量很轻，大概率没跑 iperf。
