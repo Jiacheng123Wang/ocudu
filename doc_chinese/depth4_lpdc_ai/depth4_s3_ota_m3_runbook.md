@@ -456,6 +456,18 @@ depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
 3. 再上 C 腿（depth3 前端 + depth4 decode）；
 4. 之后才是扩 Z（BG1 Z=192/208/224/240，BG2 Z=18/288）的模型工作。
 
+### 5.1p PRB 到底能不能设：单次分配不能，小区 UL 带宽可以
+
+- **单次 PUSCH 的 `alloc_nof_rb`/`prb=[a,b)` 是 UL 调度器的输出**，不能直接设；它由 UE 的 BSR/CQI、
+  MCS pin、p0、以及小区带宽决定；采集 sidecar 里的 `alloc_nof_rb` 是调度结果，不是输入。
+- **能设的是小区 UL 带宽/BWP**：`cell_cfg.channel_bandwidth_MHz: 20`（51 PRB）；调度器在这个带宽内
+  决定每次给多少 PRB。
+- **`pinned_mcs27.yml` 本身就是 AMC 自由**（文件头写“MCS 由 AMC 自由选择”），MCS 和 PRB 都由调度器决定；
+  所以你看到 17 PRB/MCS27 是调度结果，不是配置。
+- 想让它给 23–24 PRB（Z=96），不能直接设；只能间接：让 BSR 更大（连续 iperf）、或换更小的小区带宽/
+  更低的 MCS 让同样的 TBS 落在 24 PRB 内；或者换 **6 PRB + MCS16/17** 让 TBS≈261（Z=96）。
+- 最终仍以 `.gnb` 的 `PUSCH: ... prb= ... tcr= ... tbs= ...` 为准，目标 `full=6336`。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

@@ -2201,3 +2201,16 @@ depth4 helper: nof_bits=2112 filler=8 significant=2104 ones=870 crc=1
 
 下一步：跑一整腿（TBS 261 流量 + iperf/ping），确认 `ldpc_decoder_type="depth4"` 块数/覆盖率/模型时延/
 `ul_pipeline`/TB CRC；B 腿经典链同口径对比；再上 C 腿；之后扩 Z（BG1 Z=192/208/224/240、BG2 Z=18/288）。
+
+---
+
+## D57. PRB 能不能设：单次分配不能，小区 UL 带宽可以（2026-12-11）
+
+- **单次 PUSCH 的 `alloc_nof_rb`/`prb=[a,b)` 是 UL 调度器的输出**，不能直接设；由 BSR/CQI、MCS pin、
+  p0、小区带宽决定；采集 sidecar 里的 `alloc_nof_rb` 是调度结果。
+- **能设的是小区 UL 带宽/BWP**：`cell_cfg.channel_bandwidth_MHz: 20`（51 PRB）；调度器在带宽内决定每次 PRB 数。
+- `pinned_mcs27.yml` 本身就是 **AMC 自由**（文件头：MCS 由 AMC 自由选择），MCS/PRB 都由调度器决定；
+  17 PRB/MCS27 是调度结果。
+- 想给 23–24 PRB（Z=96）不能直接设，只能间接：更大 BSR（连续 iperf）、换更小的小区带宽/更低 MCS，
+  或换 **6 PRB + MCS16/17** 让 TBS≈261（Z=96）。
+- 以 `.gnb` 的 `PUSCH: ... prb= ... tcr= ... tbs= ...` 为准，目标 `full=6336`。
