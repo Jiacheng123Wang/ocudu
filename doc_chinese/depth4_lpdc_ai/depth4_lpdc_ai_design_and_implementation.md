@@ -2478,3 +2478,34 @@ Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时
 
 下一步：同一条腿，`LOG_LEVEL=warning` 也可以（markers 已是 info），手机上跑 ping + iperf；摘要应同时给出
 attach 计数、GTP-U/PDCP 计数、以及模型覆盖率（预测/退化/CRC）。
+
+---
+
+## D70. iperf 在 20 MHz 下 0 命中：51 PRB 的 E 是模型宽度的 6–8 倍；加几何采样 + 5 MHz 窄带腿（2026-12-11 22:10）
+
+`m3_depth4_b_m4_z96_iperf_20261211_221046`：iperf UL 正常（PDCP/GTP-U 各 45k+ SDU），但 **depth4 一次预测都没有**。
+原因不是模型坏了，是**包络**：
+
+| 20 MHz、51 PRB 的 iperf UL grant | 值 | 模型要求 |
+|---|---|---|
+| 每 CB 的 rate-matched 宽度 `rm` = N_RE·Qm | QPSK ≈12k、16QAM ≈24k、64QAM ≈37k、256QAM ≈49k | **≤ 6336** |
+| TB 大小（MCS 14/17 附近） | ≈10–28 kbit → 2–4 个 CB | 单 CB |
+| 每 CB 的 Z | ≈240–384 | **96** |
+
+即 `rm` 先超 6–8 倍、Z 也不对，gate 在 `full_length` 就拒了。而 gate 的调试行只在 `full == 66·96` 时打印，
+所以"一次都没有出现"本身**不包含**任何几何信息——这正是 D68 那类"沉默的 0"。
+
+改动：
+
+- **几何采样行**：`depth4 gate: other bg=.. z=.. full=.. rm=.. msg=.. rv=.. new_data=.. reason=..`，
+  每 500 个包络外 CB 打一条（`pusch_codeblock_decoder.cpp`）。下一条腿就能看到 iperf 真实的 Z/E 分布，
+  它决定下一个要导出的 per-Z 图（权重与 Z 无关，编译图不无关）。
+- **`OCUDU_DEPTH4_SAMPLE=N`**（默认 1 = 每个合格块都走模型）：只对每第 N 个**合格**块调模型，其余走经典。
+  Z=96 一次调用在 `cpu` 上约 5 ms，而一个时隙 1 ms，持续 iperf 不可能每 TB 都过模型；这个旋钮是**覆盖率测量**，
+  不是"模型跟得上"的结论。bind 日志现在带 `(compute units: ..., sample: ...)`。
+- **`configs/pinned_bw5_mcs05.yml`**：5 MHz（11 PRB）+ `min_ue_mcs = max_ue_mcs = 5`（16QAM 0.369）。
+  11 PRB × 120–132 RE × 4 bit × 0.369 ⇒ N_info 1948–2143 ⇒ TBS 1928–2088（Z=96 窗口）、rm 5280–5808（≤6336）。
+  两种 N_RE 假设都落在 Z=96，所以从 MCS 5 起调：几何行出现 `z=104` 就把 pin 降到 4，`z=88` 就升到 6。
+
+下一步：用 `pinned_bw5_mcs05.yml` 跑一条 iperf 腿（先 `SAMPLE=1` 看首个命中，再用 `SAMPLE=20` 看吞吐），
+拿到"持续业务下模型真实参与"的第一个数字。

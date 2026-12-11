@@ -116,9 +116,11 @@ void init_depth4_engine()
   depth4_ready  = true;
   // The leg log has to say which Core ML tier it asked for: `all` may land on the fp16 ANE/GPU path, where
   // the same blocks come out all-zero while `cpu` is exact (D68), and Core ML never reports the choice back.
-  const char* units = std::getenv("OCUDU_DEPTH4_COMPUTE_UNITS");
-  ocudulog::fetch_basic_logger("PHY").info("depth4: decode-only model bound from '{}' (compute units: {})",
-                                          path, ((units != nullptr) && (*units != '\0')) ? units : "all");
+  const char* units  = std::getenv("OCUDU_DEPTH4_COMPUTE_UNITS");
+  const char* sample = std::getenv("OCUDU_DEPTH4_SAMPLE");
+  ocudulog::fetch_basic_logger("PHY").info("depth4: decode-only model bound from '{}' (compute units: {}, sample: {})",
+                                          path, ((units != nullptr) && (*units != '\0')) ? units : "all",
+                                          ((sample != nullptr) && (*sample != '\0')) ? sample : "1");
 }
 
 } // namespace

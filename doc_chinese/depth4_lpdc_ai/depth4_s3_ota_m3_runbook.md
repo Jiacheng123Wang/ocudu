@@ -587,6 +587,18 @@ PDCP 18 657/18 567 说明数据是通的。
   摘要加 NOTE；新增 `RF real-time failures` 与 `reception FAILED` 分开计数。
 - 12 个 Z=96 块 / 20 min（16:51 腿 46 / 9 min）说明流量很轻，大概率没跑 iperf。
 
+### 5.1z iperf 0 命中：20 MHz 的 51 PRB 在包络外；用 5 MHz/MCS5 把几何拉回 Z=96（2026-12-11 22:10）
+
+- 20 MHz + iperf：UL grant 51 PRB，64/256QAM ⇒ 每 CB `rm` 36k–49k（模型上限 6336）、TB 2–4 CB、Z≈240–384；
+  gate 在 `full_length` 拒绝，**且旧日志只在 Z=96 时打印**，所以看不到任何几何信息。
+- 新二进制每 500 个包络外 CB 打一条 `depth4 gate: other bg=1 z=.. full=.. rm=.. msg=.. reason=..`；
+  下一条腿先看这条线的 Z 分布。
+- 窄带腿：`configs/pinned_bw5_mcs05.yml`（5 MHz = 11 PRB，MCS 5 = 16QAM 0.369）⇒ TBS 1928–2088、Z=96、
+  `rm` 5280–5808。调法：`z=104` 降到 MCS 4，`z=88` 升到 MCS 6。
+- 持续业务要配 `OCUDU_DEPTH4_SAMPLE=N`（默认 1）：Z=96 一次调用约 5 ms，1 ms 时隙装不下每 TB；
+  `SAMPLE=20` 表示每 20 个合格块用一次模型，其余经典，用来量覆盖率而不是吞吐。
+- bind 行现在带 `(compute units: ..., sample: ...)`，配合日志头 `# log levels: all=... markers=...`，一条腿自证。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
