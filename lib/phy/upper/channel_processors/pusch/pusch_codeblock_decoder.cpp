@@ -16,7 +16,15 @@ namespace {
 
 bool depth4_eligible(const codeblock_metadata& metadata, unsigned msg_length, bool new_data, crc_generator_poly crc_poly)
 {
-  if (!depth4_model_ready() || !new_data) {
+  const bool model_ready = depth4_model_ready();
+  if (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr) {
+    std::fprintf(stderr,
+                 "depth4 gate: model=%d new_data=%d bg=%d rv=%u full=%u rm=%u Nref=%u msg=%u crc=%u\n",
+                 model_ready, new_data, static_cast<int>(metadata.tb_common.base_graph), metadata.tb_common.rv,
+                 metadata.cb_specific.full_length, metadata.cb_specific.rm_length, metadata.tb_common.Nref, msg_length,
+                 static_cast<unsigned>(crc_poly));
+  }
+  if (!model_ready || !new_data) {
     return false;
   }
   // One exact geometry for the first reference arm: BG1, Z=96, single CB is implied by the caller (one

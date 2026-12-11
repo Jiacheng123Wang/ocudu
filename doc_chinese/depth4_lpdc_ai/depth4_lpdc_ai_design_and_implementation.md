@@ -1693,3 +1693,42 @@ M1 才是真实码字验证。
 
 **M2 回放**（`ul_chain_replay`/捕获，开 `OCUDU_DEPTH4_MODEL`，D=4 模型），确认 TB CRC 与经典一致、
 覆盖率/回退率；M2 过后才上 M3 attach / M4 iperf（B 腿 CPU 前端 + AI 解码，C 腿 depth3 前端对照）。
+
+---
+
+## D36. S3-OTA M2 回放：D=8 7/7；D=4 在速率匹配块上 0/5；覆盖 5/5000 + 2/50k（2026-12-11）
+
+### (a) 做法
+
+按 `depth3_llr_ai/gate_measurement_runbook.md` 的尺子/串行/PURE 纪律，**只改 decode 段**：
+- 前端保持 CPU 经典链（B 腿）：`ul_chain_replay_cpu --phy_pipeline cpu --pusch_receiver_backend classic`；
+- decode 由 `OCUDU_DEPTH4_MODEL` 打开；`OCUDU_DEPTH4_DEBUG=1` 打印 gate/模型 CRC；
+- 工具 `run_m2_replay.py`：按 index 的 `tbs_bytes∈{261,262}` + sidecar 的 BG1/rv=0/new_data=1 过滤，
+  逐单元串行回放，输出 `unit,rc,status,replay_crc,tbs_bits,gate,model_crc,wall_s`。
+
+### (b) 结果
+
+| 输入 | eligible | gate | 模型 CRC OK | 回退 | replay CRC OK | 交付比特 |
+|---|---|---|---|---|---|---|
+| 5000 尺子 | 5 | 5 | **5** | 0 | 5 | 10 440 |
+| 全腿 1121a（limit 20） | 2 | 2 | **2** | 0 | 2 | 4 176 |
+| 合计 | 7 | 7 | **7** | 0 | 7 | 14 616 |
+
+- 5 个尺子单元：TBS=261 B、BG1、64QAM、SNR 25.5–29.2 dB、`E=2592`、`filler=8`；
+- **D=8 7/7**；同一批 5 个单元 **D=4 0/5**（模型 CRC 失败、经典回退，replay CRC 仍 OK）；
+- 经典参照：尺子 `_clean_cpu.csv` 与 1121a index 对应单元均 `crc=OK`；M2 不重跑经典。
+
+### (c) 两个关键修正
+
+1. **filler 位必须写成已知 0**：经典解码器从 `nof_filler_bits` 知道 filler 是 0；模型只看到 soft，
+   所以 host 在 `soft[K-filler .. K)` 写强正 LLR（+64），否则模型会把 filler 当擦除，CRC 失败。
+   加上后 D=8 才 7/7；D=4 仍不够（速率匹配块 3744 个擦除）。
+2. **D=4 不是"通用参考模型"**：M1 的无噪声全码字 D=4 16/16，但速率匹配块（E=2592）D=4 0/5；
+   OTA 参考臂用 **D=8**（~8 ms），D=4 只适合 M1/全码字。
+
+### (d) 覆盖与下一步
+
+- 覆盖很窄：5/5000、2/50 000；第一版只支持 Z=96/BG1/TBS 261。要更大的参考样本，需扩包络
+  （更多 Z/BG）或从全腿挑 Z=96 单元；不要用块数，用交付比特。
+- 下一步 **M3 attach**（B 腿 CPU 前端 + D=8）与 **M4 iperf**（B 腿 vs C 腿 `--phy_pipeline npu` depth3 前端），
+  记录覆盖率/回退率/整跳时延/吞吐；D=8 的 ~8 ms 是参考臂的已知代价，P0 attach 仍以经典回退为安全网。

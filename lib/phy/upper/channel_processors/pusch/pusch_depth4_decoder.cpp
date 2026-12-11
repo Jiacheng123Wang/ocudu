@@ -74,6 +74,13 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   for (unsigned i = 0; i != rm_buffer.size(); ++i) {
     soft[NOF_PUNCTURED * Z + i] = static_cast<__fp16>(rm_buffer[i].to_int());
   }
+  // The filler bits are KNOWN zeros, not erasures: the classical LDPC decoder gets that from
+  // `nof_filler_bits`, but the model only sees soft values, so the host must write the strong
+  // positive LLR here. They are the last `nof_filler_bits` information bits (the end of the
+  // systematic section, immediately before the parity).
+  for (unsigned i = 0; i != nof_filler_bits; ++i) {
+    soft[cb_data.size() - nof_filler_bits + i] = static_cast<__fp16>(64.0F);
+  }
   std::vector<__fp16> out_soft(NOF_COLUMNS * Z);
   std::vector<__fp16> out_bits(NOF_COLUMNS * Z);
 
@@ -84,7 +91,12 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   out.soft = reinterpret_cast<uint16_t*>(out_soft.data());
   out.bits = reinterpret_cast<uint16_t*>(out_bits.data());
   const uint64_t attempt = ++depth4_attempts;
-  if (!depth4_engine->predict_depth4(in, out)) {
+  const bool     debug   = (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr);
+  const bool     predicted = depth4_engine->predict_depth4(in, out);
+  if (debug) {
+    std::fprintf(stderr, "depth4 helper: z=%u rm=%zu predicted=%d\n", Z, rm_buffer.size(), predicted);
+  }
+  if (!predicted) {
     if ((attempt == 1) || ((attempt % 100U) == 0)) {
       ocudulog::fetch_basic_logger("PHY").info("depth4: attempt={} model_call=FAIL (classical fallback)", attempt);
     }
@@ -100,6 +112,14 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   }
   const unsigned nof_significant = nof_bits - nof_filler_bits;
   const bool     crc_ok          = (crc->calculate(cb_data.first(nof_significant)) == 0);
+  if (debug) {
+    unsigned ones = 0;
+    for (unsigned i = 0; i != nof_bits; ++i) {
+      ones += cb_data.extract<uint8_t>(i, 1);
+    }
+    std::fprintf(stderr, "depth4 helper: nof_bits=%u filler=%u significant=%u ones=%u crc=%d\n",
+                 nof_bits, nof_filler_bits, nof_significant, ones, crc_ok);
+  }
   if (crc_ok) {
     ++depth4_successes;
   }
