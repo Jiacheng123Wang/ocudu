@@ -2084,3 +2084,25 @@ C 腿的 3-PRB Msg3 是 depth3 最弱的地方；先确认能 attach，再跑 ip
 方向不同，不能直接相加。
 
 下一步：B/C 同向（都用 reverse DL 或都用 UL）再比；C 腿 3.4 ms/612-wide 是否 bucketed/更快；Z=96 depth4 覆盖。
+
+---
+
+## D50. TB 覆盖：先让测试命中 Z=96 包络，再按真实 Z/BG 分布扩模型（2026-12-11）
+
+这几次 B/C 腿/iperf 的 depth4 0 命中，不是 seam 问题，是 **TB 形状不在 Z=96/BG1/TBS 261 包络**：
+现场 gate 的 `full=` 是 13728/15840/14784/12672（BG1 Z=208/240/224/192）和 BG2（Z=18/288），
+`full=6336`（Z=96）一次都没出现，所以模型没跑。
+
+**A. 测试侧先命中当前包络（M4-Z96）**：用 `pinned_mcs18`（64QAM、约 5 PRB、TBS≈261、rate≈0.8）
+让 `full_length=6336`，同一 iperf、正常停止，看 `depth4 gate ... full=6336`、`depth4 helper ... crc=1/0`、
+模型冷启动/稳态时延。**这是实链 depth4 真正解码的唯一证据；在此之前扩 TB 没有意义。**
+
+**B. 模型侧按真实分布扩包络（P0-2/P1）**：先从 B/C 腿 gate 统计 Z/BG 直方图（现场是 BG1 Z=192/208/224/240、
+BG2 Z=18/288 为主），只扩 **Top 3–4 个 Z/BG**，每个 Z 一个图（QC 移位 mod Z；权重可共享但图必须按 Z 编译），
+每档都要训练/校准、Core ML 图、编译、asset、回退；attach 的 BG2 小 TB 单独一档。不要一次铺 51 个 Z。
+
+**test matrix**：M4-Z96（BG1 Z=96/TBS 261/E≤N_cb/rv=0）；M4-attach（BG2 Z=18/288）；M4-live（BG1
+Z=192/208/224/240）；M4-multiCB（后续）；M4-rv（rv≠0 当前走经典）。
+
+结论：**应该扩大 TB 覆盖面，但分两步**——先 M4-Z96 证明实链解码，再按实际 Z/BG 分布扩模型 Top 3–4，
+不要先在测试里堆任意 TB。
