@@ -85,6 +85,11 @@ ENV_ARGS=(env
   "OCUDU_DEPTH4_COMPUTE_UNITS=${OCUDU_DEPTH4_COMPUTE_UNITS:-all}"
   "OCUDU_DEPTH4_STARTUP_GRACE_S=$GRACE"
   "OCUDU_DEPTH4_DEBUG=${OCUDU_DEPTH4_DEBUG:-1}")
+# The C leg needs the depth3 AI-arm knobs too: `sudo env` does not inherit the shell. Pass the ones the
+# depth3 receiver reads (compute units, buckets, fallback, timing); empty stays unset (= the depth3 default).
+for v in OCUDU_DEPTH3_COMPUTE_UNITS OCUDU_DEPTH3_BUCKETS OCUDU_DEPTH3_FALLBACK OCUDU_DEPTH3_TIMING; do
+  if [ -n "${!v:-}" ]; then ENV_ARGS+=("$v=${!v}"); fi
+done
 
 {
   echo "# M3 depth4 leg: $NAME"

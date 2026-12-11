@@ -229,6 +229,23 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
   GTP-U 计数。脚本的 `sudo -v` + `sudo pkill -INT` 仍是**防御性**修正（gNB 是 root，普通 `pkill` 发不过去），
   长 iperf 腿用 `LOG_LEVEL=warning` 压掉逐包日志；`depth4 gate` 调试已限制在 Z=96 候选。
 
+### 5.1f 上一腿 stdout 摘要（B 腿 iperf，depth4 0 命中）
+
+| 指标 | 值 |
+|---|---|
+| `ul_pipeline`（171 190 hops） | mean 657.7µs；median **642**；p95 775；p99 **821**；p99.9 **885**；max 4769 |
+| 1 ms 内 | 中位 64%；p99.9 88.5%；`>=1ms` 28；`>=4ms` 2 |
+| `ul_ldpc_decode`（169 458） | mean 79.1µs；median **73**；p99 **168**；**max 132 353µs（132 ms）** |
+| `stale`（span>8ms，UL HARQ RTT） | **5** 个；mean 20.7ms；max 53.1ms |
+| `ul_by_size` | 170 649/171 195 是 ≥768B（iperf 大 TB）；pipe 中位 642µs |
+| `ul_mac_pdu_size` | mean 2527B；p99 4097B |
+| `ul_time_frequency` | mean 511.7；median 488.5；p99 620；max 16.1ms |
+| `ul_rx_wait` | mean 34.3；p99 176；max 14.6ms（startup 100ms 已排除） |
+
+结论：B 腿 CPU 前端的 iperf 上行主链路稳（中位 642µs、p99.9 885µs）；`132 ms` 是 `ul_ldpc_decode`
+的离群值（p99 只有 168µs），和 5 个 stale、16.1ms 的 TF、12.9ms 的均衡、14.6ms 的 rx_wait 同属长尾事件，
+不是模型（depth4 0 命中）。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

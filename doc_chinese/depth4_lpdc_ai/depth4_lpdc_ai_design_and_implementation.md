@@ -1999,3 +1999,36 @@ gate/CRC/回退/时延；下行弱单独查 CQI/CSI/PDSCH/DL 功率；`ul_ldpc_d
   但**不是本次原因**；`LOG_LEVEL=warning`、Z=96-only 的 gate 调试保留，用于长 iperf 腿。
 
 下一步 M4：C 腿对照、Z=96（5 PRB/64QAM/TBS 261）测 depth4 覆盖、下行弱和 `ul_ldpc_decode` 135 ms 一起记录。
+
+---
+
+## D46. B 腿 iperf 的 UL 摘要：中位 642µs/p99.9 885µs；132 ms 是经典 LDPC 离群；depth4 0（2026-12-11）
+
+### (a) 摘要
+
+`ul_pipeline` 171 190 hops：mean 657.7µs、median **642**、p95 775、p99 **821**、p99.9 **885**、max 4769；
+`>=1ms` 28、`>=4ms` 2；`ul_ldpc_decode` 169 458：mean 79.1µs、median **73**、p99 **168**、**max 132 353µs**；
+`stale`（span>8ms，UL HARQ RTT）**5** 个（mean 20.7ms、max 53.1ms）；`ul_by_size` 170 649/171 195 是 ≥768B；
+`ul_time_frequency` max 16.1ms；`ul_equalization_demod` max 12.9ms；`ul_rx_wait` max 14.6ms。
+
+### (b) 判断
+
+- B 腿 CPU 前端的 iperf 上行主链路稳（中位 642µs、p99.9 885µs，1 ms 内）；
+- **132 ms 是 `ul_ldpc_decode` 的离群值**（p99 只有 168µs），与 5 个 stale、16.1ms TF、12.9ms 均衡、
+  14.6ms rx_wait 同属**长尾事件**（主机/OS/USB），不是模型（depth4 0 命中，gate 是 Z=208/240 等，没有 6336）；
+- 上行 9.8 Mbps、下行 0.19 Mbps：上行稳、**DL 是短板**；M4 要把 CQI/CSI、PDSCH 调度、DL 功耗分开看。
+
+### (c) C 腿准备
+
+`fly_m3_depth4.sh` 已把 `OCUDU_DEPTH3_*` 也传进 `sudo env`（此前 C 腿的 depth3 knobs 会被 sudo 丢掉）。
+
+```bash
+export OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc
+export OCUDU_DEPTH4_DEBUG=0 LOG_LEVEL=warning OCUDU_DEPTH3_FALLBACK=none OCUDU_DEPTH3_TIMING=1
+LEG=c DEPTH3_BUNDLE=$HOME/ai_depth3/gate_ai_models/bundles/SeAllocV6_e120swa/SeAllocV6_e120swa.mlmodelc \
+LEG_CONFIG=configs/pinned_mcs27.yml \
+  bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m4_c_iperf 180
+```
+
+C 腿的 3-PRB Msg3 是 depth3 最弱的地方；先确认能 attach，再跑 iperf。B 腿对照用同一
+`pinned_mcs27`、同一 iperf、正常停止，比较 `ul_pipeline`/`ul_ldpc_decode` 的 median/p99/stale/长尾。
