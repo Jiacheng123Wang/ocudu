@@ -22,8 +22,10 @@
 #   LEG                         b (default) or c
 #   DEPTH3_BUNDLE               required for LEG=c, the depth3 .mlmodelc
 #   OCUDU_DEPTH4_STARTUP_GRACE_S default 30
-#   LOG_LEVEL                   gNB logger level (default info; set warning for a long iperf leg so the
-#                               per-packet PDCP/MAC lines do not grow the .gnb to hundreds of MB)
+#   LOG_LEVEL                   gNB default level (default info; warning keeps the .gnb small, PHY is the
+#                               volume). The attach/data markers stay at MARKER_LEVEL=info regardless, so a
+#                               warning leg does not report 0 NG/RRC/PDU/GTP-U/PDCP while the phone works.
+#   MARKER_LEVEL                level of the CU/NGAP/RRC/F1AP/GTP-U/PDCP/SDAP markers (default info)
 #   SKIP_BUILD=1                use the binary already built
 #   DRYRUN=1                    only run the gNB --dryrun (argument check, no radio)
 set -u
@@ -46,6 +48,10 @@ GRACE="${OCUDU_DEPTH4_STARTUP_GRACE_S:-30}"
 # 42 of 42 dumped OTA blocks decode exactly on `cpu` and 0 of 42 on `all` (D68). CPU is also not slower
 # at this size (p50 4.98 ms vs 6.82 ms), so correctness runs use `cpu` unless overridden.
 COMPUTE_UNITS="${OCUDU_DEPTH4_COMPUTE_UNITS:-cpu}"
+# `LOG_LEVEL` alone would also silence the CU/NGAP/RRC/F1AP/GTP-U/PDCP lines the summary counts, and a leg
+# where the phone attached then reads 0/0/0 (2026-12-11 18:46 run). Keep those markers at info; PHY, which
+# is where the hundreds of MB come from, still follows LOG_LEVEL.
+MARKER_LEVEL="${MARKER_LEVEL:-info}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 DRYRUN="${DRYRUN:-0}"
 LOGDIR="${LOGDIR:-$HOME/ai_depth3/flight_logs}"
@@ -105,6 +111,7 @@ done
   echo "# config:       $CFG"
   echo "# depth4 model: $MODEL"
   echo "# depth4 units: $COMPUTE_UNITS"
+  echo "# log levels:   all=${LOG_LEVEL:-info} markers=$MARKER_LEVEL"
   if [ "$LEG" = "c" ]; then echo "# depth3 model: $DEPTH3_BUNDLE"; fi
   echo "# gnb:          $GNB sha256 $(shasum -a 256 "$GNB" | cut -c1-16)"
   echo "# gnb log:      $GNB_LOG"
@@ -152,7 +159,10 @@ GRACE_PID=$!
 
 # script(1) gives the app a pty (line buffering) while tee records every byte; the gNB is stopped by
 # the pkill above, so this script survives to print the summary.
-script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --log.all_level "${LOG_LEVEL:-info}" 2>&1 | tee -a "$LOG" &
+script -q /dev/null sudo "${ENV_ARGS[@]}" "$GNB" -c "$CFG" "${MODE_ARGS[@]}" --log.filename "$GNB_LOG" --log.all_level "${LOG_LEVEL:-info}" \
+  --log.cu_level "$MARKER_LEVEL" --log.ngap_level "$MARKER_LEVEL" --log.rrc_level "$MARKER_LEVEL" \
+  --log.f1ap_level "$MARKER_LEVEL" --log.gtpu_level "$MARKER_LEVEL" --log.pdcp_level "$MARKER_LEVEL" \
+  --log.sdap_level "$MARKER_LEVEL" 2>&1 | tee -a "$LOG" &
 GNB_PID=$!
 trap 'sudo pkill -INT -f "$GNB -c" 2>/dev/null' INT TERM
 wait "$GNB_PID" 2>/dev/null
@@ -187,30 +197,49 @@ echo "--- depth4 (console + gNB file log) ---"
 # `model calls` used to count only `nof_bits` lines, which are printed AFTER the all-zero rejection:
 # 42 degenerate calls on 2026-12-11 were invisible and the leg read as "4 calls, 0 fallback" (D68).
 # Count the steps separately: gate candidate -> prediction -> rejected degenerate -> CRC-checked.
-printf '  model bound:        %s\n' "$(grep -ac 'depth4: decode-only model bound' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  gate lines:         %s\n' "$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  model predictions:  %s\n' "$(grep -ac 'predicted=1' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  predict failed:     %s\n' "$(grep -ac 'predicted=0\|model_call=FAIL' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  degenerate (all-zero on non-zero input): %s\n' \
-  "$(grep -ac 'all-zero output with non-zero input' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  model calls (CRC checked): %s\n' "$(grep -ac 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null || true)"
-printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=1' || true)"
-printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
+bound=$(grep -ac 'depth4: decode-only model bound' "$DEPTH4_LOG" 2>/dev/null || true)
+gates=$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || true)
+preds=$(grep -ac 'predicted=1' "$DEPTH4_LOG" 2>/dev/null || true)
+failed=$(grep -ac 'predicted=0\|model_call=FAIL' "$DEPTH4_LOG" 2>/dev/null || true)
+degen=$(grep -ac 'all-zero output with non-zero input' "$DEPTH4_LOG" 2>/dev/null || true)
+checked=$(grep -ac 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null || true)
+crc_ok=$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=1' || true)
+crc_bad=$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=0' || true)
+printf '  model bound:        %s\n' "$bound"
+printf '  gate lines:         %s\n' "$gates"
+printf '  model predictions:  %s\n' "$preds"
+printf '  predict failed:     %s\n' "$failed"
+printf '  degenerate (all-zero on non-zero input): %s\n' "$degen"
+printf '  model calls (CRC checked): %s\n' "$checked"
+printf '  model CRC ok:       %s\n' "$crc_ok"
+printf '  model CRC fallback: %s\n' "$crc_bad"
 printf '  dumps written:      %s\n' "$(ls -1 "$DUMP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
 grep -a "depth4: attempts=" "$DEPTH4_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
 # The prediction/degenerate counters read the helper's stderr debug lines: without OCUDU_DEPTH4_DEBUG the
 # gate lines still appear but nothing else does, and a silent zero must not read as "no model calls" (D68).
-if [ "$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || echo 0)" -gt 0 ] &&
-   [ "$(grep -ac 'depth4 helper:' "$DEPTH4_LOG" 2>/dev/null || echo 0)" -eq 0 ]; then
+if [ "$gates" -gt 0 ] && [ "$(grep -ac 'depth4 helper:' "$DEPTH4_LOG" 2>/dev/null || echo 0)" -eq 0 ]; then
   echo "  WARNING: gate lines but no depth4 helper lines -- OCUDU_DEPTH4_DEBUG is off, prediction/degenerate counts unknown"
+fi
+# The bound line is PHY info: a warning-level leg filters it even though the model is bound (gate lines).
+if [ "$gates" -gt 0 ] && [ "$bound" -eq 0 ]; then
+  echo "  NOTE: model-bound is a PHY info line filtered by LOG_LEVEL=${LOG_LEVEL:-info}; the gate lines prove it bound."
 fi
 rm -f "$DEPTH4_LOG"
 echo "--- radio ---"
 grep -a "radio sample continuity" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+# These are not zero even in legs that carry data (370/864 in the two legs before this counter existed), so
+# read them as a jitter metric, not a pass/fail. The old "degrad" grep also matched the summary itself.
+printf '  RF real-time failures: %s\n' \
+  "$(grep -acE 'Real-time failure in RF|Real-time failure in lower PHY|Real-time failure in FAPI' "$GNB_LOG" 2>/dev/null || true)"
 echo "--- ul pipeline (shutdown summary) ---"
-grep -a "\[ul_pipeline\]" "$LOG" 2>/dev/null | tail -3 | sed 's/^/  /'
+# Anchor at column 0: the summary appends indented copies of these lines to the same log, and an
+# unanchored grep would re-read its own output as the leg's (seen on 2026-12-11: stale printed twice).
+grep -a '^\[ul_pipeline\]' "$LOG" 2>/dev/null | tail -3 | sed 's/^/  /'
 echo "--- degradation / failures (should be 0) ---"
-printf '  lines: %s\n' "$(grep -acE 'reception FAILED|degrad' "$LOG" 2>/dev/null || true)"
+printf '  reception FAILED lines: %s\n' "$(grep -ac 'reception FAILED' "$GNB_LOG" 2>/dev/null || true)"
+if [ "$MARKER_LEVEL" != "info" ]; then
+  echo "  NOTE: MARKER_LEVEL=$MARKER_LEVEL filters the attach/data markers; zeros in those rows are not evidence."
+fi
 echo "=== saved: console $LOG | gNB $GNB_LOG ==="
 if ! grep -qa "\[ul_pipeline\]" "$LOG" 2>/dev/null; then
   echo "WARNING: no [ul_pipeline] summary in this log -- the gNB was killed before its normal shutdown." >&2
