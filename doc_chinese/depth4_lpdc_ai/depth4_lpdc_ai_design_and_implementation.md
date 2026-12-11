@@ -2436,3 +2436,41 @@ Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时
 3. 性能：Z=96 单块 `cpu` p50 **4.98 ms**、`all` p50 6.82 ms，都远于 1 ms 时隙；P0 只承担正确性，
    下一档性能靠 (G,D)/bucket，不靠换单元；
 4. 全零保护按设计生效：42 次退化全部拒绝，没有一次"`ones=0 crc=1`"混进成功。
+
+---
+
+## D69. `cpu` 修复在实链生效：0 退化、9/12 CRC；warning 级日志把 attach/数据证据压掉（2026-12-11 18:46）
+
+`m3_depth4_b_m4_z96_long_20261211_184636`（约 20 min，人工 Ctrl+C，`depth4 units=cpu`）：
+
+| 指标 | 值 |
+|---|---|
+| gate / 预测（1 个 `rv=2 not_new_data` 被拒） | 13 / **12** |
+| 全零退化 | **0**（对比 16:51 腿 42/46） |
+| 进 CRC / OK / 失败 | 12 / **9** / 3 |
+| dump | 3（都是 `crcfail`，不是 `degenerate`） |
+| `ul_pipeline` | median 586 µs / p99 767 / max 7025；stale 2 |
+| RF real-time failures | 428（之前两条腿 370 / 864，属抖动，不是新问题） |
+
+- **退化消失**：同一条腿、同一模型，只把单元从 `all` 换成 `cpu`，42/46 退化 → 0/12，D68 的根因判断在实链上成立。
+- 3 个 CRC 失败是**真的解不出来**：dump 用 NumPy 复算也 CRC 不过（`crc=10051/23805/10491`，ones 与模型差 54/96/65 bit），
+  跟 fp16 路径无关；D=8 保真度模型在这几个块上的 BLER，样本还小（9/12）。
+- **每个模型调用在 UL 管道里留一个 ~5 ms 的泡**：`[ul_tail] abs(us): >=2000:16 >=4000:12`，≥4 ms 的样本数
+  **正好等于 12 次模型调用**；这就是 `cpu` 单块 4.98 ms 的代价。低速率（1 块/min）无所谓，跑 iperf 会是瓶颈。
+- attach：第一次 `0x4601` 的 ConRes 64 ms 内没排上 msg4 → RRC Setup 超时；之后 `0x4602` 出现
+  （18:54:11、18:56:53、19:06 的 UL HARQ 警告），第二次 attach 成功。第一次和 depth4 的关系未定（当时还没有
+  Z=96 解码；msg3 的 TBS 未必落进包络）。
+- 摘要"看起来不一样"的原因：这条腿用了 `--log.all_level warning`（.gnb 从 178 MB 降到 37 KB），
+  NG/RRC/PDU/GTP-U/PDCP 和 `model bound` 都是 info 行，全被压掉 ⇒ attach/数据行全 0。**不是链路变了，是没记录**。
+  这与 D49（C 腿 `LOG_LEVEL=warning` 误报 0）是同一类坑，第二次踩。
+
+改动：
+- M3 脚本把 **CU/NGAP/RRC/F1AP/GTP-U/PDCP/SDAP 固定 `MARKER_LEVEL=info`**，`LOG_LEVEL` 只控制默认（PHY）级别；
+- 日志头记录 `all=` 与 `markers=` 两级；摘要里 marker 级别不是 info 时打 NOTE，`model bound=0` 但 gate>0 也有 NOTE；
+- 摘要新增 `RF real-time failures`（读 .gnb，旧写法会 grep 到自己打印的 "degradation" 标题，恒为 1）；
+- `ul_pipeline` 的 grep 锚到行首，避免把摘要自己缩进的副本再读一遍；
+- `analyze_depth4_dump.py` 的 `first2Z / filler / transmitted` 改成按码字下标读（旧写法把行当元素切，永远打印
+  `transmitted nonzero=0`，会误导诊断）。
+
+下一步：同一条腿，`LOG_LEVEL=warning` 也可以（markers 已是 info），手机上跑 ping + iperf；摘要应同时给出
+attach 计数、GTP-U/PDCP 计数、以及模型覆盖率（预测/退化/CRC）。

@@ -567,6 +567,24 @@ PDCP 18 657/18 567 说明数据是通的。
 下一步：**用默认 `cpu` 重跑同一条腿**，预期 46/46 预测进 CRC；覆盖 PASS 后再谈 ANE 修法（fp32 导出/常量收敛/拆图）
 和性能（Z=96 单块 `cpu` p50 4.98 ms、`all` p50 6.82 ms）。
 
+### 5.1y `cpu` 首次实链：0 退化、9/12；warning 级日志把 attach 计数压成 0（2026-12-11 18:46）
+
+| 指标 | 值 |
+|---|---|
+| gate / 预测 | 13 / 12（1 个 rv=2） |
+| 退化 | **0**（16:51 腿 42/46） |
+| CRC 进/OK/失败 | 12 / 9 / 3 |
+| dump | 3 个 `crcfail`（NumPy 复算也 CRC 不过 → 模型 BLER，不是路径问题） |
+| `ul_pipeline` | median 586 / p99 767 / max 7025 µs；≥4 ms 的样本 12 个 = 12 次模型调用 |
+| RF real-time failures | 428（历史腿 370/864，抖动指标） |
+
+- attach：`0x4601` 第一次 ConRes 超时（msg4 没在 64 ms 内排上）→ RRC Setup 超时；`0x4602` 之后出现
+  （18:54 起的 UL HARQ 日志），第二次 attach 成功；但 PDU/GTP-U/PDCP 是 info 行，被 warning 级别压掉，看不到。
+- **这条腿用了 `LOG_LEVEL=warning`，所以 attach/数据行全 0 是"没记录"，不是"没发生"**（同 D49）。
+- 已改：CU/NGAP/RRC/F1AP/GTP-U/PDCP/SDAP 固定 `MARKER_LEVEL=info`，`LOG_LEVEL` 只管 PHY；头里记录两级；
+  摘要加 NOTE；新增 `RF real-time failures` 与 `reception FAILED` 分开计数。
+- 12 个 Z=96 块 / 20 min（16:51 腿 46 / 9 min）说明流量很轻，大概率没跑 iperf。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
