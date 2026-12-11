@@ -2065,3 +2065,22 @@ C 腿的 3-PRB Msg3 是 depth3 最弱的地方；先确认能 attach，再跑 ip
 
 下一步：换带窄带 buckets 的 bundle（`CeB36_e120d`）或让 `OCUDU_DEPTH3_FALLBACK` 默认兜住 attach，先把 C 腿用户面
 跑通；再评估 612-wide depth3 的 2.3–2.6 ms 是否需要 bucketed/更快的模型。**当前 C 腿不能作为 iperf 对照。**
+
+---
+
+## D49. C 腿重跑：iperf3 手机收到 201 MB/9.69 Mbps；摘要 0 是 `LOG_LEVEL=warning` 的假象（2026-12-11）
+
+`m3_depth4_c_m4_c_iperf_20261211_131206`（13:12–13:15，正常退出）：
+
+- 手机侧 iperf3（reverse）：4 条流 46.7/51.8/56.8/45.5 MB，**SUM 201 MB / 9.69 Mbps（receiver）**；
+  `sender 0`、`interrupt` 是反向测试的正常结果；
+- gNB 摘要的 `PDUSession*`/`GTPU`/`PDCP`/`SE_PHR` 0 是 **`LOG_LEVEL=warning`** 压掉了 info 行，
+  **不是没有数据**；手机收到 201 MB 就是用户面在跑；
+- C 腿 `ul_pipeline`（55 739）：median **3377 µs**、p99 4675；`stale` **14**（max 124.3 ms）；
+  `ul_ldpc_decode` median 98 µs、p99 232、max 121 690 µs；`depth3-timing` 612-wide **2273/2652 µs**。
+
+结论：**C 腿用户面跑通了**（201 MB/9.69 Mbps DL）；C 腿 depth3 仍慢（3.4 ms vs B 642 µs，约 5.3×）；
+下一次用 `LOG_LEVEL=info`（或只把 PDCP/MAC 降 warning）让摘要能数 PDU/attach。C 腿是 DL、B 腿是 UL，
+方向不同，不能直接相加。
+
+下一步：B/C 同向（都用 reverse DL 或都用 UL）再比；C 腿 3.4 ms/612-wide 是否 bucketed/更快；Z=96 depth4 覆盖。

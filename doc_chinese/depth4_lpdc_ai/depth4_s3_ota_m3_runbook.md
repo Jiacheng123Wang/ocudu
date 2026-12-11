@@ -290,6 +290,25 @@ commit `7dbf970893`；最终 UE `ue=2 rnti=0x4603`，`SE_PHR +23..25 dB`；PDU �
 下一步：先换带窄带 buckets 的 bundle（`CeB36_e120d`）或让 `OCUDU_DEPTH3_FALLBACK` 默认兜住 attach，
 把 C 腿的用户面跑通；再评估 612-wide depth3 的 2.3–2.6 ms 是否需要 bucketed/更快的模型。**当前 C 腿不能作为 iperf 对照**。
 
+### 5.1i C 腿重跑：iperf3 手机收到 201 MB / 9.69 Mbps；`LOG_LEVEL=warning` 让摘要误报 0
+
+`m3_depth4_c_m4_c_iperf_20261211_131206`（13:12–13:15，正常退出）：
+
+- 手机侧 iperf3（reverse，客户端接收）：4 条流 46.7/51.8/56.8/45.5 MB，
+  **SUM 201 MB / 9.69 Mbps（receiver）**；`sender 0`、`interrupt` 是反向测试的正常结果；
+- gNB 摘要里的 `PDUSession*`/`GTPU`/`PDCP`/`SE_PHR` 全是 0，是因为这次用了 **`LOG_LEVEL=warning`**：
+  这些 attach/PDU/PDCP 行是 **info**，被压掉了；**不是没有数据**。手机收到 201 MB 就是用户面在跑；
+- C 腿的 `ul_pipeline`（55 739）：mean 3408 µs、median **3377**、p95 4501、p99 **4675**；
+  `stale` **14**（mean 19.5 ms、max **124.3 ms**）；`ul_ldpc_decode` 54 369：median 98 µs、p99 232、
+  max 121 690 µs；`depth3-timing` 612-wide **mean predict 2273 / 2652 µs**。
+
+结论：
+- **C 腿用户面跑通了**（201 MB/9.69 Mbps，DL）；之前“0 数据”的判断是 `LOG_LEVEL=warning` 造成的假象；
+- **C 腿 depth3 前端仍慢**：UL pipeline 3.4 ms（B 腿 642 µs，约 5.3×），612-wide 预测 2.3–2.6 ms；1 ms slot 下
+  这个前端只能跑低吞吐；
+- 要和 B 腿做正式对比，下一次用 **`LOG_LEVEL=info`**（或只把 PDCP/MAC 降到 warning）让摘要能数 PDU/attach；
+- C 腿的 201 MB/9.69 Mbps 是 **DL**；B 腿的 434.5 MB/9.8 Mbps 是 **UL**，方向不同，不能直接相加比较。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
