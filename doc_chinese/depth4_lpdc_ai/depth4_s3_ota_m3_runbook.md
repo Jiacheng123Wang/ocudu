@@ -185,6 +185,31 @@ ls -lt ./install/var/log/open5gs/
 - **先清旧会话再测**：重启 SMF（清掉内存里的旧 session），手机切飞行模式/重新注册，等 AMF/UE 旧上下文消失，
   再 attach；如果 `OLD Session Will Release`/重复激活仍出现，就是 Open5GS 的旧会话/PDU id 复用问题，需要重启或升级。
 
+### 5.1d M3 B 腿 PASS：ping 通了（2026-12-11 12:18 跑，TX80/RX75）
+
+| 证据（`m3_b_leg2_20261211_121850.log.gnb`） | 值 |
+|---|---|
+| config | **`configs/pinned_mcs27.yml`**（MCS27，256QAM；`tx_gain 80` / `rx_gain 75`） |
+| 最终 UE | `ue=1 rnti=0x4602`；`PDUSessionResourceSetupResponse` 04:19:24.251 |
+| DRB1 | PDCP UL `RX SDU` **17 428**；PDCP DL `TX PDU` **17 683**（51 B） |
+| GTP-U | UL `TX PDU` **8 734**；DL `RX SDU` **8 603** |
+| 功控 | `SE_PHR ph=[25..28)dB`（不再 -27 dB） |
+| ping | **通**（手机侧确认；上表就是用户面在跑） |
+
+- 首个 UE（`ue=0 rnti=0x4601`）在 04:19:24.641 **RLF**（`100 consecutive undecoded CSIs`），4 s→1 s 计时
+  后释放；手机重入后的 `ue=1` 稳定跑数据。**M3 B 腿（attach + data + ping）PASS**；
+- **depth4 仍然 0 命中**：所有 gate 是 `full=13728/15840/14784/12672`（Z=208/240/224/192），没有 `full=6336`；
+  M3 只验证"带 depth4 的 B 腿能接入、能跑数据"，模型覆盖是 M4 的事；
+- 12:17 那次失败是 `sudo: a password is required`（`script` 里的 sudo 需要现场输密码）；12:18 输入后正常。
+  下次跑如果 sudo 时间戳过期，终端会提示 `Password:`，输入即可；或提前确认 sudo 可用。
+
+**M4 建议**：
+1. 先用当前的 **`pinned_mcs27`（80/75）** 跑 iperf，拿 B 腿吞吐/稳定性（depth4 仍是 0，作为对照）；
+2. 再用 **5 PRB / 64QAM / TBS 261** 的配置（`pinned_mcs18` 一带，按现场 RB 数调）让 `full_length=6336`
+   命中 Z=96，记录 depth4 的 gate/模型 CRC/回退/时延；
+3. 再跑 C 腿（`--phy_pipeline npu` + depth3 bundle）对照；D=8 的 ~8 ms 和 `ul_ldpc_decode` 的
+   135 ms 离群值一起记录。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

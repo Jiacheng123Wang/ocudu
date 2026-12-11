@@ -1925,3 +1925,29 @@ active log 在别处（`ps`/`lsof`/`journalctl`/`logger.file.path`/rotate）。�
 2. **重启 SMF** 清掉内存里的旧 session；手机切飞行模式/重新注册，等 AMF/UE 旧上下文消失；再 attach；
 3. 若 `OLD Session Will Release`/重复激活仍出现，按 Open5GS 旧会话/PDU id 复用问题处理（重启/升级）；
 4. 80/75 已把 gNB 的 UL 修好（`SE_PHR` 正、PUSCH CRC OK、无 RLF），不要再动 gNB；depth4 仍未命中（Z≠96），M4 再进包络。
+
+---
+
+## D43. M3 B 腿 PASS：ping 通；pinned_mcs27（80/75）；首个 UE RLF 后重入稳定；depth4 仍 0（2026-12-11）
+
+### (a) 结果
+
+`m3_b_leg2_20261211_121850`（config **`pinned_mcs27.yml`**，MCS27/256QAM，`tx_gain 80`、`rx_gain 75`）：
+
+- 最终 UE `ue=1 rnti=0x4602`：`PDUSessionResourceSetupResponse` 04:19:24.251；DRB1 PDCP UL 17 428 /
+  DL 17 683（51 B）；GTP-U UL 8 734 / DL 8 603；`SE_PHR +25..28 dB`；**ping 通**；
+- 首个 UE（`ue=0 rnti=0x4601`）04:19:24.641 **RLF**（`100 consecutive undecoded CSIs`），随后释放；
+  手机重入后的 `ue=1` 稳定；
+- **M3 B 腿（attach + data + ping）PASS**。
+
+### (b) depth4
+
+所有 gate 是 `full=13728/15840/14784/12672`（Z=208/240/224/192），没有 `full=6336` ⇒ **模型 0 命中**。
+M3 只证明"带 depth4 seam 的 B 腿能接入、能跑数据"；模型覆盖留给 M4 的 Z=96 配置
+（5 PRB / 64QAM / TBS 261）。
+
+### (c) 运行注意
+
+12:17 那次失败是 `sudo: a password is required`（`script` 里的 sudo 要现场输密码）；12:18 输入后正常。
+runbook §5.1d 记录；M4 先跑 `pinned_mcs27` 的 iperf（B 腿吞吐/稳定性），再换 Z=96 配置测 depth4 覆盖，
+最后 C 腿（`--phy_pipeline npu` + depth3 bundle）对照。
