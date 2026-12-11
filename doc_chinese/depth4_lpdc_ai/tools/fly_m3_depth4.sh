@@ -198,6 +198,12 @@ printf '  model CRC ok:       %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH
 printf '  model CRC fallback: %s\n' "$(grep -a 'depth4 helper: nof_bits' "$DEPTH4_LOG" 2>/dev/null | grep -ac 'crc=0' || true)"
 printf '  dumps written:      %s\n' "$(ls -1 "$DUMP_DIR" 2>/dev/null | wc -l | tr -d ' ')"
 grep -a "depth4: attempts=" "$DEPTH4_LOG" 2>/dev/null | tail -1 | sed 's/^/  /'
+# The prediction/degenerate counters read the helper's stderr debug lines: without OCUDU_DEPTH4_DEBUG the
+# gate lines still appear but nothing else does, and a silent zero must not read as "no model calls" (D68).
+if [ "$(grep -ac 'depth4 gate:' "$DEPTH4_LOG" 2>/dev/null || echo 0)" -gt 0 ] &&
+   [ "$(grep -ac 'depth4 helper:' "$DEPTH4_LOG" 2>/dev/null || echo 0)" -eq 0 ]; then
+  echo "  WARNING: gate lines but no depth4 helper lines -- OCUDU_DEPTH4_DEBUG is off, prediction/degenerate counts unknown"
+fi
 rm -f "$DEPTH4_LOG"
 echo "--- radio ---"
 grep -a "radio sample continuity" "$LOG" 2>/dev/null | tail -1 | sed 's/^/  /'

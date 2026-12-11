@@ -2405,6 +2405,18 @@ fallback / dumps 八项，并用这条腿的日志回验：46/46/0/42/4/4/0/42�
    clean ×30 再把打孔头 192 位清零也全对；但真实 OTA 图样（部分 E + filler + ±120）在 `all` 下塌成 0，
    同一图样在 `cpu` 下全对。把打孔头改成 +1 又能让 `all` 对——像 fp16 溢出/NaN 的临界路径，具体 op 未定位。
 
+### 复现（两条命令）
+
+```bash
+D=~/ai_depth3/flight_logs/m3_depth4_b_m4_z96_long_20261211_165132.log.dump
+python3 lib/phy/upper/ai_signal_processors/depth4/ai_train/make_depth4_dump_vectors.py "$D" \
+  --out /tmp/depth4_engine/dumps.bin          # dump 的 soft -> engine check 向量（NumPy G=8/D=8 期望 bits）
+CK=build/lib/phy/upper/signal_processors/channel_estimator/metal/depth4_engine_check
+M=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc
+for u in cpu all; do echo "== $u"; OCUDU_DEPTH4_COMPUTE_UNITS=$u $CK $M /tmp/depth4_engine/dumps.bin | tail -2; done
+# cpu -> 61 mismatched bits / 274 176；all -> 129 651（每块 mismatch == NumPy ones，即全零）
+```
+
 为什么之前的腿是绿的：`m4_z96b_20261211_160900`（380 s）126 次预测、**0 次退化**（E=2304 54 个 + E=2592 72 个）。
 Core ML 不回报它选了哪个单元，`all` 有时落在正确路径、有时落在坏路径，所以"`all` 跑绿"不能证明 fp16 路径可用。
 

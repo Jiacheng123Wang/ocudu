@@ -532,6 +532,8 @@ PDCP 18 657/18 567 说明数据是通的。
 - 开关：`OCUDU_DEPTH4_DUMP_DIR`；M3 脚本自动设成 `$LOG.dump`；
 - 分析：`python3 lib/phy/upper/ai_signal_processors/depth4/ai_train/analyze_depth4_dump.py <dump>`，
   用 NumPy G=8/D=8 复算，对比模型 bits/CRC；判读见 D66。
+- 整批回放：`make_depth4_dump_vectors.py <dump dir> --out /tmp/depth4_engine/dumps.bin`，再用
+  `depth4_engine_check <model> /tmp/depth4_engine/dumps.bin` 在 `cpu`/`all` 下对比（D68 就是这么定位的）。
 
 ### 5.1w dump 默认路径
 
