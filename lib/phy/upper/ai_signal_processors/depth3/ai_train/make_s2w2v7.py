@@ -47,9 +47,49 @@ SNRS = [("<0", -1e9, 0), ("0-6", 0, 6), ("6-10", 6, 10), ("10-14", 10, 14), ("14
 CLIFF_BINS = [("256QAM", 180, "24-26")]
 REGION_BINS = [("256QAM", 612, "24-26"), ("256QAM", 612, "26-30")]
 PLANS = {
-    "v7": dict(budget=710_580, base=2_000, cliff=30_000, region=20_000),
-    "v8": dict(budget=164_346, base=450, cliff=5_000, region=4_000),
+    "v7": dict(budget=710_580, floor=1_300, cliff=30_000, region=20_000),
+    "v8": dict(budget=164_346, floor=300, cliff=5_000, region=4_000),
 }
+# the gain-per-unit weights of memo sections 16.4 / 19.3 P2, on the bucket axis
+def cell_weight(mod, bucket, snr):
+    if mod == "QPSK" and bucket == 612 and snr == "<0":
+        return 3.0
+    if mod == "256QAM" and bucket == 180 and snr in ("20-22", "22-24", "24-26"):
+        return 2.0
+    if mod == "256QAM" and bucket == 108 and snr == "24-26":
+        return 0.5
+    if snr == "26-30":
+        return 0.25
+    return 1.0
+
+
+def allocate(avail, budget, floor):
+    """Floor per bin, then the remainder proportional to spare availability x cell weight."""
+    quota = {k: min(v, floor) for k, v in avail.items()}
+    remaining = budget - sum(quota.values())
+    for _ in range(40):
+        if remaining <= 0:
+            break
+        spare = {k: avail[k] - quota[k] for k in avail if avail[k] > quota[k]}
+        if not spare:
+            break
+        weighted = {}
+        for k in spare:
+            mod, bucket, snr = k.split("|")
+            weighted[k] = spare[k] * cell_weight(mod, int(bucket), snr)
+        total_w = sum(weighted.values())
+        if total_w <= 0:
+            break
+        granted = 0
+        for k, w in weighted.items():
+            add = min(int(remaining * w / total_w), spare[k])
+            if add > 0:
+                quota[k] += add
+                granted += add
+        remaining -= granted
+        if granted == 0:
+            break
+    return quota
 HARQ_SHARE = 0.14
 HARD_HARQ_CAP = 0.50
 HARD_SELF_CAP = 0.30
@@ -156,6 +196,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--limit-files", type=int, default=0, help="debug: cap the file count")
+    parser.add_argument("--no-unit-dedupe", action="store_true",
+                        help="keep every row even when a (source, unit, kind) repeats")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
@@ -192,6 +234,7 @@ def main():
     # one pass: collect the qualified candidates per bin/class, and remember excluded ones for reuse
     pref = collections.defaultdict(list)
     fallback = collections.defaultdict(list)
+    unit_seen = set()      # one row per (source, unit, kind): the same capture appears in several legs
     for fi, (src, path) in enumerate(files):
         base = os.path.basename(path)
         kind = "self" if base.endswith("_self.npz") else ("harq" if base.endswith("_harq.npz") else None)
@@ -207,10 +250,16 @@ def main():
         itmax = np.asarray(z["iterations_max"]).astype(int)
         ok = QG.gate_mask(qm, prb, snr, plr, sg, calib) & np.isfinite(snr) & (it <= itmax)
         bidx = P2B[np.clip(prb, 0, 51)]
+        units_arr = z["unit"]
         for i in np.where(ok)[0]:
             mod = MOD.get(int(qm[i]))
             if mod is None:
                 continue
+            if not args.no_unit_dedupe:
+                ukey = (src, str(units_arr[i]), kind)
+                if ukey in unit_seen:
+                    continue
+                unit_seen.add(ukey)
             sb = sbin(float(snr[i]))
             hard = 1 if 7 <= it[i] <= 20 else 0
             code = fi * 2_000_000 + int(i)
@@ -229,14 +278,18 @@ def main():
         idx = 0 if kind == "self" and not hard else 1 if kind == "self" else 2 if not hard else 3
         bins[(mod, bi, sb)][idx] += len(rows)
 
+    avail = {f"{mod}|{bi}|{sb}": sum(v) for (mod, bi, sb), v in bins.items()}
+    supplement = plan["cliff"] * len(CLIFF_BINS) + plan["region"] * len(REGION_BINS)
+    quota_str = allocate(avail, plan["budget"] - supplement, plan["floor"])
     quota = {}
     for key, (se, sh, he, hh) in bins.items():
         mod, bi, sb = key
-        q = plan["base"]
+        k = f"{mod}|{bi}|{sb}"
+        q = quota_str.get(k, 0)
         if (mod, BUCKETS[bi], sb) in CLIFF_BINS:
-            q += plan["cliff"]
+            q = min(se + sh + he + hh, q + plan["cliff"])
         if (mod, BUCKETS[bi], sb) in REGION_BINS:
-            q += plan["region"]
+            q = min(se + sh + he + hh, q + plan["region"])
         quota[key] = q
 
     rng = np.random.default_rng(SEED)

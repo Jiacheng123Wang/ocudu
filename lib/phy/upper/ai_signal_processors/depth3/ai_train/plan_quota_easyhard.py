@@ -24,8 +24,77 @@ import argparse
 import json
 import os
 
+# THE GAIN-PER-UNIT WEIGHTS of memo sections 16.4 and 19.3 P2, expressed on the bucket axis.
+# 24-26 is the BLER cliff band (x2); 26-30 is the cheapest cell per unit (x0.25); the QPSK
+# full-band low-SNR cell is the largest pure gain cell measured (x3); 256QAM at 4-8 PRB in
+# 20-26 dB carries the #1 arm's +117 888 bits (x2); 256QAM at <=3 PRB in 24-26 measured 3.8
+# bit/unit (x0.5).
+def cell_weight(mod, bucket, snr):
+    if mod == "QPSK" and bucket == 612 and snr == "<0":
+        return 3.0
+    if mod == "256QAM" and bucket == 180 and snr in ("20-22", "22-24", "24-26"):
+        return 2.0
+    if mod == "256QAM" and bucket == 108 and snr == "24-26":
+        return 0.5
+    if snr == "26-30":
+        return 0.25
+    return 1.0
+
+
+def allocate(avail, budget, floor):
+    """Floor per bin, then the remainder proportional to spare availability x cell weight."""
+    quota = {k: min(v, floor) for k, v in avail.items()}
+    remaining = budget - sum(quota.values())
+    for _ in range(40):
+        if remaining <= 0:
+            break
+        spare = {k: avail[k] - quota[k] for k in avail if avail[k] > quota[k]}
+        if not spare:
+            break
+        weighted = {}
+        for k in spare:
+            mod, bucket, snr = k.split("|")
+            weighted[k] = spare[k] * cell_weight(mod, int(bucket), snr)
+        total_w = sum(weighted.values())
+        if total_w <= 0:
+            break
+        granted = 0
+        for k, w in weighted.items():
+            add = int(remaining * w / total_w)
+            add = min(add, spare[k])
+            if add > 0:
+                quota[k] += add
+                granted += add
+        remaining -= granted
+        if granted == 0:
+            break
+    return quota
+
+
 CLIFF_BINS = [("256QAM", 180, "24-26")]
 REGION_BINS = [("256QAM", 612, "24-26"), ("256QAM", 612, "26-30")]
+
+
+def plan_bin_quota(quota, se, sh, he, hh, harq_share, hard_harq_cap, hard_self_cap):
+    """One bin's class targets (same rule as make_s2w2v7.py)."""
+    share = int(harq_share * quota)
+    hh_draw = min(hh, int(hard_harq_cap * share))
+    he_draw = min(he, share - hh_draw)
+    harq = hh_draw + he_draw
+    self_quota = max(0, min(quota - harq, se + sh))
+    hsd = min(sh, int(hard_self_cap * self_quota))
+    es = min(se, self_quota - hsd)
+    short = quota - (harq + hsd + es)
+    if short > 0 and (he + hh) > harq:
+        extra = min(short, he + hh - harq)
+        allow = max(0, int(hard_harq_cap * (harq + extra)) - hh_draw)
+        add_h = min(allow, hh - hh_draw, extra)
+        add_e = min(extra - add_h, he - he_draw)
+        hh_draw += add_h
+        he_draw += add_e
+        harq += add_h + add_e
+        short = quota - (harq + hsd + es)
+    return hh_draw, he_draw, hsd, es, short
 
 
 def plan(bins, base, cliff, region, harq_share, hard_harq_cap, hard_self_cap):
@@ -88,13 +157,38 @@ def main():
     parser.add_argument("--harq-share", type=float, default=0.14)
     parser.add_argument("--hard-harq-cap", type=float, default=0.50)
     parser.add_argument("--hard-self-cap", type=float, default=0.30)
+    parser.add_argument("--budget", type=int, default=0,
+                        help="total budget: floor per bin then proportional on spare")
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
     payload = json.load(open(os.path.expanduser(args.json)))
     bins = payload["bins"]
-    rows = plan(bins, args.base, args.cliff, args.region,
-                args.harq_share, args.hard_harq_cap, args.hard_self_cap)
+    if args.budget:
+        avail = {k: sum(v) for k, v in bins.items()}
+        # the supplements are part of the budget, not on top of it
+        supplement = args.cliff * len(CLIFF_BINS) + args.region * len(REGION_BINS)
+        quota = allocate(avail, args.budget - supplement, args.base)
+        for k, v in bins.items():
+            mod, bucket, snr = k.split("|")
+            if (mod, int(bucket), snr) in CLIFF_BINS:
+                quota[k] = min(avail[k], quota[k] + args.cliff)
+            if (mod, int(bucket), snr) in REGION_BINS:
+                quota[k] = min(avail[k], quota[k] + args.region)
+        rows = {}
+        for k, v in bins.items():
+            se, sh, he, hh = v
+            q = quota[k]
+            hh_d, he_d, sh_d, se_d, short = plan_bin_quota(q, se, sh, he, hh,
+                                                           args.harq_share, args.hard_harq_cap,
+                                                           args.hard_self_cap)
+            rows[k] = dict(quota=q, harq_share=int(args.harq_share * q), harq_pool=he + hh,
+                           hard_harq=hh_d, easy_harq=he_d, self_quota=q - hh_d - he_d,
+                           hard_self=sh_d, easy_self=se_d, short=short,
+                           harq_deficit_to_self=0)
+    else:
+        rows = plan(bins, args.base, args.cliff, args.region,
+                    args.harq_share, args.hard_harq_cap, args.hard_self_cap)
 
     total = sum(r["quota"] for r in rows.values())
     drawn = sum(r["hard_harq"] + r["easy_harq"] + r["hard_self"] + r["easy_self"] for r in rows.values())
