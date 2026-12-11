@@ -10,6 +10,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <mutex>
@@ -28,6 +30,71 @@ bool depth4_ready = false;
 /// fails its CRC falls back to the classical decoder, so it is an attempt but not a success.
 std::atomic<uint64_t> depth4_attempts{0};
 std::atomic<uint64_t> depth4_successes{0};
+
+/// \brief Dumps one interesting depth4 call for offline analysis.
+///
+/// Interesting = the all-zero degeneration on a non-zero input, or a model CRC failure. The file is a small
+/// header followed by the rate-matched LLRs (int8), the model input soft (fp16, full 68x96 codeword order),
+/// the model output bits (fp16, same layout) and the hard bits written to cb_data (uint8, msg_length).
+/// Enabled only by OCUDU_DEPTH4_DUMP_DIR; a missing/unwritable directory is silently ignored.
+void dump_depth4_call(const char*                       dir,
+                      bool                              degenerate,
+                      bool                              crc_ok,
+                      bool                              predicted,
+                      uint64_t                          attempt,
+                      unsigned                          filler,
+                      unsigned                          significant,
+                      unsigned                          ones,
+                      span<const log_likelihood_ratio>  rm_buffer,
+                      const std::vector<__fp16>&        soft,
+                      const std::vector<__fp16>&        out_bits,
+                      const bit_buffer&                 cb_data)
+{
+  if ((dir == nullptr) || (*dir == '\0')) {
+    return;
+  }
+  static std::atomic<uint64_t> dump_seq{0};
+  char                         path[1024];
+  std::snprintf(path,
+                sizeof(path),
+                "%s/depth4_%llu_%llu_%s.bin",
+                dir,
+                static_cast<unsigned long long>(attempt),
+                static_cast<unsigned long long>(++dump_seq),
+                degenerate ? "degenerate" : "crcfail");
+  std::FILE* file = std::fopen(path, "wb");
+  if (file == nullptr) {
+    return;
+  }
+  const uint32_t header[12] = {0x4434444DU,
+                               96U,
+                               static_cast<uint32_t>(cb_data.size()),
+                               filler,
+                               significant,
+                               ones,
+                               crc_ok ? 1U : 0U,
+                               predicted ? 1U : 0U,
+                               static_cast<uint32_t>(rm_buffer.size()),
+                               static_cast<uint32_t>(soft.size()),
+                               static_cast<uint32_t>(out_bits.size()),
+                               degenerate ? 1U : 0U};
+  std::fwrite(header, sizeof(header), 1, file);
+  std::vector<int8_t> rm(rm_buffer.size());
+  for (unsigned i = 0; i != rm_buffer.size(); ++i) {
+    rm[i] = static_cast<int8_t>(rm_buffer[i].to_int());
+  }
+  std::fwrite(rm.data(), sizeof(int8_t), rm.size(), file);
+  std::fwrite(soft.data(), sizeof(__fp16), soft.size(), file);
+  std::fwrite(out_bits.data(), sizeof(__fp16), out_bits.size(), file);
+  std::vector<uint8_t> bits(cb_data.size());
+  for (unsigned i = 0; i != cb_data.size(); ++i) {
+    bits[i] = cb_data.extract<uint8_t>(i, 1);
+  }
+  std::fwrite(bits.data(), sizeof(uint8_t), bits.size(), file);
+  std::fclose(file);
+  ocudulog::fetch_basic_logger("PHY").warning("depth4: dumped {} (degenerate={} crc_ok={} ones={})",
+                                              path, degenerate, crc_ok, ones);
+}
 
 void init_depth4_engine()
 {
@@ -140,6 +207,8 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
       if (debug) {
         std::fprintf(stderr, "depth4 helper: all-zero output with non-zero input; classical fallback\n");
       }
+      dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"), true, false, predicted, attempt, nof_filler_bits,
+                       nof_significant, ones, rm_buffer, soft, out_bits, cb_data);
       return false;
     }
   }
@@ -150,6 +219,9 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   }
   if (crc_ok) {
     ++depth4_successes;
+  } else {
+    dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"), false, false, predicted, attempt, nof_filler_bits,
+                     nof_significant, ones, rm_buffer, soft, out_bits, cb_data);
   }
   if ((attempt == 1) || ((attempt % 100U) == 0)) {
     ocudulog::fetch_basic_logger("PHY").info("depth4: attempts={} successes={} last={}",

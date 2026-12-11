@@ -47,6 +47,7 @@ LOGDIR="${LOGDIR:-$HOME/ai_depth3/flight_logs}"
 STAMP=$(date +%Y%m%d_%H%M%S)
 LOG="$LOGDIR/m3_depth4_${LEG}_${NAME}_${STAMP}.log"
 GNB_LOG="$LOG.gnb"
+DUMP_DIR="$LOG.dump"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -61,7 +62,7 @@ if [ "$LEG" = "c" ]; then
   [ -n "$DEPTH3_BUNDLE" ] || die "LEG=c needs DEPTH3_BUNDLE (the depth3 .mlmodelc)"
   [ -d "$DEPTH3_BUNDLE" ] || die "no such depth3 bundle: $DEPTH3_BUNDLE"
 fi
-mkdir -p "$LOGDIR"
+mkdir -p "$LOGDIR" "$DUMP_DIR"
 
 # One leg at a time: a stray gNB from an earlier leg would take the radio and confuse the attach.
 if pgrep -f "$GNB -c" >/dev/null 2>&1; then
@@ -85,7 +86,8 @@ ENV_ARGS=(env
   "OCUDU_DEPTH4_MODEL=$MODEL"
   "OCUDU_DEPTH4_COMPUTE_UNITS=${OCUDU_DEPTH4_COMPUTE_UNITS:-all}"
   "OCUDU_DEPTH4_STARTUP_GRACE_S=$GRACE"
-  "OCUDU_DEPTH4_DEBUG=${OCUDU_DEPTH4_DEBUG:-1}")
+  "OCUDU_DEPTH4_DEBUG=${OCUDU_DEPTH4_DEBUG:-1}"
+  "OCUDU_DEPTH4_DUMP_DIR=$DUMP_DIR")
 # The C leg needs the depth3 AI-arm knobs too: `sudo env` does not inherit the shell. Pass the ones the
 # depth3 receiver reads (compute units, buckets, fallback, timing); empty stays unset (= the depth3 default).
 for v in OCUDU_DEPTH3_COMPUTE_UNITS OCUDU_DEPTH3_BUCKETS OCUDU_DEPTH3_FALLBACK OCUDU_DEPTH3_TIMING; do
@@ -100,6 +102,7 @@ done
   if [ "$LEG" = "c" ]; then echo "# depth3 model: $DEPTH3_BUNDLE"; fi
   echo "# gnb:          $GNB sha256 $(shasum -a 256 "$GNB" | cut -c1-16)"
   echo "# gnb log:      $GNB_LOG"
+  echo "# depth4 dump:  $DUMP_DIR"
   echo "# grace:        ${GRACE}s; length: ${SECS}s"
   echo "# started:      $(date "+%Y-%m-%dT%H:%M:%S%z")"
 } > "$LOG"

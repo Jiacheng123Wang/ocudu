@@ -518,6 +518,14 @@ PDCP 18 657/18 567 说明数据是通的。
 - 240 s `sudo -v` 刷新保留，长跑时 Ctrl+C 的 `sudo pkill` 不会因 sudo 时间戳过期而失败；
 - 用法：`bash fly_m3_depth4.sh m4_z96_long`（无秒数），看到足够的 `depth4 helper ... crc=1` 后 Ctrl-C。
 
+### 5.1v depth4 dump + NumPy 分析
+
+- 触发条件：模型全零输出 + 输入有负 LLR（退化），或模型 CRC 失败；
+- 内容：header + int8 `rm_buffer`(6336) + fp16 `soft`(68×96) + fp16 `out_bits` + uint8 `cb_data`(2112)；
+- 开关：`OCUDU_DEPTH4_DUMP_DIR`；M3 脚本自动设成 `$LOG.dump`；
+- 分析：`python3 lib/phy/upper/ai_signal_processors/depth4/ai_train/analyze_depth4_dump.py <dump>`，
+  用 NumPy G=8/D=8 复算，对比模型 bits/CRC；判读见 D66。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |

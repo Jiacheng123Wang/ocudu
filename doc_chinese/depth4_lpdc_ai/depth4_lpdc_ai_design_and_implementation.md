@@ -2318,3 +2318,31 @@ bash doc_chinese/depth4_lpdc_ai/tools/fly_m3_depth4.sh m4_z96_long
 ```
 
 这样可以在 depth4 helper 的 `crc=1` 累计到足够样本后再停，而不是被 380 s 截断。
+
+---
+
+## D66. 加 depth4 dump：抓退化/CRC 失败块，离线对比 NumPy 参考（2026-12-11）
+
+用户抓到一条真实退化：
+
+```
+depth4 helper: z=96 rm=6336 predicted=1
+depth4 helper: all-zero output with non-zero input; classical fallback
+```
+
+保护生效（拒绝、经典回退、`last_depth4=false`），但根因未定。已加 dump：
+
+- `depth4_decode_bits` 在 **退化**（全零输出 + 输入有负 LLR）或 **模型 CRC 失败** 时写一个文件；
+- 文件：12×uint32 header（magic/Z/msg/filler/significant/ones/crc_ok/predicted/rm_len/soft_len/out_len/degenerate）
+  ＋ int8 `rm_buffer`（6336）＋ fp16 `soft`（68×96，模型输入）＋ fp16 `out_bits`（68×96）＋ uint8 `cb_data`（2112）；
+- 开关：`OCUDU_DEPTH4_DUMP_DIR`；M3 脚本自动设成 `$LOG.dump` 并建目录；
+- 分析脚本 `ai_train/analyze_depth4_dump.py`：读 dump，用 NumPy **G=8/D=8** 重算同一 `soft`，对比模型 bits
+  和 CRC，并打印 rm 的符号/零值、前 2Z 零、filler +64、transmitted 统计。
+
+判读：
+- NumPy 正确（非零、CRC 0）而模型全零 ⇒ **模型/输入**（Core ML/fp16）问题；
+- NumPy 也全零 ⇒ `soft` 本身退化（E=2304 的速率/擦除/filler）；
+- NumPy 非零但 CRC 不过 ⇒ 参考/解码问题。
+
+下一步：重跑一条腿（`OCUDU_DEPTH4_DUMP_DIR` 已自动），抓到退化块后用 analyzer 分析，再决定是修模型/输入
+还是限制 P0 只放行 E=2592。
