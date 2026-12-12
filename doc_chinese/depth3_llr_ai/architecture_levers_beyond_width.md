@@ -8753,11 +8753,26 @@ lr 1e-3，80 轮计划）。本次测它 **e57–e60 四轮 SWA**（`avg_weights
 
 先确认一个事实：**AI 只替换 CE / 均衡 / 解调，LDPC 解码器与迭代上限完全不变**——
 `ul_chain_replay` 对两种后端都用 `OCUDU_REPLAY_DEC_ITERATIONS`（默认 **6**，= 空中链路的 `pusch_dec_max_iterations`），
-AI 测量脚本从未设置过该变量。日志逐字为证：
+AI 测量脚本从未设置过该变量。证据有三层：
 
+1. **代码**：`ul_chain_replay.cpp:1417` 打印
+   `replay <in> -> <out> (… LDPC, %u decoder iteration(s))`，该 `%u` 就是 `replay_dec_nof_iterations()`
+   （同一文件 149–156 行，默认 6，可由 `OCUDU_REPLAY_DEC_ITERATIONS` 覆盖）；
+2. **一次性复现**（不是某个日志文件里留下的，测量脚本 `measure_arm.py` 用 `capture_output=True` 只解析 `crc`/`tbs`，
+   每单元的 stdout 不落盘）：
+
+```bash
+OCUDU_DEPTH3_FALLBACK=none OCUDU_REPLAY_DEC_ITERATIONS=6 OCUDU_REPLAY_MODEL=<bundle>.mlmodelc \
+  ul_chain_replay <corpus>/<unit> --out /tmp/x --phy_pipeline npu --pusch_receiver_backend ai \
+  --pusch_ldpc_decoder_type generic | grep "decoder iteration"
+# → replay … (cpu CE, cpu equalizer/demapper, cpu LDPC, 6 decoder iteration(s))
 ```
-(…, cpu CE, cpu equalizer/demapper, cpu LDPC, 6 decoder iteration(s))
-```
+
+3. **行为验证**：把 AI 端设成 `OCUDU_REPLAY_DEC_ITERATIONS=20` 后，同一行变成 `20 decoder iteration(s)`，
+   且 §154.6 的 100 单元里多解出 9 个——证明这个旋钮对 AI 链同样生效。
+
+> 注：那行括号里的 "cpu CE / cpu equalizer-demapper" 描述的是**默认流水线配置**，
+> AI 绑定后按调制接管 CE/均衡/解调（上一行 `backend=ai: AI ARM ACTIVE over 4 model(s)` 即此意）。
 
 **对称实验**：取"AI@6 与 CPU@6 **都失败**"的 742 个单元，随机抽 100 个，两种链都提到 20 次：
 
