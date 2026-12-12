@@ -8548,7 +8548,7 @@ delta_db = −10·log10(sigma2_over_r2) − snr_nominal
 `--se-squeeze`；`--modcond`、c-horizon 32、18 块、dense blocks ＋ dense-skip-entry、snr-weight 2、seed 20261105、
 lr 1e-3，80 轮计划）。本次测它 **e57–e60 四轮 SWA**（`avg_weights.py` 平均 150 个张量）。
 
-**结果（203 尺子，5 000 单元，`measure_arm.py`）**
+**结果（训练在 211；203 尺子，5 000 单元，`measure_arm.py`）**
 
 > ★ **口径**：本次是**分桶**测量——bundle 带 `buckets/base_w108–540`，运行时日志确认
 > `narrow-band buckets bound: 108 180 252 324 396 468 540`，且未设 `OCUDU_DEPTH3_BUCKETS=none`。
