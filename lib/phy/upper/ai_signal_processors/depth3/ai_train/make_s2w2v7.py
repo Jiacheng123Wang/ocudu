@@ -37,6 +37,7 @@ S2 = "/mnt/corpus/datasets_full_s2_amc"
 MCS = "/mnt/corpus/datasets_full_s2_mcs"
 V5 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v5"
 V7 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v7"
+V7A = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v7a"
 V6 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v6"
 
 BUCKETS = [108, 180, 252, 324, 396, 468, 540, 612]
@@ -48,8 +49,15 @@ SNRS = [("<0", -1e9, 0), ("0-6", 0, 6), ("6-10", 6, 10), ("10-14", 10, 14), ("14
 CLIFF_BINS = [("256QAM", 180, "24-26")]
 REGION_BINS = [("256QAM", 612, "24-26"), ("256QAM", 612, "26-30")]
 PLANS = {
-    "v7": dict(budget=720_000, floor=1_300, cliff=30_000, region=20_000),
-    "v8": dict(budget=180_000, floor=300, cliff=5_000, region=4_000),
+    # `add` is the per-cell supplement: (modulation, bucket width, snr band, extra rows). It is part of
+    # the budget, not on top of it. v8 is a quarter-scale v7 PLUS the v7a cells -- same shape, 180k.
+    "v7": dict(budget=720_000, floor=1_300,
+               add=[("256QAM", 180, "24-26", 30_000), ("256QAM", 612, "24-26", 20_000),
+                    ("256QAM", 612, "26-30", 20_000)]),
+    "v8": dict(budget=180_000, floor=300,
+               add=[("256QAM", 180, "24-26", 7_500), ("256QAM", 612, "24-26", 5_000),
+                    ("256QAM", 612, "26-30", 5_000), ("256QAM", 612, "22-24", 2_500),
+                    ("256QAM", 612, "20-22", 1_250)]),
     # v7a: the incremental supplement. The 59 measured regressions of A10/A11 fall in
     # 256QAM x 38-51 PRB, and 5 of them BELOW 24 dB (22-24: 4, 20-22: 1), which the v7 plan left
     # unsupplemented. This set adds only those cells, to be trained as the union "v7,v7a".
@@ -278,7 +286,7 @@ def main():
     plan = PLANS[args.version]
     out = os.path.expanduser(args.out or f"/home/jwang/work/ai_phy_train/data/datasets_s2w2{args.version}")
 
-    excluded_dirs = {"v7": [V5], "v8": [V5, V6], "v7a": [V5, V6, V7]}[args.version]
+    excluded_dirs = {"v7": [V5], "v8": [V5, V6, V7, V7A], "v7a": [V5, V6, V7]}[args.version]
     have = load_excluded(excluded_dirs)
     print(f"excluded keys from {[os.path.basename(d) for d in excluded_dirs]}: {len(have):,}", flush=True)
 
@@ -376,11 +384,12 @@ def main():
         idx = 0 if kind == "self" and not hard else 1 if kind == "self" else 2 if not hard else 3
         bins[(mod, bi, sb)][idx] += len(rows)
 
-    avail = {f"{mod}|{bi}|{sb}": sum(v) for (mod, bi, sb), v in bins.items()}
+    # the allocator's keys must carry the bucket WIDTH, exactly like the per-cell lookups below
+    avail = {f"{mod}|{BUCKETS[bi]}|{sb}": sum(v) for (mod, bi, sb), v in bins.items()}
     if plan.get("explicit"):
         quota_str = dict(plan["explicit"])
     else:
-        supplement = plan["cliff"] * len(CLIFF_BINS) + plan["region"] * len(REGION_BINS)
+        supplement = sum(add[3] for add in plan.get("add", []))
         quota_str = allocate(avail, plan["budget"] - supplement, plan["floor"])
     quota = {}
     for key, (se, sh, he, hh) in bins.items():
@@ -390,10 +399,10 @@ def main():
         if plan.get("explicit"):
             quota[key] = min(q, se + sh + he + hh)
             continue
-        if (mod, BUCKETS[bi], sb) in CLIFF_BINS:
-            q = min(se + sh + he + hh, q + plan["cliff"])
-        if (mod, BUCKETS[bi], sb) in REGION_BINS:
-            q = min(se + sh + he + hh, q + plan["region"])
+        extra = sum(add[3] for add in plan.get("add", [])
+                    if add[0] == mod and add[1] == BUCKETS[bi] and add[2] == sb)
+        if extra:
+            q = min(se + sh + he + hh, q + extra)
         quota[key] = q
 
     rng = np.random.default_rng(SEED)
