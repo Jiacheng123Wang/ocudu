@@ -8830,8 +8830,16 @@ OCUDU_DEPTH3_FALLBACK=none OCUDU_REPLAY_DEC_ITERATIONS=6 OCUDU_REPLAY_MODEL=<bun
 
 ## 158. ★★★★ 2026-12-13 **第一次用 v8 语料训练并测量：e140 SWA = 11 935 080（+3.20%）——低于 v6 语料 0.41 pp**
 
-**run**：`d3_s2w2v8_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry-sealloc-s20261211_e160`（107，v8 **179 896**，
+**run**：`d3_s2w2v8_c32b18dense_e2e-cond-norep-sw2s3-dskip-entry-sealloc-s20261211_e160`（107，
 配方 S / sealloc，seed 20261211，160 轮计划，测 e137–e140 SWA）。
+
+> ★★ **更正（2026-12-13）**：这是**排行榜 #2（A10 种子复跑，v6 训练到 e120）的续训**，不是从零训练：
+> ① 快照从 **epoch_0121** 开始（到 0148），② `resume.json.epoch = 148`，③ `--resume` 且 `--train data/datasets_s2w2v8`。
+> 即：**用 v8 语料在 #2 的 e120 权重上继续训练 121→140 轮**。
+>
+> ★★ **另一个混淆因素**：续训的 argv 是 `--epochs 160 --lr 1e-3 --resume`，**没有 `--lr-decay`**；
+> 而父 run（#2）在 e120 时已经余弦衰减到 **1e-4**。续训把学习率**直接抬回 1e-3（10×）**，
+> 这本身就会损伤已收敛的权重。⇒ **−45 320 不能单独归因于 v8 语料**，需要一次"用父 run 的 LR 计划续训 v8"的对照才能分离。
 **全带测量**（203，`OCUDU_DEPTH3_BUCKETS=none`，07:27:59 → 07:38 = 10.5 min）：
 
 | 项 | 值 |
