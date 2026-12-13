@@ -52,8 +52,8 @@ for leg in $(grep . "$LEGLIST" | sort); do
     --out "$w/hard/tb_$leg" --cap "$CAP" --hard-only > "$w/mine.log" 2>&1
   summary=$(cat "$w/mine.log" 2>/dev/null | tr -d '\n' | sed 's/  */ /g')
   echo "  $summary"
-  hs=$(printf "%s" "$summary" | sed -n 's/.*"hard-self": \([0-9]*\).*/\1/p'); hs=${hs:-0}
-  hh=$(printf "%s" "$summary" | sed -n 's/.*"hard-harq": \([0-9]*\).*/\1/p'); hh=${hh:-0}
+  hs=$(printf "%s" "$summary" | sed -n 's/.*"self-hard": \([0-9]*\).*/\1/p'); hs=${hs:-0}
+  hh=$(printf "%s" "$summary" | sed -n 's/.*"harq-hard": \([0-9]*\).*/\1/p'); hh=${hh:-0}
   ms=$(printf "%s" "$summary" | sed -n 's/.*"self-missed": \([0-9]*\).*/\1/p'); ms=${ms:-0}
   mh=$(printf "%s" "$summary" | sed -n 's/.*"harq-missed": \([0-9]*\).*/\1/p'); mh=${mh:-0}
   sk=$(printf "%s" "$summary" | sed -n 's/.*"still_ko": \([0-9]*\).*/\1/p'); sk=${sk:-0}
