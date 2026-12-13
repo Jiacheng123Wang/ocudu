@@ -1718,7 +1718,12 @@ void lower_phy_baseband_processor::ul_process()
   // residual offset is the delivery latency and no longer depends on the block size.
   const int64_t rx_call_end_ns =
       std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_end.time_since_epoch()).count();
-  tx_slack_note_receive(static_cast<uint64_t>(rx_metadata.ts) + nof_samples, rx_call_end_ns);
+  // A block with no radio timestamp (a stop/error return, or one the transport did not deliver) cannot
+  // define the radio-to-host map: pairing its zero timestamp with this host instant would poison the map
+  // until the next real block and make every margin derived from it meaningless.
+  if ((rx_metadata.ts != 0) && (rx_metadata.error != baseband_gateway_receiver::rx_error::no_data)) {
+    tx_slack_note_receive(static_cast<uint64_t>(rx_metadata.ts) + nof_samples, rx_call_end_ns);
+  }
   // ---- P6.1: the lane grid's anchor, taken from the RADIO's own frontier (plan doc §11.18) --------------
   //
   // WHY IT IS TAKEN HERE AND NOT AT THE LANE. The lane's arrival instant is the radio's frontier PLUS the
@@ -1887,6 +1892,11 @@ void lower_phy_baseband_processor::ul_process()
   // Continuity of the stream (see ul_rx_stats): the first block of a stream may legitimately start
   // wherever the radio's timeline starts (the RU rounds its start time to a subframe, the radio does
   // not), so continuity is measured from the second block on.
+  // A block with NO radio timestamp is not a block of the stream: the stop/error return (UHD hands back a
+  // zeroed buffer with an empty time_spec) and a transport give-up that delivered nothing share timestamp 0.
+  // It must not move the expectation, or the recovery block after a stall is measured against a timeline the
+  // stall itself invented and the reported gap is the absolute timestamp instead of the stall length.
+  const bool rx_no_ts = (rx_metadata.ts == 0);
   {
     ul_rx_stats&                     c        = ul_rx_counters();
     const baseband_gateway_timestamp expected = last_rx_timestamp.load(std::memory_order_acquire);
@@ -1916,12 +1926,17 @@ void lower_phy_baseband_processor::ul_process()
       }
     }
     c.blocks.fetch_add(1, std::memory_order_relaxed);
-    c.samples.fetch_add(nof_samples, std::memory_order_relaxed);
+    if (!rx_no_ts) {
+      c.samples.fetch_add(nof_samples, std::memory_order_relaxed);
+    }
   }
 
   // Update last timestamp: the timestamp of the next sample to be received, i.e. the end of the block
-  // just received (\c nof_samples of them - the receiver fills the buffer it was given).
-  last_rx_timestamp.store(rx_metadata.ts + nof_samples, std::memory_order_release);
+  // just received (\c nof_samples of them - the receiver fills the buffer it was given). A block without a
+  // timestamp leaves the expectation where it was, so the next delivered block reports the stall.
+  if (!rx_no_ts) {
+    last_rx_timestamp.store(rx_metadata.ts + nof_samples, std::memory_order_release);
+  }
 
   // A block that the uplink processor can read symbol by symbol: it holds exactly one slot and it
   // starts on a slot boundary. This is measured on the block that was actually received - NOT on the

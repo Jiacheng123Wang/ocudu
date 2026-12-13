@@ -5,6 +5,8 @@
 #include "ocudu/support/executors/stall_site.h"
 #include "ocudu/ocuduvec/zero.h"
 
+#include <atomic>
+
 using namespace ocudu;
 
 /// Receive timeout in seconds.
@@ -136,7 +138,11 @@ baseband_gateway_receiver::metadata radio_uhd_rx_stream::receive(baseband_gatewa
     unsigned       rxd_samples         = 0;
     if (!receive_block(rxd_samples, buffs, rxd_samples_total, md)) {
       fmt::println("Error: failed receiving packet. {}.", get_error_message().c_str());
-      return {};
+      // The block was not delivered. Flag it as absent instead of returning rx_error::none: the lower PHY
+      // drops no_data blocks and processes everything else as if the radio had filled the buffer, so
+      // returning none here would hand it a stale block under a valid-looking timestamp.
+      ret.error = baseband_gateway_receiver::rx_error::no_data;
+      return ret;
     }
 
     // Save timespec for first block only if the last timestamp is unknown.
@@ -167,7 +173,14 @@ baseband_gateway_receiver::metadata radio_uhd_rx_stream::receive(baseband_gatewa
       case uhd::rx_metadata_t::ERROR_CODE_TIMEOUT:
         ++timeout_trial_count;
         if (timeout_trial_count >= 10) {
-          fmt::println("Error: exceeded maximum number of timed out receive calls.");
+          // Ten receive timeouts of RECEIVE_TIMEOUT_S (0.2 s) each: the stream delivered nothing for two
+          // seconds. The block is ABSENT, not empty - flag it no_data so the lower PHY drops it (it drops
+          // only that code) instead of processing a stale buffer under the timestamp this call returned.
+          // Counting the give-ups makes a dead radio one attributable line instead of a bare slogan.
+          static std::atomic<uint64_t> no_sample_give_ups{0};
+          fmt::println("Error: exceeded maximum number of timed out receive calls (stream {}, give-up {}).",
+                       id, ++no_sample_give_ups);
+          ret.error = baseband_gateway_receiver::rx_error::no_data;
           return ret;
         }
         break;

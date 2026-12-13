@@ -2559,3 +2559,39 @@ env | grep OCUDU_DEPTH4          # 启动前：应为空
 
 要跑纯经典采集就 `unset OCUDU_DEPTH4_MODEL OCUDU_DEPTH4_DEBUG OCUDU_DEPTH4_COMPUTE_UNITS OCUDU_DEPTH4_DUMP_DIR`
 （或在新 shell 里跑）。
+
+---
+
+## D72. UHD 接收超时放弃路径没标 `no_data`：静默块被当成"已收到"（2026-12-13）
+
+现场：gNB console 一长串
+
+```
+Error: exceeded maximum number of timed out receive calls.
+```
+
+来源 `lib/radio/uhd/radio_uhd_rx_stream.cpp`：每次 `recv` 超时 0.2 s（`RECEIVE_TIMEOUT_S`），连续 10 次
+（**2 秒没有任何样本**）就放弃这个 block 并打印。所以这行本身说明 **RX 流停了 2 s**（USB/设备掉了、被别的进程
+占着、或主机线程被冻住），不是深度4或调度逻辑在报错；每次放弃打印一行，一长串 = 停了很久。
+
+但检查代码发现一个真 bug：放弃路径直接 `return ret;`，`ret.error` 还是默认的 `rx_error::none`，而 lower PHY
+**只把 `no_data` 的块丢掉**（`lower_phy_baseband_processor.cpp` 的 `block_not_delivered`），其余一律当作
+"已收到 `nof_samples` 个样本"继续处理。后果：
+
+- 超时/失败的块被送进 uplink processor，缓冲里是上一轮留下的旧样本或零 → 假 CRC 失败、假 LLR；
+- `rx_no_data` 永远是 0，摘要里看不出传输已经死了（`rx_overflows`/`rx_lates` 也都不计）；
+- 这类块的 `ts` 是 0，会把 `last_rx_timestamp` 重置成 `nof_samples`，恢复后第一块被算成一个"绝对时间戳大小"的
+  假 gap；
+- `tx_slack_note_receive(0 + nof_samples, host_now)` 会把 radio↔host 时钟映射污染到下一个好块。
+
+修改（`radio_uhd_rx_stream.cpp` + `lower_phy_baseband_processor.cpp`）：
+
+- 超时放弃和 `receive_block` 失败都标 `rx_error::no_data`（枚举本来就为这个场景定义）；
+- 放弃行带 stream id 和累计次数：`... (stream 0, give-up 7).`；
+- **没有时间戳的块**（`ts==0`：停机返回或"一个样本都没收到"的放弃）不推进 `last_rx_timestamp`、不计入
+  `samples`，这样恢复后的 gap 是真实停顿长度；带部分样本的块（`ts!=0`）仍按老规则推进，避免重复计 gap；
+- `ts==0` 或 `no_data` 的块不更新 TX slack 的时钟映射。
+
+判读建议：看到这行先查 USB/设备（`uhd_find_devices`、是否有别的进程占着 B200、线/供电），再看 `[ul_rx]` 的
+`rx_no_data`/`rx_overflows`/`recv_max_us`/`loop_max_us`：`recv_max_us` 接近 200 ms 且 load 高 = 主机被饿死；
+load 低而 `recv_max_us` 也高 = 设备/USB 停。这类时段采到的块不要当有效语料（缓冲里不是空口样本）。

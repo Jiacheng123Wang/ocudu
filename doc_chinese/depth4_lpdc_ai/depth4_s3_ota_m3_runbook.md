@@ -655,6 +655,14 @@ OCUDU_DEPTH4_MODEL=/tmp/depth4_engine/g8d8/depth4_g8_d8.mlmodelc \
 
 ---
 
+## 6.5 `Error: exceeded maximum number of timed out receive calls.` 是什么
+
+- 来自 UHD RX 流：单次 `recv` 超时 0.2 s，连续 10 次（2 s 无样本）放弃一个 block 并打印一行；一长串 = RX 流停了很久。
+- 先查设备/USB/占用（`uhd_find_devices`、别的进程是否占着 B200），再看 `[ul_rx]` 的 `rx_no_data`、`recv_max_us`、`loop_max_us`。
+- 代码侧已修（D72）：放弃的块现在标 `no_data`，会被 lower PHY **丢掉**而不是当有效样本送进上行；不再污染
+  `last_rx_timestamp` 和 TX slack 时钟映射；行里带 stream id 与累计次数。
+- 这行出现期间的采集块不要当有效语料（缓冲里不是空口样本）。
+
 ## 7. 坑
 
 | 坑 | 症状 | 避免 |
