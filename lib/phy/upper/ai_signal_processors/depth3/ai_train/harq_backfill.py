@@ -255,12 +255,18 @@ def main():
             except ValueError:
                 return True
 
+        # A HARQ LABEL NEEDS A CRC-OK DECODE BEHIND IT. The three admissible sources, in decreasing authority:
+        # the member's own per-unit decode, the chain replay's decoded hop (a real combined decode, recorded with its
+        # iteration counts), and a live block whose size proves it is the same transport block. Mere presence in the
+        # live dump is NOT one of them: it is keyed by (frame, slot), and a row there can carry another TB.
         head_tbs = units[chain_first]["tbs"]
+        chain_decoded = chain_units.get(chain_first, "")
         donor = None
         for slot, name in chain:
             decoded_offline = units[name]["row"]["crc"] == "OK"
+            decoded_chain = (name == chain_decoded)
             decoded_live = live_matches(name, head_tbs)
-            if decoded_offline or decoded_live:
+            if decoded_offline or decoded_chain or decoded_live:
                 donor = (slot, name)
                 break
         chain_dump = chain_iters.get(chain_first)
@@ -281,9 +287,13 @@ def main():
                 continue                     # different block sizes: not the same transport block, do not guess
             target = os.path.join(args.out, "tb", name + ".bits")
             src = os.path.join(os.path.dirname(args.index), "tb", donor[1] + ".bits")
-            from_live = live_matches(donor[1], failed["tbs"]) and (not failed["tbs"] or
-                                             int(units[donor[1]]["tbs"] or 0) == 0 or
-                                             units[donor[1]]["row"]["crc"] != "OK")
+            # THE BLOCK MUST BE THE SAME TRANSPORT BLOCK, when its size is known. A no-buffer reception has no tbs
+            # (the harness never decoded it), so there is nothing to compare against; the live block is still a
+            # CRC-OK decode by the gNB, which is the requirement for carrying a label at all. Where the head does
+            # have a tbs, live_matches above has already rejected blocks of the wrong size.
+            from_live = live_matches(donor[1], failed["tbs"]) and (
+                not failed["tbs"] or int(units[donor[1]]["tbs"] or 0) == 0 or
+                units[donor[1]]["row"]["crc"] != "OK")
             if from_live:
                 src = live_by_slot[units[donor[1]]["key"]]  # the live decode is the only place these bits exist
             elif chain_dump is not None and os.path.exists(os.path.join(args.out, "tb", chain_first + ".bits")):
@@ -304,6 +314,10 @@ def main():
                 if donor_row["crc"] == "OK" and donor_row.get("iterations", "").isdigit() \
                         and donor_row.get("iterations_max", "").isdigit():
                     combined = (int(donor_row["iterations"]), int(donor_row["iterations_max"]))
+            if not os.path.exists(src):
+                # no CRC-OK provenance to copy: the member stays unlabelled (none), never a harq sample with
+                # foreign bits.
+                continue
             recovered.append((name, donor[1], src, combined))
 
     os.makedirs(os.path.join(args.out, "tb"), exist_ok=True)
