@@ -149,7 +149,13 @@ for LEG in "$@"; do
   #     not know about -- can still carry a foreign block, and a build trusts what it is handed. Refuse the leg
   #     instead of writing samples whose ground truth is wrong.
   if [ -x "$TOOLS/check_provenance.py" ] || [ -f "$TOOLS/check_provenance.py" ]; then
-    if ! "$PY" "$TOOLS/check_provenance.py" --dump "$DUMP" --live-tb "$CAP/tb_live" --quiet; then
+    # ALLOW_UNPROVEN_DROP=1 rebuilds an OLD dump instead of refusing it: the rows whose block cannot be traced to a CRC-OK
+    # decode are dropped (originals kept as *.pre_gate) and the rest is built. Off by default -- a new dump should never
+    # need it, and a silent drop would hide a labelling defect that has to be fixed at the source.
+    if [ "${ALLOW_UNPROVEN_DROP:-0}" = "1" ]; then
+      "$PY" "$TOOLS/check_provenance.py" --dump "$DUMP" --live-tb "$CAP/tb_live" --drop-unproven || {
+        echo "  FAILED: provenance gate could not filter this leg's labels" >&2; status=1; continue; }
+    elif ! "$PY" "$TOOLS/check_provenance.py" --dump "$DUMP" --live-tb "$CAP/tb_live" --quiet; then
       echo "  FAILED: provenance gate rejected this leg's harq labels" >&2
       status=1
       continue

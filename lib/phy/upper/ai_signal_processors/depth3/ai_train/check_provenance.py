@@ -38,6 +38,10 @@ def main():
     ap.add_argument("--dump", required=True, help="the dump directory the build reads (index*.csv, chain_iters.csv, tb/)")
     ap.add_argument("--live-tb", default="", help="the leg's tb_live, to verify a label borrowed from the live dump")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--drop-unproven", action="store_true",
+                    help="instead of refusing the leg, rewrite index_harq_only.csv / index_self.csv without the rows that "
+                         "fail the checks (originals kept as *.pre_gate). For rebuilding an old dump whose labels were "
+                         "written under the old rules: the unprovable rows are dropped, the rest is built.")
     args = ap.parse_args()
 
     dump = args.dump
@@ -140,6 +144,35 @@ def main():
                     bad_self.append((unit, "block unreadable"))
 
     failures = len(bad_prov) + len(bad_size) + len(bad_file) + len(bad_self)
+
+    if args.drop_unproven:
+        # DROP, DO NOT REFUSE. Rebuilding a corpus whose dumps predate the CRC-OK provenance rules is a legitimate
+        # operation; the unprovable rows are exactly the ones that must not become training targets, so the leg is
+        # rebuilt from the rows that pass. Originals are kept once as *.pre_gate so the drop is auditable.
+        drop_harq = {u for u, _c, _t in bad_prov} | {u for u, _b, _t in bad_size} | set(bad_file)
+        drop_self = {u for u, _w in bad_self}
+        dropped = {}
+        for name, drop in (("index_harq_only.csv", drop_harq), ("index_self.csv", drop_self)):
+            path = os.path.join(dump, name)
+            if not drop or not os.path.exists(path):
+                dropped[name] = 0
+                continue
+            keep = [r for r in rows(path) if r["unit"] not in drop]
+            backup = path + ".pre_gate"
+            if not os.path.exists(backup):
+                os.replace(path, backup)
+            else:
+                os.remove(path)
+            with open(path, "w", newline="") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(rows(backup)[0].keys()) if rows(backup) else
+                                        ["unit", "tb_bits", "crc", "sinr_db", "iterations", "iterations_max", "slot",
+                                         "tbs_bytes", "label_from", "donor"])
+                writer.writeheader()
+                writer.writerows(keep)
+            dropped[name] = len(drop)
+        print(f"dropped {dropped.get('index_harq_only.csv', 0)} harq row(s) and "
+              f"{dropped.get('index_self.csv', 0)} self row(s) from {dump} (originals: *.pre_gate)")
+        return 0
     if not args.quiet or failures:
         print(f"provenance gate: {n} harq row(s)  provenance_bad={len(bad_prov)}  size_bad={len(bad_size)}  "
               f"missing_block={len(bad_file)}  |  {n_self} self row(s)  self_bad={len(bad_self)}")
