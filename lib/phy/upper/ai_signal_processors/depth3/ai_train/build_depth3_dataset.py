@@ -898,6 +898,9 @@ def main():
                         help="keep pre-2026-12-07 behaviour: no observation-level gate at build time "
                              "(the extraction gate in quality_gates.py is unaffected)")
     parser.set_defaults(quality_gate=True)
+    parser.add_argument("--gate-log", default=os.environ.get("GATE_LOG", ""),
+                        help="write every sample the observation-level gate rejects to this CSV (name,reason); "
+                             "the reasons are otherwise only printed, first few per pair")
     parser.add_argument("--chunk-index", type=int, default=0)
     parser.add_argument("--chunk-count", type=int, default=1)
     parser.add_argument("--seed", type=int, default=20261013)
@@ -1009,6 +1012,12 @@ def main():
             print(f"  ... {index + 1}/{len(units)} units, {len(samples)} samples")
 
     if gated:
+        if args.gate_log:
+            with open(args.gate_log, "a", newline="") as fh:
+                import csv as _csv
+                w = _csv.writer(fh)
+                for name, reason in gated:
+                    w.writerow([name, reason])
         print(f"{len(gated)} sample(s) rejected by the observation-level quality gate, first few:")
         for name, reason in gated[:8]:
             print(f"  {name}: {reason}")

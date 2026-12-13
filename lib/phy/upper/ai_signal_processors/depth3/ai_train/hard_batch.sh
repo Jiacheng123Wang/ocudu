@@ -62,8 +62,11 @@ for leg in $(grep . "$LEGLIST" | sort); do
     # units.txt points at the unpacked capture, which is deleted after the build
     : > "$w/hard/tb_$leg/units.txt"
     tail -n +2 "$w/hard/tb_$leg/index.csv" | cut -d, -f1 | while read -r u; do echo "$capdir/$u.txt" >> "$w/hard/tb_$leg/units.txt"; done
-    TRAIN=$HOME/ocudu DUMP_ROOT="$w/hard" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY JOBS=$JOBS CHUNK=4000 REQUIRE_ITERATIONS=1 \
-      nice -n "$NICE" bash "$AI/build_mother_set.sh" "$leg" > "$w/build.log" 2>&1 && build_ok=1
+    GATE_LOG="$w/gate.csv" TRAIN=$HOME/ocudu DUMP_ROOT="$w/hard" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY JOBS=$JOBS \
+      CHUNK=4000 REQUIRE_ITERATIONS=1 nice -n "$NICE" bash "$AI/build_mother_set.sh" "$leg" > "$w/build.log" 2>&1 && build_ok=1
+    # the work dir is deleted at the end of the leg; keep the per-sample gate rejections for analysis
+    mkdir -p "$HOME/hard_gate_logs"
+    [ -f "$w/gate.csv" ] && cat "$w/gate.csv" >> "$HOME/hard_gate_logs/gate_${leg}.csv"
     grep -E "total built|provenance gate|FAILED" "$w/build.log" | tail -2 | sed 's/^/  /'
     for f in "$w/out"/*.npz; do [ -e "$f" ] && cp -f "$f" "$PARTS/"; done
   fi

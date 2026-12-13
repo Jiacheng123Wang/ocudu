@@ -213,7 +213,7 @@ for LEG in "$@"; do
           set -o pipefail
           "$PY" "$TOOLS/build_depth3_dataset.py" --units "$UNITS" --tb "$DUMP/tb" --corpus "$CAP" \
               --out "$OUT" --name "$PARTNAME" --source real --modulation "$M" --min-prb 1 --max-units 0 \
-              ${ITER_FLAG} --chunk-index "$ci" --chunk-count "$k" 2>&1 \
+              ${ITER_FLAG} --chunk-index "$ci" --chunk-count "$k" ${GATE_LOG:+--gate-log "$GATE_LOG"} 2>&1 \
               | tee "$job_dir/$job_n.log" | sed 's/^/    /'
           echo $? > "$job_dir/$job_n.rc"
         ) &
