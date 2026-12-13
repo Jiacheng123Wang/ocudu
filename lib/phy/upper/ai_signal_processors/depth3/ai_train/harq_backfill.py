@@ -228,10 +228,38 @@ def main():
         # standard dump ran (its bits are already in tb/ under the chain's first transmission), and a member that
         # happened to decode on its own in the offline per-unit pass. The first two are the same combined decode; the
         # third needs no combining at all.
+        # A LIVE ROW IS NOT PROOF THAT THIS BLOCK DECODED. The live dump is keyed by (frame, slot) and holds whatever
+        # block that reception carried, so the key is present even when the block is a different transport block (or a
+        # stale row): leg 1213b's cap_2234_3727_17921 has a 4992-bit live block while its own tbs is 1505 bytes, and
+        # taking that row as the donor made the chain's first transmission its own donor, leaving it unlabelled (none)
+        # although the chain replay had decoded it at hop 2 in three iterations. Compare the dumped block's size with
+        # the transport block the chain is about; a mismatch falls through to the chain replay, which is the authority
+        # for the combined decode anyway.
+        def live_block_bits(member):
+            path = live_by_slot.get(units[member]["key"])
+            if path is None:
+                return None
+            try:
+                return os.path.getsize(path) * 8
+            except OSError:
+                return None
+
+        def live_matches(member, ref_tbs):
+            bits = live_block_bits(member)
+            if bits is None:
+                return False
+            if not ref_tbs:
+                return True                  # no size to check against: keep the old presence rule
+            try:
+                return bits == int(ref_tbs) * 8
+            except ValueError:
+                return True
+
+        head_tbs = units[chain_first]["tbs"]
         donor = None
         for slot, name in chain:
             decoded_offline = units[name]["row"]["crc"] == "OK"
-            decoded_live = units[name]["key"] in live_by_slot
+            decoded_live = live_matches(name, head_tbs)
             if decoded_offline or decoded_live:
                 donor = (slot, name)
                 break
@@ -253,7 +281,7 @@ def main():
                 continue                     # different block sizes: not the same transport block, do not guess
             target = os.path.join(args.out, "tb", name + ".bits")
             src = os.path.join(os.path.dirname(args.index), "tb", donor[1] + ".bits")
-            from_live = units[donor[1]]["key"] in live_by_slot and (not failed["tbs"] or
+            from_live = live_matches(donor[1], failed["tbs"]) and (not failed["tbs"] or
                                              int(units[donor[1]]["tbs"] or 0) == 0 or
                                              units[donor[1]]["row"]["crc"] != "OK")
             if from_live:
