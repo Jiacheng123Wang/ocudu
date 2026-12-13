@@ -23,6 +23,7 @@ import csv
 import json
 import os
 import shutil
+import time
 
 
 def rows(path):
@@ -139,6 +140,14 @@ def main():
     counts = {}
     for s in selected:
         counts[s["kind"]] = counts.get(s["kind"], 0) + 1
+    # THE PARTITIONS MUST LOOK NEWER THAN index.csv. build_mother_set.sh re-runs the labeller when they are not
+    # (`-nt`), and a relabelled hard dump loses its harq rows: they carry crc=OK, so the labeller classes them as self.
+    # Stamping the partitions after everything else is what makes the build reuse our labels.
+    now = time.time()
+    for name in ("index_self.csv", "index_harq_only.csv", "index_ko.csv"):
+        os.utime(os.path.join(args.out, name), (now, now))
+    os.utime(os.path.join(args.out, "index.csv"), (now - 5, now - 5))
+
     summary = {"candidates": len(candidates), "written": written, "kinds": counts, "still_ko": len(still),
                "cap": args.cap}
     with open(os.path.join(args.out, "dump_meta.txt"), "w") as fh:
