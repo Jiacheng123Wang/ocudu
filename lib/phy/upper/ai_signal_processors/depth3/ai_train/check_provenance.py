@@ -112,10 +112,39 @@ def main():
         if not os.path.exists(path):
             bad_file.append(unit)
 
-    failures = len(bad_prov) + len(bad_size) + len(bad_file)
+    # SELF ROWS ARE CHECKED TOO. Their label is their own CRC-OK decode, but the block must still be this transmission's
+    # transport block: the size must agree with the index tbs, the file must exist, and when the live dump has a block at
+    # the same (frame, slot) the bytes must match. An offline re-decode that converges to another codeword passes CRC
+    # and is invisible to every shape check.
+    n_self = 0
+    bad_self = []
+    for r in rows(os.path.join(dump, "index_self.csv")):
+        n_self += 1
+        unit = r["unit"]
+        tbs = r.get("tbs_bytes") or ""
+        tb = r.get("tb_bits") or ""
+        path = os.path.join(dump, "tb", unit + ".bits")
+        if tbs and tb and int(tb) != int(tbs) * 8:
+            bad_self.append((unit, f"size: {tb} bits vs tbs {tbs} bytes"))
+            continue
+        if not os.path.exists(path):
+            bad_self.append((unit, "missing block"))
+            continue
+        if args.live_tb:
+            row_live = live_bits.get(key(unit))
+            if row_live and os.path.exists(row_live[0]):
+                try:
+                    if open(path, "rb").read() != open(row_live[0], "rb").read():
+                        bad_self.append((unit, "block differs from the live dump"))
+                except OSError:
+                    bad_self.append((unit, "block unreadable"))
+
+    failures = len(bad_prov) + len(bad_size) + len(bad_file) + len(bad_self)
     if not args.quiet or failures:
         print(f"provenance gate: {n} harq row(s)  provenance_bad={len(bad_prov)}  size_bad={len(bad_size)}  "
-              f"missing_block={len(bad_file)}")
+              f"missing_block={len(bad_file)}  |  {n_self} self row(s)  self_bad={len(bad_self)}")
+        for unit, why in bad_self[:8]:
+            print(f"  {unit}: {why}")
         for unit, crc, tbs in bad_prov[:8]:
             print(f"  {unit}: no CRC-OK source (own crc={crc}, tbs={tbs!r})")
         for unit, tb, tbs in bad_size[:8]:

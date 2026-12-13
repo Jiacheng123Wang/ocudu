@@ -349,6 +349,32 @@ def main():
     # retransmission are different populations: the second is a reception the reference chain failed on, so it can train
     # but must never enter an acceptance set that compares against that chain. Keeping them in separate files means a
     # build (and a later merge) decides which population it wants, instead of having to re-derive it from a column.
+    # A SELF LABEL IS THE UNIT'S OWN DECODE, BUT THE gNB'S LIVE RECORD IS THE AIR TRUTH. When both exist and disagree
+    # byte for byte the offline replay decoded a different codeword than the gNB did (both pass CRC; leg 1213b has two
+    # such rows, 18 and 109 bits apart). A sample whose TB is not the transmitted one is a wrong label, so it is
+    # dropped rather than trusted.
+    self_mismatch = []
+    if live_by_slot:
+        for name in list(units):
+            if label_from.get(name) != "self":
+                continue
+            live_path = live_by_slot.get(units[name]["key"])
+            if live_path is None:
+                continue
+            mine = os.path.join(args.out, "tb", name + ".bits")
+            if not os.path.exists(mine):
+                continue
+            try:
+                if os.path.getsize(mine) != os.path.getsize(live_path) or open(mine, "rb").read() != open(live_path, "rb").read():
+                    label_from[name] = "none"
+                    self_mismatch.append(name)
+            except OSError:
+                label_from[name] = "none"
+                self_mismatch.append(name)
+    if self_mismatch:
+        print(f"self rows whose block disagrees with the live dump: {len(self_mismatch)} (dropped, first few: "
+              + ", ".join(self_mismatch[:5]) + ")", file=sys.stderr)
+
     self_rows = [r for r in rows if label_from.get(r["unit"]) == "self"]
     # AND ONLY THE FIRST TRANSMISSIONS. A chain that recovered a block has more than one failed member: the
     # retransmissions that did not decode before the donor did are labelled harq by the loop above, because they were
