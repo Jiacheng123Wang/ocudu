@@ -39,6 +39,9 @@ def main():
     ap.add_argument("--chain-replay", required=True, help="chain_iters.csv from the cap-200 chain replay")
     ap.add_argument("--out", required=True)
     ap.add_argument("--cap", type=int, default=200)
+    ap.add_argument("--hard-only", action="store_true",
+                    help="keep only rows with iterations_max > 20 in the built populations; the missed cap-20 rows are "
+                         "still counted in the summary and the new index_ko.csv, they just do not enter the hard set")
     args = ap.parse_args()
 
     dump = args.dump
@@ -99,6 +102,8 @@ def main():
     with open(os.path.join(args.out, "index.csv"), "w", newline="") as fh:
         w = csv.writer(fh); w.writerow(cols)
         for s in selected:
+            if args.hard_only and s["iterations_max"] <= 20:
+                continue
             if not os.path.exists(s["src"]):
                 s["kind"] = "missing-block"
                 continue
@@ -114,14 +119,14 @@ def main():
     with open(os.path.join(args.out, "index_self.csv"), "w", newline="") as fh:
         w = csv.writer(fh); w.writerow(cols + ["label_from", "donor"])
         for s in selected:
-            if s["label"] != "self":
+            if s["label"] != "self" or (args.hard_only and s["iterations_max"] <= 20):
                 continue
             row = row_for(s, index.get(s["unit"], {}))
             w.writerow([row.get(c, "") for c in cols] + ["self", ""])
     with open(os.path.join(args.out, "index_harq_only.csv"), "w", newline="") as fh:
         w = csv.writer(fh); w.writerow(cols + ["label_from", "donor"])
         for s in selected:
-            if s["label"] != "harq":
+            if s["label"] != "harq" or (args.hard_only and s["iterations_max"] <= 20):
                 continue
             row = row_for(s, index.get(s["unit"], {}))
             w.writerow([row.get(c, "") for c in cols] + ["harq", s["donor"]])
