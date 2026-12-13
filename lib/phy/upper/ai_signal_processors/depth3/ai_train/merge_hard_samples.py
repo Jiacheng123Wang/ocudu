@@ -47,7 +47,22 @@ def main():
         keys = [k for k in items[0][1] if not items[0][1][k].dtype.kind == "O"]
         out = {}
         for k in keys:
-            out[k] = np.concatenate([d[k] for _, d in items], axis=0)
+            arrs = [d[k] for _, d in items]
+            if arrs[0].ndim == 1:
+                out[k] = np.concatenate(arrs, axis=0)
+                continue
+            # THE ARRAYS ARE PER-FILE PADDED (X/H/bits to that file's widest sample), so parts can differ in their
+            # trailing dimensions. Pad every part to the widest and concatenate; the padding is zeros that no row's
+            # own nof_* field references.
+            target = list(arrs[0].shape)
+            for a in arrs[1:]:
+                for i in range(1, a.ndim):
+                    target[i] = max(target[i], a.shape[i])
+            padded = []
+            for a in arrs:
+                pad = [(0, 0)] + [(0, target[i] - a.shape[i]) for i in range(1, a.ndim)]
+                padded.append(np.pad(a, pad, mode="constant"))
+            out[k] = np.concatenate(padded, axis=0)
         units = [str(u) for _, d in items for u in d["unit"]]
         out["unit"] = np.array(units, dtype=object)
         path = os.path.join(args.out, f"hard_samples_{pop}.npz")
