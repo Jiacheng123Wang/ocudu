@@ -205,6 +205,11 @@ def main():
                 continue
             if int(row["iterations_max"]) <= 0:
                 continue
+            # A BLOCK THE DUMP REFUSED IS NOT A DECODE. `tb_written=no` covers both no decode and a decode whose bits
+            # did not match the live dump (`bits_check=mismatch`): the replay produced a codeword, but not this
+            # transport block. Trusting such a row as donor hands the label a block the dump itself would not keep.
+            if row.get("tb_written") != "yes":
+                continue
             chain_iters[row["unit"]] = (int(row["iterations"]) if row["iterations"].isdigit() else 0,
                                         int(row["iterations_max"]))
             chain_units[row["unit"]] = row.get("decoded_unit", "")
@@ -299,14 +304,20 @@ def main():
             elif chain_dump is not None and os.path.exists(os.path.join(args.out, "tb", chain_first + ".bits")):
                 # the chain pass wrote one block per chain, named after the transmission the label belongs to
                 src = os.path.join(args.out, "tb", chain_first + ".bits")
-            elif os.path.exists(target):
-                src = target
+            # NO TARGET FALLBACK. A file already sitting at tb/<unit>.bits may be a block an earlier labelling pass
+            # copied under the wrong rules; reusing it would launder it into a fresh label. The block must come from
+            # a source verified in this run (live, or the chain pass's own output).
             # THE ITERATION COUNTS THAT BELONG TO THE LABEL. A recovered sample's difficulty is how hard the decode
             # that supplied its bits was, which is the combined decode, not this reception's failed attempt (always the
             # cap). Live record first, then the chain replay, then a donor that decoded on its own.
+            # THE LIVE RECORD WINS THE ITERATION COUNT EVEN WHEN ITS BITS CANNOT BE COPIED. It is the decode the gNB
+            # actually ran at capture time; the chain replay is a reproduction and can differ (leg 1213b: live 3 vs
+            # replay 7 on the same block). Its bits are still taken from wherever they exist -- the chain pass -- but
+            # the difficulty label stays the live one.
+            live_iter = live_iters.get(units[donor[1]]["key"]) if from_live or units[donor[1]]["key"] in live_iters else None
             combined = None
-            if from_live and units[donor[1]]["key"] in live_iters:
-                combined = live_iters[units[donor[1]]["key"]]
+            if live_iter is not None and live_iter[1] > 0:
+                combined = live_iter
             elif chain_dump is not None:
                 combined = chain_dump
             else:

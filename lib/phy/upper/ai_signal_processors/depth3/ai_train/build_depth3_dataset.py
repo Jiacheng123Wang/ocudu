@@ -339,7 +339,12 @@ def candidate_units(index_path, tb_dir, corpus_dir, modulation, min_prb, min_slo
                 sinr_db = float(fields[3])
             except (IndexError, ValueError):
                 sinr_db = float("nan")
-            units.append((name, prefix, cfg, alloc, tb_path, iterations, iterations_max, sinr_db))
+            # THE TRANSPORT BLOCK'S DECLARED SIZE, from the index (column 7). The block in tb/ must hold exactly this
+            # many bits; a block of another transport block passes every shape check and teaches the wrong bits
+            # (leg 1213b carried 4992 bits for a 528-byte tbs before the labeller was fixed). Zero means the index
+            # does not say, and nothing is compared.
+            tbs = int(fields[7]) if len(fields) > 7 and fields[7].isdigit() else 0
+            units.append((name, prefix, cfg, alloc, tb_path, iterations, iterations_max, sinr_db, tbs))
     return units
 
 
@@ -405,7 +410,7 @@ def load_transport_block(tb_path, source):
     return bits
 
 
-def build_sample(name, prefix, cfg, alloc, tb_path, source, snr_db, seed, payload="capture",
+def build_sample(name, prefix, cfg, alloc, tb_path, tbs, source, snr_db, seed, payload="capture",
                  synth_rate=None, target_dmrs=None):
     """Build one dataset sample, or raise ValueError with the reason it cannot be built.
 
@@ -456,6 +461,11 @@ def build_sample(name, prefix, cfg, alloc, tb_path, source, snr_db, seed, payloa
         # The synthetic route chooses its own payload, so the dump only supplies the size. The
         # bits are then exact by construction, which is the whole point of building the pair.
         tb_bits = np.random.default_rng(seed).integers(0, 2, size=tb_bits.size).astype(np.uint8)
+    # THE BLOCK MUST BE THIS TRANSMISSION'S TRANSPORT BLOCK. The index records its size in bytes; a block of a
+    # different one is a wrong label that no shape check catches.
+    if synth_rate is None and tbs and tb_bits.size != tbs * 8:
+        raise ValueError(f"transport block is {tb_bits.size} bits but the index tbs is {tbs} bytes "
+                         f"({tbs * 8} bits): the dump's block is not this transmission's TB")
 
     # The control payload the reception multiplexed on the shared channel. It does not change the
     # channel or the payload; it changes WHERE the shared channel is transmitted and how long its
@@ -946,7 +956,7 @@ def main():
     snrs = [float(x) for x in args.snrs.split(",") if x] if args.snrs else []
     samples, names, skipped, gated = [], [], [], []
     for index, (name, prefix, cfg, alloc, tb_path, iterations, iterations_max,
-                sinr_db) in enumerate(units):
+                sinr_db, tbs) in enumerate(units):
         points = list(snrs) if snrs else [None]
         if args.include_natural and snrs:
             points = [None] + points
@@ -959,7 +969,7 @@ def main():
             alloc = list(range(start, start + args.synth_prb))
         for point_index, snr in enumerate(points):
             try:
-                sample, _, _, _, _, _ = build_sample(name, prefix, cfg, alloc, tb_path,
+                sample, _, _, _, _, _ = build_sample(name, prefix, cfg, alloc, tb_path, tbs,
                                                      args.source, snr,
                                                      args.seed + index * 17,
                                                      payload="random" if args.source == "synthetic"

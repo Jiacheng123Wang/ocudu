@@ -143,6 +143,19 @@ for LEG in "$@"; do
     continue
   fi
 
+  # 2b. THE PROVENANCE GATE. A harq row's block must trace to a CRC-OK decode (the member's own, the chain replay's
+  #     decoded hop, or a live block of the same transport block), and its size must agree with the index tbs. The
+  #     labelling step enforces the first rule, but a dump labelled by an older tree -- or by a path this gate does
+  #     not know about -- can still carry a foreign block, and a build trusts what it is handed. Refuse the leg
+  #     instead of writing samples whose ground truth is wrong.
+  if [ -x "$TOOLS/check_provenance.py" ] || [ -f "$TOOLS/check_provenance.py" ]; then
+    if ! "$PY" "$TOOLS/check_provenance.py" --dump "$DUMP" --live-tb "$CAP/tb_live" --quiet; then
+      echo "  FAILED: provenance gate rejected this leg's harq labels" >&2
+      status=1
+      continue
+    fi
+  fi
+
   # 3. One build per (modulation, source). No selection step: this is the mother set. Up to
   #    $JOBS pairs run at once; each child keeps one BLAS thread and writes a different npz, so
   #    this is wall-clock parallelism between processes, not inside one. A child's exit code is
