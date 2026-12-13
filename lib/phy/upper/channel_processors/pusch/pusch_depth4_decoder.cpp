@@ -102,8 +102,16 @@ void dump_depth4_call(const char*                       dir,
 
 void init_depth4_engine()
 {
-  const char* path = std::getenv("OCUDU_DEPTH4_MODEL");
+  const char* path  = std::getenv("OCUDU_DEPTH4_MODEL");
+  const bool  debug = (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr);
   if ((path == nullptr) || (*path == '\0')) {
+    // The model path is opt-in: without OCUDU_DEPTH4_MODEL every CB stays classical. Say so once, under the
+    // same flag that prints the gate lines, so a capture leg can tell "off" from "no block matched": a
+    // stale exported OCUDU_DEPTH4_MODEL from an earlier depth4 leg is otherwise invisible except through a
+    // gate line whose reason is full_length/rv/... instead of model_not_ready (measured 2026-12-13).
+    if (debug) {
+      std::fprintf(stderr, "depth4: model path OFF (OCUDU_DEPTH4_MODEL unset); every CB stays classical\n");
+    }
     return;
   }
   auto engine = std::make_unique<metal::coreml_nn_engine>();

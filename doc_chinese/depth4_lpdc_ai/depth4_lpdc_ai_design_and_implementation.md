@@ -2520,3 +2520,42 @@ iperf3 -c 192.168.31.211 -u -b 250k -t 60
 这样每条 TB 仍是完整模型解码（`SAMPLE=1`），iperf 报的是 ~0.25 Mbit/s——这是"持续业务 + 模型全程参与"的数字；
 满速 51 PRB 的 iperf 与当前 P0 包络**结构上不共存**（rm 6–8 倍），要它共存必须先扩 Z/宽度（且 4 CB × ~5 ms 的
 代价会把同步 seam 压垮，得走异步，D4-B）。
+
+---
+
+## D71. depth4 默认是关的；`reason=full_length` 证明那条采集腿其实绑定了模型（2026-12-13）
+
+用户在一腿"纯 CPU 采集"里看到：
+
+```
+depth4 gate: other bg=1 z=352 full=23232 rm=8832 msg=7744 rv=0 new_data=1 reason=full_length
+```
+
+**depth4 不是默认开的**：`init_depth4_engine()` 只有在 `OCUDU_DEPTH4_MODEL` 非空时才加载模型；没有它，
+`depth4_ready=false`，gate 的第一条检查就是 `reason=model_not_ready`，每个 CB 仍走经典。gate 调试行的开关是
+`OCUDU_DEPTH4_DEBUG`（env 存在即开，值 `0` 也算开）。
+
+所以这条行同时证明了两件事：`OCUDU_DEPTH4_DEBUG` 被设了，**而且 `reason` 不是 `model_not_ready`**——按检查顺序
+（model_ready → new_data → bg → rv → full_length → rm → Nref → msg → crc → grace），能走到 `full_length` 就说明
+`depth4_model_ready()==true`，即 **`OCUDU_DEPTH4_MODEL` 在那条腿的环境里也存在**（多半是上一腿 `export` 残留）。
+这条腿的模型确实被加载了：第一次 PUSCH 时初始化（Core ML 会话、内存），之后 worker 线程每 2 s 做一次 keepalive
+推理；`COMPUTE_UNITS=cpu` 时那是每 2 s 约 5 ms 的核占用。对"纯经典采集"是污染源，虽然这腿里没有块落进包络
+（`rm=8832 > 6336`，宽度先超），不会有块被模型解码。
+
+顺带这是第一条**包络外真实几何**：`z=352`、`full=23232`、`rm=8832`、`msg=7744`（=22·352，单 CB，TBS≈7728）。
+和 D70 推算的 51 PRB → Z≈320–384、`rm` 8k–9k 吻合；宽度超 1.4 倍，即使 Z 对上也会被 `rm` 拒。
+
+改动：DEBUG 打开但模型没开时，初始化会打一行
+`depth4: model path OFF (OCUDU_DEPTH4_MODEL unset); every CB stays classical`。这样一条腿自己就能回答"开没开"，
+不用再靠 gate 的 `reason` 反推。
+
+检查一腿是否干净：
+
+```bash
+env | grep OCUDU_DEPTH4          # 启动前：应为空
+# 运行中：ps eww <gnb pid> | tr ' ' '\n' | grep OCUDU_DEPTH4
+# 日志：模型开 = "depth4: decode-only model bound ..."；关 = "depth4: model path OFF ..."
+```
+
+要跑纯经典采集就 `unset OCUDU_DEPTH4_MODEL OCUDU_DEPTH4_DEBUG OCUDU_DEPTH4_COMPUTE_UNITS OCUDU_DEPTH4_DUMP_DIR`
+（或在新 shell 里跑）。

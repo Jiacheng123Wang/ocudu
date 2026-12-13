@@ -602,6 +602,15 @@ PDCP 18 657/18 567 说明数据是通的。
   `SAMPLE=20` 表示每 20 个合格块用一次模型，其余经典，用来量覆盖率而不是吞吐。
 - bind 行现在带 `(compute units: ..., sample: ...)`，配合日志头 `# log levels: all=... markers=...`，一条腿自证。
 
+### 5.1aa depth4 默认关；`reason=full_length` 说明模型被绑定了（2026-12-13）
+
+- 只有 `OCUDU_DEPTH4_MODEL` 非空才会加载模型；否则 gate 第一条就是 `reason=model_not_ready`，全走经典。
+- gate 行本身要 `OCUDU_DEPTH4_DEBUG`（env 存在即开，`=0` 也算）。
+- 因此 `reason=full_length`（而不是 `model_not_ready`）**证明那条腿绑定了模型** → 环境里有残留的
+  `OCUDU_DEPTH4_MODEL`。模型会占内存，并每 2 s 做一次 keepalive 推理（cpu 约 5 ms/次）。
+- 新日志：模型没开时有 `depth4: model path OFF (OCUDU_DEPTH4_MODEL unset); every CB stays classical`。
+- 纯经典采集前：`env | grep OCUDU_DEPTH4` 应为空；跑起来也可 `ps eww <pid> | tr ' ' '\n' | grep OCUDU_DEPTH4`。
+
 ### 5.2 增益调整（2026-12-11）
 
 | 项 | 首跑（60/50） | 后来试的（60/60） | **M3 默认（采集稳定值）** |
