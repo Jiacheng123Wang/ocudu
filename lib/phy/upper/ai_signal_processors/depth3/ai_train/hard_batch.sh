@@ -47,8 +47,9 @@ for leg in $(grep . "$LEGLIST" | sort); do
     --out "$w/chains/tb_$leg/chain_iters.csv" --tb-out "$w/chains/tb_$leg/tb" --jobs "$JOBS" --binary "$BIN" \
     --live-tb "$capdir/tb_live" > "$w/chains.log" 2>&1
 
+  # the builder reads <dump root>/tb_<leg>, so the assembled dump lives at that path
   "$PY" "$AI/hard_mine.py" --dump "$w/dump" --ko-replay "$w/korep" --chain-replay "$w/chains/tb_$leg/chain_iters.csv" \
-    --out "$w/hard" --cap "$CAP" --hard-only > "$w/mine.log" 2>&1
+    --out "$w/hard/tb_$leg" --cap "$CAP" --hard-only > "$w/mine.log" 2>&1
   summary=$(cat "$w/mine.log" 2>/dev/null | tr -d '\n' | sed 's/  */ /g')
   echo "  $summary"
   hs=$(printf "%s" "$summary" | sed -n 's/.*"hard-self": \([0-9]*\).*/\1/p'); hs=${hs:-0}
@@ -57,11 +58,11 @@ for leg in $(grep . "$LEGLIST" | sort); do
   mh=$(printf "%s" "$summary" | sed -n 's/.*"harq-missed": \([0-9]*\).*/\1/p'); mh=${mh:-0}
   sk=$(printf "%s" "$summary" | sed -n 's/.*"still_ko": \([0-9]*\).*/\1/p'); sk=${sk:-0}
   build_ok=0
-  if [ "$(($(wc -l < "$w/hard/index.csv" 2>/dev/null) - 1))" -gt 0 ]; then
+  if [ "$(($(wc -l < "$w/hard/tb_$leg/index.csv" 2>/dev/null) - 1))" -gt 0 ]; then
     # units.txt points at the unpacked capture, which is deleted after the build
-    : > "$w/hard/units.txt"
-    tail -n +2 "$w/hard/index.csv" | cut -d, -f1 | while read -r u; do echo "$capdir/$u.txt" >> "$w/hard/units.txt"; done
-    TRAIN=$HOME/ocudu DUMP_ROOT="$w" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY JOBS=$JOBS CHUNK=4000 REQUIRE_ITERATIONS=1 \
+    : > "$w/hard/tb_$leg/units.txt"
+    tail -n +2 "$w/hard/tb_$leg/index.csv" | cut -d, -f1 | while read -r u; do echo "$capdir/$u.txt" >> "$w/hard/tb_$leg/units.txt"; done
+    TRAIN=$HOME/ocudu DUMP_ROOT="$w/hard" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY JOBS=$JOBS CHUNK=4000 REQUIRE_ITERATIONS=1 \
       nice -n "$NICE" bash "$AI/build_mother_set.sh" "$leg" > "$w/build.log" 2>&1 && build_ok=1
     grep -E "total built|provenance gate|FAILED" "$w/build.log" | tail -2 | sed 's/^/  /'
     for f in "$w/out"/*.npz; do [ -e "$f" ] && cp -f "$f" "$PARTS/"; done
