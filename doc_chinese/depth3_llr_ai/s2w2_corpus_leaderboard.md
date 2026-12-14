@@ -45,7 +45,7 @@ train_depth3.py --train data/datasets_s2w2v<N> --val data/datasets_s2w2v<N> \
 | ★ **配方 mS** | 其余同 S，**缩小体**：`--c-hid 24 --blocks 12`（`--se-squeeze alloc`）| ★ **94 569**（S 的 **38%**）|
 | ★ **配方 C** | c32 / 18 块 / dense / `--dense-skip-entry`（**Ce，无门控**；＝主表 #22 的配方）| **243 337** |
 
-★ **S 与 S2 的参数完全相同，但语义不同**（详见 `train_depth3.py` 的 `MaskedGlobalAverage` / `MaskedGlobalAverageOnPlane`）：
+★ **S 与 S2 的参数完全相同，但语义不同**（完整论文式说明见 `s2_c_training_paper.md`）（详见 `train_depth3.py` 的 `MaskedGlobalAverage` / `MaskedGlobalAverageOnPlane`）：
 
 | | **S（`alloc`，历史行为）** | **S2（`alloc2`）** |
 |---|---|---|
