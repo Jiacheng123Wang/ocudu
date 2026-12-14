@@ -40,7 +40,7 @@ train_depth3.py --train data/datasets_s2w2v<N> --val data/datasets_s2w2v<N> \
 
 | 签名 | 含义 | 参数 |
 |---|---|---|
-| ★ **配方 S** | c32 / 18 块 / dense / `--dense-skip-entry --se --se-squeeze alloc`（Ce＋B ＋ SE，**`alloc` 语义**）| **248 593** |
+| ★ **配方 S** | c32 / 18 块 / dense / `--dense-skip-entry --se --se-squeeze alloc`（**Ce＋B**：Ce = 18 块 dense ＋ entry 稠密连接（243 337），**B = SE 门控**，squeeze 取 **`alloc`**）| **248 593** |
 | ★★ **配方 S2** | 其余同 S，唯一差别 **`--se-squeeze alloc2`**（SE 的 squeeze 按**输入平面的分配掩码**加权）| ★ **248 593**（与 S **逐参数相同**）|
 | ★ **配方 mS** | 其余同 S，**缩小体**：`--c-hid 24 --blocks 12`（`--se-squeeze alloc`）| ★ **94 569**（S 的 **38%**）|
 | ★ **配方 C** | c32 / 18 块 / dense / `--dense-skip-entry`（**Ce，无门控**；＝主表 #22 的配方）| **243 337** |
