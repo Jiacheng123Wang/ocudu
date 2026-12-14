@@ -821,7 +821,8 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                 # 1x1 of 2*c_hid -> c_hid per block. Levers A and B change what a block computes; this changes
                 # what a block can see.
                 # ★ LEVER C, WITH THE ENTRY PLANE IN THE SET OF THINGS A BLOCK CAN SEE. Three tensors instead of
-                # two: the running state, the block's own output, and the entry features. The projection is 1.0-gain
+                # two: the running state, the block's own output, and `y_entry` -- the ENTRY-PLANE features after
+                # entry_1x1 and its ReLU, not the raw received signal. The projection is 1.0-gain
                 # and full rank, so how much of each is used is learned, not fixed -- the measurement on the plain
                 # C model showed the model putting 38% of the weight norm on the running state.
                 visible = [y, block] + recent
@@ -2291,9 +2292,10 @@ def main():
                              "plus the block's own output; 2 also shows the previous block's output). Each extra "
                              "level costs one more C->C slice in the projection")
     parser.add_argument("--dense-skip-entry", action="store_true",
-                        help="with the dense skip, also feed each block the ENTRY features (the received signal plus "
-                             "the Qm conditioning, before any nonlinearity). Implies --dense-skip; costs one more "
-                             "C->C 1x1 per block")
+                        help="with the dense skip, also feed each block the ENTRY-plane features: the output of "
+                             "entry_1x1 + entry_relu, i.e. the received signal plus the Qm conditioning after the "
+                             "first projection, NOT the raw input. Implies --dense-skip; costs one more C->C 1x1 "
+                             "per block")
     parser.add_argument("--dense-skip", action="store_true",
                         help="replace each residual sum with a dense cross-block connection: concatenate the block "
                              "output with the running state and project the pair back to c_hid with a 1x1. Later "
