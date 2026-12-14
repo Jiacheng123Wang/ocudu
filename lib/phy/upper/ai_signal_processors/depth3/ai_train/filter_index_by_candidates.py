@@ -83,6 +83,21 @@ def main():
                 keep.update(n for _, n in chain)
                 kept_chains += 1
 
+    # A CHAIN BEGINS AT THE CANDIDATE (new_data=1), so keeping only the reconstructed chain can miss a retransmission that
+    # the reconstruction cut differently. Keep a slot window of the same process as well: everything from the candidate's
+    # slot to 400 slots after it, which covers every realistic retransmission gap and keeps the replay small.
+    window = 400
+    cand_slots = collections.defaultdict(list)
+    for name in cands:
+        p = by_name.get(name)
+        if p is not None:
+            cand_slots[(p["rnti"], p["harq_id"])].append(p["slot"])
+    for (rnti, harq), slots in cand_slots.items():
+        lo, hi = min(slots), max(slots) + window
+        for slot, name in by_process.get((rnti, harq), []):
+            if lo <= slot <= hi:
+                keep.add(name)
+
     chosen = [r for r in rows if r["unit"] in keep]
     with open(args.out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else ["unit"])
