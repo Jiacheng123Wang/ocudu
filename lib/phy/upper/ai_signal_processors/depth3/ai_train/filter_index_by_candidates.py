@@ -54,14 +54,28 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         pdus = list(pool.map(lambda n: read_pdu(os.path.join(args.corpus, n + ".txt")), names))
 
+    # ORDER EXACTLY AS harq_backfill.build_chains ORDERS. The chain tool orders by frame (frame*slots_per_frame +
+    # slot%slots_per_frame), not by the raw system slot, which wraps at 20480 and aliases the order; and it takes the
+    # frame/slot from the capture NAME, not from the PDU's grant slot (which trails the capture by ~78 slots). Sorting by
+    # the PDU slot here split chains differently and lost 13 of the 71 samples a full replay recovered.
+    def ord_of(name, pdu):
+        try:
+            _, frame, slot = name.split("_")[:3]
+            frame_i, slot_i = int(frame), int(slot)
+        except (ValueError, IndexError):
+            return None
+        slots_per_frame = 20 if str(pdu.get("scs_khz", "30")) == "30" else 10
+        return frame_i * slots_per_frame + (slot_i % slots_per_frame)
+
     by_name = {}
     for r, p in zip(rows, pdus):
         if p is not None:
             by_name[r["unit"]] = p
-    # group by process, order by slot, split where a new block starts -- the same rule the chain tool uses
     by_process = collections.defaultdict(list)
     for name, p in by_name.items():
-        by_process[(p["rnti"], p["harq_id"])].append((p["slot"], name))
+        o = ord_of(name, p)
+        if o is not None:
+            by_process[(p["rnti"], p["harq_id"])].append((o, name))
     keep = set()
     chains = 0
     kept_chains = 0
