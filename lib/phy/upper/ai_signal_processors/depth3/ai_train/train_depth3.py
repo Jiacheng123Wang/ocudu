@@ -619,6 +619,8 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         raise ValueError("--recurrent-loops is implemented for --layout spatial only")
     if (not residual) and (dense_skip or dense_skip_entry or dense_skip_depth > 1):
         raise ValueError("--dense-skip needs the residual stream: --no-residual leaves no running state to mix")
+    if (not residual) and layout != "folded":
+        raise ValueError("--no-residual is implemented for --layout folded only: the spatial trunk always adds")
 
     def finish(graph):
         """Marks the CONTRACT the graph follows, for the export's metadata declaration (design section 19.102).
@@ -969,6 +971,24 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
     # than the block's own output.
     recent = []
 
+    def attention(i, block):
+        """Reweights a block's output channels from a squeeze, or returns it unchanged when `--se` is off.
+
+        The squeeze is a global average over the whole window, or `MaskedGlobalAverage` with `--se-squeeze alloc`;
+        the excite is a two-layer bottleneck and `ChannelGate` multiplies the block's output by its gate.
+        """
+        if not se:
+            return block
+        if se_squeeze == "alloc":
+            z = MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")(block)
+        else:
+            z = tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap")(block)
+        z = tf.keras.layers.Dense(max(4, c_hid // se_ratio), activation="relu",
+                                  dtype=keras_dtype, name=f"se{i}_fc1")(z)
+        z = tf.keras.layers.Dense(c_hid, activation="sigmoid", dtype=keras_dtype, name=f"se{i}_fc2")(z)
+        z = tf.keras.layers.Reshape((1, 1, c_hid), dtype=keras_dtype, name=f"se{i}_gate")(z)
+        return ChannelGate(dtype=keras_dtype, name=f"se{i}_scale")([block, z])
+
     def combine(i, state, block):
         """Puts a block's output into the running state: the learned cross-block projection, or the residual sum.
 
@@ -1023,10 +1043,11 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
             block = FoldedScaleConv(c_hid, initial_gain=scale_init, rank=low_rank,
                                     dtype=keras_dtype, name=f"pw{i}_1x1")(block)
             block = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")(block)
-            y = combine(i, y, block)
+            y = combine(i, y, attention(i, block))
         else:
             block = tf.keras.layers.Conv2D(c_hid, 1, dtype=keras_dtype, name=f"pw{i}_1x1")(block)
             block = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")(block)
+            block = attention(i, block)
             if residual:
                 block = Scale(initial=scale_init, name=f"scale{i}", dtype=keras_dtype)(block)
                 y = combine(i, y, block)
@@ -1038,13 +1059,19 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
     # the scale, so every well-classified bit sits in the flat region and stops teaching the trunk.
     # Section 4.2 lists a clamp as the second allowed form of the same bound, and a linear head with
     # an explicit clamp keeps the gradient everywhere the output is not already clipped.
+    # THE HEADS LEAVE THE FOLDED GRAPH AS THE CONTRACT'S TWO-DIMENSIONAL PLANE, under the same names the spatial
+    # heads use. The exporter keeps the outputs called `*_flat` and drops everything else as training-only, so a head
+    # left in the folded (width, 1, C) form is dropped and the artifact ends up with no llr head at all. The values
+    # are the same; the reshape only removes the singleton symbol axis.
     llr_head = tf.keras.layers.Conv2D(NOF_SYMBOLS * head_qm, 1, dtype=keras_dtype, name="llr_1x1")(y)
-    outputs = {"llr": tf.keras.layers.Activation(
-        "linear" if llr_linear else "tanh", dtype=keras_dtype, name="llr")(llr_head)}
+    llr = tf.keras.layers.Activation(
+        "linear" if llr_linear else "tanh", dtype=keras_dtype, name="llr")(llr_head)
+    outputs = {"llr": tf.keras.layers.Reshape((width, NOF_SYMBOLS * head_qm), name="llr_flat")(llr)}
     if aux_heads:
-        outputs["post_eq_noise"] = tf.keras.layers.Activation(
+        noise = tf.keras.layers.Activation(
             "tanh", dtype=keras_dtype, name="post_eq_noise")(
                 tf.keras.layers.Conv2D(NOF_SYMBOLS, 1, dtype=keras_dtype, name="noise_1x1")(y))
+        outputs["post_eq_noise"] = tf.keras.layers.Reshape((width, NOF_SYMBOLS), name="noise_flat")(noise)
         # THE TWO REPORTING HEADS ARE OPTIONAL (design section 22.2): once the shared measurement layer reports
         # RSRP, EPRE and the SINR, a bundle that also carries them spends capacity on a second job and trades one
         # against the other -- the trade that cost the r7 bundle its mid-band accuracy (section 19.264). The noise
@@ -1052,9 +1079,10 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         # --no-reporting-heads does not), because it is what scales the logits into the LLRs the chain quantises.
         if reporting_heads:
             # Linear for the channel: it must reach deep fades as well as peaks.
-            outputs["ch_est"] = tf.keras.layers.Activation(
+            ch_est = tf.keras.layers.Activation(
                 "linear", dtype=keras_dtype, name="ch_est")(
                     tf.keras.layers.Conv2D(2 * NOF_SYMBOLS, 1, dtype=keras_dtype, name="ch_est_1x1")(y))
+            outputs["ch_est"] = tf.keras.layers.Reshape((width, 2 * NOF_SYMBOLS), name="ch_est_flat")(ch_est)
             # The fourth head is one scalar for the whole slot, so the trunk is averaged over frequency
             # first. The contract lists it as its own output because `memo_07` R4 needs the DM-RS domain
             # noise variance, which the classical kernel can no longer measure once the estimate is the
@@ -1937,6 +1965,25 @@ def _concat_producers(layer):
     return [_layer_producer(t) for t in inputs]
 
 
+def layout_of_model(model):
+    """The layout a checkpoint's input plane carries, read from the plane's shape.
+
+    `finish_run.sh` exports every run with `--layout spatial`, which is right for the s2w2 family and wrong for
+    anything trained folded. The shape says which it is: the folded plane keeps the file's `(width, 1, channels)`
+    form, the spatial one has a symbol axis of `NOF_SYMBOLS`, and `probe8` is the only fourteen-symbol plane with
+    eight channels.
+    """
+    shape = [int(d) for d in model.inputs[0].shape[1:]]
+    if len(shape) != 3:
+        raise ValueError(f"the checkpoint's input plane is {shape}; build() makes (width, symbols, channels)")
+    _, symbols, channels = shape
+    if symbols == 1:
+        return "folded"
+    if symbols != NOF_SYMBOLS:
+        raise ValueError(f"the checkpoint's plane has {symbols} symbol(s) where the contract has {NOF_SYMBOLS}")
+    return "probe8" if channels == 8 else "spatial"
+
+
 def trunk_flags_from_source(source, layout):
     """`build()` flags recovered from the trained model itself.
 
@@ -2713,6 +2760,15 @@ def main():
             args.export_only, compile=False, custom_objects=CUSTOM_OBJECTS)
         if not args.export_probe:
             parser.error("--export-only needs --export-probe")
+        # ★ THE CHECKPOINT SAYS WHICH LAYOUT IT IS. The flag defaults to the deployed layout, and a run trained
+        # folded would otherwise be exported as a spatial graph: the bucket path reads the layout back, so the
+        # mismatch is loud there, but the plain deployment export would build the wrong input. Reading it off the
+        # plane's shape keeps `finish_run.sh` (which passes `--layout spatial` unconditionally) correct for both.
+        layout = layout_of_model(exported)
+        if args.layout != layout:
+            print(f"export: the checkpoint's plane is {layout}, not --layout {args.layout}; exporting it as {layout}",
+                  flush=True)
+            args.layout = layout
         # The range has to come from the knob on this path: --export-only loads a `.keras` and no dataset, so
         # there are no `snr_nominal` percentiles to derive it from (see the note where training derives it).
         export_deployment(exported, D3.BITS_PER_SYMBOL[args.modulation], args.export_probe,
