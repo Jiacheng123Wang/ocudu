@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Narrow a leg's index.csv to the HARQ processes that the KO candidates belong to.
+"""Keep only the HARQ chains that contain a decode-failed candidate, so the cap-200 chain replay touches a few percent of
+the leg instead of all of it.
 
-WHY. The cap-200 chain replay is the slow half of hard recovery (minutes per leg), and it replays every chain. Only the
-chains that contain a decode-failed candidate can produce a hard sample, and a chain is identified by (rnti, harq_id) of
-its PDU sidecars, so filtering the index down to the candidates' processes cuts the replay to a few percent of the chains
-while keeping every chain it touches intact (all members of a process are kept, not just the candidate).
+WHY. The chain replay is the slow half of hard recovery. A chain can only yield a hard sample if it contains a
+decode-failed candidate, so the index can be reduced to those chains. Filtering by (rnti, harq_id) alone is not enough:
+one process carries a new block every few slots, and the process filter kept 73% of a leg in practice. The chains are
+reconstructed the same way dump_harq_chains.py reconstructs them (per (rnti, harq), split where new_data=1), the chains
+without a candidate are dropped, and every member of a kept chain stays in the output so the replay sees it whole.
 
 Usage:
   filter_index_by_candidates.py --index <dump/index.csv> --corpus <capture leg dir> --candidates <dump/index_ko.csv>
                                 --out <filtered index.csv> [--jobs 16]
 """
 import argparse
+import collections
 import concurrent.futures
 import csv
 import os
-import sys
 
 
 def read_pdu(path):
@@ -27,36 +29,66 @@ def read_pdu(path):
                     fields[k] = v
     except OSError:
         return None
+    if not all(k in fields for k in ("rnti", "harq_id", "slot")):
+        return None
+    try:
+        fields["slot"] = int(fields["slot"])
+    except ValueError:
+        return None
     return fields
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--index", required=True)
-    ap.add_argument("--corpus", required=True, help="the capture leg directory (PDU sidecars)")
-    ap.add_argument("--candidates", required=True, help="index_ko.csv of the dump")
+    ap.add_argument("--corpus", required=True)
+    ap.add_argument("--candidates", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=16)
     args = ap.parse_args()
 
-    cands = [r for r in csv.DictReader(open(args.candidates))
-             if r.get("reason") == "decode-failed" and r.get("new_data") == "1"]
-    cnames = [r["unit"] for r in cands]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        pdus = list(pool.map(lambda n: read_pdu(os.path.join(args.corpus, n + ".txt")), cnames))
-    procs = {(p["rnti"], p["harq_id"]) for p in pdus if p and "rnti" in p and "harq_id" in p}
-
+    cands = {r["unit"] for r in csv.DictReader(open(args.candidates))
+             if r.get("reason") == "decode-failed" and r.get("new_data") == "1"}
     rows = list(csv.DictReader(open(args.index)))
     names = [r["unit"] for r in rows]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        all_pdus = list(pool.map(lambda n: read_pdu(os.path.join(args.corpus, n + ".txt")), names))
-    keep = [r for r, p in zip(rows, all_pdus)
-            if p and (p.get("rnti"), p.get("harq_id")) in procs]
+        pdus = list(pool.map(lambda n: read_pdu(os.path.join(args.corpus, n + ".txt")), names))
+
+    by_name = {}
+    for r, p in zip(rows, pdus):
+        if p is not None:
+            by_name[r["unit"]] = p
+    # group by process, order by slot, split where a new block starts -- the same rule the chain tool uses
+    by_process = collections.defaultdict(list)
+    for name, p in by_name.items():
+        by_process[(p["rnti"], p["harq_id"])].append((p["slot"], name))
+    keep = set()
+    chains = 0
+    kept_chains = 0
+    for members in by_process.values():
+        members.sort()
+        chain = []
+        for slot, name in members:
+            starts = by_name[name].get("new_data", "0") == "1"
+            if starts and chain:
+                chains += 1
+                if any(n in cands for _, n in chain):
+                    keep.update(n for _, n in chain)
+                    kept_chains += 1
+                chain = []
+            chain.append((slot, name))
+        if chain:
+            chains += 1
+            if any(n in cands for _, n in chain):
+                keep.update(n for _, n in chain)
+                kept_chains += 1
+
+    chosen = [r for r in rows if r["unit"] in keep]
     with open(args.out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else ["unit"])
         w.writeheader()
-        w.writerows(keep)
-    print(f"candidates {len(cnames)} -> {len(procs)} HARQ process(es); index rows {len(rows)} -> {len(keep)}")
+        w.writerows(chosen)
+    print(f"candidates {len(cands)}; chains {chains}, kept {kept_chains}; index rows {len(rows)} -> {len(chosen)}")
 
 
 if __name__ == "__main__":
