@@ -361,7 +361,8 @@ class ChannelGate(tf.keras.layers.Layer):
 
     WHY A LAYER AND NOT A MULTIPLY. A broadcast `Multiply` of the fp16 map by the fp16 gate converts to a coreml
     `mul` whose gate operand comes out as float32, and the conversion fails with "the named input y must have the
-    same data type as the named input x". Casting here keeps both operands in the map's dtype all the way through.
+    same data type as the named input x". Both operands are promoted to fp32 here and the product is cast back to
+    the map's dtype, which is what the converted `mul` needs (see the note in `call`).
     """
 
     def call(self, inputs):
@@ -390,7 +391,7 @@ class MaskedGlobalAverage(tf.keras.layers.Layer):
 
     WHY. The SE squeeze is `GlobalAveragePooling2D`, so it divides by W*14: a bucket at W=180 and the full band at
     W=612 feed the gate different statistics even for the same allocation, and the gate then differs everywhere (not
-    just at the edge). The allocation mask is already a channel of the plane (CH_ALLOCATION), so dividing by the
+    just at the edge). The allocation mask is already a channel of the spatial plane (`SP_ALLOCATION`), so the
     mask's count makes the statistic independent of W -- the same allocation gives the same gate in every bucket.
     Selected by `--se-squeeze alloc`; the default `global` keeps every existing checkpoint byte-compatible.
     """
@@ -658,9 +659,10 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
             in_channels = 2 * in_channels
         y = tf.keras.layers.Conv2D(c_hid, 1, dtype=keras_dtype, name="entry_1x1")(src)
         y = tf.keras.layers.ReLU(dtype=keras_dtype, name="entry_relu")(y)
-        # ★ THE RAW FEATURES MUST BE KEPT IF ANY BLOCK IS MEANT TO SEE THEM AGAIN. `y` is overwritten eighteen
-        # times; without this handle the entry plane (the received signal plus the Qm conditioning, before any
-        # nonlinearity) would be reachable only through the compression of every projection in between.
+        # ★ THE RAW FEATURES MUST BE KEPT IF ANY BLOCK IS MEANT TO SEE THEM AGAIN. `y` is overwritten once per
+        # block (eighteen times for the standard c32/18 trunk); without this handle the entry plane (the received
+        # signal plus the Qm conditioning, before any nonlinearity) would be reachable only through the compression
+        # of every projection in between.
         y_entry = y
         # ★ VISIBILITY DEPTH (architecture_levers section 47). `y` carries the whole history, but compressed by every
         # projection on the way; keeping the last few raw block outputs gives them an undiluted path into the next
@@ -827,9 +829,9 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                     visible = visible + [y_entry]
                 pair = tf.keras.layers.Concatenate(dtype=keras_dtype, name=f"dcat{i}")(visible)
                 # THE PROJECTION MUST NOT SHRINK THE STATE. With the trunk's residual gain (0.03) it would scale
-                # every block's output by thirty and the state would decay to zero over eighteen blocks -- the
-                # first smoke run sat at chance loss (0.693) exactly because of that. Unit gain keeps the
-                # magnitude, which is what a path-through projection has to do.
+                # every block's output by thirty and the state would decay to zero over the trunk's depth (eighteen
+                # blocks at the default) -- the first smoke run sat at chance loss (0.693) exactly because of that.
+                # Unit gain keeps the magnitude, which is what a path-through projection has to do.
                 y = FoldedScaleConv(c_hid, initial_gain=1.0, rank=low_rank,
                                     dtype=keras_dtype, name=f"dproj{i}_1x1")(pair)
                 recent = (recent + [block])[-(max(1, int(dense_skip_depth)) - 1):] if dense_skip_depth > 1 else []
@@ -885,8 +887,9 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         if llr_post:
             # ★ LEVER B: A RESIDUAL FILTER ON THE LLR PLANE. Everything tried so far acted on the trunk's features;
             # this acts on the ANSWER -- a depthwise 3-tap along the subcarrier axis plus a 1x1 that mixes the bits of
-            # one symbol position, added back to the logits. ~13 k parameters, and it is deliberately applied BEFORE
-            # the bounding activation so the deployed contract's range still holds.
+            # one symbol position, added back to the logits. About a hundred parameters at the stride-8 head (3 per
+            # channel plus the 8x8 mixing 1x1), and it is deliberately applied BEFORE the bounding activation so the
+            # deployed contract's range still holds.
             #
             # WHY IT COULD HELP. The residual encoder and the demapper see the channel through the trunk, but the
             # LLR field itself is spatially correlated (a faded subcarrier takes its neighbours with it) and nothing
@@ -950,8 +953,9 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                          name="x")
     y = inp
     if int(inp.shape[-1]) != c_hid:
-        # The residual adds need matching widths, and the contract's plane has 64 channels whatever
-        # the trunk uses. One projection at the entry is cheaper than a skip projection per block.
+        # The residual adds need matching widths, and the folded plane carries 64 channels -- 68 once the
+        # four Qm-conditioning planes are appended -- whatever the trunk uses. One projection at the entry
+        # is cheaper than a skip projection per block.
         y = tf.keras.layers.Conv2D(c_hid, 1, dtype=keras_dtype, name="entry_1x1")(y)
         y = tf.keras.layers.ReLU(dtype=keras_dtype, name="entry_relu")(y)
     for i in range(blocks):
@@ -1014,7 +1018,8 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         # THE TWO REPORTING HEADS ARE OPTIONAL (design section 22.2): once the shared measurement layer reports
         # RSRP, EPRE and the SINR, a bundle that also carries them spends capacity on a second job and trades one
         # against the other -- the trade that cost the r7 bundle its mid-band accuracy (section 19.264). The noise
-        # head above is NOT optional: it is what scales the logits into the LLRs the chain quantises.
+        # head above is not one of those two: it is always in when `aux_heads` is (--no-aux removes it,
+        # --no-reporting-heads does not), because it is what scales the logits into the LLRs the chain quantises.
         if reporting_heads:
             # Linear for the channel: it must reach deep fades as well as peaks.
             outputs["ch_est"] = tf.keras.layers.Activation(
@@ -1165,9 +1170,10 @@ class Batches:
 
     def __init__(self, path, modulation, max_samples=0, seed=0, snr_min=None, snr_max=None, cond=False,
                  target="coded", layout="folded", prb_min=None, prb_max=None, qm_filter=None):
-        # TWO FORMS, ONE MEANING. A path that is a directory holds one `.npy` per array and is opened
+        # THREE FORMS, ONE MEANING. A path that is a directory holds one `.npy` per array and is opened
         # memory-mapped, so the dataset is limited by disk rather than by RAM; `convert_npz_to_mmap.py`
-        # writes that form. A path that is a file is the original compressed archive.
+        # writes that form. A path that is a file is the original compressed archive. A comma-separated
+        # list of directories is opened as ONE union (`_open_union`, no copy).
         #
         # WHY THE ARCHIVE IS READ EAGERLY. `.npz` is a ZIP container: nothing inside it can be
         # memory-mapped even when the members are stored uncompressed, because `np.load` goes through
@@ -2208,9 +2214,9 @@ def load_snr_nominal(path):
     """`snr_nominal` from either form of dataset path.
 
     The trainer accepts a directory of `.npy` arrays (memory-mapped, which is how a dataset larger than RAM is
-    used) or the original compressed archive. Two places downstream of the batch loader read this one array
-    directly, and they were the last to know about only the archive -- a directory reached them as
-    `IsADirectoryError` after three epochs had already been trained.
+    used), a comma-separated union of such directories, or the original compressed archive. One place downstream
+    of the batch loader reads this array directly, and it was the last to know about only the archive -- a
+    directory reached it as `IsADirectoryError` after three epochs had already been trained.
     """
     paths = open_dataset_paths(path)
     if len(paths) > 1:
@@ -2444,8 +2450,9 @@ def main():
     # network predicts the genie LLRs; this term runs the real LDPC code's min-sum decoder on the network's
     # LLRs and charges it for the bits the decoder still gets wrong, so the gradient sees "did it decode"
     # instead of "was the LLR close". It costs `iterations` passes over a dense (46, 68, 384) view per
-    # sample; the default is one sample per batch out of sixteen, which keeps the overhead near a few
-    # percent. Off by default: an unmodified command line trains exactly what it trained before.
+    # sample, and the measured price is 1.65x the epoch time at two samples and k=2 -- NOT a few percent
+    # (code_loss.py). One sample out of the batch roughly halves that. Off by default: an unmodified
+    # command line trains exactly what it trained before.
     parser.add_argument("--code-loss-weight", type=float, default=0.0, metavar="W",
                         help="weight of the decoder-in-the-loop BCE (0 disables the term entirely)")
     parser.add_argument("--code-loss-iterations", type=int, default=2, metavar="K",
@@ -2536,10 +2543,12 @@ def main():
                              "measures the artifact this script trains rather than a copy of it")
     parser.add_argument("--export-buckets", default="",
                         help="comma-separated subcarrier widths to ALSO export, one artefact each, from the same "
-                             "weights (model_network_design section 49). The trunk is fully convolutional, so cropping "
-                             "the plane to the allocation plus four PRB is bit-exact and needs no retraining; the "
-                             "buckets exist only because the ANE wants a static shape. Ignored without --export-probe, "
-                             "which names the base artefact the bucket names are derived from.")
+                             "weights (model_network_design section 49). For a conv/depthwise trunk cropping the plane "
+                             "to the allocation plus four PRB is bit-exact and needs no retraining; with --se the "
+                             "squeeze averages over the whole window, so a bucket is an APPROXIMATION whose field "
+                             "difference has to be measured (see export_buckets). The buckets exist because the ANE "
+                             "wants a static shape. Ignored without --export-probe, which names the base artefact the "
+                             "names derive from.")
     parser.add_argument("--export-fast-loops", type=int, default=0, metavar="K",
                         help="with --export-only, ALSO export the same trained recurrent trunk unrolled K times "
                              "(Layer 3's Fast path; e.g. 2). The stage weights are copied by name, so the two "
@@ -3097,7 +3106,7 @@ def main():
         if code_state["on"]:
             # A FEW SAMPLES PER BATCH CARRY THE DECODER. The term is expensive per sample (a dense
             # (46, 68, 384) min-sum over k iterations) and it is a regulariser on top of the LLR fit, not a
-            # replacement for it, so `--code-loss-samples` of the sixteen is what the gradient needs. The
+            # replacement for it, so a few samples out of the batch are what the gradient needs. The
             # cursor rotates so every position of every batch eventually contributes.
             chosen = []
             for offset in range(len(samples)):
@@ -3219,9 +3228,10 @@ def main():
             totals.append(float(total))
             errors.append(ber)
             magnitudes.append(mag)
-            # PER-ROW, SO THE LOW-SNR BAND CAN BE MEASURED (design section 19.438). The gates that decide whether a bundle is
-            # adopted are per-bin BERs on the low-SNR bands, and the validation loss is a different objective that can peak at a
-            # different epoch. Measuring the band during training lets the checkpoint be chosen on the acceptance metric itself.
+            # PER-ROW, SO EACH GROUP'S SUM AND BIT COUNT CAN BE ACCUMULATED (--group-report): a group is (Qm, SNR
+            # band, TB size) and its cross-entropy is only meaningful if the rows are grouped before being summed.
+            # The low-SNR band's per-row BER, the quantity the gates measure (design section 19.438), follows below
+            # under `want_band`; the validation loss is a different objective that can peak at a different epoch.
             if args.group_report > 0:
                 scale = targets["scale"].numpy()
                 # THE SCALE IS APPLIED A SECOND TIME HERE, AND THAT IS KEPT. `step` already returns the LLRs
@@ -3438,10 +3448,11 @@ def main():
                     mean_bce = sum_bce / max(nbits, 1.0)
                     print(f"    group {str(qm):<7} {snr_name:<6} {tb_name:<7}"
                           f" bce {mean_bce:.5f}  x{nsamples:<4}  bits {nbits/total_bits*100:5.1f}%")
-        # EARLY TERMINATION, the way the LDPC decoder has it (design section 19.437). The validation curve is flat long before the
-        # epoch budget is spent -- E4's minimum is at epoch 18 of 40, and the remaining twenty-two epochs are five-thousandths of
-        # noise -- so a patience stops the run when it has stopped learning. The weights kept are the BEST ones, which the loop
-        # already saves, so stopping early cannot make the result worse than training the full count; it only stops paying for it.
+        # THE PATIENCE TRIGGER, the way the LDPC decoder has it (design section 19.437). The validation curve is flat
+        # long before the epoch budget is spent -- E4's minimum is at epoch 18 of 40, and the remaining twenty-two epochs
+        # are five-thousandths of noise. The trigger SNAPSHOTS what the run reached and keeps training; only
+        # `--stop-on-early` ends the run there. The weights it keeps are the BEST ones, which the loop already tracks,
+        # so the snapshot cannot be worse than the best so far.
         # WHAT "BEST" MEANS (design section 19.438): the validation loss by default, or -- with `--select-on band` -- the BER of
         # the low-SNR band, which is the quantity the acceptance gates measure. Choosing on the latter means the checkpoint kept
         # is the one the gates would have picked, so an early stop can no longer miss a later gate-optimal epoch.
@@ -3495,9 +3506,9 @@ def main():
 
         # ---- snapshots ----------------------------------------------------------------------------
         # `snapshot` writes the whole training site: the model WITH its optimizer, the history up to this
-        # epoch, the trigger variables, and which of the three reasons produced it. A run that ends on the
-        # patience cannot answer "what would the next ten epochs have done", and that is the question a
-        # recipe comparison asks -- so by default the trigger snapshots and continues.
+        # epoch, the trigger variables, and which of the two reasons produced it (`early_stop` or `periodic`).
+        # A run that ends on the patience cannot answer "what would the next ten epochs have done", and that is
+        # the question a recipe comparison asks -- so by default the trigger snapshots and continues.
         def snapshot(reason):
             snap_dir = os.path.join(args.out, "snapshots")
             os.makedirs(snap_dir, exist_ok=True)
