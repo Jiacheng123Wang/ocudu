@@ -2505,8 +2505,8 @@ def main():
                              "line for that epoch and are recorded in history")
     parser.add_argument("--snapshot-every", type=int, default=0,
                         help="write a full snapshot every this many epochs regardless of the trigger. These are the "
-                             "points a training recipe can be compared at: same weights, same optimizer state, same "
-                             "history up to that epoch")
+                             "points a training recipe can be compared at: same weights, same history up to that "
+                             "epoch (the optimizer's moments are not saved -- see the resume note below)")
     parser.add_argument("--workers", type=int, default=0,
                         help="threads that build batches while the accelerator runs; 0 keeps the loop serial on "
                              "Linux and selects a quarter of the cores (capped at three) on macOS, where the "
@@ -3296,10 +3296,14 @@ def main():
     best_written = False
     epochs_without_improvement = 0
     start_epoch = 1
-    # RESUME, BECAUSE A MULTI-DAY RUN MUST NOT RESTART FROM ZERO. The whole model is saved every epoch, in the format that
-    # carries the optimizer state, so continuing is not a warm start: the learning-rate schedule position, the best value
-    # and the patience counter come back too. Without it an eleven-day run costs eleven days again after a power cut,
-    # which is the one failure a long training on a machine that is not a data centre will actually meet.
+    # RESUME, BECAUSE A MULTI-DAY RUN MUST NOT RESTART FROM ZERO. The model is saved every epoch, and what comes back is
+    # the WEIGHTS, the learning-rate schedule position (set from the epoch number), the best value and the patience
+    # counter. What does NOT come back is the optimizer's own state: the model is never compiled, so Keras writes only
+    # `metadata.json`, `config.json` and `model.weights.h5` into the .keras file (verified on a saved checkpoint), and
+    # Adam's moment estimates restart from zero. A resumed run is therefore a warm start of the weights, not a bit-exact
+    # continuation of an uninterrupted one -- worth knowing before two such runs are compared. Without resume at all an
+    # eleven-day run costs eleven days again after a power cut, which is the failure a long training on a machine that
+    # is not a data centre will actually meet.
     if args.resume:
         last_path = os.path.join(args.out, "depth3_last.keras")
         state_path = os.path.join(args.out, "resume.json")
@@ -3505,7 +3509,8 @@ def main():
                        "control": control_src}, _state)
 
         # ---- snapshots ----------------------------------------------------------------------------
-        # `snapshot` writes the whole training site: the model WITH its optimizer, the history up to this
+        # `snapshot` writes the whole training site: the weights (the optimizer's moments are NOT in the file), the
+        # history up to this
         # epoch, the trigger variables, and which of the two reasons produced it (`early_stop` or `periodic`).
         # A run that ends on the patience cannot answer "what would the next ten epochs have done", and that is
         # the question a recipe comparison asks -- so by default the trigger snapshots and continues.
