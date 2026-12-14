@@ -708,6 +708,7 @@ def assemble(samples, keys_arrays):
                  "qm", "snr_nominal", "rnti", "n_id", "rv", "uci_nof_harq_ack", "uci_ack_re",
                  "uci_ack_rvd_re", "uci_csi1_re", "iterations", "iterations_max"):
         out[name] = np.array([s[name] for s in samples])
+    out["gate_ok"] = np.array([s.get("gate_ok", 1) for s in samples], dtype=np.uint8)
     out["source"] = np.array([s["source"] for s in samples], dtype=np.uint8)
     out["unit"] = np.array(keys_arrays, dtype=object)
     return out
@@ -898,6 +899,11 @@ def main():
                         help="keep pre-2026-12-07 behaviour: no observation-level gate at build time "
                              "(the extraction gate in quality_gates.py is unaffected)")
     parser.set_defaults(quality_gate=True)
+    parser.add_argument("--keep-gated", action="store_true", default=os.environ.get("KEEP_GATED") == "1",
+                        help="KEEP the samples the observation-level gate rejects, flagged gate_ok=0 in the output. "
+                             "For hard-sample recovery only: a hard sample sits near the cliff, and at negative SNR the "
+                             "gate cannot tell a noisy capture from a mismatched one, so rejecting it would lose exactly "
+                             "the samples being hunted. The flag lets the caller keep them in a separate file.")
     parser.add_argument("--gate-log", default=os.environ.get("GATE_LOG", ""),
                         help="write every sample the observation-level gate rejects to this CSV (name,reason); "
                              "the reasons are otherwise only printed, first few per pair")
@@ -1004,7 +1010,11 @@ def main():
                                                           sample["sigma2_over_r2"])
                     if not ok:
                         gated.append((name, gate_reason))
-                        continue
+                        if not args.keep_gated:
+                            continue
+                        sample["gate_ok"] = 0
+                if "gate_ok" not in sample:
+                    sample["gate_ok"] = 1
             samples.append(sample)
             names.append(f"{name}@{snr if snr is not None else 'natural'}")
             made += 1

@@ -43,7 +43,13 @@ for leg in $(grep . "$LEGLIST" | sort); do
       --out "$w/korep" --jobs "$JOBS" --binary "$BIN" "$stage" > "$w/korep.log" 2>&1
   fi
   mkdir -p "$w/chains/tb_$leg/tb"
-  OCUDU_REPLAY_DEC_ITERATIONS=$CAP nice -n "$NICE" "$PY" "$AI/dump_harq_chains.py" --leg "$capdir" --index "$w/dump/index.csv" \
+  # ONLY THE CANDIDATES' HARQ PROCESSES. The cap-200 chain replay is the slow half of the leg, and a chain can only yield a
+  # hard sample if it contains a decode-failed candidate. Filtering the index to those (rnti, harq) processes keeps every
+  # chain intact and replays a few percent of them.
+  "$PY" "$AI/filter_index_by_candidates.py" --index "$w/dump/index.csv" --corpus "$capdir" \
+    --candidates "$w/dump/index_ko.csv" --out "$w/index_filt.csv" > "$w/filter.log" 2>&1 || cp "$w/dump/index.csv" "$w/index_filt.csv"
+  cat "$w/filter.log" | sed 's/^/  /'
+  OCUDU_REPLAY_DEC_ITERATIONS=$CAP nice -n "$NICE" "$PY" "$AI/dump_harq_chains.py" --leg "$capdir" --index "$w/index_filt.csv" \
     --out "$w/chains/tb_$leg/chain_iters.csv" --tb-out "$w/chains/tb_$leg/tb" --jobs "$JOBS" --binary "$BIN" \
     --live-tb "$capdir/tb_live" > "$w/chains.log" 2>&1
 
@@ -62,8 +68,8 @@ for leg in $(grep . "$LEGLIST" | sort); do
     # units.txt points at the unpacked capture, which is deleted after the build
     : > "$w/hard/tb_$leg/units.txt"
     tail -n +2 "$w/hard/tb_$leg/index.csv" | cut -d, -f1 | while read -r u; do echo "$capdir/$u.txt" >> "$w/hard/tb_$leg/units.txt"; done
-    GATE_LOG="$w/gate.csv" TRAIN=$HOME/ocudu DUMP_ROOT="$w/hard" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY JOBS=$JOBS \
-      CHUNK=4000 REQUIRE_ITERATIONS=1 nice -n "$NICE" bash "$AI/build_mother_set.sh" "$leg" > "$w/build.log" 2>&1 && build_ok=1
+    GATE_LOG="$w/gate.csv" KEEP_GATED=1 TRAIN=$HOME/ocudu DUMP_ROOT="$w/hard" CORPUS_ROOT="$w/cap" OUT="$w/out" PY=$PY \
+      JOBS=$JOBS CHUNK=4000 REQUIRE_ITERATIONS=1 nice -n "$NICE" bash "$AI/build_mother_set.sh" "$leg" > "$w/build.log" 2>&1 && build_ok=1
     # the work dir is deleted at the end of the leg; keep the per-sample gate rejections for analysis
     mkdir -p "$HOME/hard_gate_logs"
     [ -f "$w/gate.csv" ] && cat "$w/gate.csv" >> "$HOME/hard_gate_logs/gate_${leg}.csv"
