@@ -389,11 +389,14 @@ class ChannelGate(tf.keras.layers.Layer):
 class MaskedGlobalAverage(tf.keras.layers.Layer):
     """Squeeze over the allocation mask instead of the whole window.
 
-    WHY. The SE squeeze is `GlobalAveragePooling2D`, so it divides by W*14: a bucket at W=180 and the full band at
-    W=612 feed the gate different statistics even for the same allocation, and the gate then differs everywhere (not
-    just at the edge). The allocation mask is already a channel of the spatial plane (`SP_ALLOCATION`), so the
-    mask's count makes the statistic independent of W -- the same allocation gives the same gate in every bucket.
-    Selected by `--se-squeeze alloc`; the default `global` keeps every existing checkpoint byte-compatible.
+    WHAT IT WEIGHTS BY, PRECISELY. It divides a weighted average by channel `SP_ALLOCATION` of the tensor it is
+    APPLIED TO. The trunk applies it to a block's output, which has `c_hid` channels, so that channel is a learned
+    feature rather than the plane's 0/1 allocation: this layer is a learned positional attention, not an allocation
+    mask, and a bucket's gate therefore differs from the full band's. `MaskedGlobalAverageOnPlane` is the variant that
+    reads the mask from the input plane (`--se-squeeze alloc2`).
+
+    Selected by `--se-squeeze alloc`; the default `global` keeps every existing checkpoint byte-compatible, and this
+    one is kept as it is because a checkpoint trained under it must keep loading and computing what it was trained on.
     """
 
     def call(self, x):
@@ -404,6 +407,35 @@ class MaskedGlobalAverage(tf.keras.layers.Layer):
 
     def get_config(self):
         return super().get_config()
+
+
+@tf.keras.utils.register_keras_serializable(package="ocudu")
+class MaskedGlobalAverageOnPlane(tf.keras.layers.Layer):
+    """Average a feature map over the allocation mask the MODEL INPUT carries.
+
+    WHY THIS EXISTS. `--se-squeeze alloc` applies `MaskedGlobalAverage` to the block's output, so the "mask" it
+    divides by is channel `SP_ALLOCATION` of a c_hid feature map: a learned channel that happens to sit at that
+    index, not the dataset's 0/1 allocation. This layer takes the input plane as its second argument instead, so the
+    weights are the allocation itself. Every field the statistic reads then lies inside the allocation, which is what
+    makes the gate independent of how much of the band a bucket keeps.
+
+    Inputs are the feature map `(batch, width, symbols, channels)` and the plane `(batch, width, symbols, in_channels)`;
+    the output is one vector per sample, so it plugs into the same excite that follows `MaskedGlobalAverage`.
+    """
+
+    def __init__(self, channel, **kwargs):
+        super().__init__(**kwargs)
+        self.channel = int(channel)
+
+    def get_config(self):
+        return {**super().get_config(), "channel": self.channel}
+
+    def call(self, inputs):
+        x, plane = inputs
+        mask = tf.cast(plane[..., self.channel], x.dtype)[..., None]
+        numerator = tf.reduce_sum(x * mask, axis=[1, 2])
+        denominator = tf.reduce_sum(mask, axis=[1, 2])
+        return numerator / (denominator + 1e-6)
 
 
 @tf.keras.utils.register_keras_serializable(package="ocudu")
@@ -542,7 +574,8 @@ class FoldedScaleConv(tf.keras.layers.Layer):
 # what keeps `depth3_best.keras`, `depth3_last.keras` and `snapshots/*.keras` loadable exactly as before.
 CUSTOM_OBJECTS = {"FoldedScaleConv": FoldedScaleConv, "MaskedSmooth": MaskedSmooth,
                   "ChannelGate": ChannelGate, "StepBias": StepBias,
-                  "MaskedGlobalAverage": MaskedGlobalAverage}
+                  "MaskedGlobalAverage": MaskedGlobalAverage,
+                  "MaskedGlobalAverageOnPlane": MaskedGlobalAverageOnPlane}
 
 
 def init_dense_skip_as_sum(model):
@@ -638,6 +671,9 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
     # its own Qm -- so `in_channels` here is already the data's channel count and must not be widened again. The
     # build()/data check in main() is what caught the first version of this: it refused 64 against 68.
     head_qm = D3.COND_STRIDE if cond else qm
+    # THE ALLOCATION MASK AS THE DATA CARRIES IT: one channel of the model's own input plane. `--se-squeeze alloc2`
+    # hands it to the squeeze, `alloc` does not (see `MaskedGlobalAverage`).
+    mask_channel = D3.CH_ALLOCATION if layout == "folded" else D3.SP_ALLOCATION
     if layout != "folded":
         # Time is a spatial axis here, so the 3x3 kernel mixes frequency AND symbols. `in_channels`
         # is the packing the data carries: 12 for the contract's spatial plane, 8 for the R4.4
@@ -709,7 +745,9 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                 relu_b = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")
                 se_layers = None
                 if se:
-                    squeeze = (MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")
+                    squeeze = (MaskedGlobalAverageOnPlane(mask_channel, dtype=keras_dtype, name=f"se{i}_gap")
+                               if se_squeeze == "alloc2" else
+                               MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")
                                if se_squeeze == "alloc" else
                                tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap"))
                     se_layers = (
@@ -735,7 +773,7 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                     block = relu_b(block)
                     if se_layers is not None:
                         gap, fc1, fc2, gate, scale = se_layers
-                        z = gap(block)
+                        z = gap([block, inp]) if se_squeeze == "alloc2" else gap(block)
                         z = fc1(z)
                         z = fc2(z)
                         z = gate(z)
@@ -806,9 +844,12 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
                 # ★ LEVER B: CHANNEL ATTENTION, NOT MORE MIXING. Lever A mixes the channels twice per block; this
                 # instead lets the block re-weight its own channels from a global summary. It is orthogonal to A
                 # (which is why they can stack), and it costs about two hundred parameters and no extra MACs per
-                # element, so it cannot move the 500 us budget. The squeeze is a global average over the allocation
-                # plane, the excite is a two-layer bottleneck, and the gate multiplies the block's output.
-                if se_squeeze == "alloc":
+                # element, so it cannot move the 500 us budget. `--se-squeeze` decides what the squeeze reads, the
+                # excite is a two-layer bottleneck, and the gate multiplies the block's output.
+                if se_squeeze == "alloc2":
+                    z = MaskedGlobalAverageOnPlane(mask_channel, dtype=keras_dtype,
+                                                   name=f"se{i}_gap")([block, inp])
+                elif se_squeeze == "alloc":
                     z = MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")(block)
                 else:
                     z = tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap")(block)
@@ -979,7 +1020,10 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         """
         if not se:
             return block
-        if se_squeeze == "alloc":
+        if se_squeeze == "alloc2":
+            z = MaskedGlobalAverageOnPlane(mask_channel, dtype=keras_dtype,
+                                           name=f"se{i}_gap")([block, inp])
+        elif se_squeeze == "alloc":
             z = MaskedGlobalAverage(dtype=keras_dtype, name=f"se{i}_gap")(block)
         else:
             z = tf.keras.layers.GlobalAveragePooling2D(dtype=keras_dtype, name=f"se{i}_gap")(block)
@@ -2071,7 +2115,9 @@ def trunk_flags_from_source(source, layout):
     if se:
         units = int(source.get_layer("se0_fc1").kernel.shape[1])
         se_ratio = max(1, c_hid // units) if units else 8
-        if isinstance(source.get_layer("se0_gap"), MaskedGlobalAverage):
+        if isinstance(source.get_layer("se0_gap"), MaskedGlobalAverageOnPlane):
+            se_squeeze = "alloc2"
+        elif isinstance(source.get_layer("se0_gap"), MaskedGlobalAverage):
             se_squeeze = "alloc"
 
     mlp_expand = 1.0
@@ -2383,13 +2429,16 @@ def main():
     parser.add_argument("--se", action="store_true",
                         help="add squeeze-excite channel attention to every block (lever B). It re-weights the "
                              "channels from a global average instead of mixing them more, so it stacks with "
-                             "--mlp-expand; about two hundred parameters and no extra per-element MACs")
+                             "--mlp-expand; about two hundred parameters and no extra per-element MACs. What "
+                             "the average covers is --se-squeeze's choice")
     parser.add_argument("--se-ratio", type=int, default=8, metavar="R",
                         help="bottleneck ratio of the squeeze-excite gate (channels // R); default 8")
-    parser.add_argument("--se-squeeze", choices=["global", "alloc"], default="global",
-                        help="where the SE squeeze averages: 'global' over the whole window (the old behaviour, "
-                             "width-dependent) or 'alloc' over the allocation mask only (width-invariant; the bucket "
-                             "then sees the same gate as the full band)")
+    parser.add_argument("--se-squeeze", choices=["global", "alloc", "alloc2"], default="global",
+                        help="where the SE squeeze averages: 'global' over the whole window; 'alloc' weights by "
+                             "channel SP_ALLOCATION of the BLOCK'S FEATURE MAP, which is a learned channel and not "
+                             "the allocation (historical behaviour, kept so old checkpoints compute what they were "
+                             "trained on); 'alloc2' weights by the allocation mask of the model's INPUT PLANE, the "
+                             "statistic that does not move when a bucket crops the band")
     parser.add_argument("--mlp-expand", type=float, default=1.0, metavar="R",
                         help="expansion ratio of the pointwise block (1 = the current single 1x1; 2 doubles the "
                              "channel width inside the residual, adding a second 1x1 and a ReLU per block)")
@@ -2627,10 +2676,11 @@ def main():
                         help="comma-separated subcarrier widths to ALSO export, one artefact each, from the same "
                              "weights (model_network_design section 49). For a conv/depthwise trunk cropping the plane "
                              "to the allocation plus four PRB is bit-exact and needs no retraining; with --se the "
-                             "squeeze averages over the whole window, so a bucket is an APPROXIMATION whose field "
-                             "difference has to be measured (see export_buckets). The buckets exist because the ANE "
-                             "wants a static shape. Ignored without --export-probe, which names the base artefact the "
-                             "names derive from.")
+                             "gate reads beyond the allocation, so a bucket is an APPROXIMATION whose field difference "
+                             "has to be measured -- except under --se-squeeze alloc2, whose squeeze reads the "
+                             "allocation only, so the bucket keeps the full band's gate. The buckets exist because "
+                             "the ANE wants a static shape. Ignored without --export-probe, which names the base "
+                             "artefact the names derive from.")
     parser.add_argument("--export-fast-loops", type=int, default=0, metavar="K",
                         help="with --export-only, ALSO export the same trained recurrent trunk unrolled K times "
                              "(Layer 3's Fast path; e.g. 2). The stage weights are copied by name, so the two "
