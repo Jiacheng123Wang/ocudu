@@ -617,6 +617,8 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         raise ValueError("--recurrent-loops must be >= 0")
     if recurrent_loops > 0 and layout == "folded":
         raise ValueError("--recurrent-loops is implemented for --layout spatial only")
+    if (not residual) and (dense_skip or dense_skip_entry or dense_skip_depth > 1):
+        raise ValueError("--dense-skip needs the residual stream: --no-residual leaves no running state to mix")
 
     def finish(graph):
         """Marks the CONTRACT the graph follows, for the export's metadata declaration (design section 19.102).
@@ -959,6 +961,33 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
         # is cheaper than a skip projection per block.
         y = tf.keras.layers.Conv2D(c_hid, 1, dtype=keras_dtype, name="entry_1x1")(y)
         y = tf.keras.layers.ReLU(dtype=keras_dtype, name="entry_relu")(y)
+    # ★ THE ENTRY PLANE, KEPT THE WAY THE SPATIAL BUILDER KEEPS IT: the entry projection's output, which is what
+    # `--dense-skip-entry` hands to every block (not the raw plane). Identical names in both builders, because
+    # `trunk_flags_from_source` recovers the flags from layer names alone.
+    y_entry = y
+    # The block outputs the dense connection can also see, newest last. Empty unless `--dense-skip-depth` asks for more
+    # than the block's own output.
+    recent = []
+
+    def combine(i, state, block):
+        """Puts a block's output into the running state: the learned cross-block projection, or the residual sum.
+
+        The visible set is the state, the block's own output, the recent block outputs (newest last) and, with
+        `--dense-skip-entry`, the entry plane. The projection keeps the trunk at `c_hid` channels, so the graph does not
+        widen with the depth. Its gain is one: the block gain of `scale_init` would shrink the state by that factor per
+        block and leave nothing of it after a whole trunk.
+        """
+        if not (dense_skip or dense_skip_entry):
+            return tf.keras.layers.Add(name=f"add{i}", dtype=keras_dtype)([state, block])
+        visible = [state, block] + recent
+        if dense_skip_entry:
+            visible = visible + [y_entry]
+        pair = tf.keras.layers.Concatenate(dtype=keras_dtype, name=f"dcat{i}")(visible)
+        if dense_skip_depth > 1:
+            recent[:] = (recent + [block])[-(int(dense_skip_depth) - 1):]
+        return FoldedScaleConv(c_hid, initial_gain=1.0, rank=low_rank,
+                               dtype=keras_dtype, name=f"dproj{i}_1x1")(pair)
+
     for i in range(blocks):
         dilation = dilations[i % len(dilations)]
         # A DEPTHWISE 3x3 mixes frequency within each channel; a dense one mixes channels and
@@ -994,13 +1023,13 @@ def build(width=D3.NOF_SUBCARRIERS, blocks=18, qm=8, aux_heads=True, c_hid=64, r
             block = FoldedScaleConv(c_hid, initial_gain=scale_init, rank=low_rank,
                                     dtype=keras_dtype, name=f"pw{i}_1x1")(block)
             block = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")(block)
-            y = tf.keras.layers.Add(name=f"add{i}", dtype=keras_dtype)([y, block])
+            y = combine(i, y, block)
         else:
             block = tf.keras.layers.Conv2D(c_hid, 1, dtype=keras_dtype, name=f"pw{i}_1x1")(block)
             block = tf.keras.layers.ReLU(dtype=keras_dtype, name=f"relu{i}b")(block)
             if residual:
                 block = Scale(initial=scale_init, name=f"scale{i}", dtype=keras_dtype)(block)
-                y = tf.keras.layers.Add(name=f"add{i}", dtype=keras_dtype)([y, block])
+                y = combine(i, y, block)
             else:
                 y = block
 
@@ -2023,9 +2052,13 @@ def trunk_flags_from_source(source, layout):
             dcats = [i for i in indices if f"dcat{i}" in name_set]
             if not dcats:
                 raise ValueError("the source carries dproj* but no dcat*: the cross-block projection has no visible set")
+            # The tensor a block hands to `dcat{i}` is the one after its pointwise projection and ReLU
+            # (`relu{i}b`), or the channel gate's output when --se sits between them; the block's own spatial layer
+            # never reaches the concatenation. Matching only `relu{i}` silently read every source as depth 1.
             block_output = {}
             for i in indices:
-                block_output[f"relu{i}"] = i
+                for name in (f"relu{i}", f"relu{i}b", f"se{i}_scale"):
+                    block_output[name] = i
                 if fuse_relu:
                     block_output[f"{kind}{i}_{ksize}x{ksize}_d{rates[i]}"] = i
             recent = 0
