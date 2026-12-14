@@ -20,32 +20,51 @@
 
 ## 1. 当前标准配方（直接可复制）
 
+> ★ **2026-12-14 更新**：这一版对应 s2w2 家族在 211／107／126 上实际跑的那一条（**配方 S**；把
+> `--se --se-squeeze alloc` 换成 `--se-squeeze alloc2` 是 **S2**，去掉 `--se` 是 **C**，把 `--c-hid 32 --blocks 18`
+> 换成 `--c-hid 24 --blocks 12` 是 **mS**）。四套签名的定义与参数见 `s2w2_corpus_leaderboard.md` §2.0。
+> 旧的 2026-11-05 版是 CPU 时代的取值，差别列在下面「与 11-05 版的差别」。
+
 ```bash
-cd ~/dev/ocudu/lib/phy/upper/ai_signal_processors/depth3/ai_train
 python -u train_depth3.py \
-  --train  <母集抽取目录>            # 一数组一 .npy，mmap 流式（绝不用压缩 npz 直接训）
-  --val    <monitor 抽取目录>        # 独立 monitor，**只作参考**
-  --out    <run 目录>               # 快照与 resume 状态都写这里
-  --modcond --layout spatial --in-channels 12 --no-reporting-heads \
-  --c-hid  <32|128|256>  --blocks <18|72|…> \
-  --batch 8  --lr 1e-3  --epochs <N> \
-  --patience 0  --snapshot-every 1 \  # ★ 不早停 + 每轮快照
-  --workers 4  --bler-samples 0  --seed 20261105  --max-val 181
+  --train  <数据集目录>  --val <数据集目录>  --max-val 1000 \
+  --out    <run 目录> \
+  --modulation QPSK --modcond --layout spatial --in-channels 12 --no-reporting-heads \
+  --c-hid 32 --blocks 18 --dense-blocks --dense-skip-entry --se --se-squeeze alloc \
+  --scale-init 0.03 --snr-weight 2 --snr-sigma 3 --loss-norm bits --smooth-k 0 \
+  --batch 16 --workers 4 --lr 1e-3 \
+  --epochs 120 --lr-decay cosine --lr-min 1e-4 --lr-decay-from 81 \
+  --no-val --select-on none --monitor-every 10 --bler-samples 0 \
+  --patience 0 --snapshot-every 1 --seed 20261105 --resume
 ```
 
 **每个取值的理由**：
 
 | 参数 | 取值 | 为什么 |
 |---|---|---|
-| `--modcond --layout spatial --in-channels 12` | 固定 | 16 通道（12 平面 ＋ 4 个 Qm one-hot）；部署契约要求（Core ML 导出、`depth3_qm_set`）|
-| `--no-reporting-heads` | 固定 | 只留 `llr` 与 `post_eq_noise` 两个头；reporting heads 只在研究期用 |
-| `--batch` | **8**（GPU 可 16）| CPU 上 8 是内存/速度的平衡点；107 的 batch 16 实测可跑 |
-| `--lr` | **1e-3**（从零）／**3e-4**（暖启动）| Adam 默认量级；暖启动必须降，否则破坏已学到的解 |
-| `--epochs` | 由预算定，**不是**由 val 定 | 见 §5：早停会误伤 |
-| `--patience 0` | **不早停** | §6 的定量分析：`patience 3` 在一条真实曲线上会少 12.6% |
-| `--snapshot-every 1` | **每轮一个快照** | 事后用尺子选；也是"从某一轮继续"的唯一入口 |
-| `--bler-samples 0` | 0 | 训练期不算 coded BLER（贵且与选优无关）|
+| `--modcond --layout spatial --in-channels 12` | 固定 | 12 通道空间平面 ＋ 4 个 Qm one-hot（`main()` 里加）＝ **16** 通道输入；部署契约要求 |
+| `--no-reporting-heads` | 固定 | 只留 `llr` 与 `post_eq_noise` 两个头 |
+| `--dense-blocks --dense-skip-entry` | ★ 固定（= **Ce**）| 稠密 3×3 ＋ 暴露 entry 平面的跨块连接；`--dense-skip-entry` 会自动打开 dense 通路 |
+| `--se --se-squeeze alloc` | ★ 配方 S（去掉即 C）| SE 门控；`alloc` 是**历史语义**（按块特征图的一个学到通道加权），**`alloc2` 才按输入平面的分配掩码** |
+| `--batch` | ★ **16**（GPU）／8（CPU）| 三台 GPU 实测 16 可跑（4.3 GB）；CPU 8 是内存/速度平衡点 |
+| `--workers` | ★ **4**（211 用 6）| 预取线程数；内存紧张时降到 2（107 曾经因页缓存抖动卡死）|
+| `--lr` | ★ **1e-3** | Adam 默认量级；暖启动另见 §8（必须降）|
+| `--lr-decay cosine --lr-min 1e-4 --lr-decay-from 81` | ★ **120 轮的标准日程** | e1–e80 恒定 1e-3，e81–e120 余弦降到 1e-4；**按 epoch 号算**，续训自动接上位置 |
+| `--epochs` | ★ **120**（40 轮短臂仍可用）| 由预算定、不由 val 定（§5）；**e40／e80 的快照就是 40／80 轮行的对应点**（§2.0 的说明）|
+| `--no-val --select-on none --monitor-every 10` | ★ 固定 | val 当选择器已失败十次以上（§5）；模型取**尾部权值平均**；每 10 轮只做一次健康检查 |
+| `--bler-samples` | ★ **0** | 训练期不算 coded BLER；**默认值已改成 24**，必须显式传 0 |
+| `--patience 0` | ★ **不触发**（不是"不早停"的机制了）| 现在的 `--patience` 是**触发点**：触发时**存快照并继续训练**，要真停必须加 `--stop-on-early` |
+| `--snapshot-every 1` | 每轮一个快照 | 事后做尾部 SWA ＋ 尺子；也是"从某一轮继续"的入口 |
 | `--seed` / `--max-val` | **必须显式传** | 默认 `20261013` / `64` 会与别的臂不一致（2026-11-05 踩过）|
+| `--scale-init 0.03` | ★ 族内固定 | 残差 LayerScale 初值（默认 1.0）；0.03 是 s2w2 家族定型时选的 |
+| `--snr-weight 2 --snr-sigma 3` | ★ 族内固定 | 按训练样本到**各调制解码门限**的距离加权（`1 + λ·exp(-((snr-thr)/σ)²)`），把损失集中到决定交付比特的门限附近；**验证始终不加权**，默认 0 = 关 |
+| `--loss-norm bits --smooth-k 0` | 族内固定 | 损失按比特归一；不做平滑（默认值）|
+| `--resume` | ★ supervisor 重启时 | 从 `<out>/depth3_last.keras` 续；**优化器状态不恢复**（见 §8）|
+
+**与 2026-11-05（CPU 时代）版的差别**：`--batch 8 → 16`；`--epochs N → 120 ＋ 余弦`；新增
+`--no-val --select-on none --monitor-every --scale-init --snr-weight --snr-sigma --loss-norm --dense-blocks
+--dense-skip-entry --se --se-squeeze --resume`；`--bler-samples` 的默认值变成 24（必须显式 0）；
+`--patience` 的语义从"早停"变成"触发快照"；`--max-val 181 → 1000`。
 
 ---
 
@@ -66,6 +85,10 @@ python -u train_depth3.py \
 | 本机宽度扫描 | s2 抽取 8k / 181 | c128/c256/c512 | 8 | 1e-3 | 4/4/3 | 0 | val 0.168/0.158/0.144 | 待测 |
 
 **⇒ ★★ 登记表的用处**：新配方**必须**往这里加一行，否则三个月后没人知道那条曲线是怎么来的。
+
+> ★ **2026-12-14**：上表是 CPU 时代（2026-11-05 前后）的记录。**s2w2 家族**（v1–v8 语料、配方 S／S2／C／mS、
+> 40／80／120 轮）的逐臂登记在 **`s2w2_corpus_leaderboard.md`**（§2.0 签名表、§2.1 排行榜、§2.1a 续训 2×2），
+> 那才是现在的登记表；本表保留作历史。
 
 ---
 
@@ -88,12 +111,16 @@ python -u train_depth3.py \
 
 | 项 | 结论 | 证据 |
 |---|---|---|
-| 学习率 | 从零 **1e-3**；暖启动 **3e-4** | 1e-3 再续训会过拟合（val 46 轮见底、60 轮反弹）|
-| 轮数 | 宁可多跑 + 快照，不要早停 | §5、§6 |
-| batch | CPU 8；GPU（107）16 | 107 的 batch 16 实测可跑（4.3 GB）|
+| 学习率（从零）| **1e-3**；暖启动 **3e-4** | 1e-3 再续训会过拟合（val 46 轮见底、60 轮反弹）|
+| ★ 学习率日程 | **120 轮：e1–e80 恒定 1e-3，e81–e120 余弦到 1e-4** | 现行标准（`--lr-decay cosine --lr-min 1e-4 --lr-decay-from 81`）；40 轮短臂仍是全程恒定 |
+| ★ 轮数 | 120（长臂）／40（短臂/对照）| e40／e80 的快照即 40／80 轮行的对应点；再多 40 轮是否划算见 §8 |
+| ★ 续训的 LR | 从已收敛点**拉回 1e-3 恒定 40 轮**方向为负；**余弦续训**中性 | v8 2×2（父 v6 e120 → v8 e121–e160）：恒定 −0.17 pp、余弦 −0.01／+0.05 pp，四格都在**种子噪声 0.10–0.26 pp** 内（`s2w2_corpus_leaderboard.md` §2.1a）|
+| batch | CPU 8；★ GPU **16** | 三台 GPU 实测 16 可跑 |
 | 权重 | `--w-ch 0.1 --w-noise 0.01`（默认）| 与所有历史 run 一致，改动会让曲线不可比 |
+| ★ 门限加权 | `--snr-weight 2 --snr-sigma 3` | 损失集中到决定交付比特的 SNR 门限附近（默认 0 = 关，验证不加权）|
+| ★ 残差初值 | `--scale-init 0.03` | s2w2 家族；默认 1.0 |
 | 种子 | **每条臂显式传入并记录** | 106 那条漏传用了默认 20261013 |
-| 轮内评估 | `--bler-samples 0` | 训练期 BLER 与选优无关 |
+| 轮内评估 | `--bler-samples 0`（★ 默认已是 24，必须显式传 0）| 训练期 BLER 与选优无关 |
 
 ---
 
@@ -110,7 +137,33 @@ python -u train_depth3.py \
 **为什么不用 val 选**：val 是 731 条（或 181 条）上的**均值**，噪声 σ≈0.0036；而真正要回答的是
 "交付比特"，它的方差由 5 000 个单元决定，配对 CI 约 ±2.8% —— **只有尺子有足够分辨率**（§6）。
 
-### 5.1 ★★★★ 在线探针：让训练**边跑边量**（2026-11-05 建）
+### 5.0 ★★★★★ 2026-12-14 现行选择配方：`--no-val --select-on none` ＋ **尾部权值平均（SWA）** ＋ 尺子
+
+代码现在按这个流程走（`main()` 的注释也这么写：val 作为选择器已失败十次以上，部署决定改由**尾部权值平均**做，
+不需要任何指标）：
+
+```bash
+# 训练时就关掉每轮 val（只保留每 10 轮的 health check）
+--no-val --select-on none --monitor-every 10 --snapshot-every 1
+
+# 取末尾 4 轮的权值做平均，作为交付的那个模型（输出文件在第一个参数）
+python doc_chinese/depth3_llr_ai/work_tmp/analysis/avg_weights.py e120swa.keras \
+       snapshots/epoch_0117_periodic.keras snapshots/epoch_0118_periodic.keras \
+       snapshots/epoch_0119_periodic.keras snapshots/epoch_0120_periodic.keras
+python train_depth3.py --export-only e120swa.keras --export-probe <arm>.mlpackage \
+       --modcond --layout spatial --modulation QPSK --snr-range <min>,<max>
+# 再 calibrate → coremlcompile → 尺子（measure_arm.py，5 000 units）
+```
+
+| 项 | 取值 | 说明 |
+|---|---|---|
+| 尾部窗口 | ★ **4 轮** | 120 轮：**e117–e120**；40/80 轮短臂：**e37–e40**／**e77–e80**；平均 4 个 `.keras` 的权重（`avg_weights.py`）|
+| `--select-on` | ★ `none` | 不写 `depth3_best.keras`（"选择指标错了十次就不该有投票权"）|
+| 校准 | `calibrate_depth3.py` | 每个 bundle 有自己的 `depth3_scales.txt`（`s_llr`、`a_noise`、`b_noise`）|
+| 尺子 | 5 000 units（`ruler_s2_amc_5000_units.txt`）| 判据仍是交付比特；**同一把尺子、同一台 203、串行** |
+| 为什么收尾 4 轮平均 | 余弦衰减把末端的"游走球"收小，连续快照彼此靠近（无衰减时相邻快照可差 4 pp） | 见 `main()` 的 LR 衰减注释 |
+
+### 5.1 ★★★★ 在线探针：让训练**边跑边量**（2026-11-05 建；★ 现行为 §5.0 的 SWA ＋ 尺子）
 
 **⇒ 问题**：训练过程中**根本不知道哪一轮好** —— val 差一点，尺子上差很多（E46 val 0.10052 vs E60 0.10570，
 尺子上却差 **315 264 bit**）✓
@@ -487,10 +540,17 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 | 从**某个快照/最佳**继续，换配方 | `--init <x.keras>` | 只载权重、优化器全新；**lr 必须降**（3e-4）|
 | 两段式（先分调制训、再合并）| 先各训单调制，再用 `warm_start_cond.py` 拼 conditional | 历史证据：c128 两段式 **+7.93%**；c32 两段式 **−18.9%**（宽度是关键）|
 
-**已证实的细节**：
-- `--resume` 会**从 history 恢复**，不会丢已跑的轮（2026-11-03 修的就是这个）；
-- `depth3_best.keras` 在**每次 val 改进**时写（`train_depth3.py:1272–1275`）；
-- 快照**不含** `resume.json`，所以"从快照续"要走 `--init`。
+**已证实的细节**（★ 2026-12-14 按代码核对）：
+- `--resume` 会**从 history 恢复**（`epoch / best / since` 都在 `resume.json` 里），不会丢已跑的轮；
+- ★ **优化器状态不恢复**：模型从未 `compile`，Keras 只写 `metadata.json / config.json / model.weights.h5`，
+  Adam 的一阶/二阶矩**从零重新开始** ⇒ 续训是**权重的 warm start**，不是不中断 run 的逐位延续
+  （比较两条 run 时要记住这一点）；
+- ★ **LR 位置按 epoch 号算**（`learning_rate_for(ep)`），所以续训/改 `--epochs` 会自动接上日程；
+- `depth3_best.keras` 只在 `--select-on` 不是 `none` 且 val 改进时写；现行配方 `--select-on none` 不写它；
+- 快照本身**不含** `resume.json`：直接把快照的 `.json` 拷成 `resume.json` 即可续（字段名一致：
+  `epoch / best / since / history`）；否则用 `--init`（只载权重、优化器全新、**lr 要降**）；
+- ★ 续训要点：`--epochs` 写成**目标**轮数（例如从 e120 续到 e160 就写 160），配 `--resume`；日程要看你想要什么
+  （保持余弦位置就保留 `--lr-decay-from`，想要"再 40 轮恒定"就去掉 `--lr-decay`）。
 
 ---
 
@@ -505,6 +565,11 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 | 用 731 条 val 选模型 | 噪声级选择 | ★ **用尺子** |
 | 深度扫参在 CPU 上做 | 4× 深度 6–16× 慢 | ★ **CPU 加宽，GPU 加深** |
 | `ls | head` 判断文件是否存在 | 误报"最佳权重丢了" | ★ 用 `[ -f ]` / `find` |
+| ★ 以为 `--patience` 还会**停** | 默认只存快照并继续；"不早停"要的是**没有触发** | `--patience 0`；要真停用 `--stop-on-early` |
+| ★ 不传 `--bler-samples 0` | 默认已改成 **24**，每轮多算 coded BLER（贵）| 显式传 0 |
+| ★ 以为 `--se-squeeze alloc` 是"按分配掩码" | 它按**块特征图的学到通道**加权（宽度不变性 36% 偏差）；`alloc2` 才按平面掩码 | 新臂用 `alloc2`；旧臂不要混比 |
+| ★ 以为续训与不中断等价 | Adam 矩从零重开（§8） | 两条 run 比较时避开这个混淆 |
+| ★ 依赖"静默生效"的可选开关 | 例如 folded 曾经忽略 `--se`／`--dense-skip-entry`（现已修）；spatial 曾经忽略 `--no-residual`（现已报错）| 起 run 前用日志里的 `parameters` 与图名核对；对不上就报错 |
 
 ---
 
@@ -514,8 +579,19 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 2. **等参数量对照**：c32×231 vs c128×18（各约 326 k）在同一语料上的交付比特差多少？（本机已可跑，40K 约 33 min/轮）
 3. **数据量曲线**：同一语料 10k / 20k / 40k / 80k，各 60 轮，交付比特随样本量的斜率（现只有孤点）。
 4. **暖启动是否有用**：从 `c128_e17_40k`（+14.44%）在 s2 抽取上 `--init` 续训，能否超过它自己？
+   ★ **2026-12-14 部分有答**：从 v5 e40 再跑 40 轮**恒定 1e-3** 得 **+0.19 pp**（11 969 456 → 11 991 680，A17）；
+   v8 上同样 40 轮的四格（恒定/余弦 × 两种子）全落在种子噪声内（§4）。续训是否有系统收益仍未定。
 5. **lr 调度**：常量 1e-3 是否就是最优？cosine/step 在同一预算下的交付比特？
+   ★ **部分有答**：现行标准是 **e1–e80 恒定 ＋ e81–e120 余弦到 1e-4**（§1）；「余弦续训不变、恒定续训略负」已有
+   v8 2×2 数据（§4）。**仍未答**：80+40 的分界本身是否最优（60+60？70+50？）。
 6. **256QAM 加权**：均匀抽取 vs 按调制加权，在尺子的 256QAM 格子上差多少？
+   ★ **部分有答**：训练端已有 `--snr-weight 2 --snr-sigma 3` 的**门限加权**（§1）；语料端仍按 bin 均匀抽取。
+7. ★ **SE 的统计量**：`--se-squeeze alloc`（学到通道加权）vs `alloc2`（输入平面的分配掩码加权）在同一预算下的差；
+   以及 bucket 与全带是否一致（`alloc` 实测差 **36%**，`alloc2` **0**）。
+8. ★ **模型容量**：mS（c24/b12，94 569 参数 = S 的 38%）的 e40／e80 点对 S 的同点，掉多少；
+   以及更小（c16/b8？）是否仍不掉。
+9. ★ **语料**：v8（179 896，含定向补格）从零训练 vs v6（164 346）——正在 211／107 上跑，120 轮；
+   已有的 v8 **续训**证据显示定向补格在续训里没兑现（§4）。
 
 ---
 
