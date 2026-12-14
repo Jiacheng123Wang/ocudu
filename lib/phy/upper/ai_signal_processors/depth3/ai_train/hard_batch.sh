@@ -17,6 +17,10 @@ CAP=${CAP:-200}
 mkdir -p "$WORK" "$PARTS"
 [ -f "$CSV" ] || echo "leg,candidates,hard_self,hard_harq,missed_self,missed_harq,still_ko,build_ok" > "$CSV"
 for leg in $(grep . "$LEGLIST" | sort); do
+  if [ -f "$CSV" ] && grep -q "^$leg," "$CSV"; then
+    echo "[$(date +%H:%M:%S)] === $leg (already in $CSV, skipped)"
+    continue
+  fi
   echo "[$(date +%H:%M:%S)] === $leg"
   w=$WORK/$leg
   rm -rf "$w"; mkdir -p "$w/cap" "$w/dump"

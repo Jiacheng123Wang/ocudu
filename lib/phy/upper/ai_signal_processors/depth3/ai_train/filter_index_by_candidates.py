@@ -45,6 +45,9 @@ def main():
     ap.add_argument("--candidates", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=16)
+    ap.add_argument("--window", type=int, default=0,
+                    help="extra slots after each candidate to keep from the same HARQ process (0 = only the "
+                         "reconstructed chain); a non-zero window is a safety net that costs replay time")
     args = ap.parse_args()
 
     cands = {r["unit"] for r in csv.DictReader(open(args.candidates))
@@ -100,13 +103,13 @@ def main():
     # A CHAIN BEGINS AT THE CANDIDATE (new_data=1), so keeping only the reconstructed chain can miss a retransmission that
     # the reconstruction cut differently. Keep a slot window of the same process as well: everything from the candidate's
     # slot to 400 slots after it, which covers every realistic retransmission gap and keeps the replay small.
-    window = 400
+    window = args.window
     cand_slots = collections.defaultdict(list)
     for name in cands:
         p = by_name.get(name)
         if p is not None:
             cand_slots[(p["rnti"], p["harq_id"])].append(p["slot"])
-    for (rnti, harq), slots in cand_slots.items():
+    for (rnti, harq), slots in (cand_slots.items() if window > 0 else []):
         lo, hi = min(slots), max(slots) + window
         for slot, name in by_process.get((rnti, harq), []):
             if lo <= slot <= hi:
