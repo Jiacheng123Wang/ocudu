@@ -552,8 +552,14 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
   状态；续训时把 `start_epoch − 1` 次洗牌重放出来（O(N)·epoch，毫秒级）并**与记录的状态核对**，不等就打印
   警告 ⇒ 中断/续训的**数据顺序**现在与不中断一致（优化器状态见上一条，2026-12-15 起也恢复）；
 - `depth3_best.keras` 只在 `--select-on` 不是 `none` 且 val 改进时写；现行配方 `--select-on none` 不写它；
+- ★ **权重文件带 epoch 标记，由状态指向**（2026-12-15 起）：每轮写 `depth3_last_eNNNN.keras`，
+  `resume.json` 用 `"weights"` 字段**指向它**并**原子替换**（先写 `.tmp` 再 rename）；提交后把
+  `depth3_last.keras` 做成它的**硬链接**并删掉上一轮的 epoch 文件。这样"权重先写、状态后写"之间的
+  崩溃窗口不再产生错配：旧状态仍指向旧文件（还在），新状态指向新文件。
+  （旧 checkpoint 没有 `weights` 字段 → 回退 `depth3_last.keras`；若状态指向的文件不在，也回退并打印警告。）
 - 快照本身**不含** `resume.json`：直接把快照的 `.json` 拷成 `resume.json` 即可续（字段名一致：
-  `epoch / best / since / history`）；否则用 `--init`（只载权重、优化器全新、**lr 要降**）；
+  `epoch / best / since / history`；现在快照 json **包含 resume.json 的全部字段**，见前条 2026-12-15 更新）；
+  否则用 `--init`（只载权重、优化器全新、**lr 要降**）；
 - ★ 续训要点：`--epochs` 写成**目标**轮数（例如从 e120 续到 e160 就写 160），配 `--resume`；日程要看你想要什么
   （保持余弦位置就保留 `--lr-decay-from`，想要"再 40 轮恒定"就去掉 `--lr-decay`）。
 

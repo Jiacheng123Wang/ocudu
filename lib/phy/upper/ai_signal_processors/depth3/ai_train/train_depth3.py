@@ -71,6 +71,7 @@ import operator
 import os
 import platform
 import re
+import shutil
 import sys
 import threading
 import time
@@ -2668,7 +2669,9 @@ def main():
     parser.add_argument("--select-on", choices=("val", "band", "none"), default="val",
                         help="which epoch is the best one: the validation loss, or the BER of the low-SNR band")
     parser.add_argument("--resume", action="store_true",
-                        help="continue from <out>/depth3_last.keras if it exists, instead of starting over")
+                        help="continue from the state <out>/resume.json records, instead of starting over; the "
+                             "state names its epoch-stamped weights file, and depth3_last.keras is a link to the "
+                             "current one")
     parser.add_argument("--patience", type=int, default=0,
                         help="SNAPSHOT when the validation loss has not improved for this many epochs, then reset the "
                              "counter and keep training (it no longer terminates -- see --stop-on-early); 0 disables "
@@ -3507,16 +3510,30 @@ def main():
     saved_optimizer = None
     saved_code_row = None
     if args.resume:
-        last_path = os.path.join(args.out, "depth3_last.keras")
         state_path = os.path.join(args.out, "resume.json")
-        if os.path.exists(last_path) and os.path.exists(state_path):
+        state = None
+        weights_name = "depth3_last.keras"
+        if os.path.exists(state_path):
+            state = json.load(open(state_path))
+            weights_name = state.get("weights", "depth3_last.keras")
+        # ★ THE STATE NAMES THE WEIGHTS FILE, AND THAT NAME IS EPOCH-STAMPED (`depth3_last_e0013.keras`). Writing
+        # the weights under a fresh name and then replacing the state file closes the window in which a crash could
+        # leave the weights one epoch ahead of the state: an older state still names its own file, which is kept
+        # until the new state is on disk. `depth3_last.keras` is a hard link to the current file for the tools and
+        # habits that expect the familiar name.
+        last_path = os.path.join(args.out, weights_name)
+        if state is not None and not os.path.exists(last_path):
+            fallback = os.path.join(args.out, "depth3_last.keras")
+            if os.path.exists(fallback):
+                print(f"  resume: {weights_name} is missing; using depth3_last.keras instead")
+                last_path = fallback
+        if os.path.exists(last_path) and state is not None:
             # A RESUME MUST BE ABLE TO LOAD ITS OWN CHECKPOINT. A bare `load_model` failed with "Could not locate
             # class 'MaskedSmooth'"/'FoldedScaleConv' on the runs that use them, and the resume died before the
             # epoch that would have continued it. The three classes are named once, in `CUSTOM_OBJECTS`, which the
             # `--export-only` path uses too, so the two loaders cannot disagree about what a checkpoint contains.
             model = tf.keras.models.load_model(last_path, compile=False,
                                                custom_objects=CUSTOM_OBJECTS)
-            state = json.load(open(state_path))
             saved_rng = state.get("rng")
             saved_optimizer = state.get("optimizer")
             saved_code_row = state.get("code_next_row")
@@ -3684,10 +3701,12 @@ def main():
         # WHAT "BEST" MEANS (design section 19.438): the validation loss by default, or -- with `--select-on band` -- the BER of
         # the low-SNR band, which is the quantity the acceptance gates measure. Choosing on the latter means the checkpoint kept
         # is the one the gates would have picked, so an early stop can no longer miss a later gate-optimal epoch.
-        # THE WEIGHTS GO FIRST, THE STATE AFTER THE DECISION (2026-11-03). An interruption while deciding must
-        # still leave a checkpoint one epoch old rather than none, so `depth3_last` is written here; the state
-        # that says which epoch was BEST is written below, once that is known.
-        model.save(os.path.join(args.out, "depth3_last.keras"))
+        # THE WEIGHTS GO FIRST, THE STATE AFTER THE DECISION (2026-11-03), AND UNDER AN EPOCH-STAMPED NAME. The
+        # state written below names this file, so the two are committed together: a crash in between leaves the
+        # older state naming the older file, which is still on disk, instead of leaving the weights one epoch ahead
+        # of the state they belong to.
+        epoch_weights = os.path.join(args.out, f"depth3_last_e{epoch:04d}.keras")
+        model.save(epoch_weights)
         # `--select-on none` keeps no best checkpoint: the tail average is the model, and a selection metric that
         # has been wrong ten times should not get a vote.
         chosen = (float("inf") if args.select_on == "none" else
@@ -3725,14 +3744,35 @@ def main():
         # `depth3_best.keras` -- the one file every measurement downstream reads.
         # THE HISTORY TRAVELS WITH IT. Without the list a resumed run starts empty and writes a history.json
         # holding only the epochs after the resume, and every snapshot it takes inherits the truncation.
-        with open(os.path.join(args.out, "resume.json"), "w") as _state:
+        # THE STATE FILE IS REPLACED ATOMICALLY (write beside it, then rename), so a crash cannot leave a truncated
+        # JSON behind; it is the commit point of the pair, since it names the weights file.
+        _state_tmp = os.path.join(args.out, "resume.json.tmp")
+        with open(_state_tmp, "w") as _state:
             json.dump({"epoch": epoch, "best": float(best),
                        "since": int(epochs_without_improvement),
                        "history": history,
                        "patience": patience_now, "min_delta": min_delta_now,
                        "control": control_src, "rng": train.rng_state(),
                        "optimizer": optimizer_state(optimizer),
-                       "code_next_row": int(code_state["next_row"])}, _state)
+                       "code_next_row": int(code_state["next_row"]),
+                       "weights": os.path.basename(epoch_weights)}, _state)
+        os.replace(_state_tmp, os.path.join(args.out, "resume.json"))
+        # THE FAMILIAR NAME POINTS AT THE COMMITTED FILE: a hard link when the filesystem allows one, a copy
+        # otherwise. Older epoch-stamped files are no longer named by any state and are removed.
+        _last_link = os.path.join(args.out, "depth3_last.keras")
+        try:
+            if os.path.exists(_last_link):
+                os.remove(_last_link)
+            os.link(epoch_weights, _last_link)
+        except OSError:
+            shutil.copyfile(epoch_weights, _last_link)
+        for _name in os.listdir(args.out):
+            if (_name.startswith("depth3_last_e") and _name.endswith(".keras")
+                    and _name != os.path.basename(epoch_weights)):
+                try:
+                    os.remove(os.path.join(args.out, _name))
+                except OSError:
+                    pass
 
         # ---- snapshots ----------------------------------------------------------------------------
         # `snapshot` writes the whole training site: the weights in the .keras, the optimizer state, the RNG state
