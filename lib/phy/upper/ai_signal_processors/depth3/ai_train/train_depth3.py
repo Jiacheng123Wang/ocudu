@@ -1565,6 +1565,20 @@ class Batches:
             "scale": np.float32(D3.RANGE_LIMIT_FLOAT[modulation]),
         }
 
+    def fast_forward(self, epochs):
+        """Advance the shuffle to the order an uninterrupted run would have after `epochs` epochs.
+
+        `epoch()` reshuffles `self.order` once per call and the generator is seeded once, in `__init__`; replaying
+        that many draws regenerates the epoch's permutation exactly. A resumed run needs this because the order is
+        state: the generator's own state is in `resume.json` and checked against this replay.
+        """
+        for _ in range(int(epochs)):
+            self.rng.shuffle(self.order)
+
+    def rng_state(self):
+        """The shuffle generator's state, as the JSON-serialisable dict `resume.json` records."""
+        return self.rng.bit_generator.state
+
     def epoch(self, batch_size, workers=0, prefetch=0):
         """Yield batches for one epoch, reshuffling first.
 
@@ -3439,12 +3453,15 @@ def main():
     start_epoch = 1
     # RESUME, BECAUSE A MULTI-DAY RUN MUST NOT RESTART FROM ZERO. The model is saved every epoch, and what comes back is
     # the WEIGHTS, the learning-rate schedule position (set from the epoch number), the best value and the patience
-    # counter. What does NOT come back is the optimizer's own state: the model is never compiled, so Keras writes only
+    # counter. The shuffle order comes back too: `Batches` advances one generator per epoch, so it is replayed from
+    # the seed and checked against the generator state the state file records. What does NOT come back is the
+    # optimizer's own state: the model is never compiled, so Keras writes only
     # `metadata.json`, `config.json` and `model.weights.h5` into the .keras file (verified on a saved checkpoint), and
     # Adam's moment estimates restart from zero. A resumed run is therefore a warm start of the weights, not a bit-exact
     # continuation of an uninterrupted one -- worth knowing before two such runs are compared. Without resume at all an
     # eleven-day run costs eleven days again after a power cut, which is the failure a long training on a machine that
     # is not a data centre will actually meet.
+    saved_rng = None
     if args.resume:
         last_path = os.path.join(args.out, "depth3_last.keras")
         state_path = os.path.join(args.out, "resume.json")
@@ -3456,6 +3473,7 @@ def main():
             model = tf.keras.models.load_model(last_path, compile=False,
                                                custom_objects=CUSTOM_OBJECTS)
             state = json.load(open(state_path))
+            saved_rng = state.get("rng")
             start_epoch = int(state.get("epoch", 1)) + 1
             best = float(state.get("best", best))
             epochs_without_improvement = int(state.get("since", 0))
@@ -3488,6 +3506,15 @@ def main():
                   f"{len(history)} earlier epoch(s) of history carried over")
         else:
             print("no checkpoint to resume from; starting fresh")
+    # ★ THE EPOCH'S PERMUTATION IS STATE TOO. `Batches` seeds one generator and reshuffles `self.order` once per
+    # epoch, so the order a resumed run has to feed is the one an uninterrupted run reaches after `start_epoch - 1`
+    # shuffles. Replaying them costs one O(N) pass per epoch already trained (milliseconds) and needs no O(N) array
+    # in the JSON. The recorded generator state is checked against the replay: a mismatch means the shuffle order
+    # changed between versions, and continuing would silently alter the trajectory.
+    train.fast_forward(start_epoch - 1)
+    if saved_rng is not None and saved_rng != train.rng_state():
+        print("  resume: the recorded shuffle state differs from the replayed one; the epoch order will not match "
+              "an uninterrupted run's")
     started = time.time()
     # Seeded before the loop so the state written at the END of an epoch always has a value to record,
     # even if the loop is entered with a control file that cannot be read: the variables are re-read
@@ -3647,7 +3674,7 @@ def main():
                        "since": int(epochs_without_improvement),
                        "history": history,
                        "patience": patience_now, "min_delta": min_delta_now,
-                       "control": control_src}, _state)
+                       "control": control_src, "rng": train.rng_state()}, _state)
 
         # ---- snapshots ----------------------------------------------------------------------------
         # `snapshot` writes the whole training site: the weights (the optimizer's moments are NOT in the file), the
@@ -3666,7 +3693,7 @@ def main():
                            "best": float(best), "since": int(epochs_without_improvement),
                            "patience": patience_now, "min_delta": min_delta_now,
                            "control": control_src, "select_on": args.select_on,
-                           "history": history}, _h, indent=1)
+                           "rng": train.rng_state(), "history": history}, _h, indent=1)
             return stem
 
         fired = (patience_now > 0) and (epochs_without_improvement >= patience_now)

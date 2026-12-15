@@ -546,6 +546,9 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
   Adam 的一阶/二阶矩**从零重新开始** ⇒ 续训是**权重的 warm start**，不是不中断 run 的逐位延续
   （比较两条 run 时要记住这一点）；
 - ★ **LR 位置按 epoch 号算**（`learning_rate_for(ep)`），所以续训/改 `--epochs` 会自动接上日程；
+- ★ **洗牌顺序也是状态**（2026-12-15 起）：`Batches` 的随机数发生器按 epoch 推进，`resume.json` 记录它的
+  状态；续训时把 `start_epoch − 1` 次洗牌重放出来（O(N)·epoch，毫秒级）并**与记录的状态核对**，不等就打印
+  警告 ⇒ 中断/续训的**数据顺序**现在与不中断一致（**Adam 矩仍不恢复**，这一点未变）；
 - `depth3_best.keras` 只在 `--select-on` 不是 `none` 且 val 改进时写；现行配方 `--select-on none` 不写它；
 - 快照本身**不含** `resume.json`：直接把快照的 `.json` 拷成 `resume.json` 即可续（字段名一致：
   `epoch / best / since / history`）；否则用 `--init`（只载权重、优化器全新、**lr 要降**）；
