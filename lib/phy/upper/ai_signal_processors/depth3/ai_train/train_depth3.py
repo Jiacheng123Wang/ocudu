@@ -63,6 +63,7 @@ three decisions are taken per platform, and none of them can change a number the
 import depth3_paths
 depth3_paths.add_ce_shared()
 import argparse
+import base64
 import collections
 import json
 import math
@@ -576,6 +577,42 @@ CUSTOM_OBJECTS = {"FoldedScaleConv": FoldedScaleConv, "MaskedSmooth": MaskedSmoo
                   "ChannelGate": ChannelGate, "StepBias": StepBias,
                   "MaskedGlobalAverage": MaskedGlobalAverage,
                   "MaskedGlobalAverageOnPlane": MaskedGlobalAverageOnPlane}
+
+
+def optimizer_state(optimizer):
+    """The optimizer's variables as JSON: name, shape and the float32 bits in base64.
+
+    The bits go through base64 rather than a list of JSON numbers because two arrays of 248 593 entries cost 2.6 MB
+    this way against an order of magnitude more as decimal text, and the round trip is exact.
+    """
+    parts = []
+    for var in optimizer.variables:
+        array = np.asarray(var.numpy(), dtype=np.float32)
+        parts.append({"name": var.path, "shape": [int(n) for n in array.shape],
+                      "data": base64.b64encode(array.tobytes()).decode("ascii")})
+    return parts
+
+
+def restore_optimizer_state(optimizer, state):
+    """Put a recorded optimizer state back; returns how many variables were restored.
+
+    The caller builds the optimizer first (`build(model.trainable_variables)`), because the slots exist only once
+    it knows the variables it updates. Variables are matched by path, and a path this graph does not have is
+    skipped: binding a moment to another variable would be worse than leaving it at zero.
+    """
+    if not state:
+        return 0
+    by_name = {var.path: var for var in optimizer.variables}
+    restored = 0
+    for part in state:
+        var = by_name.get(part.get("name"))
+        if var is None:
+            continue
+        shape = tuple(int(n) for n in part.get("shape", []))
+        array = np.frombuffer(base64.b64decode(part["data"]), dtype=np.float32).reshape(shape)
+        var.assign(array.astype(var.dtype))
+        restored += 1
+    return restored
 
 
 def init_dense_skip_as_sum(model):
@@ -2651,7 +2688,7 @@ def main():
     parser.add_argument("--snapshot-every", type=int, default=0,
                         help="write a full snapshot every this many epochs regardless of the trigger. These are the "
                              "points a training recipe can be compared at: same weights, same history up to that "
-                             "epoch (the optimizer's moments are not saved -- see the resume note below)")
+                             "epoch, same optimizer state -- a snapshot's json is a superset of resume.json")
     parser.add_argument("--workers", type=int, default=0,
                         help="threads that build batches while the accelerator runs; 0 keeps the loop serial on "
                              "Linux and selects a quarter of the cores (capped at three) on macOS, where the "
@@ -2804,7 +2841,12 @@ def main():
     # `args.prefetch or 2 * args.workers` pair the epoch loop used to spell out; on macOS it supplies the
     # default thread count that stops the Apple GPU waiting for batches (see `pipeline_defaults`).
     workers, prefetch = pipeline_defaults(args)
-    tf.random.set_seed(args.seed)
+    # ★ THE SEED THE WHOLE RUN USES. `tf.random.set_seed` alone does not reach Keras 3's initialisers, which draw
+    # from a global Keras `SeedGenerator`; two runs that differed only in --out were therefore initialised
+    # differently whatever --seed said (verified on the monitor set: same seed, two processes, different loss at
+    # epoch 1). `set_random_seed` seeds Python, NumPy, TensorFlow and that generator together, so the shuffle
+    # (seeded separately in `Batches`) and the initial weights are both a function of --seed.
+    tf.keras.utils.set_random_seed(args.seed)
     if IS_DARWIN:
         report_macos_runtime(runtime, workers, prefetch, args.jit)
         if args.dtype != "float32":
@@ -3454,14 +3496,16 @@ def main():
     # RESUME, BECAUSE A MULTI-DAY RUN MUST NOT RESTART FROM ZERO. The model is saved every epoch, and what comes back is
     # the WEIGHTS, the learning-rate schedule position (set from the epoch number), the best value and the patience
     # counter. The shuffle order comes back too: `Batches` advances one generator per epoch, so it is replayed from
-    # the seed and checked against the generator state the state file records. What does NOT come back is the
-    # optimizer's own state: the model is never compiled, so Keras writes only
-    # `metadata.json`, `config.json` and `model.weights.h5` into the .keras file (verified on a saved checkpoint), and
-    # Adam's moment estimates restart from zero. A resumed run is therefore a warm start of the weights, not a bit-exact
-    # continuation of an uninterrupted one -- worth knowing before two such runs are compared. Without resume at all an
+    # the seed and checked against the generator state the state file records. So does the optimizer's own state,
+    # which the state file carries as base64 float32 (the model is never compiled, so Keras writes only
+    # `metadata.json`, `config.json` and `model.weights.h5` into the .keras file and no optimizer state with them).
+    # With the weights, the order and the optimizer state restored, a resumed run is the trajectory of an
+    # uninterrupted one. Without resume at all an
     # eleven-day run costs eleven days again after a power cut, which is the failure a long training on a machine that
     # is not a data centre will actually meet.
     saved_rng = None
+    saved_optimizer = None
+    saved_code_row = None
     if args.resume:
         last_path = os.path.join(args.out, "depth3_last.keras")
         state_path = os.path.join(args.out, "resume.json")
@@ -3474,6 +3518,8 @@ def main():
                                                custom_objects=CUSTOM_OBJECTS)
             state = json.load(open(state_path))
             saved_rng = state.get("rng")
+            saved_optimizer = state.get("optimizer")
+            saved_code_row = state.get("code_next_row")
             start_epoch = int(state.get("epoch", 1)) + 1
             best = float(state.get("best", best))
             epochs_without_improvement = int(state.get("since", 0))
@@ -3515,6 +3561,16 @@ def main():
     if saved_rng is not None and saved_rng != train.rng_state():
         print("  resume: the recorded shuffle state differs from the replayed one; the epoch order will not match "
               "an uninterrupted run's")
+    # ★ ADAM'S MOMENTS, FROM THE STATE FILE. The optimizer is built first because its slots appear only once it
+    # knows its variables; without this a resumed run restarts both moment estimates at zero and is not the same
+    # trajectory as an uninterrupted one.
+    if saved_optimizer is not None:
+        optimizer.build(list(model.trainable_variables))
+        _restored = restore_optimizer_state(optimizer, saved_optimizer)
+        print(f"  resume: optimizer state restored for {_restored} variable(s) of {len(saved_optimizer)} recorded")
+    if saved_code_row is not None:
+        # The decoder-in-the-loop loss picks its samples with a cursor; it is state only when that loss is on.
+        code_state["next_row"] = int(saved_code_row)
     started = time.time()
     # Seeded before the loop so the state written at the END of an epoch always has a value to record,
     # even if the loop is entered with a control file that cannot be read: the variables are re-read
@@ -3674,11 +3730,14 @@ def main():
                        "since": int(epochs_without_improvement),
                        "history": history,
                        "patience": patience_now, "min_delta": min_delta_now,
-                       "control": control_src, "rng": train.rng_state()}, _state)
+                       "control": control_src, "rng": train.rng_state(),
+                       "optimizer": optimizer_state(optimizer),
+                       "code_next_row": int(code_state["next_row"])}, _state)
 
         # ---- snapshots ----------------------------------------------------------------------------
-        # `snapshot` writes the whole training site: the weights (the optimizer's moments are NOT in the file), the
-        # history up to this
+        # `snapshot` writes the whole training site: the weights in the .keras, the optimizer state, the RNG state
+        # and the history in the .json (a superset of resume.json, so a snapshot can seed a resume), the history up
+        # to this
         # epoch, the trigger variables, and which of the two reasons produced it (`early_stop` or `periodic`).
         # A run that ends on the patience cannot answer "what would the next ten epochs have done", and that is
         # the question a recipe comparison asks -- so by default the trigger snapshots and continues.
@@ -3693,7 +3752,9 @@ def main():
                            "best": float(best), "since": int(epochs_without_improvement),
                            "patience": patience_now, "min_delta": min_delta_now,
                            "control": control_src, "select_on": args.select_on,
-                           "rng": train.rng_state(), "history": history}, _h, indent=1)
+                           "rng": train.rng_state(), "optimizer": optimizer_state(optimizer),
+                           "code_next_row": int(code_state["next_row"]),
+                           "history": history}, _h, indent=1)
             return stem
 
         fired = (patience_now > 0) and (epochs_without_improvement >= patience_now)

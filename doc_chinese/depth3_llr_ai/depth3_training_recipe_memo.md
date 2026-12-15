@@ -55,11 +55,11 @@ python -u train_depth3.py \
 | `--bler-samples` | ★ **0** | 训练期不算 coded BLER；**默认值已改成 24**，必须显式传 0 |
 | `--patience 0` | ★ **不触发**（不是"不早停"的机制了）| 现在的 `--patience` 是**触发点**：触发时**存快照并继续训练**，要真停必须加 `--stop-on-early` |
 | `--snapshot-every 1` | 每轮一个快照 | 事后做尾部 SWA ＋ 尺子；也是"从某一轮继续"的入口 |
-| `--seed` / `--max-val` | **必须显式传** | 默认 `20261013` / `64` 会与别的臂不一致（2026-11-05 踩过）|
+| `--seed` / `--max-val` | **必须显式传** | 默认 `20261013` / `64` 会与别的臂不一致（2026-11-05 踩过）；★ 2026-12-15 起 `--seed` **同时决定初始化**（改用 `tf.keras.utils.set_random_seed`；此前 `tf.random.set_seed` 管不到 Keras 3 的初始化器，两次同 seed 的 run 初始化不同）|
 | `--scale-init 0.03` | ★ 族内固定 | 残差 LayerScale 初值（默认 1.0）；0.03 是 s2w2 家族定型时选的 |
 | `--snr-weight 2 --snr-sigma 3` | ★ 族内固定 | 按训练样本到**各调制解码门限**的距离加权（`1 + λ·exp(-((snr-thr)/σ)²)`），把损失集中到决定交付比特的门限附近；**验证始终不加权**，默认 0 = 关 |
 | `--loss-norm bits --smooth-k 0` | 族内固定 | 损失按比特归一；不做平滑（默认值）|
-| `--resume` | ★ supervisor 重启时 | 从 `<out>/depth3_last.keras` 续；**优化器状态不恢复**（见 §8）|
+| `--resume` | ★ supervisor 重启时 | 从 `<out>/depth3_last.keras` 续；权重、洗牌顺序与**优化器状态**都恢复（§8）|
 
 **与 2026-11-05（CPU 时代）版的差别**：`--batch 8 → 16`；`--epochs N → 120 ＋ 余弦`；新增
 `--no-val --select-on none --monitor-every --scale-init --snr-weight --snr-sigma --loss-norm --dense-blocks
@@ -542,13 +542,15 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 
 **已证实的细节**（★ 2026-12-14 按代码核对）：
 - `--resume` 会**从 history 恢复**（`epoch / best / since` 都在 `resume.json` 里），不会丢已跑的轮；
-- ★ **优化器状态不恢复**：模型从未 `compile`，Keras 只写 `metadata.json / config.json / model.weights.h5`，
-  Adam 的一阶/二阶矩**从零重新开始** ⇒ 续训是**权重的 warm start**，不是不中断 run 的逐位延续
-  （比较两条 run 时要记住这一点）；
+- ★ **优化器状态也恢复**（2026-12-15 起）：模型未 `compile`，`.keras` 里仍只有 `metadata.json / config.json /
+  model.weights.h5`，所以 Adam 的迭代数、学习率与一/二阶矩改由 **`resume.json` 以 base64 float32 记录**
+  （248 593 参数的模型约 2.6 MB/次；`--resume` 时先 `optimizer.build()` 再按变量名回填）；
+  ⇒ **权重 ＋ 洗牌顺序 ＋ 优化器状态**全恢复后，续训与不中断的轨迹一致（Mac 上实测：3 轮不中断 vs 2 ＋ 续训，
+  第 3 轮 loss 与最终权重**逐位相同**）；
 - ★ **LR 位置按 epoch 号算**（`learning_rate_for(ep)`），所以续训/改 `--epochs` 会自动接上日程；
 - ★ **洗牌顺序也是状态**（2026-12-15 起）：`Batches` 的随机数发生器按 epoch 推进，`resume.json` 记录它的
   状态；续训时把 `start_epoch − 1` 次洗牌重放出来（O(N)·epoch，毫秒级）并**与记录的状态核对**，不等就打印
-  警告 ⇒ 中断/续训的**数据顺序**现在与不中断一致（**Adam 矩仍不恢复**，这一点未变）；
+  警告 ⇒ 中断/续训的**数据顺序**现在与不中断一致（优化器状态见上一条，2026-12-15 起也恢复）；
 - `depth3_best.keras` 只在 `--select-on` 不是 `none` 且 val 改进时写；现行配方 `--select-on none` 不写它；
 - 快照本身**不含** `resume.json`：直接把快照的 `.json` 拷成 `resume.json` 即可续（字段名一致：
   `epoch / best / since / history`）；否则用 `--init`（只载权重、优化器全新、**lr 要降**）；
@@ -571,7 +573,7 @@ vs c128_e17_40k 的整跑 +14.44%，语料也不同）✓
 | ★ 以为 `--patience` 还会**停** | 默认只存快照并继续；"不早停"要的是**没有触发** | `--patience 0`；要真停用 `--stop-on-early` |
 | ★ 不传 `--bler-samples 0` | 默认已改成 **24**，每轮多算 coded BLER（贵）| 显式传 0 |
 | ★ 以为 `--se-squeeze alloc` 是"按分配掩码" | 它按**块特征图的学到通道**加权（宽度不变性 36% 偏差）；`alloc2` 才按平面掩码 | 新臂用 `alloc2`；旧臂不要混比 |
-| ★ 以为续训与不中断等价 | Adam 矩从零重开（§8） | 两条 run 比较时避开这个混淆 |
+| ★ 以为续训与不中断等价（2026-12-15 之前）| 旧版只恢复权重，洗牌与 Adam 矩都重启 | 现在三者都恢复（§8）；旧 run 仍按旧语义 |
 | ★ 依赖"静默生效"的可选开关 | 例如 folded 曾经忽略 `--se`／`--dense-skip-entry`（现已修）；spatial 曾经忽略 `--no-residual`（现已报错）| 起 run 前用日志里的 `parameters` 与图名核对；对不上就报错 |
 
 ---
