@@ -161,15 +161,19 @@ h \leftarrow g \odot h .$$
 
 ### 3.3 输出头与训练目标
 
-- **`llr`**：`Conv2D(head_qm)` + `tanh`（±1 界）→ `Reshape(612, 14·head_qm)`。训练目标是对**加扰后的编码
-  比特**的逐比特 BCE（标签 $1-b$，因为正值 LLR 表示比特 0），乘上数据自带的逐样本 `scale`、逐比特有效
-  掩码；`--loss-norm bits` 让每个样本的权重正比于其比特数。
-- **`post_eq_noise`**：`Conv2D(1)` + `tanh`，以零迫（ZF）形式的目标在 $\log_{10}$ 空间做加权回归，权重
-  **0.01**；落在可表示窗口外的目标**剔除而非截断**（`depth3_loss.noise_shape_target`）。
+- **`llr`**：`Conv2D(head_qm)` + `tanh`（±1 界）→ `Reshape(612, 14·head_qm)`。训练时头的输出按样本乘上
+  `scale`（`D3.RANGE_LIMIT_FLOAT`：QPSK 24、16/64/256QAM 20）得到契约量纲的 LLR；目标是对**加扰后的
+  编码比特**的逐比特 BCE（标签 $1-b$，正值 LLR 表示比特 0），只在数据自带的逐比特有效掩码上归一
+  （§4.2.1）。
+- **`post_eq_noise`**：`Conv2D(1)` + `tanh`，目标是**均衡后**噪声方差 $\sigma^2/\lvert h\rvert^2$ 的逐
+  RE $\log_{10}$ 形状（与经典链零迫上报的 SINR 同形），权重 **0.01**；窗口外的目标**剔除而非截断**
+  （`depth3_loss.noise_shape_target`；计算、数据来源与“伪目标”性质见 §4.2.2）。
 - 本配方 `--no-reporting-heads`：不构建 `ch_est` 与 `dmrs_noise`，训练目标只有上述两项。
 
-$$\mathcal{L} = \underbrace{\mathrm{BCE}(\hat{z}, y)}_{\text{逐比特，按掩码归一}} + 0.01 \cdot
-\underbrace{\mathrm{MSE}_{w}(\hat{u}, u)}_{\text{噪声，log}_{10}\text{ 域}}$$
+$$\mathcal{L} = \underbrace{\mathrm{BCE}_{\text{bits}}(\hat z, y)}_{\text{逐比特，按掩码归一}}
++ 0.01 \cdot \underbrace{\mathrm{MSE}_{w}(\hat{u}, u)}_{\text{均衡后噪声，log}_{10}\text{ 域}}$$
+
+两项的完整定义、数据来源与已知局限见 §4.2。
 
 ### 3.4 参数量（`--modulation QPSK --modcond --no-reporting-heads`）
 
@@ -196,16 +200,112 @@ $$\mathcal{L} = \underbrace{\mathrm{BCE}(\hat{z}, y)}_{\text{逐比特，按掩�
 | batch / 种子 | 16 / **20261105**（复跑用 20261211）|
 | 残差初值 | `--scale-init 0.03`（LayerScale 的 softplus 增益初值）|
 
-### 4.2 损失：逐比特 BCE + 门限加权
+### 4.2 损失：逐比特 BCE 与均衡后噪声
 
-除 §3.3 的 BCE 与噪声项外，**训练样本按 SNR 加权**：
+总损失只有两项（`--no-reporting-heads`）：
 
-$$w_i = 1 + \lambda \exp\!\Big(-\Big(\frac{\mathrm{SNR}_i - \theta_{\mathrm{Qm}}}{\sigma}\Big)^2\Big),
-\qquad \lambda = 2,\ \sigma = 3\ \mathrm{dB},$$
+$$\mathcal{L} = \mathcal{L}_{\text{BCE}} + 0.01\,\mathcal{L}_{\text{noise}},
+\qquad (\texttt{--w-llr}\;1.0,\ \texttt{--w-noise}\;0.01)$$
 
-$\theta$ 是每个调制**实测**的 50% BLER 门限（QPSK −3.16、16QAM 6.61、64QAM 13.38、256QAM 20.91 dB）。
-理由：交付比特由译码门限附近的那一小撮接收机决定，而全局平均会把它稀释掉。**验证损失始终不加权**
-（保证可比）。`--snr-weight 0` 即关闭（默认）。
+两项都只在有效位置上归一：未分配的 RE、DM-RS 与被 UCI 打孔的 RE、该调制宽度之外的通道、噪声窗口之外的
+目标，其权重为 0（掩码来自数据），不产生梯度。
+
+#### 4.2.1 主项：逐比特 BCE
+
+**(a) 头的输出 → LLR。** `llr_flat` 是 `tanh` 的输出（(−1,1)）；`head_llr()` 把它 reshape 成
+`(batch, 612, 112)` 后**乘上逐样本的 `scale`**：
+
+$$\text{scale}=\texttt{D3.RANGE\_LIMIT\_FLOAT}[\text{modulation}]
+=\begin{cases}24 & \text{QPSK}\\ 20 & \text{16QAM, 64QAM, 256QAM}\end{cases}$$
+
+乘完的 $z$ 就是送进 BCE 的 LLR（契约量纲：QPSK ±24、其余 ±20）。`--llr-linear`（本配方不用）用
+`clip(±scale)` 代替 `tanh` 的界。
+
+**(b) 标签与掩码。** 标签 $y=1-b$，$b$ 是**加扰后**的编码比特（来自 CRC-OK TB 的重新编码），正值
+LLR 表示比特 0。`llr_weights` 标出有效位置：已分配的数据 RE × 该调制承载比特的通道（条件化布局为每
+符号 `symbol*8+bit`，`bit<Qm`）。**比特标签是精确的**（不是软判决，也不是另一套来源）。
+
+**(c) 逐比特 BCE。** 训练调用
+`tf.nn.sigmoid_cross_entropy_with_logits(labels=1-b, logits=z)`，数值稳定形式
+
+$$\ell(z,y)=\max(z,0)-z\,y+\log\!\big(1+e^{-|z|}\big),\qquad
+\frac{\partial \ell}{\partial z}=\sigma(z)-y .$$
+
+`depth3_loss.bce_loss` 是同一式的 numpy 参考实现，`--selfcheck` 让两者互检。
+
+**(d) 逐样本加权（仅训练）。** 训练掩码 $m=\texttt{llr\_weights}\times w_{\text{snr}}$，其中
+
+$$w_i = 1+\lambda\exp\!\Big(-\Big(\frac{\mathrm{SNR}_i-\theta_{\mathrm{Qm}}}{\sigma}\Big)^2\Big),
+\qquad \lambda=2,\ \sigma=3\ \mathrm{dB},$$
+
+$\theta$ 是每种调制**实测**的 50% BLER 门限（QPSK −3.16、16QAM 6.61、64QAM 13.38、256QAM 20.91 dB，
+`THR_QM`）。理由：交付比特由译码门限附近的那一小撮接收决定，全局平均会把它稀释掉。**验证/监控损失始终
+不加权**（保证与历史 run 可比）；`--width-weight` 是同一路的第二根轴（本配方 0）。
+
+**(e) 归约：`--loss-norm bits`。** 本配方取全 batch 有效比特的加权平均
+
+$$\mathcal{L}_{\text{BCE}}=\frac{\sum_e \ell_e\,m_e}{\sum_e m_e}.$$
+
+所以样本的拉力正比于它的有效比特数（51 PRB 的 256QAM 约为 2 PRB 的 25 倍）；v6 语料按比特加权后的四种
+调制份额是 **QPSK 10.2% / 16QAM 17.6% / 64QAM 31.1% / 256QAM 41.1%**。其它 norm 只改“逐样本怎么
+算权重”，不改逐比特 BCE：`sample`（每接收一票）、`sqrt`（√比特数）、`re`（每 RE 一票：stride-8 的 8 个
+比特折成一次判决，去掉 Qm 的 4× 偏差）。
+
+**(f) 日志里的 `train`/`val`。** `history` 的 `train`/`val` 是该 epoch 各 batch 总损失 $\mathcal{L}$
+（含 0.01 权的噪声项）的平均，**不是** BER，也不是交付比特数。
+
+#### 4.2.2 辅助项：`post_eq_noise`
+
+**(a) 目标。** 目标不是热噪声方差 $\sigma^2$，而是**均衡后**噪声方差（零迫形式）的逐 RE 形状：
+
+$$v=\frac{\sigma^2}{\lvert h\rvert^2},\qquad
+u=\frac{\log_{10}v+1}{4}\in(-1,1)
+\quad(\text{中心 }-1,\ 4\text{ decades},\ \text{窗口 }10^{-5}\ldots10^{3})$$
+
+窗口外的条目**剔除而非截断**（`noise_shape_target` 返回 `valid` 掩码）。与经典链一致：
+`equalize_zf_1xn.h` 在单端口、单位标度下计算的正是 $\sigma^2/\lvert h\rvert^2$，所以这个量与链路
+上报的 SINR 可比。
+
+**(b) 目标从哪来。** 训练时由样本里的两个字段解析算出（`Batches.sample` 内）：
+
+```python
+noise_target = noise_shape_target(sigma2_over_r2 / |H|**2)
+```
+
+- `sigma2_over_r2`：**每个接收一个标量**，AWGN 方差（按参考幅度 $r$ 归一）；
+- `H`：**每个 RE 一个信道**（已除以 $r$，存 fp16），来自 `build_depth3_dataset.py`：
+  - **合成样本**（`--source synthetic`，按设计只进训练）：信道已知，噪声按目标 SNR 注入 ⇒ $h$ 与
+    $\sigma^2$ 都是**真值**；
+  - **真实捕获**（v5/v6/v7/v8 的主体）：`data_aided_channel` 用 CRC-OK TB 重编码出的符号 $x$，在每个数据
+    RE 上取 $y/x$，对每个 OFDM 符号做 **16 抽头 TDL 最小二乘拟合**得到 $h$；残差功率均值给出
+    $\sigma^2$（拟合吸收约 3% 噪声 ⇒ 略低估）。
+
+**真实捕获下这是“伪目标”**：$h$ 含估计噪声，$\sigma^2$ 是拟合残差，两者都来自接收数据而非独立测量。
+它还与 TB 配对耦合：配对错 ⇒ $y/x$ 不在一条光滑信道上 ⇒ $\sigma^2$ 跳到信号功率量级。实测 w2
+  256QAM 2 PRB 的 8 条 HARQ 腿里，侧车热噪声 $7.15\times10^{-4}$ 而数据辅助残差约 $0.097$（**135×**），
+  `pilot_ls_ratio` 只有 0.87。数据构建与抽取用 `quality_gates.py` 的两道闸拦这些样本：按 SNR 段的
+  `pilot_ls_ratio` 下界，以及按 (mod, width, SNR 段) 标定的
+  $\Delta_{\mathrm{dB}}=-10\log_{10}(\texttt{sigma2\_over\_r2})-\mathrm{snr}_{\mathrm{nominal}}$ 的
+  median/MAD 窗口；母集按设计是 raw 的，过滤责任在抽取侧的 `quality_ok`。
+
+**(c) 损失。** 逐 RE 加权均方误差，权重只覆盖“分配内且目标窗口内”的位置：
+
+$$\mathcal{L}_{\text{noise}}=\frac{\sum_e w_e\,(\hat u_e-u_e)^2}{\sum_e w_e},
+\qquad \hat u=\texttt{post\_eq\_noise}\ \text{头输出（tanh 后）} .$$
+
+**(d) 它不接主头。** `--noise-to-llr` 关，且本配方 `--no-reporting-heads` 连 `dmrs_noise` 都不建；因此
+**标量 $\sigma^2$ 没有独立监督**，LLR 头所需的逐 RE 尺度由 BCE 自己从数据里形成。
+
+**(e) 怎么读这个项。** 它对主任务的影响有限（权重 0.01、不接主头），但不能当成“噪声估计的真值”：它
+度量的是“与经典数据辅助估计器像不像”。若提高 `--w-noise` 或打开 `--noise-to-llr`，应把目标换成真值
+来源（合成样本，或侧车的 `noise_variance` 标量 + 去噪信道），否则伪目标的偏差会进入主任务。
+
+#### 4.2.3 两项的地位
+
+| 项 | 目标来源 | 精确性 | 权重 | 接主头 |
+|---|---|---|---|---|
+| $\mathcal{L}_{\text{BCE}}$ | CRC-OK TB 重编码的比特 | **是**（比特级；TB 配对由质量闸把关）| 1.0 | 本身 |
+| $\mathcal{L}_{\text{noise}}$ | 数据辅助 $h$ 与残差 $\sigma^2$ → $\sigma^2/\lvert h\rvert^2$ | **否**（真实捕获为估计量；合成样本为真值）| 0.01 | 否 |
 
 ### 4.3 语料
 
@@ -244,15 +344,20 @@ model ← build(width=612, blocks=18, c_hid=32, dense=True,
               dense_skip_entry=True, se=(recipe==S2), se_squeeze='alloc2',
               layout='spatial', cond=True, in_channels=16)
 for epoch in 1..120:
-    assign_lr(epoch)                    # 1e-3 for e≤80; cosine to 1e-4 for e81..120
-    for batch in train(epoch, batch_size=16, seed=20261105, snr_weight=2):
-        with GradientTape():
-            llr, noise = model(x)
-            loss = BCE_bits(llr, labels, weights) + 0.01 · MSE_log(noise, target, weights)
-        apply_gradients(Adam(1e-3))
-    if epoch % 10 == 0: evaluate(monitor)
-    save(snapshot(epoch))               # every epoch
-model ← average(snapshots 117..120)     # tail SWA
+    lr = 1e-3 if epoch <= 80 else cosine(1e-3 → 1e-4)     # assigned per epoch
+    for batch in train(epoch, batch_size=16, seed=20261105):
+        h = model(x)
+        z = scale[qm] * h.llr_flat                        # scale: QPSK 24, others 20
+        m = llr_weights * w_snr(snr, qm)                  # w_snr = 1 + 2·exp(-((snr-θ_qm)/3)²)
+        with GradientTape():                              #   (training only; validation unweighted)
+            bce   = sum(BCE(z, 1-b) * m) / sum(m)         # --loss-norm bits
+            u     = (log10(sigma2_over_r2 / |H|²) + 1) / 4   # per RE, valid only in 1e-5..1e3
+            noise = sum((h.post_eq_noise - u)² * w) / sum(w)  # w: allocated & valid
+            loss  = bce + 0.01 * noise
+        apply_gradients(Adam(lr))
+    if epoch % 10 == 0: evaluate(monitor)                 # unweighted loss
+    save(snapshot(epoch))                                 # every epoch
+model ← average(snapshots 117..120)                       # tail SWA
 ```
 
 ---
@@ -371,6 +476,9 @@ mS 在 126 上跑 120 轮（同 v6、同 seed、同 `alloc`）；其 **e40 / e80
 - **v8 的"定向补格"是否有用**尚无更充分的证据；续训四格没有显示收益（§6.4），从零训练在跑。
 - **部署的 36% 偏差目前只作为统计量事实**；它是否改变实际交付比特（在窄带桶上）需要对比"全带模型 vs 桶模型"
   的回放。
+- **`post_eq_noise` 的目标是伪真值**（§4.2.2）：真实捕获下它由数据辅助信道（16 抽头 TDL 拟合）与拟合残差
+  算出，含估计噪声且与 TB 配对耦合；当前只是 0.01 权重的辅助项、不接主头。若提高 `--w-noise` 或打开
+  `--noise-to-llr`，需改用真值来源（合成样本，或侧车 `noise_variance` + 去噪信道）。
 
 ---
 
