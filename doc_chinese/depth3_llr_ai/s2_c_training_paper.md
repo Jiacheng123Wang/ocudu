@@ -346,13 +346,13 @@ model ← build(width=612, blocks=18, c_hid=32, dense=True,
 for epoch in 1..120:
     lr = 1e-3 if epoch <= 80 else cosine(1e-3 → 1e-4)     # assigned per epoch
     for batch in train(epoch, batch_size=16, seed=20261105):
-        h = model(x)
-        z = scale[qm] * h.llr_flat                        # scale: QPSK 24, others 20
+        out = model(x)                                    # {'llr', 'post_eq_noise'}
+        z = scale[qm] * out.llr_flat                      # scale: QPSK 24, others 20
         m = llr_weights * w_snr(snr, qm)                  # w_snr = 1 + 2·exp(-((snr-θ_qm)/3)²)
         with GradientTape():                              #   (training only; validation unweighted)
             bce   = sum(BCE(z, 1-b) * m) / sum(m)         # --loss-norm bits
             u     = (log10(sigma2_over_r2 / |H|²) + 1) / 4   # per RE, valid only in 1e-5..1e3
-            noise = sum((h.post_eq_noise - u)² * w) / sum(w)  # w: allocated & valid
+            noise = sum((out.post_eq_noise - u)² * w) / sum(w)  # w: allocated & valid
             loss  = bce + 0.01 * noise
         apply_gradients(Adam(lr))
     if epoch % 10 == 0: evaluate(monitor)                 # unweighted loss
