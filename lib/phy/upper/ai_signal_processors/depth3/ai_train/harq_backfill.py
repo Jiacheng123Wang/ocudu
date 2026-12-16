@@ -329,6 +329,15 @@ def main():
                 # no CRC-OK provenance to copy: the member stays unlabelled (none), never a harq sample with
                 # foreign bits.
                 continue
+            # THE COPIED BLOCK MUST HOLD THIS TRANSPORT BLOCK. A chain decode can converge to a codeword of another size
+            # (leg 1213d: 848-bit and 3904-bit blocks for a 528-byte tbs); the provenance gate refused the leg on exactly
+            # these two rows. The size comparison is available whenever the head's tbs is known.
+            if failed["tbs"]:
+                try:
+                    if os.path.getsize(src) * 8 != int(failed["tbs"]) * 8:
+                        continue
+                except ValueError:
+                    pass
             recovered.append((name, donor[1], src, combined))
 
     os.makedirs(os.path.join(args.out, "tb"), exist_ok=True)
