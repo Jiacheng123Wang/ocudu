@@ -196,6 +196,9 @@ def main():
     ap.add_argument("--live-tb", default="", help="<leg>/tb_live, to verify the replayed bits against the live dump")
     ap.add_argument("--tb-out", default="", help="write each recovered block to <dir>/<unit>.bits (the dump's tb/)")
     ap.add_argument("--jobs", type=int, default=12, help="chains replayed at once, one process each")
+    ap.add_argument("--include-ok-heads", action="store_true",
+                    help="also replay chains whose first transmission decoded on its own (used by prefer_harq.py: at the "
+                         "air cap such a head may need the retransmission)")
     ap.add_argument("--limit", type=int, default=0, help="only the first N candidate chains (smoke test)")
     ap.add_argument("--timeout", type=int, default=300, help="seconds per chain before it is reported as timeout")
     args = ap.parse_args()
@@ -226,7 +229,7 @@ def main():
         first = chain[0][1]
         if units[first]["new_data"] != "1":
             continue
-        if index[first]["crc"] == "OK":
+        if index[first]["crc"] == "OK" and not args.include_ok_heads:
             continue
         members = [name for _, name in chain]
         if not all(os.path.exists(os.path.join(args.leg, m + ".bin")) and
@@ -266,8 +269,9 @@ def main():
     for row in out_rows:
         status[row["bits_check"]] = status.get(row["bits_check"], 0) + 1
     written = sum(1 for r in out_rows if r.get("tb_written") == "yes")
+    pct = (len(decoded) / len(out_rows) * 100) if out_rows else 0.0
     print(f"wrote {len(out_rows)} row(s) to {args.out}: decoded={len(decoded)} "
-          f"({len(decoded)/len(out_rows)*100:.1f}%)  " + " ".join(f"{k}={v}" for k, v in sorted(status.items()))
+          f"({pct:.1f}%)  " + " ".join(f"{k}={v}" for k, v in sorted(status.items()))
           + (f"  tb_written={written}" if args.tb_out else ""), file=sys.stderr)
     return 0
 

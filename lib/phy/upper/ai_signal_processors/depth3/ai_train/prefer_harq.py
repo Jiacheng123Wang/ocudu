@@ -88,7 +88,8 @@ def main():
         env = dict(os.environ, OCUDU_REPLAY_DEC_ITERATIONS=str(cap))
         subprocess.run([sys.executable, os.path.join(HERE, "dump_harq_chains.py"), "--leg", args.corpus,
                         "--index", os.path.join(work, "index_hard.csv"), "--out", out_csv, "--tb-out", out_tb,
-                        "--jobs", str(args.jobs), "--binary", args.binary], check=False, env=env)
+                        "--jobs", str(args.jobs), "--binary", args.binary, "--include-ok-heads"],
+                       check=False, env=env)
         return {r["unit"]: r for r in rows(out_csv)} if os.path.exists(out_csv) else {}
 
     air = replay(args.air_cap, "air")
