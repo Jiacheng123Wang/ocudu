@@ -32,8 +32,9 @@ import numpy as np
 def audit_file(path):
     bad = []
     with np.load(path, allow_pickle=True) as z:
-        n = int(z["X"].shape[0])
+        # n from the unit list: reading z["X"] to get its shape loads the whole grid (GBs) under an npz
         units = [str(u) for u in z["unit"]]
+        n = len(units)
         tb = np.asarray(z["nof_tb_bits"])
         coded = np.asarray(z["nof_bits"])
         src = np.asarray(z["source"])

@@ -40,6 +40,22 @@ npz=$(ls "$W/datasets_full_s2_amc/${leg}"_*.npz 2>/dev/null | wc -l | tr -d ' ')
 [ "${npz:-0}" -eq 0 ] && { log "BUILD produced no npz"; exit 4; }
 log "build done in ${build_s}s: npz=$npz"
 
+# POST-BUILD AUDIT, before the dump is archived away: the built npz must equal the dump row by row, and the npz screen
+# must pass. This is the second line against a TB/capture mismatch (the observation gate and the provenance gate are the
+# first): audit_dataset_vs_dump joins every row to tb/<unit>.bits and its provenance, audit_mother_set checks the arrays.
+log "audit"
+t0=$(date +%s)
+"$PY" "$AI/audit_dataset_vs_dump.py" --dataset "$W/datasets_full_s2_amc" --leg "$leg" --dump "$dump" --quiet \
+  > "$HOME/audit_${leg}_vs_dump.log" 2>&1
+rc=$?; tail -1 "$HOME/audit_${leg}_vs_dump.log" | sed 's/^/  /'
+[ "$rc" -ne 0 ] && { log "AUDIT vs dump FAILED (see ~/audit_${leg}_vs_dump.log)"; exit 6; }
+"$PY" "$AI/audit_mother_set.py" --dir "$W/datasets_full_s2_amc" --pattern "${leg}_*.npz" \
+  > "$HOME/audit_${leg}_mother.log" 2>&1
+rc=$?; tail -1 "$HOME/audit_${leg}_mother.log" | sed 's/^/  /'
+[ "$rc" -ne 0 ] && { log "AUDIT mother set FAILED (see ~/audit_${leg}_mother.log)"; exit 6; }
+audit_s=$(( $(date +%s) - t0 ))
+log "audit done in ${audit_s}s"
+
 log "archive start"
 t0=$(date +%s)
 tar --warning=no-unknown-keyword --exclude '._*' --exclude '.DS_Store' -cf - -C "$W/s2_amc_tarball" "$leg" 2>/dev/null \
