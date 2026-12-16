@@ -232,9 +232,9 @@ NR 的 HARQ-IR 中 rv=0 含约 79% 系统比特、rv=1 约 7.8%、rv=2 约 0.0%�
 
 | 脚本 | 位置 | 作用 |
 |---|---|---|
-| `run_amc_106.sh` | 本机 `/tmp/`（可入库）| 驱动：断点续跑、预取、磁盘守卫、调用 106 侧脚本 |
-| `process_leg.sh` | 106 `/data/data_work/` | 单腿：dump → prefer_harq → build → 归档 → 校验 → 清理 |
-| `fix_leg.sh` | 106 `/data/data_work/` | 对已归档的旧腿重做（解包 → 重标 → prefer_harq → 重建 → 重归档）|
+| `run_amc_106.sh` | `ai_train/`（本机运行）| 驱动：断点续跑、预取、磁盘守卫、调用 106 侧脚本 |
+| `process_leg_106.sh` | `ai_train/`（106 `/data/data_work/process_leg.sh`）| 单腿：dump → prefer_harq → build → 归档 → 校验 → 清理 |
+| `fix_leg_106.sh` | `ai_train/`（106 `/data/data_work/fix_leg.sh`）| 对已归档的旧腿重做（解包 → 重标 → prefer_harq → 重建 → 重归档）|
 | `dump_tb.sh` / `build_mother_set.sh` / `prefer_harq.py` / `merge_hard_samples.py` 等 | `ai_train/` | 工具 |
 
 ### 11.4 与 §3（回头挖掘）的差异
