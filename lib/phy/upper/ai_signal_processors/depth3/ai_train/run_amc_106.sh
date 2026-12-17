@@ -44,7 +44,8 @@ for i in "${!legs[@]}"; do
   fi
   # 2. kick off the next leg's transfer in the background while this one is processed
   next=""
-  for j in $(seq $((i+1)) $((${#legs[@]}-1))); do
+  # C-style loop: macOS seq counts BACKWARDS, so `seq 60 59` yields 60/59 and the last leg indexed past the array
+  for ((j = i + 1; j < ${#legs[@]}; j++)); do
     cand=${legs[$j]}
     if done_leg "$cand"; then continue; fi
     next=$cand; break
