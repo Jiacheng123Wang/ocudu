@@ -34,6 +34,18 @@ static ocudulog::basic_logger& test_socket_logger()
   return ocudulog::fetch_basic_logger("difi:test", false);
 }
 
+
+/// Lets a just-transmitted datagram reach the receiving socket.
+///
+/// The receive loop anchors its deadline to the previous call; with a tiny test buffer that deadline can be only
+/// microseconds away. Loopback delivery is near-immediate, but on macOS a datagram can still be in flight when
+/// receive() inspects the socket, and the test reads zeros. Production callers have a real sample budget; this is
+/// only the test's synchronization.
+static void wait_for_loopback_delivery()
+{
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
 // ---- Stubs ------------------------------------------------------------------
 
 class null_notifier_rx : public radio_event_notifier
@@ -130,6 +142,7 @@ protected:
     meta.is_empty = false;
     meta.ts       = ts;
     tx->transmit(buf, meta);
+    wait_for_loopback_delivery();
   }
 
   null_notifier_rx                      notifier;
@@ -332,9 +345,8 @@ TEST(RxStream8Bit, Receive8BitSamples)
   tx_stream.transmit(buf, meta);
 
   // The receive deadline is anchored to the preceding context-packet drain. With a two-sample buffer at
-  // 1.92 Msps that deadline is about a microsecond away, which is shorter than the loopback delivery takes
-  // on macOS under load. This test covers 8-bit unpacking, not pacing, so let the datagram reach the socket.
-  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  // 1.92 Msps that deadline is about a microsecond away, so let the datagram reach the socket.
+  wait_for_loopback_delivery();
 
   simple_buffer_writer out(sent.size());
   rx_stream.receive(out);
@@ -405,6 +417,7 @@ TEST(RxStreamEvents, OverflowFiredOnTimestampGap)
   meta1.is_empty = false;
   meta1.ts       = 0;
   tx_stream.transmit(buf1, meta1);
+  wait_for_loopback_delivery();
 
   simple_buffer_writer out1(N_SAMPLES);
   rx_stream.receive(out1);
@@ -417,6 +430,7 @@ TEST(RxStreamEvents, OverflowFiredOnTimestampGap)
   meta2.is_empty = false;
   meta2.ts       = static_cast<baseband_gateway_timestamp>(N_SAMPLES + 10);
   tx_stream.transmit(buf2, meta2);
+  wait_for_loopback_delivery();
 
   simple_buffer_writer out2(N_SAMPLES);
   rx_stream.receive(out2);
@@ -863,6 +877,7 @@ run_round_trip_16bit(difi_iq_byte_order tx_order, difi_iq_byte_order rx_order, u
   // reached is genuinely late. This test is about sample fidelity, not epoch handling.
   meta.ts = rx_stream.get_sample_count();
   tx_stream.transmit(buf, meta);
+  wait_for_loopback_delivery();
 
   simple_buffer_writer out(N_SAMPLES);
   rx_stream.receive(out);
@@ -966,6 +981,7 @@ TEST(FidelityRoundTrip, RoundTrip8Bit)
   // reached is genuinely late. This test is about sample fidelity, not epoch handling.
   meta.ts = rx_stream.get_sample_count();
   tx_stream.transmit(buf, meta);
+  wait_for_loopback_delivery();
 
   simple_buffer_writer out(N_SAMPLES);
   rx_stream.receive(out);
@@ -1176,6 +1192,7 @@ protected:
     meta.is_empty = false;
     meta.ts       = ts;
     tx.transmit(buf, meta);
+    wait_for_loopback_delivery();
   }
 
   void TearDown() override
@@ -1324,6 +1341,7 @@ static std::chrono::steady_clock::duration first_buffer_delay(uint16_t port, std
   meta.is_empty = false;
   meta.ts       = 0;
   tx.transmit(reader, meta);
+  wait_for_loopback_delivery();
 
   simple_buffer_writer buf(NOF_SAMPLES);
   const auto           start = std::chrono::steady_clock::now();
