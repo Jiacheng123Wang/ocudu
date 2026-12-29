@@ -175,8 +175,10 @@ void lower_phy_baseband_processor::ul_process()
     // Receive baseband.
     baseband_gateway_receiver::metadata rx_metadata = receiver.receive(discard_buffer.get_writer());
 
-    // Update last timestamp.
-    last_rx_timestamp.store(rx_metadata.ts + discard_buffer.get_nof_samples(), std::memory_order_release);
+    // Update the receive timestamp only for blocks that carry a radio timestamp (see the normal path below).
+    if (rx_metadata.ts != 0) {
+      last_rx_timestamp.store(rx_metadata.ts + discard_buffer.get_nof_samples(), std::memory_order_release);
+    }
 
     // Enqueue next iteration if it is running.
     report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");
@@ -188,8 +190,27 @@ void lower_phy_baseband_processor::ul_process()
   baseband_gateway_receiver::metadata rx_metadata = receiver.receive(rx_buffer->get_writer());
   ru_tracer << trace_event("receive_baseband", tp);
 
-  // Update last timestamp.
-  last_rx_timestamp.store(rx_metadata.ts + rx_buffer->get_nof_samples(), std::memory_order_release);
+  // Update the receive timestamp only for blocks that carry a radio timestamp. A block with timestamp 0 is
+  // the radio's stop/error return, not a block of the stream; using it would poison the TX throttle and the
+  // next block's continuity expectation.
+  if (rx_metadata.ts != 0) {
+    last_rx_timestamp.store(rx_metadata.ts + rx_buffer->get_nof_samples(), std::memory_order_release);
+  }
+
+  // A block the transport did not deliver (see rx_error::no_data) carries silence/stale samples and is not a
+  // block of the stream. It is dropped without queueing an uplink task; the receive loop must still run so a
+  // dead radio cannot park the lower PHY's stop countdown. The pool buffer returns to the pool here.
+  if (rx_metadata.error == baseband_gateway_receiver::rx_error::no_data) {
+    static std::atomic<bool> no_data_drop_logged{false};
+    bool                     expected = false;
+    if (no_data_drop_logged.compare_exchange_strong(expected, true, std::memory_order_relaxed)) {
+      ocudulog::fetch_basic_logger("PHY").error(
+          "Uplink block dropped: the transport did not deliver it ({} samples)", rx_buffer->get_nof_samples());
+    }
+
+    report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");
+    return;
+  }
 
   // Queue uplink buffer processing. The task keeps a token until it is destroyed, so stopping waits for it.
   bool success = uplink_executor.defer(

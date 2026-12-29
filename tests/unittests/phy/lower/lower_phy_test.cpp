@@ -895,6 +895,37 @@ TEST_P(LowerPhyFixture, BasebandUplinkFlow)
   ASSERT_TRUE(rx_task_executor.has_pending_tasks());
 }
 
+TEST_P(LowerPhyFixture, BasebandUplinkNoDataIsDropped)
+{
+  lower_phy_controller& lphy_controller = lphy->get_controller();
+
+  // Start with a block the transport did not deliver. The lower PHY must drop it and continue the receive loop.
+  baseband_gateway_timestamp init_time = 100;
+  bb_gateway_spy.set_receiver_current_timestamp(init_time);
+  bb_gateway_spy.set_receiver_rx_error(baseband_gateway_receiver::rx_error::no_data);
+  lphy_controller.start(init_time);
+
+  ASSERT_TRUE(rx_task_executor.try_run_next());
+  ASSERT_EQ(bb_gateway_spy.get_receive_entries().size(), 1);
+  ASSERT_FALSE(ul_task_executor.has_pending_tasks());
+  ASSERT_TRUE(uplink_proc_spy->get_uplink_proc_baseband_spy().get_entries().empty());
+
+  // The next delivered block is processed normally.
+  bb_gateway_spy.set_receiver_rx_error(baseband_gateway_receiver::rx_error::none);
+  bb_gateway_spy.clear_all_entries();
+  uplink_proc_spy->clear();
+
+  ASSERT_TRUE(rx_task_executor.try_run_next());
+  ASSERT_TRUE(ul_task_executor.try_run_next());
+
+  const auto& receive_entries = bb_gateway_spy.get_receive_entries();
+  ASSERT_EQ(receive_entries.size(), 1);
+  const auto& ul_entries = uplink_proc_spy->get_uplink_proc_baseband_spy().get_entries();
+  ASSERT_EQ(ul_entries.size(), 1);
+  ASSERT_EQ(ul_entries.back().buffer, receive_entries.back().data);
+  ASSERT_EQ(ul_entries.back().timestamp, receive_entries.back().metadata.ts);
+}
+
 TEST_P(LowerPhyFixture, StopWaitsForQueuedUplinkTasks)
 {
   static constexpr unsigned nof_blocks = 3;
