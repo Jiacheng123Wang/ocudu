@@ -38,20 +38,30 @@ public:
     unsigned      dft_size;
   };
 
-  puxch_processor_impl(std::unique_ptr<ofdm_symbol_demodulator> demodulator_,
-                       task_executor&                           executor,
-                       const configuration&                     config) :
+  puxch_processor_impl(std::vector<std::unique_ptr<ofdm_symbol_demodulator>> ofdm_demodulators_,
+                       task_executor&                                        executor,
+                       const configuration&                                  config) :
     nof_symbols_per_slot(get_nsymb_per_slot(config.cp)),
-    common_ofdm_demodulator(std::move(demodulator_)),
+    ofdm_demodulators(std::move(ofdm_demodulators_)),
     demodulators(max_nof_concurrent_slots)
   {
-    ocudu_assert(common_ofdm_demodulator, "Invalid demodulator.");
+    ocudu_assert(not ofdm_demodulators.empty(), "Invalid demodulator.");
+    ocudu_assert((ofdm_demodulators.size() == 1) || (ofdm_demodulators.size() == max_nof_concurrent_slots),
+                 "Invalid number of OFDM demodulators ({}), expected 1 or {}.",
+                 ofdm_demodulators.size(),
+                 max_nof_concurrent_slots);
+
+    // When the factory produces a pipelined demodulator (the Metal fused lane), each concurrent slot gets its
+    // own pipeline state. Otherwise a single demodulator is shared by all slots, as in the upstream async path.
+    bool shared_demodulator = (ofdm_demodulators.size() == 1);
 
     // Generate baseband demodulators.
-    std::generate(demodulators.begin(), demodulators.end(), [this, &config, &executor]() {
-      return std::make_unique<puxch_baseband_demodulator>(
-          config.cp, config.nof_rx_ports, executor, *common_ofdm_demodulator, *this);
-    });
+    for (unsigned i_demodulator = 0; i_demodulator != demodulators.size(); ++i_demodulator) {
+      ofdm_symbol_demodulator& demodulator = shared_demodulator ? *ofdm_demodulators.front()
+                                                                : *ofdm_demodulators[i_demodulator];
+      demodulators[i_demodulator] = std::make_unique<puxch_baseband_demodulator>(
+          config.cp, config.nof_rx_ports, executor, demodulator, *this);
+    }
   }
 
   // See interface for documentation.
@@ -78,6 +88,7 @@ public:
 
   // See interface for documentation.
   puxch_processor_baseband& get_baseband() override { return *this; }
+
 
   // See interface for documentation.
   lower_phy_center_freq_controller& get_center_freq_control() override;
@@ -109,8 +120,8 @@ private:
   unsigned nof_symbols_per_slot;
   /// Physical channel baseband processor event notifier.
   puxch_processor_notifier* notifier = nullptr;
-  /// Common OFDM symbol demodulator.
-  std::unique_ptr<ofdm_symbol_demodulator> common_ofdm_demodulator;
+  /// OFDM symbol demodulators. Either one shared demodulator (async path) or one per concurrent slot (fused lane).
+  std::vector<std::unique_ptr<ofdm_symbol_demodulator>> ofdm_demodulators;
   /// Uplink physical channel baseband demodulators.
   std::vector<std::unique_ptr<puxch_baseband_demodulator>> demodulators;
   /// \brief Points to a PUxCH demodulator for processing the current slot receiving samples.

@@ -119,3 +119,13 @@ TEST(baseband_gateway_buffer_dynamic_aligned_test, move_rebinds_adapters)
   // The moved-from object must not free the transferred storage.
   EXPECT_EQ(buffer.data(), nullptr);
 }
+
+TEST(baseband_gateway_buffer_dynamic_test, storage_is_page_aligned)
+{
+  // The upstream buffer type now has page-aligned storage, so the lower PHY's receive and temporary buffers can
+  // be read by the Metal DFT zero-copy path without changing the baseband buffer ownership types.
+  baseband_gateway_buffer_dynamic buffer(2, 512);
+  const auto                     page = compat::page_size();
+  const ci16_t*                  data = buffer.get_reader().get_channel_buffer(0).data();
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(data) % page, 0);
+}

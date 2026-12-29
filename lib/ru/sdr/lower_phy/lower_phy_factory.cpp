@@ -4,6 +4,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "lower_phy_factory.h"
+#include "ocudu/ocudulog/ocudulog.h"
 
 using namespace ocudu;
 
@@ -19,15 +20,46 @@ static std::shared_ptr<lower_phy_factory> create_lower_phy_factory(const lower_p
   // Deduce the number of transmit ports from the antenna topology.
   unsigned nof_tx_ports = get_total_nof_ports(config.tx_ant_topology);
 
-  // Create DFT factory.
+  // Create the RX DFT factory. On Apple the Metal fused lane applies to the receive direction; the transmit
+  // direction remains on the CPU implementation. This split is what lets the RX OFDM pipeline issue batched
+  // device transforms while the TX modulator keeps its CPU DFT.
   report_fatal_error_if_not(!config.dft_processor_type.empty(), "Lower PHY DFT processor type is not set.");
-  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory(config.dft_processor_type);
-  report_fatal_error_if_not(
-      dft_factory, "Failed to create lower PHY DFT factory of type '{}'.", config.dft_processor_type);
 
-  // Create OFDM modulator factory.
-  ofdm_factory_generic_configuration      ofdm_common_config = {.dft_factory = dft_factory};
-  std::shared_ptr<ofdm_modulator_factory> modulator_factory = create_ofdm_modulator_factory_generic(ofdm_common_config);
+  bool                                    metal_selected = false;
+  std::shared_ptr<dft_processor_factory> rx_dft_factory;
+  if ((config.dft_processor_type == "metal") || (config.dft_processor_type == "gpu")) {
+#if defined(OCUDU_METAL_DFT)
+    rx_dft_factory = create_dft_processor_factory_metal();
+#endif // OCUDU_METAL_DFT
+    if (rx_dft_factory == nullptr) {
+      // A Metal request on a build without the Metal DFT falls back to the CPU implementation instead of
+      // failing the whole lower PHY. The CLI accepts the backend name on every platform.
+      ocudulog::fetch_basic_logger("PHY").warning(
+          "Metal DFT requested but unavailable in this build; falling back to the CPU DFT implementation.");
+      rx_dft_factory = create_dft_processor_factory();
+    } else {
+      metal_selected = true;
+    }
+  } else {
+    rx_dft_factory = create_dft_processor_factory(config.dft_processor_type);
+  }
+  report_fatal_error_if_not(
+      rx_dft_factory, "Failed to create lower PHY RX DFT factory of type '{}'.", config.dft_processor_type);
+
+  // The TX (IFFT) side always uses the platform CPU implementation in this phase.
+  std::shared_ptr<dft_processor_factory> tx_dft_factory = create_dft_processor_factory();
+  report_fatal_error_if_not(tx_dft_factory, "Failed to create lower PHY TX DFT factory.");
+
+  ocudulog::fetch_basic_logger("PHY").info(
+      "[lower_phy] DFT backend: rx={} tx=cpu (expert_phy --pusch_dft_type {}; CPU implementation: {})",
+      metal_selected ? "metal (GPU)" : "cpu",
+      config.dft_processor_type,
+      create_dft_processor_factory_backend_name());
+
+  // Create OFDM modulator factory (TX path: CPU DFT).
+  ofdm_factory_generic_configuration      tx_ofdm_common_config = {.dft_factory = tx_dft_factory};
+  std::shared_ptr<ofdm_modulator_factory> modulator_factory =
+      create_ofdm_modulator_factory_generic(tx_ofdm_common_config);
   report_fatal_error_if_not(modulator_factory, "Failed to create OFDM modulator factory.");
 
   // Wrap the OFDM modulator factory with a pool factory.
@@ -35,19 +67,24 @@ static std::shared_ptr<lower_phy_factory> create_lower_phy_factory(const lower_p
       create_ofdm_modulator_pool_factory(std::move(modulator_factory), MAX_NSYMB_PER_SLOT * nof_tx_ports);
   report_fatal_error_if_not(modulator_factory, "Failed to create OFDM modulator pool factory.");
 
-  // Create OFDM demodulator factory.
+  // Create OFDM demodulator factory (RX path: Metal when selected).
+  ofdm_factory_generic_configuration rx_ofdm_common_config = {.dft_factory = rx_dft_factory};
   std::shared_ptr<ofdm_demodulator_factory> demodulator_factory =
-      create_ofdm_demodulator_factory_generic(ofdm_common_config);
+      create_ofdm_demodulator_factory_generic(rx_ofdm_common_config);
   report_fatal_error_if_not(demodulator_factory, "Failed to create OFDM demodulator factory.");
 
-  // Wrap the OFDM demodulator factory with a pool factory.
-  demodulator_factory =
-      create_ofdm_demodulator_pool_factory(std::move(demodulator_factory), MAX_NSYMB_PER_SLOT * config.nof_rx_ports);
-  report_fatal_error_if_not(demodulator_factory, "Failed to create OFDM demodulator pool factory.");
+  // The CPU receive path keeps the upstream asynchronous per-port demodulation, whose tasks share the
+  // demodulator; wrap it in a concurrent pool. The Metal fused lane owns one pipeline state per concurrent slot
+  // and therefore takes the base factory directly (the puxch factory creates one demodulator per slot).
+  if (!metal_selected) {
+    demodulator_factory =
+        create_ofdm_demodulator_pool_factory(std::move(demodulator_factory), MAX_NSYMB_PER_SLOT * config.nof_rx_ports);
+    report_fatal_error_if_not(demodulator_factory, "Failed to create OFDM demodulator pool factory.");
+  }
 
   // Create OFDM PRACH demodulator factory.
   std::shared_ptr<ofdm_prach_demodulator_factory> prach_demodulator_factory =
-      create_ofdm_prach_demodulator_factory_sw(dft_factory, config.srate, fr);
+      create_ofdm_prach_demodulator_factory_sw(rx_dft_factory, config.srate, fr);
   report_fatal_error_if_not(prach_demodulator_factory, "Failed to create PRACH demodulator factory.");
 
   // Create PDxCH processor factory.

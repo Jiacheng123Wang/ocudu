@@ -10,6 +10,7 @@
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_reader.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_writer.h"
 #include "ocudu/support/macos_compat.h"
+#include "ocudu/support/page_aligned_allocator.h"
 #include "ocudu/support/ocudu_assert.h"
 
 namespace ocudu {
@@ -113,7 +114,8 @@ public:
 private:
   dynamic_tensor<static_cast<unsigned>(detail::baseband_gateway_buffer_dims::all),
                  ci16_t,
-                 detail::baseband_gateway_buffer_dims>
+                 detail::baseband_gateway_buffer_dims,
+                 page_aligned_allocator<ci16_t>>
                                                 data;
   detail::baseband_gateway_buffer_reader_tensor reader;
   detail::baseband_gateway_buffer_writer_tensor writer;

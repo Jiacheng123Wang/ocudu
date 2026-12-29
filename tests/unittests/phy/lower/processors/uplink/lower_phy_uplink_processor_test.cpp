@@ -17,9 +17,12 @@
 #include "ocudu/phy/lower/processors/uplink/uplink_processor_factories.h"
 #include "ocudu/ran/resource_block.h"
 #include "ocudu/support/executors/manual_task_worker.h"
+#include "ocudu/support/macos_compat.h"
 #include "ocudu/support/math/math_utils.h"
 #include "fmt/ostream.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <random>
 
@@ -522,6 +525,50 @@ TEST_P(LowerPhyUplinkProcessorFixture, UnalignedFlow)
       }
     }
   }
+}
+
+TEST_P(LowerPhyUplinkProcessorFixture, ContainedSymbolsAreProcessedInPlace)
+{
+  const unsigned nof_rx_ports              = config.nof_rx_ports;
+  const unsigned nof_samples_per_subframe  = config.rate.to_kHz();
+  const unsigned nof_slots_per_subframe    = get_nof_slots_per_subframe(config.scs);
+  const unsigned nof_symbols_per_slot      = get_nsymb_per_slot(config.cp);
+  const unsigned nof_symbols_per_subframe  = nof_symbols_per_slot * nof_slots_per_subframe;
+
+  baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, nof_samples_per_subframe);
+  baseband_gateway_buffer_ptr  buffer = buffer_pool.get();
+  ASSERT_TRUE(buffer);
+  buffer->resize(nof_samples_per_subframe);
+  for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
+    span<ci16_t> samples = (*buffer)[i_port];
+    std::fill(samples.begin(), samples.end(), ci16_t{});
+  }
+
+  const auto* input_data = static_cast<const ci16_t*>(buffer->get_reader().get_channel_buffer(0).data());
+  ASSERT_EQ(reinterpret_cast<uintptr_t>(input_data) % compat::page_size(), 0)
+      << "the receive buffer must be page aligned for the Metal zero-copy path";
+  const uintptr_t input_begin = reinterpret_cast<uintptr_t>(input_data);
+  const uintptr_t input_end   = input_begin + nof_samples_per_subframe * sizeof(ci16_t);
+
+  uplink_processor_notifier_spy uplink_proc_notifier_spy;
+  prach_processor_notifier_spy  prach_proc_notifier_spy;
+  puxch_processor_notifier_spy  puxch_proc_notifier_spy;
+  ul_processor->connect(uplink_proc_notifier_spy, prach_proc_notifier_spy, puxch_proc_notifier_spy);
+
+  ul_processor->get_baseband().process(std::move(buffer), 0);
+
+  const auto& entries = puxch_proc_spy->get_baseband_entries();
+  ASSERT_EQ(entries.size(), nof_symbols_per_subframe);
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_subframe; ++i_symbol) {
+    ASSERT_NE(entries[i_symbol].samples_data, nullptr);
+    const uintptr_t symbol_data = reinterpret_cast<uintptr_t>(entries[i_symbol].samples_data);
+    EXPECT_GE(symbol_data, input_begin) << "symbol " << i_symbol << " was copied out of the receive buffer";
+    EXPECT_LT(symbol_data, input_end) << "symbol " << i_symbol << " was copied out of the receive buffer";
+  }
+
+  // The first symbol starts at the page-aligned receive buffer base and is passed in place. The Metal DFT
+  // engine wraps the whole allocation and reads the later symbols at their offsets, so no host copy is needed.
+  EXPECT_EQ(entries.front().samples_data, input_data);
 }
 
 // Creates test suite that combines all possible parameters.

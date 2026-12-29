@@ -108,6 +108,8 @@ lower_phy_center_freq_controller& puxch_processor_impl::get_center_freq_control(
 
 bool puxch_processor_impl::set_carrier_center_frequency(double carrier_center_frequency_Hz)
 {
-  common_ofdm_demodulator->set_center_frequency(carrier_center_frequency_Hz);
+  for (const auto& demodulator : ofdm_demodulators) {
+    demodulator->set_center_frequency(carrier_center_frequency_Hz);
+  }
   return true;
 }

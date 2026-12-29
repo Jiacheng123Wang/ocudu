@@ -892,6 +892,142 @@ TEST_P(LowerPhyUplinkProcessorFixture, MultithreadedDemodulation)
   ASSERT_EQ(nof_demodulations, nof_slots * nof_symbols_per_slot * nof_rx_ports);
 }
 
+namespace {
+
+/// Fixture for the PUxCH fused-lane pipeline, which is selected when the OFDM demodulator exposes a pipeline
+/// depth greater than one.
+class LowerPhyPuxchPipelineFixture : public ::testing::Test
+{
+protected:
+  static constexpr unsigned nof_rx_ports   = 2;
+  static constexpr unsigned pipeline_depth = 4;
+
+  const sampling_rate      srate            = sampling_rate::from_MHz(3.84);
+  const subcarrier_spacing scs              = subcarrier_spacing::kHz15;
+  const cyclic_prefix      cp               = cyclic_prefix::NORMAL;
+  const unsigned           base_symbol_size = srate.get_dft_size(scs);
+
+  resource_grid_reader_spy rg_reader;
+  resource_grid_writer_spy rg_writer{nof_rx_ports};
+  resource_grid_spy        rg_spy{rg_reader, rg_writer};
+  shared_resource_grid_spy shared_rg_spy{rg_spy};
+
+  std::shared_ptr<ofdm_demodulator_factory_spy> demod_factory;
+  std::shared_ptr<puxch_processor_factory>      puxch_factory;
+  manual_task_worker                            demodulation_executor{1};
+  puxch_processor_notifier_spy                  notifier;
+  std::unique_ptr<puxch_processor>              puxch_proc;
+  std::vector<ofdm_symbol_demodulator_spy*>     demod_spies;
+  baseband_gateway_buffer_pool                  buffer_pool{1, nof_rx_ports, 2 * base_symbol_size};
+  baseband_gateway_buffer_ptr                   buffer;
+  slot_point                                    slot{to_numerology_value(scs), 0};
+
+  void SetUp() override
+  {
+    demod_factory                         = std::make_shared<ofdm_demodulator_factory_spy>();
+    demod_factory->default_pipeline_depth = pipeline_depth;
+    puxch_factory                         = create_puxch_processor_factory_sw(demod_factory);
+    ASSERT_NE(puxch_factory, nullptr);
+
+    puxch_processor_configuration config = {.cp                     = cp,
+                                            .scs                    = scs,
+                                            .srate                  = srate,
+                                            .bandwidth_rb           = 25,
+                                            .dft_window_offset      = 0.5F,
+                                            .center_freq_Hz         = 1e9,
+                                            .nof_rx_ports           = nof_rx_ports,
+                                            .device_grid_write      = false,
+                                            .grid_consumed_on_device = false};
+    puxch_proc                            = puxch_factory->create(config, demodulation_executor);
+    ASSERT_NE(puxch_proc, nullptr);
+    puxch_proc->connect(notifier);
+
+    demod_spies = demod_factory->get_demodulators();
+    ASSERT_EQ(demod_spies.size(), puxch_processor::max_nof_concurrent_slots);
+    for (ofdm_symbol_demodulator_spy* spy : demod_spies) {
+      ASSERT_EQ(spy->get_pipeline_depth(), pipeline_depth);
+    }
+
+    buffer = buffer_pool.get();
+    ASSERT_TRUE(buffer);
+
+    resource_grid_context context = {.slot = slot, .sector = 0};
+    puxch_proc->get_request_handler().handle_request(shared_rg_spy.get_grid(), context);
+  }
+
+  void process_slot()
+  {
+    const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
+    for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+      const unsigned symbol_size = cp.get_length(i_symbol, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+      baseband_gateway_buffer_ptr_view samples(buffer.clone(), 0, symbol_size);
+      lower_phy_rx_symbol_context      context = {.slot = slot, .sector = 0, .nof_symbols = i_symbol};
+      ASSERT_TRUE(puxch_proc->get_baseband().process_symbol(samples, context));
+    }
+  }
+
+  ofdm_symbol_demodulator_spy& selected_demodulator()
+  {
+    return *demod_spies[slot.system_slot() % demod_spies.size()];
+  }
+
+  void TearDown() override
+  {
+    if (puxch_proc) {
+      puxch_proc->stop();
+    }
+    for (ofdm_symbol_demodulator_spy* spy : demod_spies) {
+      spy->complete_deferred_block();
+    }
+    puxch_proc.reset();
+  }
+};
+
+} // namespace
+
+TEST_F(LowerPhyPuxchPipelineFixture, PipelinedDemodulationNotifiesEachSymbolOnce)
+{
+  process_slot();
+
+  const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
+  ASSERT_EQ(notifier.get_rx_symbol().size(), nof_symbols_per_slot);
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+    const puxch_processor_notifier_spy::rx_symbol_entry& entry = notifier.get_rx_symbol()[i_symbol];
+    EXPECT_EQ(entry.context.nof_symbols, i_symbol);
+    EXPECT_TRUE(entry.context.is_valid);
+  }
+
+  ofdm_symbol_demodulator_spy& demod = selected_demodulator();
+  EXPECT_TRUE(demod.get_demodulate_entries().empty()) << "the pipelined path must not demodulate synchronously";
+  EXPECT_EQ(demod.nof_submitted, nof_symbols_per_slot * nof_rx_ports);
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+    EXPECT_EQ(demod.nof_finished_ports(i_symbol), nof_rx_ports);
+  }
+  EXPECT_FALSE(demod.has_retained());
+
+  // The processor released the slot's grid once the last symbol was reported.
+  EXPECT_EQ(shared_rg_spy.get_ref_count(), 0);
+}
+
+TEST_F(LowerPhyPuxchPipelineFixture, PipelinedInputIsRetainedForDeferredBackend)
+{
+  ofdm_symbol_demodulator_spy& demod = selected_demodulator();
+  demod.defers_execution              = true;
+
+  process_slot();
+
+  const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
+  ASSERT_EQ(notifier.get_rx_symbol().size(), nof_symbols_per_slot);
+  EXPECT_EQ(demod.nof_retained(), nof_symbols_per_slot * nof_rx_ports);
+  EXPECT_TRUE(demod.has_retained());
+
+  // Completing the deferred block releases every retained samples reference.
+  demod.complete_deferred_block();
+  EXPECT_FALSE(demod.has_retained());
+  EXPECT_EQ(demod.nof_retained(), 0);
+  EXPECT_EQ(shared_rg_spy.get_ref_count(), 0);
+}
+
 // Creates test suite that combines all possible parameters.
 INSTANTIATE_TEST_SUITE_P(LowerPhyUplinkProcessor,
                          LowerPhyUplinkProcessorFixture,

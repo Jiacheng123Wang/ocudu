@@ -182,6 +182,8 @@ public:
   create_ofdm_symbol_demodulator(const ofdm_demodulator_configuration& config) override
   {
     std::unique_ptr<ofdm_symbol_demodulator_spy> ptr = std::make_unique<ofdm_symbol_demodulator_spy>(config);
+    ptr->pipeline_depth    = default_pipeline_depth;
+    ptr->defers_execution  = default_defers_execution;
     demodulators.push_back(ptr.get());
     return ptr;
   }
@@ -192,6 +194,11 @@ public:
   }
 
   std::vector<ofdm_symbol_demodulator_spy*>& get_demodulators() { return demodulators; }
+
+  /// Pipeline depth applied to every demodulator created by this factory.
+  unsigned default_pipeline_depth = 1;
+  /// Whether every demodulator created by this factory defers its transform execution.
+  bool default_defers_execution = false;
 
 private:
   std::vector<ofdm_symbol_demodulator_spy*> demodulators;
