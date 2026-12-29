@@ -119,6 +119,9 @@ public:
   /// exactly as the radio delivered them.
   bool applies_compensation() const { return std::isnormal(current_cfo); }
 
+  /// Returns true if the current CFO is not zero (upstream name, kept for the ported lower PHY code).
+  bool has_cfo() const { return applies_compensation(); }
+
   /// Applies carrier frequency offset in-place to a baseband buffer.
   void process(baseband_gateway_buffer_writer& buffer) const
   {

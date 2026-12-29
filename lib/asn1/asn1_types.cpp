@@ -568,7 +568,11 @@ pack(bit_ref& bref, const std::string& s, size_t lb, size_t ub, size_t alb, size
   bool   length_encoded = asn_string_utils::is_length_encoded(alb, aub, aligned);
 
   if (length_encoded) {
-    HANDLE_CODE(pack_length(bref, s.size(), alb, aub, octet_aligned));
+    HANDLE_CODE(pack_length(bref,
+                            static_cast<uint64_t>(s.size()),
+                            static_cast<uint64_t>(alb),
+                            static_cast<uint64_t>(aub),
+                            octet_aligned));
   }
   if (octet_aligned) {
     HANDLE_CODE(bref.align_bytes_zero());
@@ -595,9 +599,13 @@ unpack(std::string& s, cbit_ref& bref, size_t lb, size_t ub, size_t alb, size_t 
   bool   octet_aligned  = asn_string_utils::is_octet_aligned(b, alb, aub, aligned);
   bool   length_encoded = asn_string_utils::is_length_encoded(alb, aub, aligned);
   if (length_encoded) {
-    size_t n;
-    HANDLE_CODE(unpack_length(n, bref, alb, aub, octet_aligned));
-    s.resize(n);
+    uint64_t n;
+    HANDLE_CODE(unpack_length(n,
+                              bref,
+                              static_cast<uint64_t>(alb),
+                              static_cast<uint64_t>(aub),
+                              octet_aligned));
+    s.resize(static_cast<size_t>(n));
   } else {
     s.resize(alb);
   }

@@ -69,7 +69,7 @@ class benchmarker
   /// Get percentile column width for execution time, including one decimal point.
   unsigned get_percentile_width_time(double scaling = 1.0) const
   {
-    uint64_t max_meas_ns = std::max(get_max_meas_time_ns().first, 1UL);
+    uint64_t max_meas_ns = std::max(get_max_meas_time_ns().first, uint64_t{1});
     // The logarithm is negative for values below one, which cannot be cast to unsigned.
     double nof_digits = std::max(std::ceil(std::log10(static_cast<double>(max_meas_ns) * scaling)), 0.0);
 

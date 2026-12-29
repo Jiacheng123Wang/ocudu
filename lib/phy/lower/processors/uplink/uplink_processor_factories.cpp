@@ -40,8 +40,7 @@ public:
                                                                   .scs          = config.scs,
                                                                   .cp           = config.cp,
                                                                   .rate         = config.rate,
-                                                                  .nof_rx_ports = config.nof_rx_ports,
-                                                                  .metrics_enabled = config.metrics_enabled};
+                                                                  .nof_rx_ports = config.nof_rx_ports};
 
     return std::make_unique<lower_phy_uplink_processor_impl>(
         prach_proc_factory->create(),

@@ -482,7 +482,6 @@ void pusch_processor_impl::process(pusch_processor_result_notifier& notifier,
   ch_est_config.dc_position = pdu.dc_position;
 
   // Configure and get the estimator notifier.
-  dmrs_pusch_estimator&          estimator = dependencies->get_estimator();
   dmrs_pusch_estimator_notifier& estimator_notifier =
       estimator_notifier_configurator.configure(ue_params.data,
                                                 std::move(ue_params.rm_buffer),
@@ -525,6 +524,10 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
   // stage that decides the equalizer's noise variance and hence the soft-bit scale. The key is set
   // again here because this function may run on a different thread than process().
   ul_capture::set_current(pdu.slot, ue.context.rnti);
+
+  // Extract channel state information.
+  channel_state_information csi(csi_sinr_calc_method);
+  est_results.get_channel_state_information(csi);
 
   // ---- The fused lane's strict policy (user ruling, see phy_pipeline_strict.h) -------------------
   // The host would compute this hop from here on - gather the estimates, equalize, demodulate - and the
@@ -582,9 +585,9 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
         strict_first_reason() = cause;
       }
 #endif
-      if (pdu.uci.nof_harq_ack != 0) {
+      if (ue.uci.nof_harq_ack != 0) {
         notifier.on_uci(
-            {.harq_ack = {.payload = uci_payload_type(pdu.uci.nof_harq_ack), .status = uci_status::invalid},
+            {.harq_ack = {.payload = uci_payload_type(ue.uci.nof_harq_ack), .status = uci_status::invalid},
              .csi_part1 = {},
              .csi_part2 = {},
              .csi       = {}});
@@ -803,7 +806,7 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
                    static_cast<unsigned>(pdu.rx_ports.size()), k0,
                    static_cast<unsigned>(ue.mcs_descr.modulation), dmrs_mask, ue.n_id,
                    n_scid_v, scr_id,
-                   static_cast<unsigned>(ue.context.rnti), ue.dmrs_ports.count(), rv, new_data,
+                   static_cast<unsigned>(ue.context.rnti), static_cast<unsigned>(ue.dmrs_ports.count()), rv, new_data,
                    pdu.slot.system_slot());
       std::fclose(f);
     }
@@ -910,7 +913,7 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
                    static_cast<unsigned>(ue.context.harq_id),
                    rv,
                    new_data,
-                   ue.dmrs_ports.count(),
+                   static_cast<unsigned>(ue.dmrs_ports.count()),
                    static_cast<unsigned>(pdu.rx_ports.size()),
                    pdu.start_symbol_index,
                    pdu.nof_symbols,

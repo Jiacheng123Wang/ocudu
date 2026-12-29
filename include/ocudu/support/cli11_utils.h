@@ -244,7 +244,12 @@ public:
   {
     using value_type = typename Container::value_type;
 
-    const std::vector<detail::widened_enum_value_t<value_type>> accepted_values(values.begin(), values.end());
+    // Fill the vector element by element rather than through the range constructor: libc++ rejects the iterator of a
+    // transform view here even though its reference converts to value_type.
+    std::vector<detail::widened_enum_value_t<value_type>> accepted_values;
+    for (const value_type& value : values) {
+      accepted_values.push_back(value);
+    }
     opt_->check(CLI::IsMember(accepted_values));
     if (node_ != nullptr) {
       for (const value_type& value : values) {

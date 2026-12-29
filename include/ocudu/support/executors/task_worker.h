@@ -93,6 +93,9 @@ public:
   /// Get worker thread name.
   bool is_this_thread() const { return t_handle.is_this_thread(); }
 
+  /// Gets the native thread handle.
+  ::pthread_t native_handle() const { return t_handle.native_handle(); }
+
   const char* worker_name() const { return t_handle.get_name(); }
 
 private:

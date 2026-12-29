@@ -5,9 +5,11 @@
 
 #pragma once
 
+#if defined(__linux__)
 #include <linux/capability.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#endif
 
 namespace ocudu {
 namespace app_services {
@@ -15,6 +17,7 @@ namespace app_services {
 /// Raises the permitted Linux capabilities of the calling thread into its effective set.
 inline void raise_permitted_capabilities()
 {
+#if defined(__linux__)
   // File capabilities without the effective bit only fill the permitted set, so an execve succeeds whatever subset of
   // them the caller allows. On failure the effective set stays as it is.
   __user_cap_header_struct header                         = {_LINUX_CAPABILITY_VERSION_3, 0};
@@ -26,6 +29,9 @@ inline void raise_permitted_capabilities()
     word.effective = word.permitted;
   }
   ::syscall(SYS_capset, &header, data);
+#else
+  // Linux file capabilities do not exist on this platform.
+#endif
 }
 
 } // namespace app_services

@@ -65,7 +65,6 @@ struct flexible_o_du_ru_config {
   /// Keep the uplink resource grid on the device (see lower_phy_configuration::device_resource_grid).
   bool device_resource_grid = false;
   bool                     is_rt_mode_enabled;
-  std::string              dft_processor_type;
 };
 
 /// Radio Unit dependencies of the flexible O-RAN DU.

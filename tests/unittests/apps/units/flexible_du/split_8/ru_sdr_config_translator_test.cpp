@@ -78,7 +78,7 @@ TEST_P(RuSdrConfigTranslatorFreqFixture, Frequencies)
 
   std::vector<flexible_o_du_ru_config::cell_config> cells = {make_cell_config()};
 
-  ru_sdr_configuration out_cfg = generate_ru_sdr_config(ru_cfg, cells, 2, "auto");
+  ru_sdr_configuration out_cfg = generate_ru_sdr_config(ru_cfg, cells, 2, "auto", false);
 
   ASSERT_EQ(out_cfg.radio_cfg.tx_streams.size(), 1);
   ASSERT_EQ(out_cfg.radio_cfg.tx_streams.front().channels.size(), 1);

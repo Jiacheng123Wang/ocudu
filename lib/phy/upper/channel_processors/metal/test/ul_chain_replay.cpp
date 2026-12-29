@@ -1555,32 +1555,34 @@ int main(int argc, char** argv)
 
     report("rebuilding the PDU");
     // Rebuild the PDU.
-    pusch_processor::pdu_t pdu = {};
+    pusch_processor::common_parameters common = {};
+    pusch_processor::ue_grant        ue     = {};
     if (hop_td_slots != 0) {
       // In hop mode the capture supplies the CONFIGURATION and the front end supplies the grid, so the
       // slot is the front end's - not the one the capture was recorded at. This is also the value the PDU
-      // hands the channel estimator (ch_est_config.slot = pdu.slot), i.e. the key the hop looks its block
+      // hands the channel estimator (ch_est_config.slot = common.slot), i.e. the key the hop looks its block
       // up by, so it MUST be the number the front end was told (set_lane_slot, front_end.produce()).
-      pdu.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), receiving_slot);
+      common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), receiving_slot);
     } else {
-      pdu.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), capture.get_unsigned("slot"));
+      common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), capture.get_unsigned("slot"));
       // A repetition is a NEW reception: it must not reuse the recorded slot, or the receive buffer
       // pool would hand the same HARQ slot to a second reservation and the two would collide.
-      pdu.slot += rep * 40;
+      common.slot += rep * 40;
     }
-    pdu.rnti                   = to_rnti(static_cast<uint16_t>(capture.get_unsigned("rnti")));
-    pdu.harq_id                = static_cast<harq_id_t>(capture.get_unsigned("harq_id"));
-    pdu.bwp_size_rb            = bwp_size;
-    pdu.bwp_start_rb           = bwp_start;
-    pdu.cp                     = (capture.get_string("cp") == "extended") ? cyclic_prefix::EXTENDED : cyclic_prefix::NORMAL;
-    pdu.n_id                   = capture.get_unsigned("n_id");
-    pdu.nof_tx_layers          = capture.get_unsigned("nof_tx_layers", 1);
-    pdu.start_symbol_index     = capture.get_unsigned("start_symbol_index");
-    pdu.nof_symbols            = capture.get_unsigned("nof_symbols", MAX_NSYMB_PER_SLOT);
-    pdu.tbs_lbrm               = units::bytes(capture.get_unsigned("tbs_lbrm", tbs_lbrm_default.value()));
-    pdu.mcs_descr.modulation   = to_modulation(capture.get_string("modulation", "QPSK"));
-    pdu.mcs_descr.target_code_rate = static_cast<float>(capture.get_unsigned("target_code_rate"));
-    pdu.codeword = pusch_processor::codeword_description{
+    ue.context.rnti                   = to_rnti(static_cast<uint16_t>(capture.get_unsigned("rnti")));
+    ue.context.harq_id                = static_cast<harq_id_t>(capture.get_unsigned("harq_id"));
+    common.bwp_size_rb            = bwp_size;
+    common.bwp_start_rb           = bwp_start;
+    common.cp                     = (capture.get_string("cp") == "extended") ? cyclic_prefix::EXTENDED : cyclic_prefix::NORMAL;
+    ue.n_id                   = capture.get_unsigned("n_id");
+    ue.dmrs_ports = dmrs_port_mask(DMRS_MAX_NPORTS);
+    ue.dmrs_ports.fill(0, capture.get_unsigned("nof_tx_layers", 1));
+    common.start_symbol_index     = capture.get_unsigned("start_symbol_index");
+    common.nof_symbols            = capture.get_unsigned("nof_symbols", MAX_NSYMB_PER_SLOT);
+    ue.tbs_lbrm               = units::bytes(capture.get_unsigned("tbs_lbrm", tbs_lbrm_default.value()));
+    ue.mcs_descr.modulation   = to_modulation(capture.get_string("modulation", "QPSK"));
+    ue.mcs_descr.target_code_rate = static_cast<float>(capture.get_unsigned("target_code_rate"));
+    ue.codeword = pusch_processor::codeword_description{
         .rv              = capture.get_unsigned("rv"),
         .ldpc_base_graph = static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph", 2)),
         .new_data        = capture.get_unsigned("new_data", 1) != 0};
@@ -1590,36 +1592,36 @@ int main(int argc, char** argv)
     // capture that DOES carry CSI, `nof_csi_part1` is what decides the layout, and a capture written before
     // 2026-10-15 does not record it -- such a reception cannot be replayed (19.45(f)). `alpha_scaling` falls
     // back to the scheduler's own minimum (`alpha_scaling_opt::f1`, see `mcs_tbs_calculator.cpp`).
-    pdu.uci.nof_harq_ack         = capture.get_unsigned("nof_harq_ack");
-    pdu.uci.nof_csi_part1        = capture.get_unsigned("nof_csi_part1", 0);
-    pdu.uci.alpha_scaling        = capture.get_float("alpha_scaling", 1.0F);
-    pdu.uci.beta_offset_harq_ack = capture.get_float("beta_offset_harq_ack", 0.0F);
-    pdu.uci.beta_offset_csi_part1 = capture.get_float("beta_offset_csi_part1", 0.0F);
-    pdu.uci.beta_offset_csi_part2 = capture.get_float("beta_offset_csi_part2", 0.0F);
+    ue.uci.nof_harq_ack         = capture.get_unsigned("nof_harq_ack");
+    ue.uci.nof_csi_part1        = capture.get_unsigned("nof_csi_part1", 0);
+    ue.uci.alpha_scaling        = capture.get_float("alpha_scaling", 1.0F);
+    ue.uci.beta_offset_harq_ack = capture.get_float("beta_offset_harq_ack", 0.0F);
+    ue.uci.beta_offset_csi_part1 = capture.get_float("beta_offset_csi_part1", 0.0F);
+    ue.uci.beta_offset_csi_part2 = capture.get_float("beta_offset_csi_part2", 0.0F);
     if (capture.get_unsigned("nof_csi_part2_entries", 0) != 0) {
       std::printf("  UCI: the capture describes a CSI Part 2 size TABLE, which this harness does not "
                   "reconstruct (it reaches neither the demultiplexer nor the decoder - see the capture)\n");
     }
-    if (pdu.uci.nof_csi_part1 != 0) {
+    if (ue.uci.nof_csi_part1 != 0) {
       std::printf("  UCI: nof_harq_ack=%u nof_csi_part1=%u alpha=%.3f beta_ack=%.3f beta_csi1=%.3f\n",
-                  pdu.uci.nof_harq_ack,
-                  pdu.uci.nof_csi_part1,
-                  static_cast<double>(pdu.uci.alpha_scaling),
-                  static_cast<double>(pdu.uci.beta_offset_harq_ack),
-                  static_cast<double>(pdu.uci.beta_offset_csi_part1));
+                  ue.uci.nof_harq_ack,
+                  ue.uci.nof_csi_part1,
+                  static_cast<double>(ue.uci.alpha_scaling),
+                  static_cast<double>(ue.uci.beta_offset_harq_ack),
+                  static_cast<double>(ue.uci.beta_offset_csi_part1));
     }
-    pdu.dc_position            = (capture.get_unsigned("dc_position", 0xFFFFFFFF) == 0xFFFFFFFF)
+    common.dc_position            = (capture.get_unsigned("dc_position", 0xFFFFFFFF) == 0xFFFFFFFF)
                                      ? std::nullopt
                                      : std::optional<unsigned>(capture.get_unsigned("dc_position"));
     const auto rx_ports        = capture.get_list("rx_ports");
     for (unsigned port : rx_ports) {
-      pdu.rx_ports.push_back(static_cast<uint8_t>(port));
+      common.rx_ports.push_back(static_cast<uint8_t>(port));
     }
-    pdu.dmrs_symbol_mask = symbol_slot_mask(MAX_NSYMB_PER_SLOT);
+    common.dmrs_symbol_mask = symbol_slot_mask(MAX_NSYMB_PER_SLOT);
     for (unsigned i_symbol : capture.get_list("dmrs_symbols")) {
-      pdu.dmrs_symbol_mask.set(i_symbol);
+      common.dmrs_symbol_mask.set(i_symbol);
     }
-    pdu.dmrs = pusch_processor::dmrs_configuration{.dmrs      = static_cast<dmrs_config_type>(capture.get_unsigned("dmrs_type", 1)),
+    common.dmrs = pusch_processor::dmrs_configuration{.dmrs      = static_cast<dmrs_config_type>(capture.get_unsigned("dmrs_type", 1)),
                                                    .scrambling_id = capture.get_unsigned("dmrs_scrambling_id"),
                                                    .n_scid        = capture.get_unsigned("dmrs_n_scid") != 0,
                                                    .nof_cdm_groups_without_data =
@@ -1643,14 +1645,14 @@ int main(int argc, char** argv)
       return false;
     }();
     if (!has_a_hole) {
-      pdu.freq_alloc = rb_allocation::make_type1(rb_start, static_cast<unsigned>(alloc_prb.size()), std::nullopt);
+      common.freq_alloc = rb_allocation::make_type1(rb_start, static_cast<unsigned>(alloc_prb.size()), std::nullopt);
     } else {
       const unsigned max_prb = *std::max_element(alloc_prb.begin(), alloc_prb.end());
       vrb_bitmap     bits(bwp_start + max_prb + 1);
       for (unsigned i_prb : alloc_prb) {
         bits.set(bwp_start + i_prb);
       }
-      pdu.freq_alloc = rb_allocation::make_type0(bits, std::nullopt);
+      common.freq_alloc = rb_allocation::make_type0(bits, std::nullopt);
       std::printf(
           "allocation: %zu PRB WITH A HOLE (type-0 bitmap, first=%u last=%u) - the device kernels are "
           "expected to REFUSE this hop and fall back to the host\n",
@@ -1661,11 +1663,11 @@ int main(int argc, char** argv)
 
     // Transport block size, as the processor derives it from the MCS and the allocation.
     tbs_calculator_configuration tbs_config = {};
-    tbs_config.mcs_descr                    = pdu.mcs_descr;
-    tbs_config.n_prb                        = pdu.freq_alloc.get_nof_rb();
-    tbs_config.nof_layers                   = pdu.nof_tx_layers;
-    tbs_config.nof_symb_sh                  = pdu.nof_symbols;
-    tbs_config.nof_dmrs_prb = get_nof_re_per_prb(dmrs_config_type::type1) * pdu.dmrs_symbol_mask.count() * 2;
+    tbs_config.mcs_descr                    = ue.mcs_descr;
+    tbs_config.n_prb                        = common.freq_alloc.get_nof_rb();
+    tbs_config.nof_layers                   = ue.dmrs_ports.count();
+    tbs_config.nof_symb_sh                  = common.nof_symbols;
+    tbs_config.nof_dmrs_prb = get_nof_re_per_prb(dmrs_config_type::type1) * common.dmrs_symbol_mask.count() * 2;
     const unsigned tbs        = tbs_calculator_calculate(tbs_config).value();
     // Number of codeblocks of this transport block: the pool, the reservation and the decoder all
     // have to agree on it, otherwise the rate dematcher writes past the soft buffer.
@@ -1677,8 +1679,8 @@ int main(int argc, char** argv)
     const ldpc_base_graph_type base_graph =
         capture.fields.count("ldpc_base_graph") != 0
             ? static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph"))
-            : get_ldpc_base_graph(pdu.mcs_descr.get_normalised_target_code_rate(), units::bytes(tbs).to_bits());
-    pdu.codeword->ldpc_base_graph = base_graph;
+            : get_ldpc_base_graph(ue.mcs_descr.get_normalised_target_code_rate(), units::bytes(tbs).to_bits());
+    ue.codeword->ldpc_base_graph = base_graph;
     // The transport block size is a number of BYTES -- `tbs_calculator_calculate` returns `units::bytes`, the
     // buffer handed to the processor is that many bytes, and the reception is logged as `tbs=2370` for a block of
     // 18960 bits -- while the number of codeblocks is derived from the size in BITS.
@@ -1715,29 +1717,31 @@ int main(int argc, char** argv)
     // One pdu_t PER HOP, reserved up front so nothing reallocates under a reference the processor may be
     // holding: the hops differ only in their RNTI, which the receive buffer pool keys its reservations by
     // (and the staged capture keys its files by) - K hops of one slot need K identifiers to stay apart.
-    std::vector<pusch_processor::pdu_t>               hop_pdu;
+    std::vector<pusch_processor::ue_specific_parameters> hop_ue;
     std::vector<std::unique_ptr<result_spy>>          spies;
     std::vector<std::unique_ptr<pusch_processor>>     receivers;
-    hop_pdu.reserve(nof_pdus);
+    hop_ue.reserve(nof_pdus);
     spies.reserve(nof_pdus);
     receivers.reserve(nof_pdus);
-    const uint16_t base_rnti = to_underlying(pdu.rnti);
+    const uint16_t base_rnti = to_underlying(ue.context.rnti);
     for (unsigned k = 0; k != nof_pdus; ++k) {
-      hop_pdu.push_back(pdu);
-      hop_pdu.back().rnti = to_rnti(static_cast<uint16_t>(base_rnti + k));
+      hop_ue.emplace_back();
+      hop_ue.back().grant = ue;
+      hop_ue.back().grant.context.rnti = to_rnti(static_cast<uint16_t>(base_rnti + k));
       auto spy            = std::make_unique<result_spy>();
       unique_rx_buffer buffer = buffer_pool->get_pool().reserve(
-          hop_pdu.back().slot,
+          common.slot,
           // Keyed by the capture's OWN HARQ identifier, not by zero. The receive buffer IS the HARQ soft
           // buffer, so a hardcoded zero makes every process share one and -- worse for --harq-chain -- a
           // retransmission of one process indistinguishable from a first transmission of another.
-          trx_buffer_identifier(hop_pdu.back().rnti, static_cast<uint8_t>(to_underlying(hop_pdu.back().harq_id))),
+          trx_buffer_identifier(hop_ue.back().grant.context.rnti,
+                                static_cast<uint8_t>(to_underlying(hop_ue.back().grant.context.harq_id))),
           nof_codeblocks,
           // The CAPTURE's own flag, not a hardcoded `true`: the last argument is `new_data`, and the pool
           // WIPES the soft buffer when it is set. Hardcoding it made every retransmission start from an
           // empty buffer, so a --harq-chain run reproduced exactly the failure it was written to fix --
           // and reported the null word as a successful decode.
-          hop_pdu.back().codeword->new_data);
+          hop_ue.back().grant.codeword->new_data);
       if (!buffer) {
         std::fprintf(stderr, "cannot reserve a receive buffer\n");
         return 1;
@@ -1753,10 +1757,16 @@ int main(int argc, char** argv)
       }
       // The early measurement the symbol-11 hook will make on air, exercised here where the whole slot is
       // already in the grid: the hint must change nothing except where the number comes from (19.241).
+      hop_ue.back().rm_buffer = std::move(buffer);
+      hop_ue.back().data      = data;
       if (std::getenv("OCUDU_REPLAY_PREPARE") != nullptr) {
-        receiver->prepare(grid->get_reader(), hop_pdu.back());
+        receiver->prepare(grid->get_reader(), common, hop_ue.back().grant);
       }
-      receiver->process(data, std::move(buffer), *spy, grid->get_reader(), hop_pdu.back());
+      receiver->process(
+          *spy,
+          grid->get_reader(),
+          common,
+          span<pusch_processor::ue_specific_parameters>(&hop_ue.back(), 1));
       spies.push_back(std::move(spy));
       if (owned_receiver) {
         receivers.push_back(std::move(owned_receiver));
@@ -1781,8 +1791,8 @@ int main(int argc, char** argv)
                      std::strrchr(capture_prefix.c_str(), '/') != nullptr
                          ? std::strrchr(capture_prefix.c_str(), '/') + 1
                          : capture_prefix.c_str(),
-                     hop_pdu[k].slot.count(),
-                     to_underlying(hop_pdu[k].rnti),
+                     common.slot.count(),
+                     to_underlying(hop_ue[k].grant.context.rnti),
                      capture.get_string("modulation", "?").c_str(),
                      // THE GRANT WIDTH, not the BWP: the cell a gate judges is (modulation, grant width, SNR), and
                      // `bwp_size_rb` is the whole 51-PRB carrier for every reception in the leg.
@@ -1797,10 +1807,10 @@ int main(int argc, char** argv)
       std::printf("  [%u] tbs=%u slot=%u rnti=%u %s: crc=%s iterations=%u iterations_max=%u sinr=%.2f dB epre=%.2f dB rsrp=%.2f dB\n",
                   i,
                   tbs,
-                  hop_pdu[k].slot.count(),
+                  common.slot.count(),
                   // A STRONG TYPE, NOT AN INTEGER: GCC rejects %u against rnti_t under -Wformat while Clang accepts it,
                   // and the conversion is explicit here for the same reason it is everywhere else in the tree.
-                  to_underlying(hop_pdu[k].rnti),
+                  to_underlying(hop_ue[k].grant.context.rnti),
                   capture.get_string("modulation", "?").c_str(),
                   spy.crc_ok ? "OK" : "KO",
                   spy.nof_iters,

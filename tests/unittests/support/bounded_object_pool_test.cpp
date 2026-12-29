@@ -52,6 +52,7 @@ TYPED_TEST(common_bounded_object_pool_test, one_allocation_works)
 
 TYPED_TEST(common_bounded_object_pool_test, allocation_works_when_running_in_cpu_zero)
 {
+#if defined(__linux__)
   ::cpu_set_t original_cpuset;
   ASSERT_EQ(::sched_getaffinity(0, sizeof(original_cpuset), &original_cpuset), 0);
   if (not CPU_ISSET(0, &original_cpuset)) {
@@ -67,6 +68,9 @@ TYPED_TEST(common_bounded_object_pool_test, allocation_works_when_running_in_cpu
   obj.reset();
 
   ASSERT_EQ(::sched_setaffinity(0, sizeof(original_cpuset), &original_cpuset), 0);
+#else
+  GTEST_SKIP() << "CPU affinity is not available on this platform.";
+#endif
 }
 
 TYPED_TEST(common_bounded_object_pool_test, depleted_pool_returns_null)

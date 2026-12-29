@@ -8,7 +8,11 @@
 #include "ocudu/support/ocudu_assert.h"
 #include <cstdint>
 #include <cstring>
+#if defined(__APPLE__)
+#include <libkern/OSByteOrder.h>
+#else
 #include <endian.h>
+#endif
 
 namespace ocudu {
 
@@ -19,7 +23,11 @@ inline uint32_t read_u32_be(span<const uint8_t> bytes)
   // Copy to an intermediate variable, so the bytes are not read through a mismatched type.
   uint32_t value;
   std::memcpy(&value, bytes.data(), sizeof(value));
+#if defined(__APPLE__)
+  return OSSwapBigToHostInt32(value);
+#else
   return be32toh(value);
+#endif
 }
 
 /// Reads a big-endian 64-bit unsigned integer from the eight bytes in \c bytes.
@@ -29,7 +37,11 @@ inline uint64_t read_u64_be(span<const uint8_t> bytes)
   // Copy to an intermediate variable, so the bytes are not read through a mismatched type.
   uint64_t value;
   std::memcpy(&value, bytes.data(), sizeof(value));
+#if defined(__APPLE__)
+  return OSSwapBigToHostInt64(value);
+#else
   return be64toh(value);
+#endif
 }
 
 } // namespace ocudu

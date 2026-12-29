@@ -9,6 +9,7 @@
 #include "ocudu/support/executors/task_worker.h"
 #include "ocudu/support/timers.h"
 #include <gtest/gtest.h>
+#include <pthread.h>
 #include <thread>
 #include <vector>
 
@@ -20,13 +21,13 @@ class SyncWaitTest : public ::testing::Test
 {
 protected:
   /// Creates a task that runs on the worker thread and completes on the given continuation executor.
-  async_task<std::thread::id> run_on_worker(task_executor& continuation_exec)
+  async_task<pthread_t> run_on_worker(task_executor& continuation_exec)
   {
-    return launch_async([this, &continuation_exec, worker_id = std::thread::id{}](
-                            coro_context<async_task<std::thread::id>>& ctx) mutable {
+    return launch_async([this, &continuation_exec, worker_id = pthread_t{}](
+                            coro_context<async_task<pthread_t>>& ctx) mutable {
       CORO_BEGIN(ctx);
       CORO_AWAIT(defer_on_blocking(worker_exec, timers));
-      worker_id = std::this_thread::get_id();
+      worker_id = ::pthread_self();
       CORO_AWAIT(defer_on_blocking(continuation_exec, timers));
       CORO_RETURN(worker_id);
     });
@@ -41,14 +42,14 @@ protected:
 
 TEST_F(SyncWaitTest, ReturnsResultOfTaskThatRunsOnAnotherThread)
 {
-  std::thread::id worker_id = sync_wait([this](task_executor& exec) { return run_on_worker(exec); });
-  ASSERT_EQ(worker_id, worker.get_id());
-  ASSERT_NE(worker_id, std::this_thread::get_id());
+  pthread_t worker_id = sync_wait([this](task_executor& exec) { return run_on_worker(exec); });
+  ASSERT_EQ(worker_id, worker.native_handle());
+  ASSERT_NE(worker_id, ::pthread_self());
 }
 
 TEST_F(SyncWaitTest, WaitsForVoidTask)
 {
-  std::thread::id worker_id;
+  pthread_t worker_id = {};
   sync_wait([this, &worker_id](task_executor& exec) {
     return launch_async([this, &exec, &worker_id](coro_context<async_task<void>>& ctx) {
       CORO_BEGIN(ctx);
@@ -56,7 +57,7 @@ TEST_F(SyncWaitTest, WaitsForVoidTask)
       CORO_RETURN();
     });
   });
-  ASSERT_EQ(worker_id, worker.get_id());
+  ASSERT_EQ(worker_id, worker.native_handle());
 }
 
 TEST_F(SyncWaitTest, CompletesTaskThatDoesNotSuspend)
@@ -95,9 +96,9 @@ TEST_F(SyncWaitTest, CallsIdleHandlerUntilTaskCompletes)
 
 TEST_F(SyncWaitTest, ReturnsResultWithIdleHandler)
 {
-  std::thread::id worker_id = sync_wait([this](task_executor& exec) { return run_on_worker(exec); },
+  pthread_t worker_id = sync_wait([this](task_executor& exec) { return run_on_worker(exec); },
                                         []() { std::this_thread::sleep_for(std::chrono::microseconds(100)); });
-  ASSERT_EQ(worker_id, worker.get_id());
+  ASSERT_EQ(worker_id, worker.native_handle());
 }
 
 TEST(RunLoopTest, AcceptsEveryTaskDispatchedFromOwnerThread)
