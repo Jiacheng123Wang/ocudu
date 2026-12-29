@@ -56,6 +56,14 @@ bool radio_difi_udp_socket::open_tx(const std::string& ip, uint16_t port)
     return false;
   }
 
+  // macOS defaults to a ~9 KiB send buffer, and sendto() rejects a datagram larger than that with EMSGSIZE. A DIFI
+  // data packet can be up to the UDP maximum (the configured pkt_samples is bounded only by the protocol), so size
+  // the send buffer for a burst of maximum-size datagrams. Linux accepts the request and may cap it at wmem_max.
+  static constexpr int tx_buffer_size = 1 << 20;
+  if (::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &tx_buffer_size, sizeof(tx_buffer_size)) < 0) {
+    logger.warning("failed to set SO_SNDBUF: {}", std::strerror(errno));
+  }
+
   return true;
 }
 

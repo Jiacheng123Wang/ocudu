@@ -157,6 +157,11 @@ void udp_network_gateway_impl::handle_io_error(io_broker::error_code code)
 
 bool udp_network_gateway_impl::create_and_bind()
 {
+  if (config.bind_address.empty()) {
+    logger.log_error("Cannot bind UDP socket: the bind address is empty");
+    return false;
+  }
+
   struct addrinfo hints;
   // support ipv4, ipv6 and hostnames
   hints.ai_family    = AF_UNSPEC;

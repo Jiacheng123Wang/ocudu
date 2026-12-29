@@ -331,6 +331,11 @@ TEST(RxStream8Bit, Receive8BitSamples)
   meta.ts = rx_stream.get_sample_count();
   tx_stream.transmit(buf, meta);
 
+  // The receive deadline is anchored to the preceding context-packet drain. With a two-sample buffer at
+  // 1.92 Msps that deadline is about a microsecond away, which is shorter than the loopback delivery takes
+  // on macOS under load. This test covers 8-bit unpacking, not pacing, so let the datagram reach the socket.
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
   simple_buffer_writer out(sent.size());
   rx_stream.receive(out);
 

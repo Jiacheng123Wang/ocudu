@@ -62,7 +62,17 @@ bool ocudu::bind_to_interface(const unique_fd& fd, const std::string& interface,
   std::strncpy(ifr.ifr_name, interface.c_str(), IFNAMSIZ - 1);
   ifr.ifr_name[IFNAMSIZ - 1] = 0; // ensure null termination in case input exceeds maximum length
 
-#if defined(SO_BINDTODEVICE)
+#if defined(__APPLE__) && defined(IP_BOUND_IF)
+  // macOS otherwise exposes SO_BINDTODEVICE too, but the native, intended control is IP_BOUND_IF.
+  unsigned int ifindex = ::if_nametoindex(interface.c_str());
+  if (ifindex == 0 or ::setsockopt(fd.value(), IPPROTO_IP, IP_BOUND_IF, &ifindex, sizeof(ifindex)) < 0) {
+    logger.error("fd={}: Could not bind socket to interface \"{}\". errno=\"{}\"",
+                 fd.value(),
+                 ifr.ifr_name,
+                 ::strerror(errno));
+    return false;
+  }
+#elif defined(SO_BINDTODEVICE)
   if (::setsockopt(fd.value(), SOL_SOCKET, SO_BINDTODEVICE, &ifr, sizeof(ifr)) < 0) {
     logger.error("fd={}: Could not bind socket to interface \"{}\". errno=\"{}\"",
                  fd.value(),

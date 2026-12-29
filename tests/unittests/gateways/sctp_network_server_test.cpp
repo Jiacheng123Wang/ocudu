@@ -474,6 +474,9 @@ TEST_F(sctp_network_server_test, when_multiple_clients_connect_then_multiple_ass
 
 TEST_F(sctp_network_server_test, when_io_error_occurs_on_an_association_then_only_that_association_is_removed)
 {
+#if defined(__APPLE__)
+  GTEST_SKIP() << "usrsctp multiplexes every association over one socket; per-association fds are not available.";
+#endif
   server = create_sctp_network_server(server_cfg);
   ASSERT_TRUE(server->listen());
   uint16_t port = server->get_listen_port().value();

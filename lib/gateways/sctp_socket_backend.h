@@ -26,7 +26,7 @@ namespace sctp_backend {
 
 /// Maximum SCTP message length of the gateway receive buffers (mirrors the protected
 /// sctp_network_gateway_common_impl::network_gateway_sctp_max_len constant).
-constexpr uint32_t max_sctp_msg_len = 9100;
+constexpr uint32_t max_sctp_msg_len = 65535;
 
 // Socket lifecycle.
 

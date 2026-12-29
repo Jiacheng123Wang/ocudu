@@ -14,8 +14,12 @@
 #include "signal_processors/srs/srs_estimator_test_doubles.h"
 #include "task_executor_test_doubles.h"
 #include "upper_phy_rx_results_notifier_test_doubles.h"
+#include "ocudu/phy/phy_pipeline_ul_slot_plan.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
+#include <atomic>
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
 
 using namespace ocudu;
 
@@ -475,6 +479,50 @@ TEST_F(UplinkProcessorFixture, prach_request_after_stop)
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 }
 
+TEST_F(UplinkProcessorFixture, stop_gives_up_on_a_grid_that_is_still_in_use)
+{
+  // A UL resource grid that is still referenced carries the processor's stop token (the token is handed to
+  // uplink_resource_grid_controller::create_shared_grid and released when the grid leaves its last scope), so a grid
+  // nobody releases is a stop that nobody can finish. Measured 2026-10-16 on a flown leg: the unbounded version of
+  // this wait held the whole gNB shutdown for the full 30-second termination timeout and the process was SIGKILLed
+  // ("只能 kill"). What is asserted here is the contract that replaced it: the wait HAPPENS (the token is honoured),
+  // it is BOUNDED, and giving up also releases the token -- because that token gates the processor's DESTRUCTION
+  // too, and leaving it outstanding would move the same hang a few milliseconds later.
+  shared_resource_grid grid = ul_processor->get_pdu_slot_repository(slot).release();
+
+  std::atomic<bool> stopped{false};
+  const auto        t0 = std::chrono::steady_clock::now();
+  std::thread       stopper([&]() {
+    ul_processor->stop();
+    stopped = true;
+  });
+
+  // It must not return while the grid is alive: that is the reason the token exists.
+  std::this_thread::sleep_for(std::chrono::milliseconds{100});
+  EXPECT_FALSE(stopped) << "the stop must wait for the grid that carries its token";
+
+  // ... but it must return on its own, without anything releasing the grid.
+  for (unsigned i = 0; i != 1000 && !stopped; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{10});
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+  ASSERT_TRUE(stopped) << "the stop never returned: the wait is unbounded again";
+  EXPECT_LT(elapsed, std::chrono::seconds{10})
+      << "the stop waited for " << std::chrono::duration<double>(elapsed).count() << " s";
+
+  stopper.join();
+
+  // The grid is released BEFORE the processor is destroyed, and that order is not negotiable: a shared grid holds
+  // raw pointers into the processor (its pool interface and its reference counter), so a grid that outlives the
+  // processor releases into freed memory. This test used to destroy the processor with the grid still alive and
+  // passed on macOS; on Ubuntu it SEGFAULTed every time (2026-10-19), which is the same hazard an abnormal shutdown
+  // would meet in the field. The upstream ownership model says the grid does not outlive the processor, so the
+  // test honours it and asserts what it actually needs to: that the stop released its token, which is only
+  // observable as "the destruction that calls the UNBOUNDED stop does not hang".
+  grid    = shared_resource_grid();
+  ul_processor.reset();
+}
+
 TEST_F(UplinkProcessorFixture, pusch_normal_workflow)
 {
   // Get PDU repository, add PDU and release repository. Keep the grid alive until the end of the test.
@@ -641,6 +689,60 @@ TEST_F(UplinkProcessorFixture, phy_tap_quiet_workflow)
 
   // The quiet grid shall be reported once.
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 1);
+}
+
+// D1 multi-PUSCH (design document 5.9.44 ⑤ step 0): the count that decides whether open item #1 is worth
+// doing has to SEE a two-hop slot. A probe that is added but never fires is the failure mode 5.9.19 and
+// 5.9.44 are both about ("judging a mechanism without confirming the judgement fires"), so this asserts
+// the histogram moves for a slot that really carries two hops AND that it moves the SLOT, not each hop.
+TEST_F(UplinkProcessorFixture, ul_slot_hop_counts_sees_a_two_hop_slot)
+{
+  const ul_slot_hop_counts::counts_t before = ul_slot_hop_counts::counts();
+
+  // Two PUSCH PDUs of the SAME slot, with the same last symbol - the shape a multi-UE or multi-TB slot
+  // has. The repository keys its PUSCH PDUs by end symbol, so both reach process_symbol_pdus() in ONE
+  // call and the slot's hop plan is published with hop_count = 2.
+  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
+  repository->add_pusch_pdu(pusch_pdu);
+  uplink_pdu_slot_repository::pusch_pdu second = pusch_pdu;
+  second.ues.front().grant.context.rnti        = to_rnti(8324);
+  repository->add_pusch_pdu(second);
+  shared_resource_grid grid = repository.release();
+
+  const unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  pusch_executor.run_pending_tasks();
+
+  const ul_slot_hop_counts::counts_t after = ul_slot_hop_counts::counts();
+
+  // ONE more slot with TWO hops ...
+  ASSERT_EQ(after.slots - before.slots, 1U);
+  ASSERT_EQ(after.hops - before.hops, 2U);
+  ASSERT_EQ(after.by_hops[2] - before.by_hops[2], 1U);
+  ASSERT_EQ(after.multi_hop_slots() - before.multi_hop_slots(), 1U);
+  // ... and NOT two slots of one hop, which is what counting `pusch_pdus.size()` per call would say.
+  ASSERT_EQ(after.by_hops[1] - before.by_hops[1], 0U);
+}
+
+// The other half of the same judgement: a single-hop slot must NOT be counted as multi-hop. Without this
+// the test above passes for a probe that reports every slot as two hops.
+TEST_F(UplinkProcessorFixture, ul_slot_hop_counts_keeps_a_one_hop_slot_at_one)
+{
+  const ul_slot_hop_counts::counts_t before = ul_slot_hop_counts::counts();
+
+  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
+  repository->add_pusch_pdu(pusch_pdu);
+  shared_resource_grid grid = repository.release();
+
+  const unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  pusch_executor.run_pending_tasks();
+
+  const ul_slot_hop_counts::counts_t after = ul_slot_hop_counts::counts();
+  ASSERT_EQ(after.slots - before.slots, 1U);
+  ASSERT_EQ(after.hops - before.hops, 1U);
+  ASSERT_EQ(after.by_hops[1] - before.by_hops[1], 1U);
+  ASSERT_EQ(after.multi_hop_slots() - before.multi_hop_slots(), 0U);
 }
 
 TEST_F(UplinkProcessorFixture, rx_symbol_bad_order)

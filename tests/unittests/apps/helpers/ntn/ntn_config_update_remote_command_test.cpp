@@ -10,6 +10,7 @@
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/support/async/async_no_op_task.h"
 #include "fmt/format.h"
+#include <chrono>
 #include <ctime>
 #include <gtest/gtest.h>
 #include <limits>
@@ -1105,6 +1106,14 @@ TEST_F(ntn_config_update_remote_command_test, when_a_time_is_beyond_the_clock_ra
 {
   OCUDU_TEST_REQUIREMENTS("DU-NTN-OAM-1");
 
+  // The test values only overflow a nanosecond-resolution system_clock. libc++'s system_clock is coarser and can
+  // represent them, so the range check is not expected to fire there.
+  const auto max_timestamp_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::duration::max()).count();
+  if (max_timestamp_ms >= 99999999999999LL) {
+    GTEST_SKIP() << "This platform's system_clock can represent the timestamps used by this test.";
+  }
+
   // The system clock counts nanoseconds, so these overflow the conversion rather than naming a far away instant.
   for (const nlohmann::json& start : {nlohmann::json(99999999999999LL), nlohmann::json("9999-01-01T00:00:00Z")}) {
     nlohmann::json cell               = make_cell();
@@ -1129,6 +1138,12 @@ TEST_F(ntn_config_update_remote_command_test, when_a_time_exceeds_the_signed_ran
 TEST_F(ntn_config_update_remote_command_test, when_an_epoch_is_beyond_the_clock_range_then_error_is_returned)
 {
   OCUDU_TEST_REQUIREMENTS("DU-NTN-OAM-1");
+
+  const auto max_timestamp_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::duration::max()).count();
+  if (max_timestamp_ms >= 99999999999999LL) {
+    GTEST_SKIP() << "This platform's system_clock can represent the timestamps used by this test.";
+  }
 
   nlohmann::json req                      = make_request(make_cell());
   req["satellites"]                       = nlohmann::json::array({make_satellite(1, 0)});

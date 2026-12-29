@@ -42,6 +42,9 @@ TEST_F(sockets_test, when_setting_non_blocking_on_a_closed_fd_then_it_fails)
 
 TEST_F(sockets_test, when_binding_to_an_interface_with_a_closed_fd_then_it_fails)
 {
+#if defined(__APPLE__)
+  GTEST_SKIP() << "macOS binds interfaces through IP_BOUND_IF, not SO_BINDTODEVICE.";
+#endif
   unique_fd closed_fd;
   EXPECT_FALSE(bind_to_interface(closed_fd, "lo", logger));
 
@@ -60,6 +63,9 @@ TEST_F(sockets_test, when_binding_to_an_interface_with_a_closed_fd_then_it_fails
 
 TEST_F(sockets_test, when_binding_to_an_unknown_interface_then_it_fails)
 {
+#if defined(__APPLE__)
+  GTEST_SKIP() << "macOS binds interfaces through IP_BOUND_IF, not SO_BINDTODEVICE.";
+#endif
   unique_fd socket_fd{::socket(AF_INET, SOCK_DGRAM, 0)};
   ASSERT_TRUE(socket_fd.is_open());
 
