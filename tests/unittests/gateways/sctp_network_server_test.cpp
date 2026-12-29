@@ -393,7 +393,18 @@ TEST_F(sctp_network_server_test, when_association_handler_creation_fails_then_se
   assoc_factory.reject_associations = false;
   dummy_sctp_client client2;
   ASSERT_TRUE(client2.connect(server_cfg.sctp.ppid, server_cfg.sctp.bind_addresses[0], port));
+#if defined(__APPLE__)
+  // The user-space stack processes the incoming handshake on its own receive thread: by the time connect() returns,
+  // the server-side SCTP_COMM_UP notification may not be queued yet, so a single broker wake-up is not guaranteed to
+  // carry it. Drive the broker until the association handler is created (same as the multi-client case below).
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (not assoc_factory.association_created and std::chrono::steady_clock::now() < deadline) {
+    trigger_broker();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+#else
   trigger_broker();
+#endif
   ASSERT_TRUE(assoc_factory.association_created);
   ASSERT_EQ(assoc_factory.association_count(), 1);
 }
