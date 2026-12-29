@@ -257,7 +257,20 @@ TEST_F(sctp_network_server_test, when_client_disconnects_then_server_deletes_ass
   ASSERT_TRUE(connect_client());
   int assoc_fd = broker.get_last_registered_fd();
   ASSERT_FALSE(assoc_factory.association_destroyed);
+#if defined(__APPLE__)
+  (void)assoc_fd;
+  ASSERT_TRUE(close_client(false));
+  // The user-space stack delivers the SHUTDOWN notifications asynchronously: the client close can return before
+  // the server-side association events are queued. Drive the broker until the handler is deleted (or a generous
+  // deadline expires), as the multi-client shutdown case below does.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (not assoc_factory.association_destroyed and std::chrono::steady_clock::now() < deadline) {
+    trigger_broker();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+#else
   ASSERT_TRUE(close_client(true, assoc_fd));
+#endif
   ASSERT_TRUE(assoc_factory.association_destroyed);
 }
 
