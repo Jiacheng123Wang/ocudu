@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -23,67 +24,6 @@
 using namespace ocudu;
 using namespace ocudu::config_helpers;
 
-static pdsch_config make_default_pdsch_config(const ran_cell_config& cell_cfg)
-{
-  pdsch_config pdsch_cfg;
-
-  dmrs_downlink_config& dmrs_type_a = pdsch_cfg.pdsch_mapping_type_a_dmrs.emplace();
-  dmrs_type_a.additional_positions  = cell_cfg.init_bwp.pdsch.additional_positions;
-
-  pdsch_cfg.tci_states.push_back(tci_state{
-      .state_id  = static_cast<tci_state_id_t>(0),
-      .qcl_type1 = {.ref_sig  = {.type = qcl_info::reference_signal::reference_signal_type::ssb, .ssb = 0},
-                    .qcl_type = qcl_info::qcl_type::type_d},
-  });
-
-  pdsch_cfg.res_alloc = pdsch_config::resource_allocation::resource_allocation_type_1;
-  pdsch_cfg.rbg_sz    = rbg_size::config1;
-  pdsch_cfg.prb_bndlg.bundling.emplace<prb_bundling::static_bundling>(
-      prb_bundling::static_bundling({.sz = prb_bundling::static_bundling::bundling_size::wideband}));
-
-  pdsch_cfg.vrb_to_prb_interleaving = cell_cfg.init_bwp.pdsch.interleaving_bundle_size;
-
-  // According to TS 38.214 Section 5.1.2.3, prb-BundlingType size must match the VRB-to-PRB mapping type.
-  switch (pdsch_cfg.vrb_to_prb_interleaving) {
-    case vrb_to_prb::mapping_type::non_interleaved:
-      // > If $P'_{BWP,i}$ is determined as "wideband", the UE is not expected to be scheduled with non-contiguous
-      // > PRBs and the UE may assume that the same precoding is applied to the allocated resource.
-      pdsch_cfg.prb_bndlg.bundling.emplace<prb_bundling::static_bundling>(
-          prb_bundling::static_bundling({.sz = prb_bundling::static_bundling::bundling_size::wideband}));
-      break;
-    case vrb_to_prb::mapping_type::interleaved_n2:
-      // > When a UE is configured with nominal RBG size = 2 for bandwidth part i according to clause 5.1.2.2.1, or
-      // > when a UE is configured with interleaving unit of 2 for VRB to PRB mapping provided by the higher layer
-      // > parameter vrb-ToPRB-Interleaver given by PDSCH-Config for bandwidth part i, the UE is not expected to be
-      // > configured with $P'_{BWP,i} = 4$.
-      pdsch_cfg.prb_bndlg.bundling.emplace<prb_bundling::static_bundling>(
-          prb_bundling::static_bundling({.sz = std::nullopt}));
-      break;
-    case vrb_to_prb::mapping_type::interleaved_n4:
-      pdsch_cfg.prb_bndlg.bundling.emplace<prb_bundling::static_bundling>(
-          prb_bundling::static_bundling({.sz = prb_bundling::static_bundling::bundling_size::n4}));
-      break;
-  }
-
-  if (cell_cfg.init_bwp.csi.has_value()) {
-    csi_helper::csi_meas_config_builder_params csi_params =
-        config_helpers::make_csi_meas_config_builder_params(cell_cfg);
-
-    // zp-CSI-RS resources.
-    pdsch_cfg.zp_csi_rs_res_list = csi_helper::make_periodic_zp_csi_rs_resource_list(csi_params);
-
-    // periodic set of zp-CSI-RS resources.
-    pdsch_cfg.p_zp_csi_rs_res = csi_helper::make_periodic_zp_csi_rs_resource_set(csi_params);
-  }
-
-  pdsch_cfg.mcs_table = cell_cfg.init_bwp.pdsch.mcs_table;
-
-  pdsch_cfg.harq_process_num_size_dci_1_1 = pdsch_config::harq_process_num_dci_1_1_size::n4;
-  pdsch_cfg.harq_process_num_size_dci_1_2 = pdsch_config::harq_process_num_dci_1_2_size::n4;
-
-  return pdsch_cfg;
-}
-
 static std::optional<radio_link_monitoring_config> make_default_rlm_config(const ran_cell_config& cell_cfg)
 {
   const rlm_resource_type rlm_type = cell_cfg.init_bwp.rlm.type;
@@ -100,7 +40,7 @@ static std::optional<radio_link_monitoring_config> make_default_rlm_config(const
     rlm_params = rlm_helper::rlm_builder_params(rlm_type, l_max);
   }
 
-  span<const nzp_csi_rs_resource> csi_rs_resources;
+  std::vector<nzp_csi_rs_resource> csi_rs_resources;
   if (cell_cfg.init_bwp.csi.has_value()) {
     csi_helper::csi_meas_config_builder_params csi_params =
         config_helpers::make_csi_meas_config_builder_params(cell_cfg);
@@ -115,50 +55,10 @@ static std::optional<radio_link_monitoring_config> make_default_rlm_config(const
   return rlm_cfg;
 }
 
-static beta_offsets make_default_beta_uci_on_pusch()
-{
-  return beta_offsets{.beta_offset_ack_idx_1    = 9,
-                      .beta_offset_ack_idx_2    = 9,
-                      .beta_offset_ack_idx_3    = 9,
-                      .beta_offset_csi_p1_idx_1 = 9,
-                      .beta_offset_csi_p1_idx_2 = 9,
-                      .beta_offset_csi_p2_idx_1 = 9,
-                      .beta_offset_csi_p2_idx_2 = 9};
-}
-
-static pusch_config make_default_pusch_config(const ran_cell_config& cell_cfg, const ue_bwp_config& ue_bwp_cfg)
+static pusch_config make_default_pusch_config(const ran_cell_config& cell_cfg)
 {
   pusch_config cfg{};
-  cfg.res_alloc                     = pusch_config::resource_allocation::resource_allocation_type_1;
-  cfg.harq_process_num_size_dci_0_1 = pusch_config::harq_process_num_dci_0_1_size::n4;
-  cfg.harq_process_num_size_dci_0_2 = pusch_config::harq_process_num_dci_0_2_size::n4;
-
-  const auto& cell_pusch_cfg = cell_cfg.init_bwp.pusch;
-  cfg.mcs_table              = cell_pusch_cfg.mcs_table;
-  cfg.tx_cfg                 = ue_bwp_cfg.ul.pusch.tx_cfg;
-
-  cfg.pusch_mapping_type_a_dmrs.emplace();
-  cfg.pusch_mapping_type_a_dmrs->trans_precoder_disabled.emplace();
-  cfg.pusch_mapping_type_a_dmrs->additional_positions = cell_pusch_cfg.additional_positions;
-
-  // > Transform precoding config.
-  if (cell_pusch_cfg.transform_precoding_enabled) {
-    cfg.trans_precoder = pusch_config::transform_precoder::enabled;
-    cfg.pusch_mapping_type_a_dmrs->trans_precoder_enabled.emplace(
-        dmrs_uplink_config::transform_precoder_enabled{std::nullopt, false, false});
-  } else {
-    cfg.trans_precoder = pusch_config::transform_precoder::disabled;
-  }
-
-  // > UCI on PUSCH config.
-  auto& uci_cfg = cfg.uci_cfg.emplace();
-  if (cell_pusch_cfg.uci_beta_offsets.has_value()) {
-    uci_cfg.scaling          = alpha_scaling_opt::f1;
-    uci_cfg.beta_offsets_cfg = uci_on_pusch::beta_offsets_semi_static{cell_pusch_cfg.uci_beta_offsets.value()};
-  } else {
-    uci_cfg.scaling          = alpha_scaling_opt::f1;
-    uci_cfg.beta_offsets_cfg = make_default_beta_uci_on_pusch();
-  }
+  const auto&  cell_pusch_cfg = cell_cfg.init_bwp.pusch;
 
   // > PUSCH power control config.
   cfg.pusch_pwr_ctrl =
@@ -180,21 +80,6 @@ static pusch_config make_default_pusch_config(const ran_cell_config& cell_cfg, c
     cfg.pusch_pwr_ctrl->p0_alphasets.front().p0_pusch_alpha = *cell_pusch_cfg.p0_pusch_alpha;
   }
 
-  return cfg;
-}
-
-static pusch_serving_cell_config make_default_pusch_serving_cell_config(const pusch_builder_params& pusch_params)
-{
-  pusch_serving_cell_config cfg{};
-  if (pusch_params.cbg_tx) {
-    cfg.cbg_tx.emplace();
-    cfg.cbg_tx->max_cgb_per_tb = static_cast<
-        pusch_serving_cell_config::pusch_code_block_group_transmission::max_code_block_groups_per_transport_block>(
-        *pusch_params.cbg_tx);
-  }
-  cfg.x_ov_head     = pusch_params.x_ov_head;
-  cfg.nof_harq_proc = static_cast<pusch_serving_cell_config::nof_harq_proc_for_pusch>(pusch_params.max_harq_procs);
-  cfg.ul_harq_mode  = pusch_params.ul_harq_mode;
   return cfg;
 }
 
@@ -257,91 +142,23 @@ static srs_config make_default_srs_config(const ran_cell_config& cell_cfg, const
   return cfg;
 }
 
-static cg_configuration make_default_cg_config(const cg_builder_params& cg_params)
-{
-  cg_configuration cfg{};
-
-  ocudu_assert(cg_params.periodicity.has_value(),
-               "This function cannot be called if Configuration Grant is not enabled");
-
-  cfg.periodicity        = cg_params.periodicity.value();
-  cfg.nof_harq_processes = static_cast<uint8_t>(cg_params.nof_harq_processes);
-  cfg.mcs_table          = pusch_mcs_table::qam64;
-
-  // TODO: add other DMRS options.
-  cfg.cg_dmrs_cfg = dmrs_uplink_config{};
-  cfg.cg_dmrs_cfg.trans_precoder_disabled.emplace();
-  cfg.trans_precoder.emplace(false);
-
-  // > UCI on PUSCH config.
-  auto& uci_cfg            = cfg.uci_on_pusch_cfg;
-  uci_cfg.scaling          = alpha_scaling_opt::f1;
-  uci_cfg.beta_offsets_cfg = make_default_beta_uci_on_pusch();
-
-  // > RRC-configured uplink grant (Type 1 CG).
-  cg_configuration::rrc_configured_ul_grant grant{};
-  constexpr unsigned                        nof_layers      = 1U;
-  constexpr bool                            trans_precoding = false;
-  grant.antenna_port                                        = get_pusch_antenna_port_mapping_row_index(
-      nof_layers, trans_precoding, dmrs_config_type::type1, dmrs_max_length::len1);
-  grant.dmrs_seq_initialization  = 0;
-  grant.precoding_and_nof_layers = 0;
-  // The values below will be overwritten when at the moment we create the UE specific config.
-  grant.time_domain_offset     = 0;
-  grant.time_domain_allocation = 0;
-  grant.mcs                    = static_cast<uint8_t>(cg_params.mcs);
-  // This is only a default value, which is overwritten by the scheduler when the actual configuration is generated.
-  constexpr unsigned default_nof_rbs = 10U;
-  grant.freq_domain_res              = ra_frequency_type1_configuration{0, 10, default_nof_rbs};
-  cfg.rrc_configured_ul_grant_cfg.emplace(grant);
-
-  return cfg;
-}
-
-static uplink_config make_default_ue_uplink_config(const ran_cell_config&     cell_cfg,
-                                                   const cell_bwp_res_config& cell_bwp_cfg,
-                                                   const ue_bwp_config&       ue_bwp_cfg)
+static uplink_config make_default_ue_uplink_config(const ran_cell_config& cell_cfg, const ue_bwp_config& ue_bwp_cfg)
 {
   // > UL Config.
   uplink_config ul_config{};
 
-  // >> PUCCH.
-  ul_config.init_ul_bwp.pucch_cfg = config_helpers::build_pucch_config(cell_cfg, cell_bwp_cfg.ul, ue_bwp_cfg);
-
   // > PUSCH config.
-  ul_config.init_ul_bwp.pusch_cfg.emplace(make_default_pusch_config(cell_cfg, ue_bwp_cfg));
-
-  // > pusch-ServingCellConfig.
-  ul_config.pusch_serv_cell_cfg.emplace(make_default_pusch_serving_cell_config(cell_cfg.init_bwp.pusch));
+  ul_config.init_ul_bwp.pusch_cfg.emplace(make_default_pusch_config(cell_cfg));
 
   // > SRS config.
   ul_config.init_ul_bwp.srs_cfg.emplace(make_default_srs_config(cell_cfg, ue_bwp_cfg));
 
-  // > CG-PUSCH config.
-  if (cell_cfg.init_bwp.cg_cfg.has_value()) {
-    auto cg_cfg = make_default_cg_config(*cell_cfg.init_bwp.cg_cfg);
-    if (cg_cfg.rrc_configured_ul_grant_cfg.has_value()) {
-      std::get<ra_frequency_type1_configuration>(cg_cfg.rrc_configured_ul_grant_cfg->freq_domain_res).N_bwp_size =
-          cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
-    }
-    ul_config.init_ul_bwp.cg_cfg.emplace(cg_cfg);
-  }
-
   return ul_config;
-}
-
-static pdsch_serving_cell_config make_default_pdsch_serving_cell_config(const pdsch_builder_params& pdsch_params)
-{
-  pdsch_serving_cell_config cfg;
-  cfg.nof_harq_proc   = static_cast<pdsch_serving_cell_config::nof_harq_proc_for_pdsch>(pdsch_params.max_harq_procs);
-  cfg.max_mimo_layers = pdsch_params.max_nof_layers;
-  cfg.dl_harq_feedback_disabled = pdsch_params.dl_harq_feedback_disabled;
-
-  return cfg;
 }
 
 static serving_cell_config make_default_serving_cell_config(const ran_cell_config& cell_cfg,
                                                             du_cell_index_t        cell_idx,
+                                                            const ue_rrm_config&   ue_rrm_cfg,
                                                             const ue_bwp_config&   ue_bwp_cfg)
 {
   serving_cell_config serv_cell;
@@ -351,61 +168,86 @@ static serving_cell_config make_default_serving_cell_config(const ran_cell_confi
   serv_cell.init_dl_bwp.pdcch_cfg = cell_cfg.init_bwp.pdcch_cfg;
 
   // > PDSCH-Config.
-  serv_cell.init_dl_bwp.pdsch_cfg = make_default_pdsch_config(cell_cfg);
 
   // > RadioLinkMonitoringConfig.
   serv_cell.init_dl_bwp.rlm_cfg = make_default_rlm_config(cell_cfg);
 
-  const auto cell_bwp_cfg = make_cell_bwp_res_config(cell_cfg);
-
   // > UL Config.
-  serv_cell.ul_config.emplace(make_default_ue_uplink_config(cell_cfg, cell_bwp_cfg, ue_bwp_cfg));
-
-  // > pdsch-ServingCellConfig.
-  serv_cell.pdsch_serv_cell_cfg.emplace(make_default_pdsch_serving_cell_config(cell_cfg.init_bwp.pdsch));
+  serv_cell.ul_config.emplace(make_default_ue_uplink_config(cell_cfg, ue_bwp_cfg));
 
   // > CSI-MeasConfig.
-  serv_cell.csi_meas_cfg = build_csi_meas_config(cell_cfg, cell_bwp_cfg.ul, ue_bwp_cfg);
+  serv_cell.csi_meas_cfg = build_csi_meas_config(cell_cfg, generate_cell_pucch_res_list(cell_cfg), ue_rrm_cfg);
 
   return serv_cell;
 }
 
+static ue_rrm_config make_default_ue_rrm_cfg(const ran_cell_config& cell_cfg)
+{
+  ue_rrm_config cfg{
+      .pucch =
+          {
+              .res_set_cfg_id = pucch_resource_set_config_id(0),
+              .sr_res_id      = pucch_sr_resource_id(0),
+              .sr_offset = cell_cfg.tdd_cfg.has_value() ? find_next_tdd_full_ul_slot(*cell_cfg.tdd_cfg).value() : 0U,
+          },
+      .pdsch =
+          {
+              .nof_harqs              = cell_cfg.init_bwp.pdsch.max_harq_procs,
+              .harq_feedback_disabled = cell_cfg.init_bwp.pdsch.dl_harq_feedback_disabled,
+              .max_nof_layers         = static_cast<uint8_t>(cell_cfg.init_bwp.pdsch.max_nof_layers),
+              .mcs_table              = cell_cfg.init_bwp.pdsch.mcs_table,
+              .interleaving           = cell_cfg.init_bwp.pdsch.interleaving_bundle_size,
+          },
+      .pusch =
+          {
+              .nof_harqs = cell_cfg.init_bwp.pusch.max_harq_procs,
+              .harq_mode = cell_cfg.init_bwp.pusch.ul_harq_mode,
+              .mcs_table = cell_cfg.init_bwp.pusch.mcs_table,
+              .tx_cfg = tx_scheme_codebook{.max_rank = 1, .codebook_subset = tx_scheme_codebook_subset::non_coherent},
+          },
+  };
+  if (cell_cfg.init_bwp.cg_cfg.has_value()) {
+    cfg.cg.emplace();
+    if (not cell_cfg.init_bwp.cg_cfg->is_type2()) {
+      // Default grant of a Type 1 CG. The CG RRM replaces it when it allocates the grant of the UE.
+      constexpr unsigned default_start_vrb = 10U;
+      constexpr unsigned default_nof_rbs   = 10U;
+      cfg.cg->vrbs                         = vrb_interval::start_and_len(default_start_vrb, default_nof_rbs);
+    }
+  }
+  if (cell_cfg.init_bwp.csi.has_value() and cell_cfg.init_bwp.csi->csi_report_slot_offset.has_value()) {
+    cfg.csi.periodic_report.emplace(ue_periodic_csi_rrm_config{
+        .res_id = pucch_csi_resource_id(0), .offset = *cell_cfg.init_bwp.csi->csi_report_slot_offset});
+  }
+  return cfg;
+}
+
 static ue_bwp_config make_default_ue_bwp_cfg(const ran_cell_config& cell_cfg)
 {
-  ue_bwp_config cfg{
+  return ue_bwp_config{
+      .dl =
+          {
+              .pdsch =
+                  {
+                      .max_nof_layers = cell_cfg.init_bwp.pdsch.max_nof_layers,
+                  },
+          },
       .ul =
           {
-              .pucch =
-                  {
-                      .res_set_cfg_id = pucch_resource_set_config_id(0),
-                      .sr_res_id      = pucch_sr_resource_id(0),
-                      .sr_offset =
-                          cell_cfg.tdd_cfg.has_value() ? find_next_tdd_full_ul_slot(*cell_cfg.tdd_cfg).value() : 0U,
-                  },
-              .pusch =
-                  {
-                      .tx_cfg =
-                          tx_scheme_codebook{.max_rank = 1, .codebook_subset = tx_scheme_codebook_subset::non_coherent},
-                  },
               .srs =
                   {
                       .nof_ports = srs_config::srs_resource::nof_srs_ports::port1,
                   },
           },
   };
-  if (cell_cfg.init_bwp.csi.has_value() and cell_cfg.init_bwp.csi->csi_report_slot_offset.has_value()) {
-    cfg.ul.periodic_csi_report.emplace(ue_periodic_csi_config{
-        .pucch_res_id = pucch_csi_resource_id(0), .offset = *cell_cfg.init_bwp.csi->csi_report_slot_offset});
-  }
-
-  return cfg;
 }
 
 ue_cell_config ocudu::config_helpers::make_default_ue_cell_config(const ran_cell_config& cell_cfg,
                                                                   du_cell_index_t        cell_idx)
 {
   ue_cell_config cfg{};
+  cfg.rrm = make_default_ue_rrm_cfg(cell_cfg);
   cfg.bwps.emplace_back(make_default_ue_bwp_cfg(cell_cfg));
-  cfg.serv_cell_cfg = make_default_serving_cell_config(cell_cfg, cell_idx, cfg.bwps.front());
+  cfg.serv_cell_cfg = make_default_serving_cell_config(cell_cfg, cell_idx, cfg.rrm, cfg.bwps.front());
   return cfg;
 }

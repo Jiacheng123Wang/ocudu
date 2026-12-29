@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,8 @@
 #include <optional>
 
 namespace ocudu {
+
+class ue_cell_configuration;
 
 struct pusch_config_params;
 struct pdsch_config_params;
@@ -30,10 +33,14 @@ struct sch_mcs_tbs {
 /// code rate is above 0.95.
 /// \param[in] nof_prbs Maximum number of PRBs available for the PUSCH transmission.
 /// \param[in] contains_dc Set to true if the transmission overlaps with the position of the DC.
+/// \param[in] nof_csi_rs_re Number of resource elements of the transmission occupied by CSI-RS.
 /// \return The MCS and TBS, if for these values the effective code rate does not exceed 0.95; else, it returns an empty
 /// optional object.
-std::optional<sch_mcs_tbs>
-compute_dl_mcs_tbs(const pdsch_config_params& pdsch_params, sch_mcs_index max_mcs, unsigned nof_prbs, bool contains_dc);
+std::optional<sch_mcs_tbs> compute_dl_mcs_tbs(const pdsch_config_params& pdsch_params,
+                                              sch_mcs_index              max_mcs,
+                                              unsigned                   nof_prbs,
+                                              bool                       contains_dc,
+                                              unsigned                   nof_csi_rs_re);
 
 /// Uplink modulation code scheme calculator errors.
 enum class compute_ul_mcs_tbs_error {
@@ -78,30 +85,30 @@ inline const char* to_string(compute_ul_mcs_tbs_error error)
 /// \brief Computes the PUSCH MCS and TBS such that the effective code rate does not exceed 0.95.
 ///
 /// \param[in] pusch_params PUSCH parameters needed to compute the MCS and TBS.
-/// \param[in] active_bwp_cfg Active BWP config.
+/// \param[in] ue_cell_cfg Configuration of the UE in the cell.
 /// \param[in] max_mcs Initial value to be applied for the MCS; the final MCS might be lowered if the effective
 /// code rate is above 0.95.
 /// \param[in] nof_prbs Maximum number of PRBs available for the PUSCH transmission.
 /// \param[in] contains_dc Set to true if the transmission overlaps with the position of the DC.
 /// \return The MCS and TBS, if the function converges into a valid code rate, otherwise an error.
-expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> compute_ul_mcs_tbs(const pusch_config_params& pusch_params,
-                                                                   const sched_bwp_config&    active_bwp_cfg,
-                                                                   sch_mcs_index              max_mcs,
-                                                                   unsigned                   nof_prbs,
-                                                                   bool                       contains_dc);
+expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> compute_ul_mcs_tbs(const pusch_config_params&   pusch_params,
+                                                                   const ue_cell_configuration& ue_cell_cfg,
+                                                                   sch_mcs_index                max_mcs,
+                                                                   unsigned                     nof_prbs,
+                                                                   bool                         contains_dc);
 
 /// \brief Determines the PUSCH TBS such that the effective code rate does not exceed 0.95.
 /// \param[in] pusch_params PUSCH parameters needed to compute the TBS.
-/// \param[in] active_bwp_cfg Active BWP config.
+/// \param[in] ue_cell_cfg Configuration of the UE in the cell.
 /// \param[in] mcs Value to be applied for the MCS.
 /// \param[in] nof_prbs Number of PRBs available for the PUSCH transmission.
 /// \param[in] contains_dc Set to true if the transmission overlaps with the position of the DC.
 /// \return TBS in bytes, in case the PUSCH code rate and paramters are valid; else, std::nullopt.
-std::optional<units::bytes> compute_ul_tbs(const pusch_config_params& pusch_params,
-                                           const sched_bwp_config&    active_bwp_cfg,
-                                           sch_mcs_index              mcs,
-                                           unsigned                   nof_prbs,
-                                           bool                       contains_dc);
+std::optional<units::bytes> compute_ul_tbs(const pusch_config_params&   pusch_params,
+                                           const ue_cell_configuration& ue_cell_cfg,
+                                           sch_mcs_index                mcs,
+                                           unsigned                     nof_prbs,
+                                           bool                         contains_dc);
 
 /// \brief Determines the PUSCH TBS without checking if the coderate is valid.
 /// \param[in] pusch_params PUSCH parameters needed to compute the TBS.
@@ -111,10 +118,10 @@ std::optional<units::bytes> compute_ul_tbs(const pusch_config_params& pusch_para
 units::bytes compute_ul_tbs_unsafe(const pusch_config_params& pusch_params, sch_mcs_index mcs, unsigned nof_prbs);
 
 /// \brief Determines if the selected MCS, TBS and number of PRBs leads to a valid effective code rate and UCI.
-bool is_pusch_effective_rate_valid(const pusch_config_params& pusch_cfg,
-                                   const sched_bwp_config&    active_bwp_cfg,
-                                   sch_mcs_index              mcs,
-                                   unsigned                   nof_prbs,
-                                   bool                       contains_dc);
+bool is_pusch_effective_rate_valid(const pusch_config_params&   pusch_cfg,
+                                   const ue_cell_configuration& ue_cell_cfg,
+                                   sch_mcs_index                mcs,
+                                   unsigned                     nof_prbs,
+                                   bool                         contains_dc);
 
 } // namespace ocudu

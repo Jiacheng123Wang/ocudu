@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -73,7 +74,12 @@ private:
   // This function is used in determining the k1 value to be applied when scheduling a PDSCH.
   //
   // \return The minimum distance in nof. slots to be maintained between PDSCH slot and its UCI HARQ ACK slot.
-  unsigned get_min_pdsch_to_ack_slot_distance(slot_point pdsch_slot, rnti_t rnti, unsigned min_k1, unsigned max_k1);
+  unsigned get_min_pdsch_to_ack_slot_distance(const cell_configuration& cell_cfg,
+                                              slot_point                pdsch_slot,
+                                              rnti_t                    rnti,
+                                              unsigned                  min_k1,
+                                              unsigned                  max_k1,
+                                              unsigned                  ntn_koffset);
 
   pucch_allocator& pucch_alloc;
 

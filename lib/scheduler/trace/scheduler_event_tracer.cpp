@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/instrumentation/traces/scheduler_event_tracer.h"
+#include "../logging/cell_event_tracer.h"
 #include "event_trace_writer_registry.h"
 #include "fbs/cell_event_generated.h"
+#include "trace_file_format.h"
 #include "ocudu/support/executors/task_executor.h"
 #include "ocudu/support/timers.h"
 #include <chrono>
@@ -27,6 +30,8 @@ public:
   {
     report_fatal_error_if_not(
         fptr.is_open(), "Failed to open scheduler cell tracer with path {} for cell {}", base_path, cell_index);
+    const auto header = make_trace_file_header();
+    fptr.write(reinterpret_cast<const char*>(header.data()), header.size());
   }
 
   ~file_trace_writer() override
@@ -72,16 +77,17 @@ private:
 /// Single cell event file writer registry.
 static std::unique_ptr<event_trace_writer_registry> registry;
 
-void schedtrace::init_tracer(const std::string&        dir_path,
-                             std::chrono::milliseconds flush_period,
-                             timer_manager&            timers,
-                             task_executor&            pool_executor)
+tracer_handle schedtrace::init(const std::string&        dir_path,
+                               std::chrono::milliseconds flush_period,
+                               timer_manager&            timers,
+                               task_executor&            pool_executor)
 {
   report_fatal_error_if_not(registry == nullptr, "Scheduler trace handling registry has already been initialized");
   registry = std::make_unique<event_trace_writer_registry>(
       flush_period, timers, pool_executor, [dir_path](du_cell_index_t cell_idx) {
         return std::make_unique<file_trace_writer>(dir_path, cell_idx);
       });
+  return tracer_handle{true};
 }
 
 std::unique_ptr<cell_event_tracer> schedtrace::create_cell_tracer(const ocudu::cell_configuration& cell_cfg)
@@ -94,7 +100,12 @@ std::unique_ptr<cell_event_tracer> schedtrace::create_cell_tracer(const ocudu::c
   return registry->create_cell_tracer(cell_cfg);
 }
 
-void schedtrace::close_tracer()
+void tracer_handle::reset()
 {
+  if (not std::exchange(active, false)) {
+    return;
+  }
+
+  registry->stop();
   registry = nullptr;
 }

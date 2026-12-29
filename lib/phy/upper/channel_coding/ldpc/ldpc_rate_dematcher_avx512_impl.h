@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,6 +31,9 @@ protected:
 
   // See interface for documentation.
   void deinterleave_qam256(span<log_likelihood_ratio> out, span<const log_likelihood_ratio> in) const override;
+
+  // See interface for documentation.
+  void deinterleave_qam1024(span<log_likelihood_ratio> out, span<const log_likelihood_ratio> in) const override;
 };
 
 } // namespace ocudu

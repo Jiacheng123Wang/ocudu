@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -42,6 +43,7 @@ add_executable(scheduler_test
         scheduler_pusch_repetition_test.cpp
         scheduler_ue_fallback_mode_test.cpp
         scheduler_ta_cmd_test.cpp
+        scheduler_ue_koffset_test.cpp
 		scheduler_multi_cell_test.cpp
 		scheduler_multi_slice_test.cpp
         scheduler_qos_test.cpp
@@ -49,6 +51,7 @@ add_executable(scheduler_test
         scheduler_multi_ue_test.cpp
         scheduler_ntn_koffset_test.cpp
 		scheduler_no_ue_test.cpp
+        scheduler_positioning_test.cpp
 )
 target_link_libraries(scheduler_test
         ocudu_sched

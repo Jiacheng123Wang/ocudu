@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/nrppa/nrppa_ies.h"
 #include "ocudu/nrppa/nrppa_e_cid.h"
 #include "ocudu/ocudulog/ocudulog.h"
@@ -28,7 +29,7 @@ byte_buffer pack_into_pdu(const T& msg, const char* context_name = nullptr)
   context_name = context_name == nullptr ? __FUNCTION__ : context_name;
   byte_buffer   pdu{};
   asn1::bit_ref bref{pdu};
-  if (msg.pack(bref) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
+  if (asn1::pack(bref, msg) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
     ocudulog::fetch_basic_logger("NRPPA").error("Failed to pack message in {} - discarding it", context_name);
     pdu.clear();
   }
@@ -197,7 +198,7 @@ inline asn1::nrppa::e_c_id_meas_result_s e_cid_meas_result_to_asn1(const nrppa_e
   asn1::nrppa::e_c_id_meas_result_s asn1_meas_result;
 
   // Serving cell id.
-  asn1_meas_result.serving_cell_id.ng_ra_ncell.set_nr_cell_id().from_number(meas_result.serving_cell_id.nci.value());
+  asn1_meas_result.serving_cell_id.ng_ran_cell.set_nr_cell_id().from_number(meas_result.serving_cell_id.nci.value());
   asn1_meas_result.serving_cell_id.plmn_id = meas_result.serving_cell_id.plmn_id.to_bytes();
 
   // Serving cell tac.
@@ -521,7 +522,7 @@ inline asn1::nrppa::prs_res_set_item_s prs_resource_set_item_to_asn1(const prs_r
   asn1::nrppa::prs_res_set_item_s asn1_prs_res_set_item;
 
   asn1_prs_res_set_item.prs_res_set_id = prs_res_set_item.prs_res_set_id;
-  asn1::string_to_enum(asn1_prs_res_set_item.subcarrier_spacing, to_string(prs_res_set_item.scs));
+  asn1::number_to_enum(asn1_prs_res_set_item.subcarrier_spacing, scs_to_khz(prs_res_set_item.scs));
   asn1_prs_res_set_item.pr_sbw    = prs_res_set_item.prs_bw;
   asn1_prs_res_set_item.start_prb = prs_res_set_item.start_prb;
   asn1_prs_res_set_item.point_a   = prs_res_set_item.point_a;
@@ -590,8 +591,8 @@ inline asn1::nrppa::ssb_info_item_s ssb_info_item_to_asn1(const ssb_info_item_t&
 
   // Fill SSB config.
   asn1_ssb_info_item.ssb_cfg.ssb_freq = ssb_info_item.ssb_cfg.ssb_freq;
-  asn1::string_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing,
-                       to_string(ssb_info_item.ssb_cfg.ssb_subcarrier_spacing));
+  asn1::number_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing,
+                       scs_to_khz(ssb_info_item.ssb_cfg.ssb_subcarrier_spacing));
   asn1_ssb_info_item.ssb_cfg.ssb_tx_pwr = ssb_info_item.ssb_cfg.ssb_tx_pwr;
   asn1::number_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_periodicity, to_underlying(ssb_info_item.ssb_cfg.ssb_period));
   asn1_ssb_info_item.ssb_cfg.ssb_half_frame_offset = ssb_info_item.ssb_cfg.ssb_half_frame_offset;
@@ -656,9 +657,9 @@ spatial_direction_info_to_asn1(const spatial_direction_info_t& spatial_direction
         asn1_prs_angle_item.nr_prs_elevation_fine         = prs_angle.nr_prs_elevation_fine.value();
       }
 
-      asn1::protocol_ext_field_s<asn1::nrppa::prs_angle_item_ext_ies_o> asn1_ie_exts_item;
-      asn1_ie_exts_item.value().prs_res_id() = prs_angle.prs_res_id;
-      asn1_prs_angle_item.ie_exts.push_back(asn1_ie_exts_item);
+      asn1_prs_angle_item.ie_exts_present            = true;
+      asn1_prs_angle_item.ie_exts.prs_res_id_present = true;
+      asn1_prs_angle_item.ie_exts.prs_res_id         = prs_angle.prs_res_id;
 
       asn1_nr_prs_beam_info_item.prs_angle.push_back(asn1_prs_angle_item);
     }
@@ -786,10 +787,10 @@ geographical_coordinates_to_asn1(const geographical_coordinates_t& geographical_
 
     // Fill accuracy.
     if (std::holds_alternative<ng_ran_access_point_position_t>(trp_position_direct.accuracy)) {
-      asn1_trp_position_direct.accuracy.trp_position() =
+      asn1_trp_position_direct.accuracy.set_trp_position() =
           ng_ran_access_point_position_to_asn1(std::get<ng_ran_access_point_position_t>(trp_position_direct.accuracy));
     } else {
-      asn1_trp_position_direct.accuracy.trph_aposition() = ng_ran_high_accuracy_access_point_position_to_asn1(
+      asn1_trp_position_direct.accuracy.set_trph_aposition() = ng_ran_high_accuracy_access_point_position_to_asn1(
           std::get<ng_ran_high_accuracy_access_point_position_t>(trp_position_direct.accuracy));
     }
   }
@@ -911,7 +912,7 @@ inline asn1::nrppa::trp_beam_ant_info_s trp_beam_ant_info_to_asn1(const trp_beam
         std::get<uint32_t>(trp_beam_ant_info.choice_trp_beam_ant_info_item);
   } else {
     asn1::nrppa::trp_beam_ant_explicit_info_s& asn1_trp_beam_ant_explicit_info =
-        asn1_trp_beam_ant_info.choice_trp_beam_ant_info_item.set_explicit_type();
+        asn1_trp_beam_ant_info.choice_trp_beam_ant_info_item.set_explicit_value();
     const trp_beam_ant_explicit_info_t& trp_beam_ant_explicit_info =
         std::get<trp_beam_ant_explicit_info_t>(trp_beam_ant_info.choice_trp_beam_ant_info_item);
 
@@ -995,7 +996,7 @@ inline asn1::nrppa::trp_info_list_trp_resp_item_s_ trp_information_list_trp_resp
     }
 
     if (std::holds_alternative<prs_cfg_t>(trp_info_type_resp_item)) {
-      asn1::nrppa::prs_cfg_s asn1_prs_cfg = asn1_trp_info_type_resp_item.set_prs_cfg();
+      asn1::nrppa::prs_cfg_s& asn1_prs_cfg = asn1_trp_info_type_resp_item.set_prs_cfg();
 
       for (const auto& prs_resource_set_item : std::get<prs_cfg_t>(trp_info_type_resp_item).prs_res_set_list) {
         asn1_prs_cfg.prs_res_set_list.push_back(prs_resource_set_item_to_asn1(prs_resource_set_item));
@@ -1065,7 +1066,7 @@ inline ssb_info_t asn1_to_ssb_info(const asn1::nrppa::ssb_info_s& asn1_ssb_info)
     // Fill SSB configuration.
     ssb_info_item.ssb_cfg.ssb_freq = asn1_ssb_info_item.ssb_cfg.ssb_freq;
     ssb_info_item.ssb_cfg.ssb_subcarrier_spacing =
-        to_subcarrier_spacing(std::to_string(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing.to_number()));
+        khz_to_scs(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing.to_number());
     ssb_info_item.ssb_cfg.ssb_tx_pwr = asn1_ssb_info_item.ssb_cfg.ssb_tx_pwr;
     ssb_info_item.ssb_cfg.ssb_period = ssb_periodicity(asn1_ssb_info_item.ssb_cfg.ssb_periodicity.to_number());
     ssb_info_item.ssb_cfg.ssb_half_frame_offset = asn1_ssb_info_item.ssb_cfg.ssb_half_frame_offset;
@@ -1219,7 +1220,7 @@ inline srs_configuration_t asn1_to_srs_configuration(const asn1::nrppa::srs_conf
     for (const auto& asn1_carrier : asn1_srs_carrier_list_item.ul_ch_bw_per_scs_list) {
       scs_specific_carrier carrier;
       carrier.offset_to_carrier = asn1_carrier.offset_to_carrier;
-      carrier.scs               = to_subcarrier_spacing(std::to_string(asn1_carrier.subcarrier_spacing.to_number()));
+      carrier.scs               = khz_to_scs(asn1_carrier.subcarrier_spacing.to_number());
       carrier.carrier_bandwidth = asn1_carrier.carrier_bw;
       srs_carrier_list_item.ul_ch_bw_per_scs_list.push_back(carrier);
     }
@@ -1227,7 +1228,7 @@ inline srs_configuration_t asn1_to_srs_configuration(const asn1::nrppa::srs_conf
     // Fill active UL BWP.
     srs_carrier_list_item.active_ul_bwp.location_and_bw = asn1_srs_carrier_list_item.active_ul_bwp.location_and_bw;
     srs_carrier_list_item.active_ul_bwp.scs =
-        to_subcarrier_spacing(std::to_string(asn1_srs_carrier_list_item.active_ul_bwp.subcarrier_spacing.to_number()));
+        khz_to_scs(asn1_srs_carrier_list_item.active_ul_bwp.subcarrier_spacing.to_number());
     if (asn1_srs_carrier_list_item.active_ul_bwp.cp.value == asn1::nrppa::active_ul_bwp_s::cp_opts::options::normal) {
       srs_carrier_list_item.active_ul_bwp.cp = cyclic_prefix::options::NORMAL;
     } else {
@@ -1471,7 +1472,9 @@ inline expected<nr_cell_global_id_t> cgi_from_asn1(const asn1::nrppa::cgi_nr_s& 
   return nr_cell_global_id_t{plmn.value(), nci.value()};
 }
 
-inline trp_meas_request_item_t
+/// \brief Converts an ASN.1 TRP Measurement Request Item.
+/// \return The TRP measurement request item, or std::nullopt if its NR CGI is invalid.
+inline std::optional<trp_meas_request_item_t>
 asn1_to_trp_meas_request_item(const asn1::nrppa::trp_meas_request_item_s& asn1_trp_meas_request_item)
 {
   trp_meas_request_item_t trp_meas_request_item;
@@ -1481,8 +1484,9 @@ asn1_to_trp_meas_request_item(const asn1::nrppa::trp_meas_request_item_s& asn1_t
 
   // Fill search window info.
   if (asn1_trp_meas_request_item.search_win_info_present) {
-    trp_meas_request_item.search_win_info = {asn1_trp_meas_request_item.search_win_info.expected_propagation_delay,
-                                             asn1_trp_meas_request_item.search_win_info.delay_uncertainty};
+    trp_meas_request_item.search_win_info = {
+        asn1_trp_meas_request_item.search_win_info.expected_propagation_delay,
+        static_cast<uint8_t>(asn1_trp_meas_request_item.search_win_info.delay_uncertainty)};
   }
 
   // Fill IE exts.
@@ -1490,8 +1494,9 @@ asn1_to_trp_meas_request_item(const asn1::nrppa::trp_meas_request_item_s& asn1_t
     // Fill CGI NR.
     if (asn1_trp_meas_request_item.ie_exts.cell_id_present) {
       expected<nr_cell_global_id_t> cgi = cgi_from_asn1(asn1_trp_meas_request_item.ie_exts.cell_id);
-      ocudu_assert(cgi.has_value(), "Received invalid CGI NR");
-
+      if (not cgi.has_value()) {
+        return std::nullopt;
+      }
       trp_meas_request_item.cgi_nr = cgi.value();
     }
 

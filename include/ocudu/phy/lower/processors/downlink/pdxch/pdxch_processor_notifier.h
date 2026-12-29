@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -29,6 +30,7 @@ public:
   ///
   /// \param[in] context Context in which the resource grid is not available.
   /// \sa lower_phy_rg_handler::handle_resource_grid.
+  /// \warning Do not synchronously stop the PDxCH processor from this notification.
   virtual void on_pdxch_request_late(const resource_grid_context& context) = 0;
 };
 

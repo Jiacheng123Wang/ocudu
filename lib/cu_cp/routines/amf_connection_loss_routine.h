@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "../logical_cell_manager.h"
 #include "../ue_manager/ue_manager_impl.h"
 #include "ocudu/support/async/async_task.h"
+#include <set>
 #include <utility>
 
 namespace ocudu::ocucp {
@@ -31,9 +33,14 @@ public:
   void operator()(coro_context<async_task<void>>& ctx);
 
 private:
-  const cu_cp_amf_index_t           amf_index;
-  const cu_cp_configuration&        cu_cp_cfg;
-  std::vector<plmn_identity>        plmns;
+  const cu_cp_amf_index_t    amf_index;
+  const cu_cp_configuration& cu_cp_cfg;
+  /// PLMNs that the CU-CP configures for the disconnected AMF.
+  std::vector<plmn_identity> plmns;
+  /// PLMNs that no connected AMF serves after the disconnection.
+  std::vector<plmn_identity> lost_plmns;
+  /// PLMNs that a connected AMF serves after the disconnection.
+  std::set<plmn_identity>           connected_plmns;
   du_processor_repository&          du_db;
   logical_cell_manager&             logical_cells;
   cu_cp_ue_context_release_handler& ue_release_handler;

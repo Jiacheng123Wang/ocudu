@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -36,7 +37,7 @@ reestablishment_context_modification_routine::reestablishment_context_modificati
 {
 }
 
-void reestablishment_context_modification_routine::operator()(coro_context<async_task<bool>>& ctx)
+void reestablishment_context_modification_routine::operator()(coro_context<async_task<rrc_procedure_outcome>>& ctx)
 {
   CORO_BEGIN(ctx);
 
@@ -55,7 +56,13 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
     if (!generate_ue_context_modification_request(
             ue_context_mod_request, bearer_context_modification_response.pdu_session_resource_modified_list)) {
       logger.warning("ue={}: \"{}\" failed to modify bearer at CU-UP", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
+    }
+
+    // Store the UL F1-U tunnels that the CU-UP allocated for the reestablished UE, so that a later handover gives
+    // the target DU these tunnels and not the ones of the old UE.
+    for (const f1ap_drb_to_modify& drb : ue_context_mod_request.drbs_to_be_modified_list) {
+      up_resource_mng.update_drb_ul_tnl_info(drb.drb_id, drb.uluptnl_info_list);
     }
 
     bearer_context_modification_request = {};
@@ -64,6 +71,23 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
   {
     // Prepare UE Context Modification Request and call F1 notifier.
     ue_context_mod_request.ue_index = ue_index;
+    // Add the ongoing location measurements of the UE. The UE releases its measurement gaps at the reestablishment
+    // (TS 38.331 section 5.3.7.5), so the DU configures them again.
+    if (std::optional<byte_buffer> location_meas_info = rrc_ue->get_packed_location_meas_info()) {
+      ue_context_mod_request.cu_to_du_rrc_info.emplace().ie_exts.emplace().location_meas_info =
+          std::move(location_meas_info);
+    }
+    // Regenerate the measurement configuration of the UE from the one of the old UE. It is sent to the DU here and to
+    // the UE in the RRC Reconfiguration below. The old configuration is kept, as the UE still holds it and the RRC
+    // Reconfiguration must carry its removals.
+    old_meas_cfg = rrc_ue->get_meas_config();
+    if (byte_buffer packed_meas_cfg = rrc_ue->get_packed_meas_config(); !packed_meas_cfg.empty()) {
+      if (!ue_context_mod_request.cu_to_du_rrc_info.has_value()) {
+        ue_context_mod_request.cu_to_du_rrc_info.emplace();
+      }
+      ue_context_mod_request.cu_to_du_rrc_info->meas_cfg = std::move(packed_meas_cfg);
+      ue_context_mod_request.serving_cell_mo             = rrc_ue->get_serving_cell_mo();
+    }
 
     CORO_AWAIT_VALUE(ue_context_modification_response,
                      f1ap_ue_ctxt_mng.handle_ue_context_modification_request(ue_context_mod_request));
@@ -75,7 +99,7 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
                                               up_resource_mng,
                                               true)) {
       logger.warning("ue={}: \"{}\" failed to modify UE context at DU", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
 
     // Store updated cell group config.
@@ -96,7 +120,7 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
     if (!generate_ue_context_modification_request(
             ue_context_mod_request, bearer_context_modification_response.pdu_session_resource_modified_list)) {
       logger.warning("ue={}: \"{}\" failed to modify bearer at CU-UP", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
   }
 
@@ -126,7 +150,7 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
                                   {} /* No DRB to be removed */,
                                   ue_context_modification_response.du_to_cu_rrc_info,
                                   {},
-                                  {} /* TODO: include meas config in context*/,
+                                  rrc_ue->generate_meas_config(old_meas_cfg),
                                   true /* Reestablish SRBs */,
                                   true /* Reestablish DRBs */,
                                   std::nullopt /* don't update keys */,
@@ -134,19 +158,24 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
                                   std::nullopt,
                                   logger)) {
         logger.warning("ue={}: \"{}\" Failed to fill RrcReconfiguration", ue_index, name());
-        CORO_EARLY_RETURN(false);
+        CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
       }
     }
 
     CORO_AWAIT_VALUE(rrc_reconfig_result, rrc_ue->handle_rrc_reconfiguration_request(rrc_reconfig_args));
 
     // Handle RRC Reconfiguration result.
-    if (not rrc_reconfig_result) {
+    if (rrc_reconfig_result == rrc_procedure_outcome::cancelled) {
+      // A cancel means that a newer RRC Reestablishment takes over the UE context.
+      logger.info("ue={}: \"{}\" RRC reconfiguration cancelled", ue_index, name());
+      CORO_EARLY_RETURN(rrc_procedure_outcome::cancelled);
+    }
+    if (rrc_reconfig_result != rrc_procedure_outcome::success) {
       logger.warning("ue={}: \"{}\" RRC reconfiguration failed", ue_index, name());
       // Notify NGAP to request UE context release from AMF.
       ue_task_sched.schedule_async_task(cu_cp_notifier.handle_ue_context_release(
           {ue_index, {}, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason}));
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
   }
 
@@ -159,7 +188,7 @@ void reestablishment_context_modification_routine::operator()(coro_context<async
   logger.debug("ue={}: \"{}\" finished successfully...", ue_index, name());
 
   // We are done.
-  CORO_RETURN(true);
+  CORO_RETURN(rrc_procedure_outcome::success);
 }
 
 bool reestablishment_context_modification_routine::generate_bearer_context_modification_request_for_new_ul_tnl()

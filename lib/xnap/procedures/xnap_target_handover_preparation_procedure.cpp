@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "xn_handover_asn1_helpers.h"
 #include "ocudu/asn1/xnap/common.h"
 #include "ocudu/asn1/xnap/xnap_pdu_contents.h"
+#include "ocudu/support/ocudu_assert.h"
 #include "ocudu/xnap/xnap_message.h"
 #include <variant>
 
@@ -121,8 +123,8 @@ bool xnap_target_handover_preparation_procedure::send_handover_request_ack(cu_cp
   // Fill UE IDs.
   // This is sent from the target to the source, so the source UE ID is the peer XNAP UE ID and the target UE ID is the
   // local XNAP UE ID.
-  ho_request_ack->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(target_xnap_ue_id);
-  ho_request_ack->target_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
+  ho_request_ack->source_ng_ran_node_ue_xnap_id = to_underlying(target_xnap_ue_id);
+  ho_request_ack->target_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
 
   // TS 38.423 Section 8.2.1: if the request contained Conditional Handover Information Request IE,
   // the target shall include Conditional Handover Information Acknowledge IE in the response.
@@ -147,11 +149,13 @@ void xnap_target_handover_preparation_procedure::send_handover_preparation_failu
   xnap_msg.pdu.set_unsuccessful_outcome();
   xnap_msg.pdu.unsuccessful_outcome().load_info_obj(ASN1_XNAP_ID_HO_PREP);
 
-  handover_preparation_failure_to_asn1(xnap_msg.pdu.unsuccessful_outcome().value.ho_prep_fail(), ho_failure);
+  const bool has_xnap_cause =
+      handover_preparation_failure_to_asn1(xnap_msg.pdu.unsuccessful_outcome().value.ho_prep_fail(), ho_failure);
+  ocudu_assert(has_xnap_cause, "ue={}: Handover Preparation Failure without an XnAP cause", ho_failure.ue_index);
 
   auto& ho_fail = xnap_msg.pdu.unsuccessful_outcome().value.ho_prep_fail();
   // This is sent from the target to the source, so the source UE ID is the peer XNAP UE ID.
-  ho_fail->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(target_xnap_ue_id);
+  ho_fail->source_ng_ran_node_ue_xnap_id = to_underlying(target_xnap_ue_id);
 
   // Forward message to Xn-C peer.
   if (!tx_notifier.on_new_message(xnap_msg)) {
@@ -165,6 +169,7 @@ bool xnap_target_handover_preparation_procedure::prepare_execution_context(const
   execution_context.xnc_index = xnc_index;
   execution_context.ue_index  = ho_ack.ue_index;
   execution_context.amf_ue_id = request.ue_context_info_ho_request.amf_ue_id;
+  execution_context.guami     = request.guami;
   for (const auto& variant_pdu_session_item : ho_ack.pdu_session_res_admitted_list) {
     if (!std::holds_alternative<cu_cp_xn_pdu_session_res_admitted_item>(variant_pdu_session_item)) {
       return false;

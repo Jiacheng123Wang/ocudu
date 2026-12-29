@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,9 +15,10 @@
 #include "ue/rrc_asn1_converters.h"
 #include "ue/rrc_measurement_types_asn1_converters.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/rrc_nr/dl_ccch_msg.h"
 #include "ocudu/asn1/rrc_nr/dl_dcch_msg_ies.h"
+#include "ocudu/asn1/rrc_nr/ul_ccch1_msg.h"
 #include "ocudu/asn1/rrc_nr/ul_ccch_msg.h"
 #include "ocudu/ran/rb_id.h"
 #include "ocudu/support/ocudu_assert.h"
@@ -29,11 +31,19 @@ using namespace asn1::rrc_nr;
 
 void rrc_ue_impl::handle_ul_ccch_pdu(byte_buffer pdu, rnti_t c_rnti)
 {
+  // A 64 bit Msg3 is an UL-CCCH1 message, see TS 38.331 section 6.2.1. It has to be decoded with the same grammar
+  // that rrc_du_impl::get_rrc_resume_context() used to select this UE context: read as UL-CCCH, an
+  // RRCResumeRequest1 passes as an RRCSetupRequest and its ResumeMAC-I would never be verified.
+  if (pdu.length() > ul_ccch_msg_max_size_bytes) {
+    handle_ul_ccch1_pdu(std::move(pdu), c_rnti);
+    return;
+  }
+
   // Parse UL-CCCH.
   ul_ccch_msg_s ul_ccch_msg;
   {
     asn1::cbit_ref bref(pdu);
-    if (ul_ccch_msg.unpack(bref) != asn1::OCUDUASN_SUCCESS or
+    if (asn1::unpack(ul_ccch_msg, bref) != asn1::OCUDUASN_SUCCESS or
         ul_ccch_msg.msg.type().value != ul_ccch_msg_type_c::types_opts::c1) {
       logger.log_error(pdu.begin(), pdu.end(), "Failed to unpack CCCH UL PDU");
       on_ue_release_required(ngap_cause_radio_network_t::unspecified);
@@ -61,14 +71,41 @@ void rrc_ue_impl::handle_ul_ccch_pdu(byte_buffer pdu, rnti_t c_rnti)
   }
 }
 
+void rrc_ue_impl::handle_ul_ccch1_pdu(byte_buffer pdu, rnti_t c_rnti)
+{
+  // Parse UL-CCCH1.
+  ul_ccch1_msg_s ul_ccch1_msg;
+  {
+    asn1::cbit_ref bref(pdu);
+    if (asn1::unpack(ul_ccch1_msg, bref) != asn1::OCUDUASN_SUCCESS or
+        ul_ccch1_msg.msg.type().value != ul_ccch1_msg_type_c::types_opts::c1) {
+      logger.log_error(pdu.begin(), pdu.end(), "Failed to unpack CCCH1 UL PDU");
+      on_ue_release_required(ngap_cause_radio_network_t::unspecified);
+      return;
+    }
+  }
+
+  // Log Rx message.
+  log_rrc_message(logger, Rx, pdu, ul_ccch1_msg, srb_id_t::srb0, "CCCH1 UL");
+
+  // Handle message.
+  switch (ul_ccch1_msg.msg.c1().type().value) {
+    case ul_ccch1_msg_type_c::c1_c_::types_opts::rrc_resume_request1:
+      handle_rrc_resume_request1(ul_ccch1_msg.msg.c1().rrc_resume_request1(), c_rnti);
+      break;
+    default:
+      logger.log_error("Unsupported CCCH1 UL message type");
+      on_ue_release_required(ngap_cause_radio_network_t::unspecified);
+  }
+}
+
 void rrc_ue_impl::handle_rrc_setup_request(const asn1::rrc_nr::rrc_setup_request_s& request_msg)
 {
-  // Notify metrics about attempted RRC connection establishment.
-  metrics_notifier.on_attempted_rrc_connection_establishment(
-      asn1_to_establishment_cause(request_msg.rrc_setup_request.establishment_cause.value));
+  const establishment_cause_t establishment_cause =
+      asn1_to_establishment_cause(request_msg.rrc_setup_request.establishment_cause.value);
 
   // Perform various checks to make sure we can serve the RRC Setup Request.
-  if (not cu_cp_notifier.on_ue_setup_request()) {
+  if (not cu_cp_notifier.on_ue_setup_request(establishment_cause)) {
     logger.log_warning("Sending Connection Reject. Cause: RRC connections not allowed");
     metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
     on_ue_release_required(ngap_cause_radio_network_t::unspecified);
@@ -117,21 +154,38 @@ void rrc_ue_impl::handle_rrc_setup_request(const asn1::rrc_nr::rrc_setup_request
 
 void rrc_ue_impl::handle_rrc_reest_request(const asn1::rrc_nr::rrc_reest_request_s& msg)
 {
-  // Notify metrics about attempted RRC connection reestablishment.
-  metrics_notifier.on_attempted_rrc_connection_reestablishment();
-
   // If the DU to CU container is missing, assume the DU can't serve the UE, so the CU-CP should reject the UE, see
   // TS 38.473 section 8.4.1.2.
   if (du_to_cu_container.empty()) {
-    // Notify the CU-CP about the reestablishment. This will return the old RRC UE context if it exists and will also
-    // cancel an possibly ongoing handover transaction for the old UE.
-    rrc_ue_reestablishment_context_response old_ue_reest_context = cu_cp_notifier.on_rrc_reestablishment_request(
-        msg.rrc_reest_request.ue_id.pci, to_rnti(msg.rrc_reest_request.ue_id.c_rnti));
+    // Look up the old RRC UE context in the CU-CP.
+    rrc_ue_reestablishment_context_response old_ue_reest_context =
+        cu_cp_notifier.on_rrc_reestablishment_request(msg.rrc_reest_request.ue_id.pci,
+                                                      to_rnti(msg.rrc_reest_request.ue_id.c_rnti),
+                                                      asn1_to_reest_cause(msg.rrc_reest_request.reest_cause.value));
 
-    // Release the old UE.
-    logger.log_debug("Requesting UE context release for old_ue={}", old_ue_reest_context.ue_index);
-    cu_cp_notifier.on_rrc_reestablishment_failure(
-        {.ue_index = old_ue_reest_context.ue_index, .cause = ngap_cause_radio_network_t::unspecified});
+    if (old_ue_reest_context.ue_index != cu_cp_ue_index_t::invalid) {
+      // Release the old UE only if the ShortMAC-I verifies (TS 33.501 section 6.11), whether it is fully attached or
+      // not, as in the RRC Setup fallback.
+      const bool release_old_ue =
+          not old_ue_reest_context.reestablishment_ongoing and
+          verify_short_mac_i(to_short_mac_i(msg.rrc_reest_request.ue_id.short_mac_i.to_number()),
+                             msg.rrc_reest_request.ue_id.pci,
+                             to_rnti(msg.rrc_reest_request.ue_id.c_rnti),
+                             context.cell.cgi.nci,
+                             old_ue_reest_context.sec_context,
+                             logger);
+      if (release_old_ue) {
+        logger.log_debug("Requesting UE context release for old_ue={}", old_ue_reest_context.ue_index);
+        cu_cp_notifier.on_rrc_reestablishment_failure(
+            {.ue_index = old_ue_reest_context.ue_index, .cause = ngap_cause_radio_network_t::unspecified});
+      } else {
+        logger.log_info("Keeping old_ue={}. Cause: {}",
+                        old_ue_reest_context.ue_index,
+                        old_ue_reest_context.reestablishment_ongoing
+                            ? "Reestablishment is already ongoing"
+                            : "RRC Reestablishment Request could not be verified");
+      }
+    }
 
     // Reject and release the new UE.
     logger.log_warning("Sending rrcReject. Cause: DU is not able to serve the UE");
@@ -162,9 +216,6 @@ void rrc_ue_impl::handle_rrc_resume_request(const asn1::rrc_nr::rrc_resume_reque
   if (du_to_cu_container.empty()) {
     // Reject and release the UE.
     logger.log_warning("Sending rrcReject. Cause: DU is not able to serve the UE");
-    // Notify metrics about RRC connection resume followed by network release.
-    metrics_notifier.on_rrc_connection_resume_followed_by_network_release(
-        asn1_to_resume_cause(msg.rrc_resume_request.resume_cause));
 
     on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     return;
@@ -226,10 +277,22 @@ void rrc_ue_impl::handle_rrc_resume_request(const asn1::rrc_nr::rrc_resume_reque
                                                                            context_retrieval_required));
 }
 
+void rrc_ue_impl::handle_rrc_resume_request1(const asn1::rrc_nr::rrc_resume_request1_s& msg, rnti_t c_rnti)
+{
+  // The resume handling only reads the ResumeMAC-I and the resume cause, which both forms of the request carry with
+  // the same encoding. The I-RNTI was already resolved by the CU-CP when it selected this UE context for the Msg3.
+  rrc_resume_request_s request;
+  request.rrc_resume_request.resume_mac_i = msg.rrc_resume_request1.resume_mac_i;
+  request.rrc_resume_request.resume_cause = msg.rrc_resume_request1.resume_cause;
+  handle_rrc_resume_request(request, c_rnti);
+}
+
 void rrc_ue_impl::stop()
 {
   if (event_mng != nullptr) {
-    event_mng->transactions.stop();
+    // Report the stop as a failure. A cancel means that an RRC Reestablishment takes over the UE context.
+    // Note: A cancelled procedure may remove the UE in-line, so nothing of the RRC UE is accessed after this call.
+    event_mng->transactions.stop(protocol_transaction_failure::abnormal);
   }
 }
 
@@ -239,7 +302,7 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
   ul_dcch_msg_s ul_dcch_msg;
   {
     asn1::cbit_ref bref(rrc_pdu);
-    if (ul_dcch_msg.unpack(bref) != asn1::OCUDUASN_SUCCESS or
+    if (asn1::unpack(ul_dcch_msg, bref) != asn1::OCUDUASN_SUCCESS or
         (ul_dcch_msg.msg.type().value != ul_dcch_msg_type_c::types_opts::c1 and
          ul_dcch_msg.msg.type().value != ul_dcch_msg_type_c::types_opts::msg_class_ext)) {
       logger.log_error(rrc_pdu.begin(), rrc_pdu.end(), "Failed to unpack DCCH UL PDU");
@@ -270,10 +333,12 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
   switch (ul_dcch_msg.msg.c1().type().value) {
     case ul_dcch_msg_type_c::c1_c_::types_opts::options::ul_info_transfer:
       // P=+ AI=- CI=-
-      handle_ul_info_transfer(ul_dcch_msg.msg.c1().ul_info_transfer().crit_exts.ul_info_transfer());
+      handle_ul_info_transfer(ul_dcch_msg.msg.c1().ul_info_transfer());
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::rrc_setup_complete:
       // P=+ AI=NA CI=NA
+      // AS security is not active yet, so the RLF report is requested after Security Mode Complete.
+      context.rlf_report_request_pending |= has_rlf_info_available(ul_dcch_msg.msg.c1().rrc_setup_complete());
       handle_rrc_transaction_complete(ul_dcch_msg, ul_dcch_msg.msg.c1().rrc_setup_complete().rrc_transaction_id);
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::security_mode_complete:
@@ -299,7 +364,9 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::rrc_recfg_complete:
       // P=+ AI=- CI=- (Info: Unprotected in response to RRCConnectionReconfiguration prior to security activation.)
+      context.rlf_report_request_pending |= has_rlf_info_available(ul_dcch_msg.msg.c1().rrc_recfg_complete());
       handle_rrc_transaction_complete(ul_dcch_msg, ul_dcch_msg.msg.c1().rrc_recfg_complete().rrc_transaction_id);
+      request_rlf_report();
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::rrc_reest_complete:
       // P=- AI=- CI=-
@@ -307,7 +374,9 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
         handle_illegal_pdu_integrity(ul_dcch_msg.msg.c1().type().to_string(), integrity_verified);
         return;
       }
+      context.rlf_report_request_pending |= has_rlf_info_available(ul_dcch_msg.msg.c1().rrc_reest_complete());
       handle_rrc_transaction_complete(ul_dcch_msg, ul_dcch_msg.msg.c1().rrc_reest_complete().rrc_transaction_id);
+      request_rlf_report();
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::rrc_resume_complete:
       // P=- AI=- CI=-
@@ -315,7 +384,9 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
         handle_illegal_pdu_integrity(ul_dcch_msg.msg.c1().type().to_string(), integrity_verified);
         return;
       }
+      context.rlf_report_request_pending |= has_rlf_info_available(ul_dcch_msg.msg.c1().rrc_resume_complete());
       handle_rrc_transaction_complete(ul_dcch_msg, ul_dcch_msg.msg.c1().rrc_resume_complete().rrc_transaction_id);
+      request_rlf_report();
       break;
     case ul_dcch_msg_type_c::c1_c_::types_opts::meas_report:
       // P=- AI=- CI=- (Info: Never sent unprotected to protect privacy of the UE.)
@@ -324,6 +395,14 @@ void rrc_ue_impl::handle_pdu(const srb_id_t srb_id, byte_buffer rrc_pdu, bool in
         return;
       }
       handle_measurement_report(ul_dcch_msg.msg.c1().meas_report());
+      break;
+    case ul_dcch_msg_type_c::c1_c_::types_opts::location_meas_ind:
+      // P=- AI=- CI=- (Info: The UE sends it only after AS security activation, TS 38.331 section 5.5.6.1.)
+      if (!integrity_verified) {
+        handle_illegal_pdu_integrity(ul_dcch_msg.msg.c1().type().to_string(), integrity_verified);
+        return;
+      }
+      handle_location_measurement_indication(ul_dcch_msg.msg.c1().location_meas_ind());
       break;
     default:
       logger.log_error("Unsupported DCCH UL message type");
@@ -383,20 +462,32 @@ void rrc_ue_impl::handle_security_mode_complete(const asn1::rrc_nr::security_mod
   srb1.enable_tx_security(security::integrity_enabled::on, security::ciphering_enabled::on, sec_cfg);
 }
 
-void rrc_ue_impl::handle_ul_info_transfer(const ul_info_transfer_ies_s& ul_info_transfer)
+void rrc_ue_impl::handle_ul_info_transfer(const ul_info_transfer_s& msg)
 {
-  cu_cp_ul_nas_transport ul_nas_msg      = {};
-  ul_nas_msg.ue_index                    = context.ue_index;
-  ul_nas_msg.nas_pdu                     = ul_info_transfer.ded_nas_msg.copy();
-  ul_nas_msg.user_location_info.nr_cgi   = {context.plmn_id, context.cell.cgi.nci};
-  ul_nas_msg.user_location_info.tai      = {context.plmn_id, context.cell.tac};
+  if (msg.crit_exts.type().value != ul_info_transfer_s::crit_exts_c_::types_opts::ul_info_transfer) {
+    logger.log_warning("Ignoring ULInformationTransfer. Cause: Unsupported critical extension");
+    return;
+  }
+
+  on_ul_nas_pdu(msg.crit_exts.ul_info_transfer().ded_nas_msg.copy());
+}
+
+void rrc_ue_impl::on_ul_nas_pdu(byte_buffer nas_pdu)
+{
+  cu_cp_ul_nas_transport ul_nas_msg = {};
+  ul_nas_msg.ue_index               = context.ue_index;
+  ul_nas_msg.nas_pdu                = std::move(nas_pdu);
+  // A UE that arrived by handover or reestablishment skipped the RRC setup, so the PLMN comes from the CU-CP UE.
+  const plmn_identity plmn               = cu_cp_ue_notifier.get_plmn();
+  ul_nas_msg.user_location_info.nr_cgi   = {plmn, context.cell.cgi.nci};
+  ul_nas_msg.user_location_info.tai      = {plmn, context.cell.tac};
   ul_nas_msg.user_location_info.tac_list = context.cell.tac_list;
   fill_ue_derived_location(ul_nas_msg.user_location_info);
 
   if (!ngap_notifier.on_ul_nas_transport_message(ul_nas_msg)) {
     logger.log_info(
         "Requesting UE release. Cause: Received unexpected UL NAS Transport message and failed to forward it to NGAP");
-    cancel_all_transactions();
+    cancel_all_transactions(protocol_transaction_failure::abnormal);
     on_ue_release_required(cause_protocol_t::msg_not_compatible_with_receiver_state);
     return;
   }
@@ -404,6 +495,11 @@ void rrc_ue_impl::handle_ul_info_transfer(const ul_info_transfer_ies_s& ul_info_
 
 void rrc_ue_impl::handle_measurement_report(const asn1::rrc_nr::meas_report_s& msg)
 {
+  if (msg.crit_exts.type().value != meas_report_s::crit_exts_c_::types_opts::meas_report) {
+    logger.log_warning("Ignoring MeasurementReport. Cause: Unsupported critical extension");
+    return;
+  }
+
   store_coarse_ue_location(context.coarse_location,
                            msg.crit_exts.meas_report().meas_results.coarse_location_info_r17,
                            cu_cp_notifier,
@@ -414,6 +510,36 @@ void rrc_ue_impl::handle_measurement_report(const asn1::rrc_nr::meas_report_s& m
       asn1_to_measurement_results(msg.crit_exts.meas_report().meas_results, ocudulog::fetch_basic_logger("RRC"));
   // Send measurement results to cell measurement manager.
   measurement_notifier.on_measurement_report(meas_results);
+}
+
+void rrc_ue_impl::handle_location_measurement_indication(const asn1::rrc_nr::location_meas_ind_s& msg)
+{
+  if (msg.crit_exts.type().value != location_meas_ind_s::crit_exts_c_::types_opts::location_meas_ind) {
+    logger.log_warning("Ignoring LocationMeasurementIndication. Cause: Unsupported critical extension");
+    return;
+  }
+
+  const auto& meas_ind = msg.crit_exts.location_meas_ind().meas_ind;
+  if (meas_ind.type().value == asn1::setup_release_opts::release) {
+    if (!context.location_meas_info.has_value()) {
+      logger.log_info("Ignoring LocationMeasurementIndication. Cause: The UE has no ongoing location measurements");
+      return;
+    }
+    context.location_meas_info.reset();
+  } else {
+    context.location_meas_info = pack_into_pdu(meas_ind.setup(), "LocationMeasurementInfo");
+  }
+
+  // Notify the CU-CP, which requests the measurement gaps for the ongoing location measurements from the DU.
+  cu_cp_notifier.on_location_measurement_indication();
+}
+
+std::optional<byte_buffer> rrc_ue_impl::get_packed_location_meas_info() const
+{
+  if (!context.location_meas_info.has_value()) {
+    return std::nullopt;
+  }
+  return context.location_meas_info->copy();
 }
 
 void rrc_ue_impl::handle_dl_nas_transport_message(byte_buffer nas_pdu)
@@ -525,21 +651,23 @@ async_task<bool> rrc_ue_impl::handle_security_mode_complete_expected(uint8_t tra
       CORO_EARLY_RETURN(false);
     }
 
-    // A UE may answer with any message carrying this transaction id, including one from the message class extension.
-    if (transaction.response().msg.type().value != ul_dcch_msg_type_c::types_opts::c1) {
-      logger.log_warning("Received an unexpected message in place of RRC Security Mode Complete");
-      CORO_EARLY_RETURN(false);
-    }
-
-    if (transaction.response().msg.c1().type() == ul_dcch_msg_type_c::c1_c_::types_opts::security_mode_fail) {
+    if (is_ul_dcch_c1_msg(transaction.response(), ul_dcch_msg_type_c::c1_c_::types_opts::security_mode_fail)) {
       logger.log_warning("Received RRC Security Mode Failure");
       CORO_EARLY_RETURN(false);
     }
 
-    if (transaction.response().msg.c1().type() == ul_dcch_msg_type_c::c1_c_::types_opts::security_mode_complete) {
-      logger.log_debug("Received RRC Security Mode Complete");
-      handle_security_mode_complete(transaction.response().msg.c1().security_mode_complete());
+    // A UE may answer with any message carrying this transaction id.
+    if (not is_ul_dcch_c1_msg(transaction.response(), ul_dcch_msg_type_c::c1_c_::types_opts::security_mode_complete)) {
+      logger.log_warning("Received an unexpected {} in place of RRC Security Mode Complete",
+                         get_rrc_message_name(transaction.response()));
+      CORO_EARLY_RETURN(false);
     }
+
+    logger.log_debug("Received RRC Security Mode Complete");
+    handle_security_mode_complete(transaction.response().msg.c1().security_mode_complete());
+
+    // An RLF report indicated in RRCSetupComplete waits for AS security, TS 38.331 sec. 5.7.10.2.
+    request_rlf_report();
 
     CORO_RETURN(true);
   });
@@ -594,7 +722,9 @@ bool rrc_ue_impl::handle_rrc_handover_preparation_info(byte_buffer pdu)
   asn1::rrc_nr::ho_prep_info_s ho_prep_info;
   asn1::cbit_ref               bref({pdu.begin(), pdu.end()});
 
-  if (ho_prep_info.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ho_prep_info, bref) != asn1::OCUDUASN_SUCCESS or
+      ho_prep_info.crit_exts.type() != asn1::rrc_nr::ho_prep_info_s::crit_exts_c_::types::c1 or
+      ho_prep_info.crit_exts.c1().type() != asn1::rrc_nr::ho_prep_info_s::crit_exts_c_::c1_c_::types::ho_prep_info) {
     logger.log_error("Couldn't unpack HandoverPreparationInfo RRC container");
     return false;
   }
@@ -602,18 +732,18 @@ bool rrc_ue_impl::handle_rrc_handover_preparation_info(byte_buffer pdu)
   // Store UE capabilities.
   auto& ue_capabilities_list = ho_prep_info.crit_exts.c1().ho_prep_info().ue_cap_rat_list;
 
-  context.capabilities_list.emplace(ue_capabilities_list);
-
-  // Parse UE capabilities, so capability checks work on the target.
-  if (std::optional<rrc_ue_capabilities_t> caps = get_capabilities(ue_capabilities_list, logger); caps.has_value()) {
-    context.capabilities = caps.value();
+  auto capabilities = ocucp::get_capabilities(ue_capabilities_list, logger);
+  if (not capabilities.has_value()) {
+    return false;
   }
+  context.capabilities = *capabilities;
+  context.capabilities_list.emplace(ue_capabilities_list);
 
   if (logger.get_basic_logger().debug.enabled()) {
     logger.log_debug("UE Capabilities:");
     asn1::json_writer json_writer;
     for (const auto& rat_container : ue_capabilities_list) {
-      rat_container.to_json(json_writer);
+      asn1::to_json(json_writer, rat_container);
       logger.log_debug("{}", json_writer.to_string().c_str());
     }
   }
@@ -623,7 +753,8 @@ bool rrc_ue_impl::handle_rrc_handover_preparation_info(byte_buffer pdu)
   return true;
 }
 
-async_task<bool> rrc_ue_impl::handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg)
+async_task<rrc_procedure_outcome>
+rrc_ue_impl::handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg)
 {
   return launch_async<rrc_reconfiguration_procedure>(
       context, msg, *this, *event_mng, get_rrc_ue_control_message_handler(), logger);
@@ -649,7 +780,7 @@ rrc_ue_impl::get_rrc_ue_handover_reconfiguration_context(const rrc_reconfigurati
     if (request.non_crit_ext.has_value() && !request.non_crit_ext->master_cell_group.empty()) {
       asn1::rrc_nr::cell_group_cfg_s cell_group_cfg;
       asn1::cbit_ref                 bref(request.non_crit_ext->master_cell_group);
-      if (cell_group_cfg.unpack(bref) == asn1::OCUDUASN_SUCCESS && cell_group_cfg.sp_cell_cfg_present &&
+      if (asn1::unpack(cell_group_cfg, bref) == asn1::OCUDUASN_SUCCESS && cell_group_cfg.sp_cell_cfg_present &&
           cell_group_cfg.sp_cell_cfg.recfg_with_sync_present) {
         context.cell.timers.t304 =
             std::chrono::milliseconds{cell_group_cfg.sp_cell_cfg.recfg_with_sync.t304.to_number()};
@@ -717,7 +848,7 @@ rrc_ue_impl::get_rrc_ue_cond_reconfiguration_context(const rrc_reconfiguration_p
     if (!request.meas_gap_cfg.empty()) {
       recfg_ies.meas_cfg.meas_gap_cfg_present = true;
       asn1::cbit_ref bref(request.meas_gap_cfg);
-      if (recfg_ies.meas_cfg.meas_gap_cfg.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+      if (asn1::unpack(recfg_ies.meas_cfg.meas_gap_cfg, bref) != asn1::OCUDUASN_SUCCESS) {
         logger.log_warning("ue={}: Failed to decode measGapConfig for outer CHO RRCReconfiguration", context.ue_index);
         recfg_ies.meas_cfg.meas_gap_cfg_present = false;
       }
@@ -831,12 +962,13 @@ rrc_ue_impl::get_rrc_ue_cond_reconfiguration_context(const rrc_reconfiguration_p
   return cond_reconf_ctxt;
 }
 
-async_task<bool> rrc_ue_impl::handle_handover_reconfiguration_complete_expected(uint8_t transaction_id,
-                                                                                std::chrono::milliseconds timeout_ms,
-                                                                                bool release_on_failure)
+async_task<error_type<protocol_transaction_failure>>
+rrc_ue_impl::handle_handover_reconfiguration_complete_expected(uint8_t                   transaction_id,
+                                                               std::chrono::milliseconds timeout_ms,
+                                                               bool                      release_on_failure)
 {
   return launch_async([this, timeout_ms, transaction_id, release_on_failure, transaction = rrc_transaction{}](
-                          coro_context<async_task<bool>>& ctx) mutable {
+                          coro_context<async_task<error_type<protocol_transaction_failure>>>& ctx) mutable {
     CORO_BEGIN(ctx);
 
     logger.log_debug("Awaiting RRC Reconfiguration Complete (timeout={}ms)", timeout_ms.count());
@@ -845,27 +977,41 @@ async_task<bool> rrc_ue_impl::handle_handover_reconfiguration_complete_expected(
 
     CORO_AWAIT(transaction);
 
-    bool procedure_result = false;
-    if (transaction.has_response()) {
+    if (transaction.has_response() and
+        is_ul_dcch_c1_msg(transaction.response(), ul_dcch_msg_type_c::c1_c_::types_opts::rrc_recfg_complete)) {
       logger.log_debug("Received RRC Reconfiguration Complete after HO");
-      procedure_result = true;
 
-      // The UE in the target cell is in connected state on RRCReconfigurationComplete reception.
-      context.state = rrc_state::connected;
+      // Only a handover target UE enters connected state here. A CHO source UE that acknowledges its conditional
+      // reconfiguration is already in connected state.
+      if (context.state != rrc_state::connected) {
+        // The UE in the target cell is in connected state on RRCReconfigurationComplete reception.
+        context.state = rrc_state::connected;
 
-      // A handover target serves the UE from a new RRC UE, with no coarse location and no Security Mode Command to
-      // ask for one. Security is already active, which TS 38.300 sec. 16.14.8 gates the request on.
-      request_coarse_ue_location();
+        // A handover target serves the UE from a new RRC UE, with no coarse location and no Security Mode Command to
+        // ask for one. Security is already active, which TS 38.300 sec. 16.14.8 gates the request on.
+        request_coarse_ue_location();
 
-      // Notify metrics.
-      metrics_notifier.on_new_rrc_connection();
+        // Notify metrics.
+        metrics_notifier.on_new_rrc_connection();
+      }
 
     } else {
+      // An unexpected message from the UE is an abnormal failure.
+      const protocol_transaction_failure failure =
+          transaction.has_response() ? protocol_transaction_failure::abnormal : transaction.failure_cause();
+
       // A cancellation is an expected outcome of a higher layer aborting the procedure, so it is not logged as a
       // warning.
-      const bool        timed_out = transaction.failure_cause() == protocol_transaction_failure::timeout;
-      const auto        level     = timed_out ? ocudulog::basic_levels::warning : ocudulog::basic_levels::info;
-      const std::string cause_str = timed_out ? fmt::format("timeout ({}ms)", timeout_ms.count()) : "canceled";
+      auto        level = ocudulog::basic_levels::info;
+      std::string cause_str{"canceled"};
+      if (transaction.has_response()) {
+        level     = ocudulog::basic_levels::warning;
+        cause_str = fmt::format("unexpected {}", get_rrc_message_name(transaction.response()));
+      } else if (failure == protocol_transaction_failure::timeout) {
+        level     = ocudulog::basic_levels::warning;
+        cause_str = fmt::format("timeout ({}ms)", timeout_ms.count());
+      }
+
       if (release_on_failure) {
         logger.log(level,
                    "Did not receive RRC Reconfiguration Complete after HO. Cause: {}. Requesting target UE release",
@@ -876,9 +1022,10 @@ async_task<bool> rrc_ue_impl::handle_handover_reconfiguration_complete_expected(
                    "Did not receive RRC Reconfiguration Complete after HO. Cause: {}. UE release handled externally",
                    cause_str);
       }
+      CORO_EARLY_RETURN(make_unexpected(failure));
     }
 
-    CORO_RETURN(procedure_result);
+    CORO_RETURN(default_success_t{});
   });
 }
 
@@ -888,7 +1035,10 @@ bool rrc_ue_impl::store_ue_capabilities(byte_buffer ue_capabilities)
   asn1::rrc_nr::ue_radio_access_cap_info_s ue_radio_access_cap_info;
   asn1::cbit_ref                           bref({ue_capabilities.begin(), ue_capabilities.end()});
 
-  if (ue_radio_access_cap_info.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ue_radio_access_cap_info, bref) != asn1::OCUDUASN_SUCCESS or
+      ue_radio_access_cap_info.crit_exts.type() != asn1::rrc_nr::ue_radio_access_cap_info_s::crit_exts_c_::types::c1 or
+      ue_radio_access_cap_info.crit_exts.c1().type() !=
+          asn1::rrc_nr::ue_radio_access_cap_info_s::crit_exts_c_::c1_c_::types::ue_radio_access_cap_info) {
     logger.log_error("Couldn't unpack UERadioAccessCapabilityInfo RRC container");
     return false;
   }
@@ -903,13 +1053,18 @@ bool rrc_ue_impl::store_ue_capabilities(byte_buffer ue_capabilities)
     return false;
   }
 
+  auto capabilities = ocucp::get_capabilities(ue_cap_rat_container_list, logger);
+  if (not capabilities.has_value()) {
+    return false;
+  }
+  context.capabilities = capabilities.value();
   context.capabilities_list.emplace(ue_cap_rat_container_list);
 
   if (logger.get_basic_logger().debug.enabled()) {
     logger.log_debug("UE Capabilities:\n");
     asn1::json_writer json_writer;
     for (const auto& rat_container : ue_cap_rat_container_list) {
-      rat_container.to_json(json_writer);
+      asn1::to_json(json_writer, rat_container);
       logger.log_debug("{}\n", json_writer.to_string().c_str());
     }
   }
@@ -923,16 +1078,16 @@ async_task<bool> rrc_ue_impl::handle_rrc_ue_capability_transfer_request(const rr
   return launch_async<rrc_ue_capability_transfer_procedure>(context, *this, *event_mng, logger);
 }
 
-rrc_ue_release_context
-rrc_ue_impl::get_rrc_ue_release_context(bool                                          requires_rrc_message,
-                                        std::optional<std::chrono::seconds>           release_wait_time,
-                                        std::optional<rrc_inactivity_context>         inactivity_context,
-                                        std::optional<cu_cp_release_redirect_nr_info> redirect_nr_info)
+rrc_ue_release_context rrc_ue_impl::get_rrc_ue_release_context(bool                                requires_rrc_message,
+                                                               std::optional<std::chrono::seconds> release_wait_time,
+                                                               std::optional<rrc_inactivity_context> inactivity_context,
+                                                               std::optional<cu_cp_release_redirect_info> redirect_info)
 {
   // Prepare location info to return.
   rrc_ue_release_context release_context;
-  release_context.user_location_info.nr_cgi   = {context.plmn_id, context.cell.cgi.nci};
-  release_context.user_location_info.tai      = {context.plmn_id, context.cell.tac};
+  const plmn_identity    plmn                 = cu_cp_ue_notifier.get_plmn();
+  release_context.user_location_info.nr_cgi   = {plmn, context.cell.cgi.nci};
+  release_context.user_location_info.tai      = {plmn, context.cell.tac};
   release_context.user_location_info.tac_list = context.cell.tac_list;
   fill_ue_derived_location(release_context.user_location_info);
 
@@ -943,11 +1098,9 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
       dl_ccch_msg_s dl_ccch_msg;
       // SRB1 was not created, so we create a RRC Container with RRCReject.
       rrc_reject_ies_s& reject = dl_ccch_msg.msg.set_c1().set_rrc_reject().crit_exts.set_rrc_reject();
-      // See TS 38.331, RejectWaitTime.
-      if (context.cfg.rrc_reject_wait_time.has_value()) {
-        reject.wait_time_present = true;
-        reject.wait_time         = context.cfg.rrc_reject_wait_time.value().count();
-      }
+      // The RRC Reject always includes the waitTime field (TS 38.331 section 6.2.2, RRCReject-IEs field descriptions).
+      reject.wait_time_present = true;
+      reject.wait_time         = context.cfg.rrc_reject_wait_time.count();
 
       // Pack DL CCCH msg.
       release_context.rrc_pdu = pack_into_pdu(dl_ccch_msg, "RRCReject");
@@ -994,11 +1147,30 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
         asn1::number_to_enum(release.suspend_cfg.t380, inactivity_context->t380.count());
       }
 
-      if (redirect_nr_info.has_value()) {
+      if (redirect_info.has_value()) {
         release.redirected_carrier_info_present = true;
-        auto& nr_info                           = release.redirected_carrier_info.set_nr();
-        nr_info.carrier_freq                    = redirect_nr_info->arfcn;
-        nr_info.ssb_subcarrier_spacing          = subcarrier_spacing_to_rrc_asn1(redirect_nr_info->ssb_scs);
+        if (const auto* nr_target =
+                std::get_if<cu_cp_release_redirect_nr_info>(&redirect_info->redirected_carrier_info)) {
+          auto& nr_info                  = release.redirected_carrier_info.set_nr();
+          nr_info.carrier_freq           = nr_target->arfcn;
+          nr_info.ssb_subcarrier_spacing = subcarrier_spacing_to_rrc_asn1(nr_target->ssb_scs);
+        } else {
+          const auto& eutra_target =
+              std::get<cu_cp_release_redirect_eutra_info>(redirect_info->redirected_carrier_info);
+          auto& eutra_info      = release.redirected_carrier_info.set_eutra();
+          eutra_info.eutra_freq = eutra_target.eutra_freq;
+          if (eutra_target.cn_type.has_value()) {
+            eutra_info.cn_type_present = true;
+            eutra_info.cn_type         = *eutra_target.cn_type == cu_cp_eutra_cn_type::epc
+                                             ? redirected_carrier_info_eutra_s::cn_type_opts::epc
+                                             : redirected_carrier_info_eutra_s::cn_type_opts::five_gc;
+          }
+        }
+        if (redirect_info->voice_fallback_ind) {
+          release.non_crit_ext_present                                     = true;
+          release.non_crit_ext.non_crit_ext_present                        = true;
+          release.non_crit_ext.non_crit_ext.voice_fallback_ind_r16_present = true;
+        }
       }
 
       // Pack DL DCCH msg.
@@ -1013,6 +1185,15 @@ rrc_ue_impl::get_rrc_ue_release_context(bool                                    
 
       release_context.rrc_pdu = pdcp_packing_result.pop_pdu();
       release_context.srb_id  = srb_id_t::srb1;
+      if (redirect_info.has_value() and redirect_info->voice_fallback_ind) {
+        metrics_notifier.on_eps_fallback_redirection();
+      }
+
+      if (!inactivity_context.has_value()) {
+        // Notify metrics about the idle-state RRCRelease sent without a suspend configuration, see TS 28.552
+        // section 5.1.1.15.4.
+        metrics_notifier.on_idle_state_rrc_release_without_suspend_config();
+      }
 
       // Log Tx message.
       log_rrc_message(logger, Tx, release_context.rrc_pdu, dl_dcch_msg, srb_id_t::srb1, "DCCH DL");
@@ -1108,8 +1289,9 @@ rrc_ue_transfer_context rrc_ue_impl::get_transfer_context()
   transfer_context.meas_cfg                  = context.meas_cfg;
   transfer_context.srbs                      = get_srbs();
   transfer_context.up_ctx                    = cu_cp_notifier.on_up_context_required();
-  transfer_context.handover_preparation_info = get_packed_handover_preparation_message();
+  transfer_context.handover_preparation_info = get_packed_handover_preparation_message({});
   transfer_context.ue_cap_rat_container_list = get_packed_ue_capability_rat_container_list();
+  transfer_context.location_meas_info        = get_packed_location_meas_info();
 
   return transfer_context;
 }
@@ -1122,15 +1304,9 @@ rrc_ue_reestablishment_context_response rrc_ue_impl::get_context()
   if (context.capabilities_list.has_value()) {
     rrc_reest_context.capabilities_list = asn1_to_ue_cap_rat_container_list(context.capabilities_list.value());
   }
-  rrc_reest_context.up_ctx = cu_cp_notifier.on_up_context_required();
-
-  // TODO: Handle scenario with multiple reestablishments for the same UE.
-  rrc_reest_context.reestablishment_ongoing = context.reestablishment_ongoing;
-
-  // If no reestablishment is ongoing, set it to true.
-  if (not context.reestablishment_ongoing) {
-    context.reestablishment_ongoing = true;
-  }
+  rrc_reest_context.up_ctx             = cu_cp_notifier.on_up_context_required();
+  rrc_reest_context.location_meas_info = get_packed_location_meas_info();
+  rrc_reest_context.meas_cfg           = context.meas_cfg;
 
   return rrc_reest_context;
 }
@@ -1141,7 +1317,7 @@ byte_buffer rrc_ue_impl::get_rrc_handover_command(const rrc_reconfiguration_proc
   // Unpack MasterCellGroup to extract T304.
   asn1::rrc_nr::cell_group_cfg_s cell_group_cfg;
   asn1::cbit_ref                 bref2(request.non_crit_ext->master_cell_group);
-  if (cell_group_cfg.unpack(bref2) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(cell_group_cfg, bref2) != asn1::OCUDUASN_SUCCESS) {
     report_fatal_error("Failed to unpack MasterCellGroupCfg");
   }
   context.cell.timers.t304 = std::chrono::milliseconds{cell_group_cfg.sp_cell_cfg.recfg_with_sync.t304.to_number()};
@@ -1161,24 +1337,24 @@ byte_buffer rrc_ue_impl::get_rrc_handover_command(const rrc_reconfiguration_proc
   logger.log_debug(ho_cmd_pdu.begin(), ho_cmd_pdu.end(), "RRCHandoverCommand ({} B)", ho_cmd_pdu.length());
   if (logger.get_basic_logger().debug.enabled()) {
     asn1::json_writer js;
-    ho_cmd.to_json(js);
+    asn1::to_json(js, ho_cmd);
     logger.log_debug("Containerized RRCHandoverCommand: {}", js.to_string());
   }
 
   return ho_cmd_pdu;
 }
 
-byte_buffer rrc_ue_impl::handle_rrc_handover_command(byte_buffer cmd)
+rrc_ue_handover_command_context rrc_ue_impl::handle_rrc_handover_command(byte_buffer cmd)
 {
-  byte_buffer ho_reconf_pdu = byte_buffer{};
+  rrc_ue_handover_command_context ho_cmd_ctxt;
 
   // Unpack HandoverCommand.
   asn1::rrc_nr::ho_cmd_s handover_command;
   asn1::cbit_ref         bref({cmd.begin(), cmd.end()});
 
-  if (handover_command.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(handover_command, bref) != asn1::OCUDUASN_SUCCESS) {
     logger.log_error("Couldn't unpack Handover Command RRC container");
-    return ho_reconf_pdu;
+    return ho_cmd_ctxt;
   }
 
   // Unpack RRCReconfiguration to new DL DCCH message.
@@ -1188,29 +1364,40 @@ byte_buffer rrc_ue_impl::handle_rrc_handover_command(byte_buffer cmd)
   dl_dcch_msg_s dl_dcch_msg;
   auto&         rrc_recfg = dl_dcch_msg.msg.set_c1().set_rrc_recfg();
 
-  if (rrc_recfg.unpack(bref2) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(rrc_recfg, bref2) != asn1::OCUDUASN_SUCCESS) {
     logger.log_error("Couldn't unpack RRC Reconfiguration container");
-    return ho_reconf_pdu;
+    return ho_cmd_ctxt;
+  }
+
+  // Extract T304 from the MasterCellGroup, so that the source can supervise the handover for as long as the UE tries.
+  if (rrc_recfg.crit_exts.type() == rrc_recfg_s::crit_exts_c_::types_opts::rrc_recfg and
+      rrc_recfg.crit_exts.rrc_recfg().non_crit_ext_present) {
+    asn1::rrc_nr::cell_group_cfg_s cell_group_cfg;
+    asn1::cbit_ref                 bref3(rrc_recfg.crit_exts.rrc_recfg().non_crit_ext.master_cell_group);
+    if (asn1::unpack(cell_group_cfg, bref3) == asn1::OCUDUASN_SUCCESS and cell_group_cfg.sp_cell_cfg_present and
+        cell_group_cfg.sp_cell_cfg.recfg_with_sync_present) {
+      ho_cmd_ctxt.t304 = std::chrono::milliseconds{cell_group_cfg.sp_cell_cfg.recfg_with_sync.t304.to_number()};
+    }
   }
 
   // Pack DL DCCH msg.
   rrc_ue_pdcp_notifier* srb1_notifier = context.get_pdcp_notifier(srb_id_t::srb1);
   if (srb1_notifier == nullptr) {
     logger.log_error("Can't pack handover command. {} is not set up", srb_id_t::srb1);
-    return ho_reconf_pdu;
+    return ho_cmd_ctxt;
   }
   pdcp_tx_result pdcp_packing_result = srb1_notifier->on_new_pdu(pack_into_pdu(dl_dcch_msg, "RRCReconfiguration"));
   if (!pdcp_packing_result.is_successful()) {
     logger.log_info("Requesting UE release. Cause: PDCP packing failed with {}",
                     pdcp_packing_result.get_failure_cause());
     on_ue_release_required(pdcp_packing_result.get_failure_cause());
-    return ho_reconf_pdu;
+    return ho_cmd_ctxt;
   }
 
-  ho_reconf_pdu = pdcp_packing_result.pop_pdu();
+  ho_cmd_ctxt.rrc_reconfig_pdu = pdcp_packing_result.pop_pdu();
 
   // Log Tx message.
-  log_rrc_message(logger, Tx, ho_reconf_pdu, dl_dcch_msg, srb_id_t::srb1, "DCCH DL");
+  log_rrc_message(logger, Tx, ho_cmd_ctxt.rrc_reconfig_pdu, dl_dcch_msg, srb_id_t::srb1, "DCCH DL");
 
-  return ho_reconf_pdu;
+  return ho_cmd_ctxt;
 }

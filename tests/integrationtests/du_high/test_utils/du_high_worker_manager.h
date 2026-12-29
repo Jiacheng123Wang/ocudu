@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,6 +20,8 @@ struct du_high_worker_manager {
   ~du_high_worker_manager();
   void stop();
   void flush_pending_dl_pdus();
+  /// Blocks until all UL PDUs of UEs without a context, i.e. Msg3, are processed.
+  void flush_pending_msg3_pdus();
   void flush_pending_control_tasks();
 
   manual_task_worker        test_worker{task_worker_queue_size};

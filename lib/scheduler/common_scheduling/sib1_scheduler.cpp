@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -112,21 +113,29 @@ void sib1_scheduler::run_slot(cell_slot_resource_allocator& res_grid)
       const auto&    pdsch_td_res_alloc_list = get_si_rnti_pdsch_time_domain_list(
           cell_cfg.params.dl_cfg_common.init_dl_bwp.generic_params.cp, cell_cfg.params.dmrs_typeA_pos);
       bool is_sib1_scheduled = false;
-      for (const auto& pdsch_td_res : pdsch_td_res_alloc_list) {
-        // Check whether PDSCH time domain resource fits in DL symbols of the slot.
-        if (pdsch_td_res.symbols.stop() > cell_cfg.get_nof_dl_symbol_per_slot(sl_point)) {
-          continue;
-        }
-        if (pdsch_td_res.map_type == sch_mapping_type::typeB) {
-          continue;
-        }
-        if (pdsch_td_res.symbols.start() >= ss_cfg.get_first_symbol_index(ssb_idx) + coreset_duration) {
-          time_resource = std::distance(pdsch_td_res_alloc_list.begin(), &pdsch_td_res);
-          if (allocate_sib1(res_grid, ssb_idx, time_resource)) {
-            // SIB1 Allocation successful.
-            is_sib1_scheduled = true;
-            break;
+      // Mapping type A is preferred, being the longer and therefore more robust allocation. Mapping type B is what
+      // makes SIB1 schedulable for an SS/PBCH block whose Type0-PDCCH monitoring occasion does not start at symbol 0:
+      // no mapping type A resource of the default table starts late enough to fit after CORESET#0 in that case.
+      for (const auto map_type : {sch_mapping_type::typeA, sch_mapping_type::typeB}) {
+        for (const auto& pdsch_td_res : pdsch_td_res_alloc_list) {
+          // Check whether PDSCH time domain resource fits in DL symbols of the slot.
+          if (pdsch_td_res.symbols.stop() > cell_cfg.get_nof_dl_symbol_per_slot(sl_point)) {
+            continue;
           }
+          if (pdsch_td_res.map_type != map_type) {
+            continue;
+          }
+          if (pdsch_td_res.symbols.start() >= ss_cfg.get_first_symbol_index(ssb_idx) + coreset_duration) {
+            time_resource = std::distance(pdsch_td_res_alloc_list.begin(), &pdsch_td_res);
+            if (allocate_sib1(res_grid, ssb_idx, time_resource)) {
+              // SIB1 Allocation successful.
+              is_sib1_scheduled = true;
+              break;
+            }
+          }
+        }
+        if (is_sib1_scheduled) {
+          break;
         }
       }
       if (not is_sib1_scheduled) {
@@ -185,7 +194,8 @@ bool sib1_scheduler::allocate_sib1(cell_slot_resource_allocator& res_grid, unsig
                                         rnti_t::SI_RNTI,
                                         cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common.sib1_search_space_id,
                                         expert_cfg.sib1_dci_aggr_lev,
-                                        cell_cfg.params.ssb_cfg.ssb_beams.get_beam(ssb_idx));
+                                        cell_cfg.params.ssb_cfg.ssb_beams.get_beam(ssb_idx),
+                                        ssb_idx);
   if (pdcch == nullptr) {
     logger.warning("Could not allocated SIB1's DCI in PDCCH for SSB index {}", ssb_idx);
     return false;
@@ -214,13 +224,14 @@ void sib1_scheduler::fill_sib1_grant(cell_slot_resource_allocator& res_grid,
   static constexpr unsigned sib1_si_indicator = 0;
 
   // Add DCI to list to dl_pdcch.
-  ocudu_assert(res_grid.result.dl.dl_pdcchs.size() > 0, "No DL PDCCH grant found in the DL sched results.");
+  auto dl_res = res_grid.result_builder().dl();
+  ocudu_assert(dl_res.dl_pdcchs().size() > 0, "No DL PDCCH grant found in the DL sched results.");
 
   const auto& pdsch_td_res_alloc_list = get_si_rnti_pdsch_time_domain_list(
       cell_cfg.params.dl_cfg_common.init_dl_bwp.generic_params.cp, cell_cfg.params.dmrs_typeA_pos);
 
   // Fill SIB1 DCI.
-  auto& sib1_pdcch = res_grid.result.dl.dl_pdcchs.back();
+  auto& sib1_pdcch = dl_res.dl_pdcchs().back();
   build_dci_f1_0_si_rnti(sib1_pdcch.dci,
                          cell_cfg.params.dl_cfg_common.init_dl_bwp,
                          sib1_crbs_grant,
@@ -229,7 +240,9 @@ void sib1_scheduler::fill_sib1_grant(cell_slot_resource_allocator& res_grid,
                          sib1_si_indicator);
 
   // Add SIB1 to list of SIB1 information to pass to lower layers.
-  sib_information& sib1 = res_grid.result.dl.bc.sibs.emplace_back();
+  sib_information* sib1_pdu = dl_res.sibs().emplace_back();
+  ocudu_assert(sib1_pdu != nullptr, "No space available in scheduler SIB outputs for slot={}", res_grid.slot);
+  sib_information& sib1 = *sib1_pdu;
   sib1.si_indicator     = sib_information::si_indicator_type::sib1;
   sib1.version          = current_version;
   sib1.nof_txs          = 0;

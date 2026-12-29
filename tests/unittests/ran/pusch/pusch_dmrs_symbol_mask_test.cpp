@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -117,7 +118,7 @@ TEST_P(PuschDmrsSymbolMaskFixture, ANormal)
 INSTANTIATE_TEST_SUITE_P(PuschDmrsSymbolMaskTypeASingle,
                          PuschDmrsSymbolMaskFixture,
                          ::testing::Combine(::testing::Values(dmrs_typeA_position::pos2, dmrs_typeA_position::pos3),
-                                            ::testing::Range(5U, 15U),
+                                            ::testing::Range(4U, 15U),
                                             ::testing::Values(dmrs_additional_positions::pos0,
                                                               dmrs_additional_positions::pos1,
                                                               dmrs_additional_positions::pos2,

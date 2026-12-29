@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "e1ap_cu_up_setup_procedure.h"
 #include "../../common/e1ap_asn1_utils.h"
 #include "../e1ap_cu_up_asn1_helpers.h"
-#include "ocudu/asn1/asn1_utils.h"
-#include "ocudu/asn1/e1ap/common.h"
 #include "ocudu/e1ap/common/e1ap_message.h"
-#include "ocudu/support/async/async_timer.h"
 
 using namespace ocudu;
 using namespace ocudu::ocuup;
@@ -16,17 +14,12 @@ using namespace asn1::e1ap;
 
 static constexpr std::chrono::milliseconds e1_setup_response_timeout{3000};
 
-e1ap_cu_up_setup_procedure::e1ap_cu_up_setup_procedure(const cu_up_e1_setup_request& request_,
-                                                       e1ap_message_notifier&        cu_cp_notif_,
-                                                       e1ap_event_manager&           ev_mng_,
-                                                       timer_factory                 timers_,
-                                                       e1ap_logger&                  logger_) :
-  request(request_),
-  cu_cp_notifier(cu_cp_notif_),
-  ev_mng(ev_mng_),
-  timers(timers_),
-  logger(logger_),
-  e1_setup_wait_timer(timers_.create_timer())
+e1ap_cu_up_setup_procedure::e1ap_cu_up_setup_procedure(const e1ap_cu_up_setup_procedure_configuration& cfg,
+                                                       const e1ap_cu_up_setup_procedure_dependencies&  dependencies) :
+  request(cfg.request),
+  cu_cp_notifier(dependencies.cu_cp_notif),
+  ev_mng(dependencies.ev_mng),
+  logger(dependencies.logger)
 {
 }
 
@@ -36,28 +29,14 @@ void e1ap_cu_up_setup_procedure::operator()(coro_context<async_task<cu_up_e1_set
 
   logger.log_debug("\"{}\" initialized", name());
 
-  while (true) {
-    transaction = ev_mng.transactions.create_transaction(e1_setup_response_timeout);
+  transaction = ev_mng.transactions.create_transaction(e1_setup_response_timeout);
 
-    // Send request to CU.
-    send_cu_up_e1_setup_request();
+  // Send request to CU.
+  send_cu_up_e1_setup_request();
 
-    // Await CU response.
-    CORO_AWAIT(transaction);
-
-    if (not retry_required()) {
-      // No more attempts. Exit loop.
-      break;
-    }
-
-    // Await timer.
-    logger.log_debug("Reinitiating E1 setup in {}s (retry={}/{}). Received E1SetupFailure with Time to Wait IE",
-                     time_to_wait.count(),
-                     e1_setup_retry_no,
-                     request.max_setup_retries);
-    CORO_AWAIT(
-        async_wait_for(e1_setup_wait_timer, std::chrono::duration_cast<std::chrono::milliseconds>(time_to_wait)));
-  }
+  // Await CU response.
+  // Note: The caller retries a failed E1 Setup, honouring the Time to Wait commanded by the CU-CP.
+  CORO_AWAIT(transaction);
 
   // Forward procedure result to DU manager.
   CORO_RETURN(create_e1_setup_result());
@@ -79,7 +58,7 @@ void e1ap_cu_up_setup_procedure::send_cu_up_e1_setup_request()
   {
     byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(packed);
-    if (msg.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, msg.pdu) == asn1::OCUDUASN_SUCCESS) {
       captured_request = std::move(packed);
     } else {
       logger.log_warning("\"{}\": failed to pack E1SetupRequest", name());
@@ -87,41 +66,6 @@ void e1ap_cu_up_setup_procedure::send_cu_up_e1_setup_request()
   }
 
   cu_cp_notifier.on_new_message(msg);
-}
-
-bool e1ap_cu_up_setup_procedure::retry_required()
-{
-  if (transaction.aborted()) {
-    // Timeout or cancellation case.
-    return false;
-  }
-  const e1ap_transaction_response& cu_cp_pdu_response = transaction.response();
-  if (cu_cp_pdu_response.has_value()) {
-    // Success case.
-    return false;
-  }
-
-  if (cu_cp_pdu_response.error().value.type().value !=
-      e1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::gnb_cu_up_e1_setup_fail) {
-    // Invalid response type.
-    return false;
-  }
-
-  const gnb_cu_up_e1_setup_fail_ies_container& e1_setup_fail =
-      *cu_cp_pdu_response.error().value.gnb_cu_up_e1_setup_fail();
-  if (not e1_setup_fail.time_to_wait_present) {
-    // CU didn't command a waiting time.
-    logger.log_error("CU-CP did not set any retry waiting time");
-    return false;
-  }
-  if (e1_setup_retry_no++ >= request.max_setup_retries) {
-    // Number of retries exceeded, or there is no time to wait.
-    logger.log_error("Reached maximum number of E1 Setup connection retries ({})", request.max_setup_retries);
-    return false;
-  }
-
-  time_to_wait = std::chrono::seconds{e1_setup_fail.time_to_wait.to_number()};
-  return true;
 }
 
 cu_up_e1_setup_response e1ap_cu_up_setup_procedure::create_e1_setup_result()
@@ -152,7 +96,7 @@ cu_up_e1_setup_response e1ap_cu_up_setup_procedure::create_e1_setup_result()
       resp_msg.pdu.set_successful_outcome() = cu_cp_pdu_response.value();
       byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
       asn1::bit_ref bref(packed);
-      if (resp_msg.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+      if (asn1::pack(bref, resp_msg.pdu) == asn1::OCUDUASN_SUCCESS) {
         res.packed_e1_setup_response = std::move(packed);
       } else {
         logger.log_warning("\"{}\": failed to pack E1SetupResponse", name());
@@ -167,10 +111,14 @@ cu_up_e1_setup_response e1ap_cu_up_setup_procedure::create_e1_setup_result()
     logger.log_error("\"{}\" failed with cause={}", name(), cu_cp_pdu_response.value().value.type().to_string());
     res.success = false;
   } else {
-    logger.log_error("\"{}\" failed with cause={}",
-                     name(),
-                     get_cause_str(cu_cp_pdu_response.error().value.gnb_cu_up_e1_setup_fail()->cause));
+    const gnb_cu_up_e1_setup_fail_ies_container& e1_setup_fail =
+        *cu_cp_pdu_response.error().value.gnb_cu_up_e1_setup_fail();
+    logger.log_error("\"{}\" failed with cause={}", name(), get_cause_str(e1_setup_fail.cause));
     res.success = false;
+    res.cause   = asn1_to_cause(e1_setup_fail.cause);
+    if (e1_setup_fail.time_to_wait_present) {
+      res.time_to_wait = std::chrono::seconds{e1_setup_fail.time_to_wait.to_number()};
+    }
   }
   return res;
 }

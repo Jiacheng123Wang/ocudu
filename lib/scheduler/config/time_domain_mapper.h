@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -61,7 +62,7 @@ struct dl_time_domain_mapper {
   }
 
   /// \brief Retrieve the list of available PDSCH time-domain resource allocations applicable for the given DCI DL
-  /// format, as per TS38.214, clause 5.1.2.1.
+  /// format, as per TS 38.214, clause 5.1.2.1.
   /// \remark Returns the common (fallback) resources for DCI format 1_0, and the dedicated ones otherwise.
   span<const pdsch_time_domain_resource_allocation> pdsch_td_resources(dci_dl_format dci_format) const
   {
@@ -157,8 +158,8 @@ struct ul_time_domain_builder_params {
   struct pusch_explicit_resources {
     /// PUSCH TD resource list used with DCI format 0_0, derived from PUSCH-ConfigCommon.
     std::vector<pusch_time_domain_resource_allocation> common_pusch_td_res_list;
-    /// \brief PUSCH TD resource list used with DCI format 0_1, from a UE's dedicated PUSCH-Config. A Rel-16 TDRA
-    /// list may carry \e numberOfRepetitions-r16 entries, enabling PUSCH repetition Type A.
+    /// \brief pusch-TimeDomainAllocationListDCI-0-1 used with DCI format 0_1, from a UE's dedicated PUSCH-Config.
+    /// A Rel-16 TDRA list may carry \e numberOfRepetitions-r16 entries, enabling PUSCH repetition Type A.
     /// \remark When empty, DCI format 0_1 falls back to \c common_pusch_td_res_list.
     std::vector<pusch_time_domain_resource_allocation> dedicated_pusch_td_res_list;
   };
@@ -197,6 +198,8 @@ struct ul_time_domain_mapper {
   }
 
   /// \brief Retrieve the dedicated PUSCH TD resources, used with DCI format 0_1.
+  /// \remark [Implementation-defined] In the current implementation, \ref dedicated_pusch_td_res_list contains \c
+  /// pusch-TimeDomainAllocationListDCI-0-1 provided in \c pusch-Config.
   /// \remark Falls back to \ref common_pusch_td_resources() if no dedicated list was configured.
   span<const pusch_time_domain_resource_allocation> dedicated_pusch_td_resources() const
   {
@@ -204,7 +207,7 @@ struct ul_time_domain_mapper {
   }
 
   /// \brief Retrieve the list of available PUSCH time-domain resource allocations applicable for the given DCI UL
-  /// format, as per TS38.214, clause 6.1.2.1.
+  /// format, as per TS 38.214, clause 6.1.2.1.
   /// \remark Returns the common (fallback) resources for DCI format 0_0, and the dedicated ones otherwise.
   span<const pusch_time_domain_resource_allocation> pusch_td_resources(dci_ul_format dci_format) const
   {
@@ -245,9 +248,11 @@ struct ul_time_domain_mapper {
   };
 
   /// \brief Get the index into \ref pusch_td_resources(dci_ul_format) const of the best-matching PUSCH TD resource
-  /// candidate for a PDCCH in \c pdcch_slot, whose k2 (plus \c ntn_cs_koffset) leads to \c pusch_slot and whose
+  /// candidate for a PDCCH in \c pdcch_slot, whose k2 (plus \c ntn_ul_delay_slots) leads to \c pusch_slot and whose
   /// symbols fit within \c usable_symbols. "Best" is the longest qualifying \c symbols.length(); ties keep the first.
   /// \param dci_format Selects the common (0_0) or dedicated (0_1) TD resource list to search.
+  /// \param ntn_ul_delay_slots Slots the uplink transmission is delayed by on top of k2: the Koffset of the UE being
+  /// scheduled, as per TS 38.213, Section 4.2, plus k_mac, as per TS 38.300, Section 16.14.2.1. Zero outside NTN.
   /// \param nof_repetitions Requested number of Rel-16 PUSCH repetitions (link-adaptation decision). When set, only
   /// the TDRA row carrying that numberOfRepetitions-r16 qualifies as \c selected; when unset, only
   /// single-transmission rows do.
@@ -258,7 +263,7 @@ struct ul_time_domain_mapper {
                                                    slot_point             pdcch_slot,
                                                    slot_point             pusch_slot,
                                                    ofdm_symbol_range      usable_symbols,
-                                                   unsigned               ntn_cs_koffset,
+                                                   unsigned               ntn_ul_delay_slots,
                                                    std::optional<uint8_t> nof_repetitions,
                                                    std::optional<uint8_t> retx_symbols = std::nullopt) const;
 
@@ -284,7 +289,7 @@ struct ul_time_domain_mapper {
     return dci_format == dci_dl_format::f1_0 ? common_k1_candidates() : dedicated_k1_candidates();
   }
 
-  /// \brief Retrieve the common (fallback) k1 candidates for PDSCH-to-HARQ timing, as per TS38.213, 9.1.2.1.
+  /// \brief Retrieve the common (fallback) k1 candidates for PDSCH-to-HARQ timing, as per TS 38.213, 9.1.2.1.
   /// \remark Unlike \ref common_k1_candidates(unsigned) const, this is not filtered per slot.
   span<const uint8_t> common_k1_candidates() const { return common_k1_list; }
 
@@ -327,8 +332,11 @@ private:
   /// Max size is pusch_constants::MAX_NOF_PUSCH_TD_RES_ALLOCS.
   std::vector<pusch_time_domain_resource_allocation> common_pusch_td_res_list;
 
-  /// \brief Dedicated PUSCH time-domain resource allocations for the BWP, used with DCI format 0_1 (legacy or Rel-16
+  /// \brief Dedicated PUSCH time-domain resource allocations for the BWP, used with DCI format 0_1 (Rel-16
   /// TDRA list). Falls back to \c common_pusch_td_res_list if no dedicated list was configured.
+  /// \remark [Implementation-defined] When configured, \ref dedicated_pusch_td_res_list contains \c
+  /// pusch-TimeDomainAllocationListDCI-0-1 provided in \c pusch-Config; pusch-TimeDomainAllocationList in \c
+  /// pusch-Config is not supported in the current implementation.
   std::vector<pusch_time_domain_resource_allocation> dedicated_pusch_td_res_list;
 
   /// List of indices into \c common_pusch_td_res_list applicable for each slot within the TDD period.
@@ -347,7 +355,7 @@ private:
   /// List of k1 candidates for PDSCH-to-HARQ timing used with UE-dedicated DCI.
   static_vector<uint8_t, pucch_td_helper::MAX_K1_CANDIDATES> dedicated_k1_list;
 
-  /// List of common (fallback) k1 candidates for PDSCH-to-HARQ timing, as per TS38.213, 9.1.2.1.
+  /// List of common (fallback) k1 candidates for PDSCH-to-HARQ timing, as per TS 38.213, 9.1.2.1.
   span<const uint8_t> common_k1_list;
 
   /// List of common (fallback) k1 candidates valid for a PDSCH transmitted in each slot within the TDD period.

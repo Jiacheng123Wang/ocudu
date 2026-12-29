@@ -1,17 +1,31 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/benchmark_utils.h"
 #include "ocudu/support/cpu_architecture_info.h"
 #include "ocudu/support/executors/task_worker_pool.h"
+#include <algorithm>
 #include <getopt.h>
 #include <variant>
 
 using namespace ocudu;
 
+static unsigned default_max_workers()
+{
+  unsigned nof_cpus = cpu_architecture_info::get().get_host_nof_available_cpus();
+#ifdef ENABLE_TSAN
+  // Beyond 15 producers, moodycamel resizes its producer hash, and under TSan the spinning producers can starve the
+  // resize forever.
+  return std::min(nof_cpus, 8U);
+#else
+  return nof_cpus;
+#endif
+}
+
 struct bench_params {
   std::chrono::milliseconds duration{0};
-  unsigned                  max_workers = cpu_architecture_info::get().get_host_nof_available_cpus();
+  unsigned                  max_workers = default_max_workers();
   std::string               output_file{"stdout"};
 };
 
@@ -199,12 +213,10 @@ benchmark_result run_throughput_benchmark(benchmark_environment& env, const benc
 void run_benchmarks(const bench_params& params)
 {
   std::vector<unsigned> nof_workers_list{1};
-  while (true) {
-    unsigned next_nof_workers = std::min(nof_workers_list.back() * 2, nof_workers_list.back() + 4);
-    if (next_nof_workers > params.max_workers) {
-      break;
+  for (unsigned nof_workers : {2U, 4U, params.max_workers}) {
+    if (nof_workers > nof_workers_list.back() and nof_workers <= params.max_workers) {
+      nof_workers_list.push_back(nof_workers);
     }
-    nof_workers_list.push_back(next_nof_workers);
   }
   std::vector<concurrent_queue_policy>   policies = {concurrent_queue_policy::lockfree_mpmc,
                                                      concurrent_queue_policy::moodycamel_lockfree_mpmc,

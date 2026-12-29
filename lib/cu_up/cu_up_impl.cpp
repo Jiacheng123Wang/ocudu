@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 #include "cu_up_manager_impl.h"
 #include "ngu_session_manager_impl.h"
 #include "routines/cu_up_setup_routine.h"
+#include "xnu_session_manager_impl.h"
 #include "ocudu/e1ap/cu_up/e1ap_cu_up_factory.h"
 #include "ocudu/gtpu/gtpu_demux_factory.h"
 #include "ocudu/gtpu/gtpu_echo_factory.h"
@@ -15,11 +17,15 @@
 using namespace ocudu;
 using namespace ocuup;
 
-/// Asserts that the CU-CP dependencies are valid.
-static void assert_cu_up_dependencies_valid(const cu_up_dependencies& dependencies)
+/// Asserts that the CU-UP dependencies are valid for the given configuration.
+static void assert_cu_up_dependencies_valid(const cu_up_config& config, const cu_up_dependencies& dependencies)
 {
   ocudu_assert(!dependencies.e1_conn_clients.empty(), "Invalid E1 connection client(s)");
   ocudu_assert(!dependencies.ngu_gws.empty(), "Invalid NG-U gateway list");
+  ocudu_assert(config.ngu_cfg.gw_snssais.size() <= dependencies.ngu_gws.size(),
+               "More NG-U gateway S-NSSAIs ({}) than NG-U gateways ({})",
+               config.ngu_cfg.gw_snssais.size(),
+               dependencies.ngu_gws.size());
 
   for (auto* e1 : dependencies.e1_conn_clients) {
     ocudu_assert(e1, "Invalid E1 gateway");
@@ -27,6 +33,10 @@ static void assert_cu_up_dependencies_valid(const cu_up_dependencies& dependenci
 
   for (const auto& gw : dependencies.ngu_gws) {
     ocudu_assert(gw, "Invalid NG-U gateway");
+  }
+
+  for (const auto& gw : dependencies.xnu_gws) {
+    ocudu_assert(gw, "Invalid Xn-U gateway");
   }
 }
 
@@ -38,12 +48,25 @@ cu_up::cu_up(const cu_up_config& config_, cu_up_dependencies dependencies) :
   logger(dependencies.logger),
   main_ctrl_loop(128)
 {
-  assert_cu_up_dependencies_valid(dependencies);
+  assert_cu_up_dependencies_valid(cfg, dependencies);
 
   // > Create and connect upper layers.
 
+  // Create NG-U global rate limiter, if required.
+  if (cfg.ngu_cfg.global_rate_limiter_bps) {
+    uint64_t limit_bytes = *cfg.ngu_cfg.global_rate_limiter_bps / 8;
+    ngu_limiter.emplace(limit_bytes, limit_bytes, timers);
+  }
+
   // Create NG-U TEID allocator.
   ngu_teid_allocator = create_gtpu_allocator(
+      gtpu_allocator_creation_request{.max_nof_teids            = cfg.max_nof_ues * MAX_NOF_PDU_SESSIONS,
+                                      .teid_release_linger_time = cfg.ngu_cfg.gtpu_teid_release_linger_time,
+                                      .timers                   = timers});
+
+  // Create Xn-U TEID allocator. The DL data forwarding tunnels of an Xn handover are numbered out of it, apart from
+  // the NG-U tunnels, because the two interfaces bind to different addresses (TS 38.401 section 6.1.2).
+  xnu_teid_allocator = create_gtpu_allocator(
       gtpu_allocator_creation_request{.max_nof_teids            = cfg.max_nof_ues * MAX_NOF_PDU_SESSIONS,
                                       .teid_release_linger_time = cfg.ngu_cfg.gtpu_teid_release_linger_time,
                                       .timers                   = timers});
@@ -57,14 +80,30 @@ cu_up::cu_up(const cu_up_config& config_, cu_up_dependencies dependencies) :
                                                                           .queue_size   = cfg.ngu_cfg.gtpu_queue_size,
                                                                           .batch_size   = cfg.ngu_cfg.gtpu_batch_size},
                                   .teid_linger_checker = *ngu_teid_allocator,
-                                  .gtpu_pcap           = dependencies.gtpu_pcap,
+                                  .gtpu_pcap           = dependencies.ngu_gtpu_pcap,
                                   .rate_limiter        = ngu_limiter.has_value() ? &ngu_limiter.value() : nullptr});
+
+  // Create Xn-U GTP-U demux, if required.
+  xnu_demux = create_gtpu_demux(gtpu_demux_creation_request{
+      .cfg =
+          gtpu_demux_cfg_t{
+              .lif          = gtpu_logical_interface::xnu,
+              .name         = "Xn-U-DEMUX",
+              .warn_on_drop = cfg.xnu_cfg.warn_on_drop,
+              .test_mode    = false,
+              .queue_size   = cfg.xnu_cfg.gtpu_queue_size,
+              .batch_size   = cfg.xnu_cfg.gtpu_batch_size,
+          },
+      .teid_linger_checker = *xnu_teid_allocator,
+      .gtpu_pcap           = dependencies.xnu_gtpu_pcap,
+      .rate_limiter        = nullptr,
+  });
 
   echo_exec_mapper = dependencies.exec_mapper.create_ue_executor_mapper();
   report_error_if_not(echo_exec_mapper, "Could not create CU-UP executor for control TEID");
 
   // Create N3 GTP-U echo and register it at demux.
-  auto ngu_echo_msg = gtpu_echo_creation_message{.gtpu_pcap = dependencies.gtpu_pcap, .tx_upper = gtpu_gw_adapter};
+  auto ngu_echo_msg = gtpu_echo_creation_message{.gtpu_pcap = dependencies.ngu_gtpu_pcap, .tx_upper = gtpu_gw_adapter};
   ngu_echo          = create_gtpu_echo(ngu_echo_msg);
 
   expected<std::unique_ptr<gtpu_demux_dispatch_queue>> batch_q = ngu_demux->add_tunnel(
@@ -72,23 +111,43 @@ cu_up::cu_up(const cu_up_config& config_, cu_up_dependencies dependencies) :
   report_error_if_not(batch_q.has_value(), "Could not create GTP-U echo tunnel.");
   echo_batched_queue = std::move(*batch_q);
 
-  // Connect GTP-U DEMUX to adapter.
-  gw_data_gtpu_demux_adapter = std::make_unique<network_gateway_data_gtpu_demux_adapter>(*ngu_demux);
+  // Connect NG-U GTP-U DEMUX to adapter.
+  ngu_gw_data_gtpu_demux_adapter = std::make_unique<network_gateway_data_gtpu_demux_adapter>(*ngu_demux);
 
   // Establish new NG-U session and connect the instantiated session to the GTP-U DEMUX adapter, so that the latter
   // is called when new NG-U DL PDUs are received.
   for (const auto& gw : dependencies.ngu_gws) {
-    std::unique_ptr<gtpu_tnl_pdu_session> ngu_session = gw->create(*gw_data_gtpu_demux_adapter);
+    std::unique_ptr<gtpu_tnl_pdu_session> ngu_session = gw->create(*ngu_gw_data_gtpu_demux_adapter);
     if (!ngu_session) {
       report_error("Unable to allocate the required NG-U network resources");
     }
     ngu_sessions.push_back(std::move(ngu_session));
   }
-  ngu_session_mngr = std::make_unique<ngu_session_manager_impl>(ngu_sessions);
+  ngu_session_mngr = std::make_unique<ngu_session_manager_impl>(ngu_sessions, cfg.ngu_cfg.gw_snssais);
 
   // Connect GTPU GW adapter to NG-U session in order to send UL PDUs.
   // We use the first UDP GW for UL.
   gtpu_gw_adapter.connect_network_gateway(*ngu_sessions[0]);
+
+  // Establish the Xn-U sessions and connect them to the GTP-U DEMUX adapter, so that the data a source NG-RAN node
+  // forwards over Xn-U reaches the same demux as the DL PDUs of the 5GC.
+  // TODO the demux keys the tunnels on the TEID alone, so it cannot hold an NG-U and an Xn-U tunnel with the same
+  // TEID. Give it the interface as well before the data forwarding tunnels are registered.
+  //
+  xnu_gw_data_gtpu_demux_adapter = std::make_unique<network_gateway_data_gtpu_demux_adapter>(*xnu_demux);
+  for (const auto& gw : dependencies.xnu_gws) {
+    std::unique_ptr<gtpu_tnl_pdu_session> xnu_session = gw->create(*xnu_gw_data_gtpu_demux_adapter);
+    if (!xnu_session) {
+      report_error("Unable to allocate the required Xn-U network resources");
+    }
+    xnu_sessions.push_back(std::move(xnu_session));
+  }
+
+  // The DL data forwarding tunnels of a direct path are reported on the Xn-U sockets. Without one this CU-UP offers
+  // no data forwarding over a direct path.
+  if (not xnu_sessions.empty()) {
+    xnu_session_mngr = std::make_unique<xnu_session_manager_impl>(xnu_sessions);
+  }
 
   // Configure GTP-U Error Indication TX on the demux.
   {
@@ -120,25 +179,34 @@ cu_up::cu_up(const cu_up_config& config_, cu_up_dependencies dependencies) :
 
   // > Create CU-UP manager.
   cu_up_mng = std::make_unique<cu_up_manager_impl>(
-      cu_up_manager_impl_config{.cu_up_id      = cfg.cu_up_id,
-                                .cu_up_name    = cfg.cu_up_name,
-                                .max_nof_ues   = cfg.max_nof_ues,
-                                .plmns         = cfg.plmns,
-                                .qos           = cfg.qos,
-                                .ngu_cfg       = cfg.ngu_cfg,
-                                .test_mode_cfg = cfg.test_mode_cfg},
-      cu_up_manager_impl_dependencies{.stop_command         = stop_command,
-                                      .e1aps                = std::move(e1ap_refs),
-                                      .ngu_demux            = *ngu_demux,
-                                      .ngu_session_mngr     = *ngu_session_mngr,
-                                      .ngu_teid_allocator   = *ngu_teid_allocator,
-                                      .f1u_teid_allocator   = dependencies.f1u_teid_allocator,
-                                      .exec_mapper          = dependencies.exec_mapper,
-                                      .f1u_gateway          = dependencies.f1u_gateway,
-                                      .timers               = dependencies.timers,
-                                      .gtpu_pcap            = dependencies.gtpu_pcap,
-                                      .cu_up_task_scheduler = main_ctrl_loop,
-                                      .e1_setup_notifier    = e1_setup_notifier.get()});
+      cu_up_manager_impl_config{
+          .cu_up_id      = cfg.cu_up_id,
+          .cu_up_name    = cfg.cu_up_name,
+          .max_nof_ues   = cfg.max_nof_ues,
+          .max_nof_drbs  = cfg.max_nof_drbs,
+          .plmns         = cfg.plmns,
+          .qos           = cfg.qos,
+          .ngu_cfg       = cfg.ngu_cfg,
+          .test_mode_cfg = cfg.test_mode_cfg,
+      },
+      cu_up_manager_impl_dependencies{
+          .stop_command         = stop_command,
+          .e1aps                = std::move(e1ap_refs),
+          .ngu_demux            = *ngu_demux,
+          .xnu_demux            = *xnu_demux,
+          .ngu_session_mngr     = *ngu_session_mngr,
+          .ngu_teid_allocator   = *ngu_teid_allocator,
+          .xnu_teid_allocator   = *xnu_teid_allocator,
+          .xnu_session_mngr     = xnu_session_mngr.get(),
+          .f1u_teid_allocator   = dependencies.f1u_teid_allocator,
+          .exec_mapper          = dependencies.exec_mapper,
+          .f1u_gateway          = dependencies.f1u_gateway,
+          .timers               = dependencies.timers,
+          .ngu_gtpu_pcap        = dependencies.ngu_gtpu_pcap,
+          .xnu_gtpu_pcap        = dependencies.xnu_gtpu_pcap,
+          .cu_up_task_scheduler = main_ctrl_loop,
+          .e1_setup_notifier    = e1_setup_notifier.get(),
+      });
 
   // > Connect E1AP(s) to CU-UP manager.
   for (auto& e1ap_cu_up_mng_adapter : e1ap_cu_up_mng_adapters) {
@@ -173,12 +241,12 @@ void cu_up::start()
 
   if (not ctrl_executor.execute([this, &p]() {
         main_ctrl_loop.schedule(
-            [this, &p, connected = bool{false}, e1ap = e1aps.end()](coro_context<async_task<void>>& ctx) mutable {
+            [this, &p, result = cu_up_setup_result{}, e1ap = e1aps.end()](coro_context<async_task<void>>& ctx) mutable {
               CORO_BEGIN(ctx);
 
               // Connect to CU-CP and send E1 Setup Request and await for E1 setup response.
               for (e1ap = e1aps.begin(); e1ap != e1aps.end(); ++e1ap) {
-                CORO_AWAIT_VALUE(connected,
+                CORO_AWAIT_VALUE(result,
                                  launch_async<cu_up_setup_routine>(
                                      cu_up_setup_routine_config{
                                          .cu_up_id = cfg.cu_up_id, .cu_up_name = cfg.cu_up_name, .plmns = cfg.plmns},
@@ -186,12 +254,15 @@ void cu_up::start()
                                                                       .e1ap_conn_mng     = **e1ap,
                                                                       .e1_setup_notifier = e1_setup_notifier.get()}));
 
-                if (not connected) {
-                  // Keep trying in the background, so that the CU-UP does not require the CU-CP to be reachable on
-                  // startup. Note: the connection loss handler also covers a connection that was never established.
+                // Keep trying in the background, so that the CU-UP does not require the CU-CP to be reachable or to
+                // accept it on startup. Note: the connection loss handler also covers a connection that was never
+                // established, and reports a rejected E1 Setup.
+                if (result.result == cu_up_setup_result::outcome::tnl_connection_failure) {
                   logger.info("e1={}: CU-CP is not reachable. Retrying the E1 connection in the background",
                               fmt::underlying((*e1ap)->get_e1_index()));
-                  cu_up_mng->handle_e1ap_connection_drop((*e1ap)->get_e1_index());
+                  cu_up_mng->handle_e1ap_connection_drop((*e1ap)->get_e1_index(), std::nullopt, std::nullopt);
+                } else if (result.result == cu_up_setup_result::outcome::e1_setup_failure) {
+                  cu_up_mng->handle_e1ap_connection_drop((*e1ap)->get_e1_index(), result.cause, result.time_to_wait);
                 }
               }
 

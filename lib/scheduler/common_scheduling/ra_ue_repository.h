@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -39,6 +40,21 @@ struct ra_ue_context {
 
   /// TC-RNTI associated with this UE in RA.
   rnti_t tc_rnti() const { return preamble.tc_rnti; }
+
+  /// \brief True if the Msg3 of this entry is still to be granted or its HARQ has not concluded yet.
+  ///
+  /// The entry itself outlives the Msg3 HARQ, until the ra-ContentionResolutionTimer expires.
+  bool is_msg3_outstanding() const
+  {
+    if (is_msgb_success_rar()) {
+      return false;
+    }
+    // Before the RAR grants the Msg3, the HARQ is empty but the UE is still due to transmit it.
+    if (not harq_ent.last_pusch_slot().valid()) {
+      return true;
+    }
+    return harq_ent.nof_empty_ul_harqs() != harq_ent.nof_ul_harqs();
+  }
 
   /// True if this entry was created following a 2-step RACH successRAR completion (no Msg3 HARQ involved). Always
   /// false for a Msg3-tracking entry (native 4-step or 2-step fallback).
@@ -106,6 +122,26 @@ public:
     }
     ctx->harq_ent = ra_harqs.add_ue(get_temp_ue_index(preamble.tc_rnti), preamble.tc_rnti, 1, 1);
     return ctx;
+  }
+
+  /// \brief Restarts the RA attempt of the Msg3-tracking entry of \c preamble's TC-RNTI with the new preamble.
+  /// \return Pointer to the restarted entry; \c nullptr if no Msg3-tracking entry exists for this exact TC-RNTI, or if
+  /// its Msg3 HARQ is still awaiting CRC.
+  ra_ue_context*
+  restart(const rach_indication_message::preamble& preamble, slot_point prach_slot_rx, ssb_id_t ssb_index)
+  {
+    iterator it = find(preamble.tc_rnti);
+    if (it == end() or it->is_msgb_success_rar() or it->harq_ent.find_ul_harq_waiting_ack().has_value()) {
+      return nullptr;
+    }
+    // The UE abandoned the previous attempt, so its pending Msg3 reTx is released, leaving the HARQ free for the new
+    // attempt.
+    it->harq_ent.cancel_retxs();
+    it->preamble        = preamble;
+    it->prach_slot_rx   = prach_slot_rx;
+    it->ssb_index       = ssb_index;
+    it->pending_removal = false;
+    return &*it;
   }
 
   /// Adds a new RA UE entry as soon as MsgA CRC=OK is known, before the RA scheduler commits the successRAR grant

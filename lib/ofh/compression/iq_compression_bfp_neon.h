@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -13,8 +14,10 @@ class iq_compression_bfp_neon : public iq_compression_bfp_impl
 {
 public:
   // Constructor.
-  explicit iq_compression_bfp_neon(ocudulog::basic_logger& logger_, float iq_scaling_ = 1.0) :
-    iq_compression_bfp_impl(logger_, iq_scaling_)
+  explicit iq_compression_bfp_neon(ocudulog::basic_logger& logger_,
+                                   float                   iq_scaling_ = 1.0,
+                                   std::optional<unsigned> fs_offset   = std::nullopt) :
+    iq_compression_bfp_impl(logger_, iq_scaling_, fs_offset)
   {
   }
 

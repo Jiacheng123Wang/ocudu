@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/adt/byte_buffer.h"
@@ -288,7 +289,8 @@ bool byte_buffer::append(const byte_buffer& other)
   for (node_t* seg = other.ctrl_blk_ptr->segments.head; seg != nullptr; seg = seg->next) {
     auto* other_it = seg->begin();
     while (other_it != seg->end()) {
-      if (ctrl_blk_ptr->segments.tail->tailroom() == 0 and not append_segment(0, seg->length())) {
+      if ((ctrl_blk_ptr->segments.empty() or ctrl_blk_ptr->segments.tail->tailroom() == 0) and
+          not append_segment(0, seg->length())) {
         return false;
       }
       auto to_append =
@@ -298,6 +300,47 @@ bool byte_buffer::append(const byte_buffer& other)
     }
     ctrl_blk_ptr->pkt_len += seg->length();
   }
+  return true;
+}
+
+bool byte_buffer::take_segments(byte_buffer& other, node_t*& first, node_t*& last)
+{
+  control_block& other_cb = *other.ctrl_blk_ptr;
+  node_t*        cb_seg   = other_cb.segment_in_cb_memory_block;
+
+  // The segment sharing memory with the control block may be anywhere in the list, or absent if it was trimmed.
+  node_t* prev = nullptr;
+  node_t* seg  = other_cb.segments.head;
+  for (; seg != nullptr and seg != cb_seg; seg = seg->next) {
+    prev = seg;
+  }
+  if (seg != nullptr) {
+    // Its memory is released with the control block of "other", so its bytes must be copied to a new segment.
+    node_t* node = create_segment(0, cb_seg->length());
+    if (node == nullptr) {
+      return false;
+    }
+    node->append(span<uint8_t>{cb_seg->data(), cb_seg->length()});
+    node->next = cb_seg->next;
+    if (prev == nullptr) {
+      other_cb.segments.head = node;
+    } else {
+      prev->next = node;
+    }
+    if (other_cb.segments.tail == cb_seg) {
+      other_cb.segments.tail = node;
+    }
+  }
+  first = other_cb.segments.head;
+  last  = other_cb.segments.tail;
+
+  // Leave "other" with only the segment that shares memory with its control block, if still alive.
+  other_cb.segments.head = seg;
+  other_cb.segments.tail = seg;
+  if (seg != nullptr) {
+    seg->next = nullptr;
+  }
+  other.ctrl_blk_ptr.reset();
   return true;
 }
 
@@ -320,31 +363,16 @@ bool byte_buffer::append(byte_buffer&& other)
     return append(other);
   }
 
-  // This is the last reference to "after". Shallow copy, except control segment.
-  node_t* node = create_segment(0, other.ctrl_blk_ptr->segment_in_cb_memory_block->length());
-  if (node == nullptr) {
+  // This is the last reference to "other". Shallow copy, except control segment.
+  size_t  other_len = other.length();
+  node_t* first     = nullptr;
+  node_t* last      = nullptr;
+  if (not take_segments(other, first, last)) {
     return false;
   }
-  node->append(span<uint8_t>{other.ctrl_blk_ptr->segment_in_cb_memory_block->data(),
-                             other.ctrl_blk_ptr->segment_in_cb_memory_block->length()});
-  ctrl_blk_ptr->pkt_len += other.ctrl_blk_ptr->pkt_len;
-  node_t* last_tail           = ctrl_blk_ptr->segments.tail;
-  last_tail->next             = other.ctrl_blk_ptr->segments.head;
-  ctrl_blk_ptr->segments.tail = other.ctrl_blk_ptr->segments.tail;
-  node->next                  = other.ctrl_blk_ptr->segment_in_cb_memory_block->next;
-  if (other.ctrl_blk_ptr->segment_in_cb_memory_block == other.ctrl_blk_ptr->segments.tail) {
-    ctrl_blk_ptr->segments.tail = node;
-  }
-  for (node_t* seg = last_tail; seg->next != nullptr; seg = seg->next) {
-    if (seg->next == other.ctrl_blk_ptr->segment_in_cb_memory_block) {
-      seg->next = node;
-      break;
-    }
-  }
-  other.ctrl_blk_ptr->segments.head       = other.ctrl_blk_ptr->segment_in_cb_memory_block;
-  other.ctrl_blk_ptr->segments.tail       = other.ctrl_blk_ptr->segment_in_cb_memory_block;
-  other.ctrl_blk_ptr->segments.head->next = nullptr;
-  other.ctrl_blk_ptr.reset();
+  ctrl_blk_ptr->segments.tail->next = first;
+  ctrl_blk_ptr->segments.tail       = last;
+  ctrl_blk_ptr->pkt_len += other_len;
   return true;
 }
 
@@ -392,7 +420,8 @@ bool byte_buffer::append(span<const uint8_t> bytes, byte_buffer_memory_resource&
 
   // segment-wise copy.
   for (size_t offset = 0; offset < bytes.size();) {
-    if (ctrl_blk_ptr->segments.tail->tailroom() == 0 and not append_segment(0, bytes.size() - offset)) {
+    if ((ctrl_blk_ptr->segments.empty() or ctrl_blk_ptr->segments.tail->tailroom() == 0) and
+        not append_segment(0, bytes.size() - offset)) {
       return false;
     }
     size_t              to_write = std::min(ctrl_blk_ptr->segments.tail->tailroom(), bytes.size() - offset);
@@ -533,14 +562,21 @@ bool byte_buffer::prepend(const byte_buffer& other)
     // the byte buffer is empty. Prepending is the same as appending.
     return append(other);
   }
+  // Each new segment is linked after the previously inserted one, so that the segment order of "other" is preserved.
+  node_t* prev = nullptr;
   for (span<const uint8_t> seg : other.segments()) {
     node_t* node = create_segment(0, seg.size());
     if (node == nullptr) {
       return false;
     }
     node->append(seg);
-    node->next                  = ctrl_blk_ptr->segments.head;
-    ctrl_blk_ptr->segments.head = node;
+    if (prev == nullptr) {
+      ctrl_blk_ptr->segments.push_front(*node);
+    } else {
+      node->next = prev->next;
+      prev->next = node;
+    }
+    prev = node;
     ctrl_blk_ptr->pkt_len += seg.size();
   }
   return true;
@@ -566,29 +602,15 @@ bool byte_buffer::prepend(byte_buffer&& other)
   }
 
   // This is the last reference to "other". Shallow copy, except control segment.
-  node_t* node = create_segment(0, other.ctrl_blk_ptr->segment_in_cb_memory_block->length());
-  if (node == nullptr) {
+  size_t  other_len = other.length();
+  node_t* first     = nullptr;
+  node_t* last      = nullptr;
+  if (not take_segments(other, first, last)) {
     return false;
   }
-  node->append(span<uint8_t>{other.ctrl_blk_ptr->segment_in_cb_memory_block->data(),
-                             other.ctrl_blk_ptr->segment_in_cb_memory_block->length()});
-  ctrl_blk_ptr->pkt_len += other.ctrl_blk_ptr->pkt_len;
-  other.ctrl_blk_ptr->segments.tail->next = ctrl_blk_ptr->segments.head;
-  node->next                              = other.ctrl_blk_ptr->segment_in_cb_memory_block->next;
-  if (other.ctrl_blk_ptr->segment_in_cb_memory_block == other.ctrl_blk_ptr->segments.head) {
-    ctrl_blk_ptr->segments.head = node;
-  } else {
-    for (node_t* seg = other.ctrl_blk_ptr->segments.head; seg->next != nullptr; seg = seg->next) {
-      if (seg->next == other.ctrl_blk_ptr->segment_in_cb_memory_block) {
-        seg->next = node;
-        break;
-      }
-    }
-  }
-  other.ctrl_blk_ptr->segments.head       = other.ctrl_blk_ptr->segment_in_cb_memory_block;
-  other.ctrl_blk_ptr->segments.tail       = other.ctrl_blk_ptr->segment_in_cb_memory_block;
-  other.ctrl_blk_ptr->segments.head->next = nullptr;
-  other.ctrl_blk_ptr.reset();
+  last->next                  = ctrl_blk_ptr->segments.head;
+  ctrl_blk_ptr->segments.head = first;
+  ctrl_blk_ptr->pkt_len += other_len;
   return true;
 }
 
@@ -618,10 +640,9 @@ void byte_buffer::trim_head(size_t nof_bytes)
     ctrl_blk_ptr->pkt_len -= to_trim;
     trimmed += to_trim;
     if (ctrl_blk_ptr->segments.head->length() == 0) {
-      // Head segment is empty.
-      // Remove the first segment.
-      node_t* prev_head           = ctrl_blk_ptr->segments.head;
-      ctrl_blk_ptr->segments.head = ctrl_blk_ptr->segments.head->next;
+      // Head segment is empty. Remove it via pop_front, which also clears the tail when it was the last segment.
+      node_t* prev_head = ctrl_blk_ptr->segments.head;
+      ctrl_blk_ptr->segments.pop_front();
       ctrl_blk_ptr->destroy_node(prev_head);
     }
   }
@@ -693,7 +714,7 @@ bool byte_buffer::resize(size_t new_sz)
   }
   if (new_sz > prev_len) {
     for (size_t to_add = new_sz - prev_len; to_add > 0;) {
-      if (not has_ctrl_block() or ctrl_blk_ptr->segments.tail->tailroom() == 0) {
+      if (not has_ctrl_block() or ctrl_blk_ptr->segments.empty() or ctrl_blk_ptr->segments.tail->tailroom() == 0) {
         if (not append_segment(0, to_add)) {
           return false;
         }
@@ -703,18 +724,8 @@ bool byte_buffer::resize(size_t new_sz)
       to_add -= added;
     }
   } else {
-    size_t count = 0;
-    for (node_t* seg = ctrl_blk_ptr->segments.head; count < new_sz; seg = seg->next) {
-      size_t new_seg_len = std::min(seg->length(), new_sz - count);
-      if (new_seg_len != seg->length()) {
-        seg->resize(new_seg_len);
-      }
-      count += new_seg_len;
-      if (count == new_sz) {
-        seg->next                   = nullptr;
-        ctrl_blk_ptr->segments.tail = seg;
-      }
-    }
+    trim_tail(prev_len - new_sz);
+    return true;
   }
   ctrl_blk_ptr->pkt_len = new_sz;
   return true;

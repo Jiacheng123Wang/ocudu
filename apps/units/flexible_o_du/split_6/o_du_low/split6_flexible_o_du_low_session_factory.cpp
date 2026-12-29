@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "apps/units/flexible_o_du/o_du_low/o_du_low_unit_factory.h"
 #include "apps/units/flexible_o_du/split_7_2/helpers/ru_ofh_config_validator.h"
 #include "apps/units/flexible_o_du/split_7_2/helpers/ru_ofh_factories.h"
+#include "apps/units/flexible_o_du/split_8/helpers/ru_sdr_config_helpers.h"
 #include "apps/units/flexible_o_du/split_8/helpers/ru_sdr_config_validator.h"
 #include "apps/units/flexible_o_du/split_8/helpers/ru_sdr_factories.h"
 #include "apps/units/flexible_o_du/split_helpers/flexible_o_du_configs.h"
@@ -20,7 +22,9 @@
 #include "ocudu/fapi_adaptor/phy/p7/phy_fapi_p7_sector_fastpath_adaptor.h"
 #include "ocudu/fapi_adaptor/phy/phy_fapi_fastpath_adaptor.h"
 #include "ocudu/fapi_adaptor/phy/phy_fapi_sector_fastpath_adaptor.h"
+#include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/prach/prach_configuration.h"
+#include "ocudu/ran/pusch/pusch_constants.h"
 #include "ocudu/ran/slot_pdu_capacity_constants.h"
 
 using namespace ocudu;
@@ -28,6 +32,8 @@ using namespace ocudu;
 /// \brief Returns the topology of the given number of transmit antennas.
 ///
 /// Split 6 has no DU high, so this process derives the topology of the carrier that it receives.
+/// TODO: FAPI carries no antenna topology, so only the default topologies are used. A DU high configured with another
+/// topology would build a different codebook than the PHY.
 static antenna_topology get_tx_antenna_topology(unsigned nof_tx_antennas)
 {
   std::optional<antenna_topology> topology = get_single_panel_antenna_topology(nof_tx_antennas);
@@ -166,6 +172,7 @@ split6_flexible_o_du_low_session_factory::create_o_du_low(const fapi::cell_confi
       .scs                           = config.scs_common,
       .scs_common                    = config.scs_common,
       .carrier_cfg                   = config.carrier_cfg,
+      .tx_ant_topology               = get_tx_antenna_topology(config.carrier_cfg.num_tx_ant),
       .prach_cfg                     = config.prach_cfg,
       .prach_ports                   = prach_ports,
       .dbfs_to_dbm_conversion_factor =
@@ -186,7 +193,7 @@ split6_flexible_o_du_low_session_factory::create_o_du_low(const fapi::cell_confi
   du_low_cell.scs_common           = config.scs_common;
   du_low_cell.prach_config_index   = config.prach_cfg.rach_cfg_generic.prach_config_index;
   du_low_cell.max_puschs_per_slot  = MAX_PUSCH_PDUS_PER_SLOT;
-  du_low_cell.pusch_max_nof_layers = split6_du_low::PUSCH_MAX_NOF_LAYERS;
+  du_low_cell.pusch_max_nof_layers = std::min<unsigned>(config.carrier_cfg.num_rx_ant, pusch_constants::MAX_NOF_LAYERS);
 
   // TDD pattern.
   du_low_cell.tdd_pattern = config.tdd_ul_dl_cfg_common;
@@ -196,8 +203,10 @@ split6_flexible_o_du_low_session_factory::create_o_du_low(const fapi::cell_confi
   return odu_low_factory.create(odu_low_cfg, odu_low_dependencies);
 }
 
-static flexible_o_du_ru_config
-generate_o_du_ru_config(const fapi::cell_configuration& config, unsigned expected_max_proc_delay, bool uses_ofh)
+static flexible_o_du_ru_config generate_o_du_ru_config(const fapi::cell_configuration& config,
+                                                       unsigned                        expected_max_proc_delay,
+                                                       bool                            uses_ofh,
+                                                       const std::string&              ru_dft_processor_type)
 {
   flexible_o_du_ru_config out_cfg;
   out_cfg.prach_nof_ports = split6_du_low::PRACH_NOF_PORTS;
@@ -208,6 +217,7 @@ generate_o_du_ru_config(const fapi::cell_configuration& config, unsigned expecte
   } else {
     // Split 8 notifies OTA + max_proc_delay + 1ms.
     out_cfg.max_processing_delay = expected_max_proc_delay - get_nof_slots_per_subframe(config.scs_common);
+    out_cfg.dft_processor_type   = ru_dft_processor_type;
   }
 
   // Add one cell.
@@ -218,9 +228,16 @@ generate_o_du_ru_config(const fapi::cell_configuration& config, unsigned expecte
   out_cell.scs             = config.scs_common;
   out_cell.dl_arfcn        = config.carrier_cfg.dl_f_ref_arfcn;
   out_cell.ul_arfcn        = config.carrier_cfg.ul_f_ref_arfcn;
-  out_cell.bw              = MHz_to_bs_channel_bandwidth(config.carrier_cfg.dl_bandwidth);
-  out_cell.cp              = config.cp;
-  out_cell.freq_range      = split6_du_low::freq_range;
+  // The FAPI cell configuration carries no band. Split 6 only supports FR1, so deriving it from the ARFCN is safe.
+  out_cell.band         = band_helper::get_band_from_dl_arfcn(out_cell.dl_arfcn);
+  out_cell.bw           = MHz_to_bs_channel_bandwidth(config.carrier_cfg.dl_bandwidth);
+  out_cell.bw_rb        = config.carrier_cfg.dl_grid_size;
+  out_cell.cp           = config.cp;
+  out_cell.freq_range   = split6_du_low::freq_range;
+  out_cell.prach_format = prach_configuration_get(split6_du_low::freq_range,
+                                                  config.duplex,
+                                                  config.prach_cfg.rach_cfg_generic.prach_config_index)
+                              .format;
 
   // TDD pattern.
   out_cell.tdd_config = config.tdd_ul_dl_cfg_common;
@@ -236,10 +253,17 @@ get_ru_ofh_validation_dependencies(const fapi::cell_configuration& config)
   ru_ofh_cell_validation_config& out_cell = out_cfg.front();
 
   // Validates the sampling rate is compatible with the PRACH sequence.
-  out_cell.scs             = config.scs_common;
-  out_cell.nof_prach_ports = split6_du_low::PRACH_NOF_PORTS;
-  out_cell.nof_antennas_dl = config.carrier_cfg.num_tx_ant;
-  out_cell.nof_antennas_ul = config.carrier_cfg.num_rx_ant;
+  out_cell.scs                    = config.scs_common;
+  out_cell.tx_ant_topology        = get_tx_antenna_topology(config.carrier_cfg.num_tx_ant);
+  out_cell.nof_prach_ports        = split6_du_low::PRACH_NOF_PORTS;
+  out_cell.nof_antennas_dl        = config.carrier_cfg.num_tx_ant;
+  out_cell.nof_antennas_ul        = config.carrier_cfg.num_rx_ant;
+  out_cell.nof_ssb_beams          = config.ssb_cfg.ssb_beams.nof_transmitted();
+  out_cell.nof_prach_td_occasions = prach_configuration_get(split6_du_low::freq_range,
+                                                            config.duplex,
+                                                            config.prach_cfg.rach_cfg_generic.prach_config_index)
+                                        .nof_occasions_within_slot;
+  out_cell.nof_ssb_per_ro = config.prach_cfg.nof_ssb_per_ro;
 
   return out_cfg;
 }
@@ -254,6 +278,7 @@ get_ru_sdr_validation_dependencies(const fapi::cell_configuration& config)
   // Validates the sampling rate is compatible with the PRACH sequence.
   out_cell.common_scs     = config.scs_common;
   out_cell.channel_bw_mhz = MHz_to_bs_channel_bandwidth(config.carrier_cfg.dl_bandwidth);
+  out_cell.bw_rb          = config.carrier_cfg.dl_grid_size;
   out_cell.dplx_mode      = config.duplex;
 
   prach_configuration prach_info = prach_configuration_get(
@@ -266,21 +291,12 @@ get_ru_sdr_validation_dependencies(const fapi::cell_configuration& config)
           ? get_prach_preamble_long_info(prach_info.format)
           : get_prach_preamble_short_info(prach_info.format, to_ra_subcarrier_spacing(config.scs_common), false);
 
+  out_cell.nof_antennas_dl = config.carrier_cfg.num_tx_ant;
+  out_cell.nof_antennas_ul = config.carrier_cfg.num_rx_ant;
+  out_cell.dl_arfcn        = config.carrier_cfg.dl_f_ref_arfcn;
+  out_cell.ul_arfcn        = config.carrier_cfg.ul_f_ref_arfcn;
+
   return out_cfg;
-}
-
-/// Derives the sampling rate from the frequency.
-static double derive_srate_MHz_from_bandwith(unsigned bandwidth_MHz)
-{
-  if (bandwidth_MHz <= 15) {
-    return 23.04;
-  } else if (bandwidth_MHz <= 30) {
-    return 46.08;
-  } else if (bandwidth_MHz <= 60) {
-    return 92.16;
-  }
-
-  return 184.32;
 }
 
 std::unique_ptr<radio_unit>
@@ -289,7 +305,8 @@ split6_flexible_o_du_low_session_factory::create_radio_unit(split6_flexible_o_du
 {
   auto ru_config = generate_o_du_ru_config(config,
                                            unit_config.du_low_cfg.expert_phy_cfg.max_processing_delay_slots,
-                                           std::holds_alternative<ru_ofh_unit_parsed_config>(unit_config.ru_cfg));
+                                           std::holds_alternative<ru_ofh_unit_parsed_config>(unit_config.ru_cfg),
+                                           unit_config.du_low_cfg.expert_phy_cfg.dft_processor_type);
 
   const auto& ru_cfg = unit_config.ru_cfg;
 
@@ -310,14 +327,21 @@ split6_flexible_o_du_low_session_factory::create_radio_unit(split6_flexible_o_du
 
   if (const auto* cfg = std::get_if<ru_sdr_unit_config>(&ru_cfg)) {
     ru_sdr_unit_config updated_srate_config = *cfg;
+    auto               ru_sdr_dependencies  = get_ru_sdr_validation_dependencies(config);
 
-    // Update the sampling rate.
-    updated_srate_config.srate_MHz = derive_srate_MHz_from_bandwith(config.carrier_cfg.dl_bandwidth);
+    // Derive the sampling rate from the cell configuration unless the user configured it.
+    if (unit_config.derive_sdr_srate) {
+      std::optional<double> srate_MHz = derive_ru_sdr_srate_MHz(ru_sdr_dependencies.front());
+      if (!srate_MHz) {
+        fmt::println("No standard sampling rate is valid for the cell configuration. Configure 'ru_sdr.srate'.");
+        return nullptr;
+      }
+      updated_srate_config.srate_MHz = *srate_MHz;
+    }
 
     // Update the start time of the radio.
     updated_srate_config.start_time = start_time_calc.calculate_start_time();
 
-    auto ru_sdr_dependencies = get_ru_sdr_validation_dependencies(config);
     if (!validate_ru_sdr_config(updated_srate_config, ru_sdr_dependencies)) {
       return nullptr;
     }

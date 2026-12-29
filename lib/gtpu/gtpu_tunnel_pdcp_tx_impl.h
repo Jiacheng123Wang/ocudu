@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -28,7 +29,8 @@ public:
   ~gtpu_tunnel_pdcp_tx_impl() override = default;
 
   void stop();
-  void handle_sdu(byte_buffer buf, uint32_t pdcp_pdu_number) override;
+  void handle_sdu(byte_buffer buf, std::optional<uint32_t> pdcp_pdu_number) override;
+  void handle_forwarding_stopped() override;
 
 private:
   /// Tx config.

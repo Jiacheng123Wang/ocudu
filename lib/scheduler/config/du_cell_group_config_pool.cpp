@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -21,14 +22,16 @@ bwp_config_pool::bwp_config_pool(const ran_cell_config&     cell_ran_cfg,
   pucch_min_k1(cell_ran_cfg.init_bwp.pucch.min_k1),
   pdcch_pool(cell_ran_cfg.pci, bwp_dl_cmn.generic_params, bwp_dl_cmn.pdcch_common, bwp_ded_res.dl),
   common_bwp_cfg{bwp_id,
-                 sched_bwp_dl_config{bwp_dl_cmn, nullptr, pdcch_pool.init_cfg(), get_dl_td_mapper(nullptr)},
-                 sched_bwp_ul_config{bwp_ul_cmn, std::nullopt, std::nullopt, get_ul_td_mapper(nullptr)}}
+                 sched_bwp_dl_config{bwp_dl_cmn, nullptr, std::nullopt, pdcch_pool.init_cfg(), get_dl_td_mapper({})},
+                 sched_bwp_ul_config{bwp_ul_cmn, std::nullopt, std::nullopt, get_ul_td_mapper({})}}
 {
 }
 
-sched_bwp_config bwp_config_pool::add_ded_cfg(const bwp_downlink_dedicated* dl_ded,
-                                              const bwp_uplink_dedicated*   ul_ded,
-                                              const ue_bwp_config&          ue_bwp_cfg)
+sched_bwp_config bwp_config_pool::add_ded_cfg(const bwp_downlink_dedicated*                     dl_ded,
+                                              const bwp_uplink_dedicated*                       ul_ded,
+                                              const ue_bwp_config&                              ue_bwp_cfg,
+                                              span<const pdsch_time_domain_resource_allocation> ded_pdsch_td_list,
+                                              span<const pusch_time_domain_resource_allocation> ded_pusch_td_list)
 {
   config_ptr<bwp_downlink_dedicated> dl_ptr;
   if (dl_ded != nullptr) {
@@ -41,23 +44,25 @@ sched_bwp_config bwp_config_pool::add_ded_cfg(const bwp_downlink_dedicated* dl_d
     ul_owned = *ul_ded;
   }
 
-  return sched_bwp_config{bwp_id,
-                          sched_bwp_dl_config{bwp_dl_cmn,
-                                              dl_ptr.get(),
-                                              dl_ptr.has_value() and dl_ptr->pdcch_cfg.has_value()
-                                                  ? pdcch_pool.ded_cfgs()[0]
-                                                  : pdcch_pool.init_cfg(),
-                                              get_dl_td_mapper(dl_ptr.get())},
-                          sched_bwp_ul_config{bwp_ul_cmn, ul_owned, ue_bwp_cfg.ul, get_ul_td_mapper(ul_ded)}};
+  return sched_bwp_config{
+      bwp_id,
+      sched_bwp_dl_config{bwp_dl_cmn,
+                          dl_ptr.get(),
+                          ue_bwp_cfg.dl,
+                          dl_ptr.has_value() and dl_ptr->pdcch_cfg.has_value() ? pdcch_pool.ded_cfgs()[0]
+                                                                               : pdcch_pool.init_cfg(),
+                          get_dl_td_mapper(ded_pdsch_td_list)},
+      sched_bwp_ul_config{bwp_ul_cmn, ul_owned, ue_bwp_cfg.ul, get_ul_td_mapper(ded_pusch_td_list)}};
 }
 
-const dl_time_domain_mapper& bwp_config_pool::get_dl_td_mapper(const bwp_downlink_dedicated* dl_ded)
+const dl_time_domain_mapper&
+bwp_config_pool::get_dl_td_mapper(span<const pdsch_time_domain_resource_allocation> ded_pdsch_td_list)
 {
   // Get TDRA dedicated list, resolved to the common list if absent, matching dl_time_domain_mapper's own fallback
   // behavior for DCI format 1_1. May carry repetition rows (TS 38.214, Table 5.1.2.1.1-1).
   span<const pdsch_time_domain_resource_allocation> ded_res = bwp_dl_cmn.pdsch_common.pdsch_td_alloc_list;
-  if (dl_ded != nullptr and dl_ded->pdsch_cfg.has_value() and not dl_ded->pdsch_cfg->pdsch_td_alloc_list.empty()) {
-    ded_res = dl_ded->pdsch_cfg->pdsch_td_alloc_list;
+  if (not ded_pdsch_td_list.empty()) {
+    ded_res = ded_pdsch_td_list;
   }
 
   // Check if mapper already exists in the pool in an efficient manner, without creating a full dl_time_domain_mapper.
@@ -73,22 +78,21 @@ const dl_time_domain_mapper& bwp_config_pool::get_dl_td_mapper(const bwp_downlin
   params.tdd_cfg = tdd_cfg;
   dl_time_domain_builder_params::explicit_resources explicit_res;
   explicit_res.common_pdsch_td_res_list = bwp_dl_cmn.pdsch_common.pdsch_td_alloc_list;
-  if (dl_ded != nullptr and dl_ded->pdsch_cfg.has_value()) {
-    // If empty, DCI format 1_1 falls back to the common list.
-    explicit_res.dedicated_pdsch_td_res_list = dl_ded->pdsch_cfg->pdsch_td_alloc_list;
-  }
+  // If empty, DCI format 1_1 falls back to the common list.
+  explicit_res.dedicated_pdsch_td_res_list.assign(ded_pdsch_td_list.begin(), ded_pdsch_td_list.end());
   params.params = std::move(explicit_res);
 
   return *dl_td_mapper_pool.create(dl_time_domain_mapper{params});
 }
 
-const ul_time_domain_mapper& bwp_config_pool::get_ul_td_mapper(const bwp_uplink_dedicated* ul_ded)
+const ul_time_domain_mapper&
+bwp_config_pool::get_ul_td_mapper(span<const pusch_time_domain_resource_allocation> ded_pusch_td_list)
 {
   // Get TDRA dedicated list, resolved to the common list if absent, matching ul_time_domain_mapper's own fallback
   // behavior for DCI format 0_1. May carry repetition rows (TS 38.214, Table 6.1.2.1.1-1).
   span<const pusch_time_domain_resource_allocation> ded_res = bwp_ul_cmn.pusch_cfg_common->pusch_td_alloc_list;
-  if (ul_ded != nullptr and ul_ded->pusch_cfg.has_value() and not ul_ded->pusch_cfg->pusch_td_alloc_list.empty()) {
-    ded_res = ul_ded->pusch_cfg->pusch_td_alloc_list;
+  if (not ded_pusch_td_list.empty()) {
+    ded_res = ded_pusch_td_list;
   }
 
   // Check if mapper already exists in the pool in an efficient manner, without creating a full ul_time_domain_mapper.
@@ -105,10 +109,8 @@ const ul_time_domain_mapper& bwp_config_pool::get_ul_td_mapper(const bwp_uplink_
   params.tdd_cfg = tdd_cfg;
   ul_time_domain_builder_params::pusch_explicit_resources pusch_explicit_res;
   pusch_explicit_res.common_pusch_td_res_list = bwp_ul_cmn.pusch_cfg_common->pusch_td_alloc_list;
-  if (ul_ded != nullptr and ul_ded->pusch_cfg.has_value()) {
-    // If empty, DCI format 0_1 falls back to the common list.
-    pusch_explicit_res.dedicated_pusch_td_res_list = ul_ded->pusch_cfg->pusch_td_alloc_list;
-  }
+  // If empty, DCI format 0_1 falls back to the common list.
+  pusch_explicit_res.dedicated_pusch_td_res_list.assign(ded_pusch_td_list.begin(), ded_pusch_td_list.end());
   params.pusch_params = std::move(pusch_explicit_res);
 
   ul_time_domain_builder_params::pucch_auto_resources pucch_auto_res;
@@ -123,7 +125,7 @@ make_cell_bwp_pools(const sched_cell_configuration_request_message& req)
 {
   std::vector<std::unique_ptr<bwp_config_pool>> bwps;
   // Note: Create a pool for a single BWP for now.
-  bwps.push_back(std::make_unique<bwp_config_pool>(req.ran, to_bwp_id(0), make_cell_bwp_res_config(req.ran)));
+  bwps.push_back(std::make_unique<bwp_config_pool>(req.ran, to_bwp_id(0), make_cell_bwp_res_config(req.ran, req.rrm)));
   return bwps;
 }
 
@@ -146,41 +148,75 @@ ue_cell_res_config& du_cell_config_pool::acquire_ue_cell_cfg()
   return ue_cell_cfg_pool.emplace_back();
 }
 
-ue_cell_config_ptr du_cell_config_pool::update_ue(const ue_cell_config& ue_cell)
+/// Builds the BWP configuration of a UE from its BWP parameters and the resources that the RRM allocates to it.
+static ue_bwp_config make_ue_bwp_config(const ue_bwp_config& bwp_cfg, const ue_rrm_config& rrm_cfg)
+{
+  ue_bwp_config cfg = bwp_cfg;
+
+  cfg.dl.pdsch.max_nof_layers         = rrm_cfg.pdsch.max_nof_layers;
+  cfg.dl.pdsch.nof_harqs              = rrm_cfg.pdsch.nof_harqs;
+  cfg.dl.pdsch.harq_feedback_disabled = rrm_cfg.pdsch.harq_feedback_disabled;
+  cfg.dl.pdsch.mcs_table              = rrm_cfg.pdsch.mcs_table;
+  cfg.dl.pdsch.interleaving           = rrm_cfg.pdsch.interleaving;
+  cfg.dl.pdsch.res_alloc              = rrm_cfg.pdsch.res_alloc;
+  cfg.dl.pdsch.dci_harq_field_size    = rrm_cfg.pdsch.dci_harq_field_size;
+  cfg.ul.pusch.nof_harqs              = rrm_cfg.pusch.nof_harqs;
+  cfg.ul.pusch.harq_mode              = rrm_cfg.pusch.harq_mode;
+  cfg.ul.pusch.mcs_table              = rrm_cfg.pusch.mcs_table;
+  cfg.ul.pusch.tx_cfg                 = rrm_cfg.pusch.tx_cfg;
+  cfg.ul.pusch.res_alloc              = rrm_cfg.pusch.res_alloc;
+  cfg.ul.pusch.dci_harq_field_size    = rrm_cfg.pusch.dci_harq_field_size;
+  cfg.ul.pucch.res_set_cfg_id         = rrm_cfg.pucch.res_set_cfg_id;
+  cfg.ul.pucch.sr_res_id              = rrm_cfg.pucch.sr_res_id;
+  cfg.ul.pucch.sr_offset              = rrm_cfg.pucch.sr_offset;
+  cfg.ul.pucch.rep_f1_3_4_enabled     = rrm_cfg.pucch.rep_f1_3_4_enabled;
+  cfg.ul.pucch.rep_f0_2_enabled       = rrm_cfg.pucch.rep_f0_2_enabled;
+  cfg.ul.cg.reset();
+  if (rrm_cfg.cg.has_value()) {
+    cfg.ul.cg.emplace(ue_cg_config{.cg_offset = rrm_cfg.cg->cg_offset, .vrbs = rrm_cfg.cg->vrbs});
+  }
+  cfg.ul.csi.periodic_report.reset();
+  if (rrm_cfg.csi.periodic_report.has_value()) {
+    cfg.ul.csi.periodic_report.emplace(ue_periodic_csi_config{.pucch_res_id = rrm_cfg.csi.periodic_report->res_id,
+                                                              .offset       = rrm_cfg.csi.periodic_report->offset});
+  }
+
+  return cfg;
+}
+
+ue_cell_config_ptr du_cell_config_pool::update_ue(const sched_ue_cell_config& ue_cell)
 {
   ue_cell_res_config& ret = acquire_ue_cell_cfg();
-  ret.cell_index          = ue_cell.serv_cell_cfg.cell_index;
-  if (ue_cell.serv_cell_cfg.ul_config.has_value() and
-      ue_cell.serv_cell_cfg.ul_config.value().pusch_serv_cell_cfg.has_value()) {
-    ret.pusch_serv_cell_cfg.emplace(
-        pusch_serv_cell_pool.create(ue_cell.serv_cell_cfg.ul_config.value().pusch_serv_cell_cfg.value()));
-  }
-  if (ue_cell.serv_cell_cfg.pdsch_serv_cell_cfg.has_value()) {
-    ret.pdsch_serv_cell_cfg = pdsch_serv_cell_pool.create(ue_cell.serv_cell_cfg.pdsch_serv_cell_cfg.value());
-  }
-  if (ue_cell.serv_cell_cfg.csi_meas_cfg.has_value()) {
-    ret.csi_meas_cfg = ue_cell.serv_cell_cfg.csi_meas_cfg.value();
-  }
-  ret.tag_id = ue_cell.serv_cell_cfg.tag_id;
+  ret.cell_index          = ue_cell.cell_index;
 
   // TODO: Support more than one BWP.
-  add_bwp(ret,
-          ue_cell.serv_cell_cfg.init_dl_bwp,
-          ue_cell.serv_cell_cfg.ul_config.has_value() ? &ue_cell.serv_cell_cfg.ul_config->init_ul_bwp : nullptr,
-          ue_cell.bwps[0]);
+  if (not ue_cell.ded.has_value()) {
+    // Common config only.
+    add_bwp(ret, cell_bwps[0]->cell_cfg());
+  } else {
+    // Common and dedicated config.
+    const serving_cell_config& serv_cell_cfg = ue_cell.ded->serv_cell_cfg;
+    // The dedicated PDSCH TDRA list is empty for a UE without repetitions, which then uses the common list.
+    const std::vector<pdsch_time_domain_resource_allocation> ded_pdsch_td_list = make_ue_pdsch_td_alloc_list(
+        cell_cfg_inst.bwp_res[to_bwp_id(0)].dl().pdsch.rep_td_alloc_list, ue_cell.ded->rrm.pdsch.max_nof_repetitions);
+    const std::vector<pusch_time_domain_resource_allocation> ded_pusch_td_list = make_ue_pusch_td_alloc_list(
+        cell_cfg_inst.bwp_res[to_bwp_id(0)].ul().pusch.rep_td_alloc_list, ue_cell.ded->rrm.pusch.max_nof_repetitions);
+    add_bwp(
+        ret,
+        cell_bwps[0]->add_ded_cfg(&serv_cell_cfg.init_dl_bwp,
+                                  serv_cell_cfg.ul_config.has_value() ? &serv_cell_cfg.ul_config->init_ul_bwp : nullptr,
+                                  make_ue_bwp_config(ue_cell.ded->bwps[0], ue_cell.ded->rrm),
+                                  ded_pdsch_td_list,
+                                  ded_pusch_td_list));
+  }
 
   // Hand out an intrusive_ptr to the pool-owned slot. Dropping the last reference (possibly on the RT thread) only
   // decrements ref_cnt; the slot is reused on a later acquire, never freed off the config path.
   return ue_cell_config_ptr{&ret};
 }
 
-void du_cell_config_pool::add_bwp(ue_cell_res_config&           out,
-                                  const bwp_downlink_dedicated& dl_bwp_ded,
-                                  const bwp_uplink_dedicated*   ul_bwp_ded,
-                                  const ue_bwp_config&          ue_bwp_cfg)
+void du_cell_config_pool::add_bwp(ue_cell_res_config& out, sched_bwp_config bwp_cfg)
 {
-  sched_bwp_config bwp_cfg = cell_bwps[0]->add_ded_cfg(&dl_bwp_ded, ul_bwp_ded, ue_bwp_cfg);
-
   // Generate cell-wide lookups of CORESETs and SearchSpaces for this UE. These reference the (shared, pooled) PDCCH
   // config, so they stay valid after the BWP config is moved into the owned list below.
   for (const auto& cs : bwp_cfg.dl.pdcch().coresets()) {
@@ -220,7 +256,7 @@ ue_creation_params du_cell_group_config_pool::add_ue(const sched_ue_creation_req
   slotted_id_vector<du_cell_index_t, ue_cell_config_ptr> cell_cfgs;
   if (ue_creation_req.cfg.cells.has_value()) {
     for (const auto& cell : ue_creation_req.cfg.cells.value()) {
-      cell_cfgs.emplace(cell.serv_cell_cfg.cell_index, cells[cell.serv_cell_cfg.cell_index]->update_ue(cell));
+      cell_cfgs.emplace(cell.cell_index, cells[cell.cell_index]->update_ue(cell));
     }
   }
 
@@ -238,7 +274,12 @@ ue_reconfig_params du_cell_group_config_pool::reconf_ue(const sched_ue_reconfigu
   slotted_id_vector<du_cell_index_t, ue_cell_config_ptr> cell_cfgs;
   if (ue_reconf_req.cfg.cells.has_value()) {
     for (const auto& cell : ue_reconf_req.cfg.cells.value()) {
-      cell_cfgs.emplace(cell.serv_cell_cfg.cell_index, cells[cell.serv_cell_cfg.cell_index]->update_ue(cell));
+      // An RRC Reconfiguration cannot remove the dedicated configuration of a serving cell.
+      ocudu_assert(cell.ded.has_value(),
+                   "ue={} cell={}: Reconfiguration without dedicated configuration",
+                   ue_reconf_req.ue_index,
+                   cell.cell_index);
+      cell_cfgs.emplace(cell.cell_index, cells[cell.cell_index]->update_ue(cell));
     }
   }
 

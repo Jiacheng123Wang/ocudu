@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,7 +21,7 @@ namespace ocudu::ocucp::asn1_utils {
 const char* get_cause_str(const asn1::xnap::cause_c& cause);
 
 /// Extracts message type.
-const char* get_message_type_str(const asn1::xnap::xn_ap_pdu_c& pdu);
+const char* get_message_type_str(const asn1::xnap::xnap_pdu_c& pdu);
 
 // Extracts LOCAL/PEER XNAP UE ID from XNAP PDU.
 std::optional<local_xnap_ue_id_t> get_local_xnap_ue_id(const asn1::xnap::successful_outcome_s& success_outcome);

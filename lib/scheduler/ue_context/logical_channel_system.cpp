@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -220,7 +221,7 @@ double logical_channel_system_utils::logical_channel_mapper::avg_ul_bits_per_slo
 logical_channel_system::logical_channel_system()
 {
   static constexpr unsigned PRERESERVED_NOF_CES = MAX_NOF_DU_UES;
-  static constexpr unsigned PRERESERVED_SLICES  = 4;
+  static constexpr unsigned PRERESERVED_SLICES  = MAX_NOF_RAN_SLICE_IDS;
 
   // Pre-reserve space to avoid allocations in latency-critical path.
   pending_ces.reserve(PRERESERVED_NOF_CES);
@@ -238,14 +239,13 @@ static const logical_channel_config_list_ptr empty_lc_cfg_list_ptr{empty_lc_cfg_
 
 ue_logical_channel_repository logical_channel_system::create_ue(du_ue_index_t                   ue_index,
                                                                 subcarrier_spacing              scs_common,
-                                                                bool                            starts_in_fallback,
                                                                 logical_channel_config_list_ptr log_channels_configs)
 {
   ocudu_assert(configured_ues.size() <= ue_index or not configured_ues.test(ue_index), "duplicate UE index");
   // Creates a UE entry in the table.
   const soa::row_id ue_rid =
       ues.insert(ue_config_context{ue_index, get_nof_slots_per_subframe(scs_common), empty_lc_cfg_list_ptr},
-                 ue_context{starts_in_fallback},
+                 ue_context{},
                  ue_dl_slice_context{},
                  ue_ul_slice_context{},
                  ue_dl_channel_context{},
@@ -255,6 +255,8 @@ ue_logical_channel_repository logical_channel_system::create_ue(du_ue_index_t   
     configured_ues.resize(ue_index + 1);
     ues_with_pending_ces.resize(ue_index + 1);
     ues_with_pending_sr.resize(ue_index + 1);
+    fallback_pending_dl_ues.resize(ue_index + 1);
+    fallback_pending_ul_ues.resize(ue_index + 1);
     for (auto it = slices.begin(); it != slices.end(); ++it) {
       it->second.pending_dl_ues.resize(ue_index + 1);
       it->second.pending_ul_ues.resize(ue_index + 1);
@@ -304,58 +306,6 @@ bounded_bitset<MAX_NOF_DU_UES> logical_channel_system::get_ues_with_ul_pending_d
   return slice_it->second.pending_ul_ues | ues_with_pending_sr;
 }
 
-void ue_logical_channel_repository::set_fallback_state(bool enter_fallback)
-{
-  auto        u      = get_ue_row();
-  ue_context& ue_ctx = u.at<ue_context>();
-  if (ue_ctx.fallback_state == enter_fallback) {
-    // no-op.
-    return;
-  }
-  // Fallback state toggled.
-  ue_ctx.fallback_state = enter_fallback;
-
-  // Update pending newTx data for all UE slices.
-  auto  ueidx     = u.at<ue_config_context>().ue_index;
-  auto& ue_dl_ctx = u.at<ue_dl_slice_context>();
-  auto& ue_ul_ctx = u.at<ue_ul_slice_context>();
-  if (ue_ctx.fallback_state) {
-    // Entering fallback mode, clear all pending data in slices.
-    for (auto it = ue_dl_ctx.pending_bytes_per_slice.begin(), it_end = ue_dl_ctx.pending_bytes_per_slice.end();
-         it != it_end;
-         ++it) {
-      if (it->second > 0) {
-        it->second = 0;
-        parent->slices.at(it->first).pending_dl_ues.reset(ueidx);
-      }
-    }
-    parent->ues_with_pending_ces.reset(ueidx);
-    for (auto it = ue_ul_ctx.pending_bytes_per_slice.begin(), it_end = ue_ul_ctx.pending_bytes_per_slice.end();
-         it != it_end;
-         ++it) {
-      if (it->second > 0) {
-        it->second = 0;
-        parent->slices.at(it->first).pending_ul_ues.reset(ueidx);
-      }
-    }
-  } else {
-    // Exiting fallback mode, recompute pending data in slices.
-    const auto& ue_ch = u.at<ue_dl_channel_context>();
-    for (const auto& [lcid, lc_rid] : ue_ch.channels) {
-      parent->on_single_channel_buf_st_update(
-          u, parent->lc_mapper.dl_slice_id(lc_rid), parent->lc_mapper.dl_buf_st(lc_rid).value(), 0);
-    }
-    if (not ue_ch.pending_ces.empty()) {
-      parent->ues_with_pending_ces.set(ueidx);
-    }
-    auto& ue_ul_ch = u.at<ue_ul_channel_context>();
-    for (const auto& [lcgid, lcg_rid] : ue_ul_ch.lcgs) {
-      parent->on_single_lcg_buf_st_update(
-          u, lcgid, parent->lc_mapper.ul_slice_id(lcg_rid), parent->lc_mapper.ul_buf_st(lcg_rid).value(), 0);
-    }
-  }
-}
-
 /// Helper to retrieve logical channel priority.
 static uint16_t get_lc_prio(const logical_channel_config& cfg)
 {
@@ -399,6 +349,8 @@ void logical_channel_system::remove_ue(soa::row_id ue_rid)
     configured_ues.resize(new_size);
     ues_with_pending_ces.resize(new_size);
     ues_with_pending_sr.resize(new_size);
+    fallback_pending_dl_ues.resize(new_size);
+    fallback_pending_ul_ues.resize(new_size);
     for (auto it = slices.begin(), it_end = slices.end(); it != it_end; ++it) {
       it->second.pending_dl_ues.resize(new_size);
       it->second.pending_ul_ues.resize(new_size);
@@ -466,6 +418,77 @@ void logical_channel_system::configure(soa::row_id ue_rid, logical_channel_confi
   std::sort(ue_ch.sorted_channels.begin(), ue_ch.sorted_channels.end(), [&ue_cfg](lcid_t lhs, lcid_t rhs) {
     return get_lc_prio(*ue_cfg.channel_configs.value()[lhs]) < get_lc_prio(*ue_cfg.channel_configs.value()[rhs]);
   });
+
+  refresh_restricted_slices(ue_rid);
+  refresh_fallback_pending_data(ue_rid);
+}
+
+void logical_channel_system::refresh_fallback_pending_data(soa::row_id ue_rid)
+{
+  auto       u      = get_ue(ue_rid);
+  const auto ue_idx = u.at<ue_config_context>().ue_index;
+
+  const auto& ue_ch           = u.at<ue_dl_channel_context>();
+  auto        has_srb_dl_data = [this, &ue_ch](lcid_t lcid) {
+    auto it = ue_ch.channels.find(lcid);
+    return it != ue_ch.channels.end() and lc_mapper.dl_buf_st(it->second).value() > 0;
+  };
+  auto&      ue_ctx     = u.at<ue_context>();
+  const bool dl_pending = ue_ctx.pending_con_res_id or has_srb_dl_data(LCID_SRB0) or has_srb_dl_data(LCID_SRB1);
+  // The arrival order is kept until all the pending data is served.
+  if (dl_pending and not fallback_pending_dl_ues.test(ue_idx)) {
+    ue_ctx.fallback_dl_arrival_seq = next_fallback_dl_arrival_seq++;
+  }
+  fallback_pending_dl_ues.set(ue_idx, dl_pending);
+
+  // Note: SRBs are assumed to use the LCG-ID 0.
+  const auto& ue_ul_ch   = u.at<ue_ul_channel_context>();
+  auto        lcg_it     = ue_ul_ch.lcgs.find(uint_to_lcg_id(0));
+  const bool  ul_pending = ues_with_pending_sr.test(ue_idx) or
+                          (lcg_it != ue_ul_ch.lcgs.end() and lc_mapper.ul_buf_st(lcg_it->second).value() > 0);
+  if (ul_pending and not fallback_pending_ul_ues.test(ue_idx)) {
+    ue_ctx.fallback_ul_arrival_seq = next_fallback_ul_arrival_seq++;
+  }
+  fallback_pending_ul_ues.set(ue_idx, ul_pending);
+}
+
+void logical_channel_system::refresh_restricted_slices(soa::row_id ue_rid)
+{
+  auto  u        = ues.row(ue_rid);
+  auto& ue_ch    = u.at<ue_dl_channel_context>();
+  auto& ue_ul_ch = u.at<ue_ul_channel_context>();
+  ue_ch.restricted_slices.clear();
+  ue_ul_ch.restricted_slices.clear();
+
+  const logical_channel_config_list_ptr& lc_cfgs = u.at<ue_config_context>().channel_configs;
+  if (not lc_cfgs.has_value()) {
+    return;
+  }
+  const auto mark = [](static_vector<ran_slice_id_t, MAX_RAN_SLICES_PER_UE>& restricted,
+                       std::optional<ran_slice_id_t>                         slice_id) {
+    if (not slice_id.has_value() or std::find(restricted.begin(), restricted.end(), *slice_id) != restricted.end()) {
+      return;
+    }
+    restricted.push_back(*slice_id);
+  };
+  for (const logical_channel_config_ptr& lc_cfg : *lc_cfgs) {
+    dl_transport_block_restrictions dl_restrictions;
+    dl_restrictions.narrow(*lc_cfg);
+    if (dl_restrictions.is_restricted()) {
+      auto ch_it = ue_ch.channels.find(lc_cfg->lcid);
+      if (ch_it != ue_ch.channels.end()) {
+        mark(ue_ch.restricted_slices, lc_mapper.dl_slice_id(ch_it->second));
+      }
+    }
+    ul_grant_restrictions ul_restrictions;
+    ul_restrictions.narrow(*lc_cfg);
+    if (ul_restrictions.is_restricted()) {
+      auto lcg_it = ue_ul_ch.lcgs.find(lc_cfg->lc_group);
+      if (lcg_it != ue_ul_ch.lcgs.end()) {
+        mark(ue_ul_ch.restricted_slices, lc_mapper.ul_slice_id(lcg_it->second));
+      }
+    }
+  }
 }
 
 void logical_channel_system::deactivate(soa::row_id ue_rid)
@@ -528,6 +551,8 @@ void logical_channel_system::set_lcid_ran_slice(soa::row_id ue_rid, lcid_t lcid,
 
   // Update pending bytes for the slice.
   on_single_channel_buf_st_update(u, slice_id, lc_mapper.dl_buf_st(lc_rid).value(), 0);
+
+  refresh_restricted_slices(ue_rid);
 }
 
 void logical_channel_system::set_lcg_ran_slice(soa::row_id ue_rid, lcg_id_t lcgid, ran_slice_id_t slice_id)
@@ -566,6 +591,8 @@ void logical_channel_system::set_lcg_ran_slice(soa::row_id ue_rid, lcg_id_t lcgi
 
   // Update pending bytes for the slice.
   on_single_lcg_buf_st_update(u, lcgid, slice_id, lc_mapper.ul_buf_st(lcg_rid).value(), 0);
+
+  refresh_restricted_slices(ue_rid);
 }
 
 void logical_channel_system::deregister_lc_ran_slice(soa::row_id ue_rid, lcid_t lcid)
@@ -594,6 +621,8 @@ void logical_channel_system::deregister_lc_ran_slice(soa::row_id ue_rid, lcid_t 
       }
     }
   }
+
+  refresh_restricted_slices(ue_rid);
 }
 
 void logical_channel_system::deregister_lcg_ran_slice(soa::row_id ue_rid, lcg_id_t lcgid)
@@ -623,6 +652,8 @@ void logical_channel_system::deregister_lcg_ran_slice(soa::row_id ue_rid, lcg_id
       ue_ctxt.pending_bytes_per_slice.erase(*prev_slice_id);
     }
   }
+
+  refresh_restricted_slices(ue_rid);
 }
 
 void logical_channel_system::handle_dl_buffer_status_indication(soa::row_id ue_row_id,
@@ -650,6 +681,10 @@ void logical_channel_system::handle_dl_buffer_status_indication(soa::row_id ue_r
 
   // Update slice pending bytes.
   on_single_channel_buf_st_update(u, lc_mapper.dl_slice_id(lc_rid), buf_st.value(), prev_buf_st);
+  if (lcid <= LCID_SRB1) {
+    // Only SRB0 and SRB1 data is served in fallback.
+    refresh_fallback_pending_data(ue_row_id);
+  }
 }
 
 void logical_channel_system::on_single_channel_buf_st_update(ue_row&                              u,
@@ -661,12 +696,6 @@ void logical_channel_system::on_single_channel_buf_st_update(ue_row&            
     // No slice associated with this logical channel or it is inactive.
     return;
   }
-  auto& ue_ctx = u.at<ue_context>();
-  if (ue_ctx.fallback_state) {
-    // In fallback mode, slices are disabled.
-    return;
-  }
-
   // In case this logical channel has a RAN slice associated, (differentially) update the pending bytes for the slice.
   auto&      ue_dl_ctx               = u.at<ue_dl_slice_context>();
   auto&      slice_pending_bytes     = ue_dl_ctx.pending_bytes_per_slice.find(*slice_id)->second;
@@ -690,9 +719,8 @@ void logical_channel_system::on_single_lcg_buf_st_update(ue_row&                
                                                          unsigned                             new_buf_st,
                                                          unsigned                             prev_buf_st)
 {
-  if (not slice_id.has_value() or u.at<ue_context>().fallback_state) {
-    // No slice associated with this logical channel group, the logical channel group is inactive or the UE is in
-    // fallback.
+  if (not slice_id.has_value()) {
+    // No slice associated with this logical channel group or the logical channel group is inactive.
     return;
   }
   auto& ue_ctx = u.at<ue_ul_slice_context>();
@@ -719,15 +747,18 @@ void logical_channel_system::handle_mac_ce_indication(soa::row_id ue_row_id, con
   if (ce.ce_lcid == lcid_dl_sch_t::UE_CON_RES_ID) {
     // CON RES is a special case, as it needs to be always scheduled first.
     ue_ctx.pending_con_res_id = true;
+    refresh_fallback_pending_data(ue_row_id);
     return;
   }
-  auto& ue_ch_ctx = u.at<ue_dl_channel_context>();
-  auto  ce_list   = ue_ch_ctx.pending_ces.get_list(pending_ces);
-  auto  tail      = ce_list.before_begin();
+  auto&      ue_ch_ctx          = u.at<ue_dl_channel_context>();
+  auto       ce_list            = ue_ch_ctx.pending_ces.get_list(pending_ces);
+  auto       tail               = ce_list.before_begin();
+  const bool supersedes_pending = ce.ce_lcid == lcid_dl_sch_t::TA_CMD or
+                                  ce.ce_lcid == lcid_dl_sch_t::from_elcid(elcid_dl_sch_t::DIFFERENTIAL_KOFFSET);
   for (auto it = ce_list.begin(); it != ce_list.end(); ++it) {
-    if (ce.ce_lcid == lcid_dl_sch_t::TA_CMD and it->info.ce_lcid == lcid_dl_sch_t::TA_CMD) {
-      // Overwrite previous TA CMD CE.
-      // Note: Size of TA CMD CE is fixed, so no need to update pending CE bytes.
+    if (supersedes_pending and ce.ce_lcid == it->info.ce_lcid) {
+      // A newer command of the same kind replaces the one still queued.
+      // Note: The LCIDs match and both are fixed size, so the pending CE bytes do not change.
       pending_ces[it.id()].info.ce_payload = ce.ce_payload;
       return;
     }
@@ -737,10 +768,10 @@ void logical_channel_system::handle_mac_ce_indication(soa::row_id ue_row_id, con
   auto ce_rid = pending_ces.insert(mac_ce_context{ce, {}});
   ce_list.insert_after(tail, ce_rid);
   // Update sum of pending CE bytes.
-  unsigned                  new_ce_bytes         = ue_ctx.pending_ce_bytes + (ce.ce_lcid.is_var_len_ce()
-                                                                                  ? get_mac_sdu_required_bytes(ce.ce_lcid.sizeof_ce())
-                                                                                  : FIXED_SIZED_MAC_CE_SUBHEADER_SIZE + ce.ce_lcid.sizeof_ce());
-  static constexpr unsigned MAX_PENDING_CE_BYTES = 1U << 14U;
+  unsigned new_ce_bytes = ue_ctx.pending_ce_bytes +
+                          (ce.ce_lcid.is_var_len_ce() ? get_mac_sdu_required_bytes(ce.ce_lcid.sizeof_ce())
+                                                      : get_mac_ce_subheader_size(ce.ce_lcid) + ce.ce_lcid.sizeof_ce());
+  static constexpr unsigned MAX_PENDING_CE_BYTES = (1U << 15U) - 1U;
   ocudu_assert(new_ce_bytes <= MAX_PENDING_CE_BYTES, "Exceeded maximum pending CE bytes per UE");
   ue_ctx.pending_ce_bytes = new_ce_bytes;
   ues_with_pending_ces.set(u.at<ue_config_context>().ue_index, true);
@@ -780,7 +811,10 @@ void logical_channel_system::handle_bsr_indication(soa::row_id ue_row_id, const 
   auto  u     = get_ue(ue_row_id);
   auto& ue_ch = u.at<ue_ul_channel_context>();
 
+  // Note: SRBs are assumed to use the LCG-ID 0, which is the only LCG served in fallback.
+  bool srb_lcg_reported = false;
   for (const auto& lcg_report : msg.reported_lcgs) {
+    srb_lcg_reported |= lcg_report.lcg_id == uint_to_lcg_id(0);
     // In the scheduler, we use 300000 to indicate the max (unbounded) S-BSR value; therefore, if the short or short
     // truncated BSRs report a value that is > 150000 and the current status of the lcg_id is > 150000, we can't
     // update buf_st, as the actual UE BSR (buf_st) could be much bigger than the max (unbounded) S-BSR reported
@@ -802,6 +836,9 @@ void logical_channel_system::handle_bsr_indication(soa::row_id ue_row_id, const 
       }
       on_single_lcg_buf_st_update(u, it->first, lc_mapper.ul_slice_id(lcg_rid), buf_st.value(), prev_buf_st);
     }
+  }
+  if (srb_lcg_reported) {
+    refresh_fallback_pending_data(ue_row_id);
   }
 }
 
@@ -869,6 +906,10 @@ logical_channel_system::allocate_mac_sdu(soa::row_id ue_rid, dl_msg_lc_info& sub
   auto prev_buf_st = buf_st.value();
   buf_st           = units::bytes{new_buf_st};
   on_single_channel_buf_st_update(u, lc_mapper.dl_slice_id(lc_rid), new_buf_st, prev_buf_st);
+  if (lcid <= LCID_SRB1) {
+    // Only SRB0 and SRB1 data is served in fallback.
+    refresh_fallback_pending_data(ue_rid);
+  }
   if (unsigned* last_sched_ptr = lc_mapper.last_dl_sched_bytes(lc_rid); last_sched_ptr != nullptr) {
     // In case of QoS tracking is activated, set the last scheduled bytes.
     *last_sched_ptr = last_sched_bytes;
@@ -884,7 +925,7 @@ logical_channel_system::allocate_mac_sdu(soa::row_id ue_rid, dl_msg_lc_info& sub
 unsigned
 logical_channel_system::allocate_mac_sdu(soa::row_id ue_rid, dl_msg_lc_info& subpdu, unsigned rem_bytes, lcid_t lcid)
 {
-  subpdu.lcid        = lcid_dl_sch_t::MIN_RESERVED;
+  subpdu.lcid        = lcid_dl_sch_t::INVALID;
   subpdu.sched_bytes = 0;
 
   lcid_t lcid_with_prio = lcid == INVALID_LCID ? get_max_prio_lcid(get_ue(ue_rid)) : lcid;
@@ -898,7 +939,7 @@ logical_channel_system::allocate_mac_sdu(soa::row_id ue_rid, dl_msg_lc_info& sub
 
 unsigned logical_channel_system::allocate_mac_ce(soa::row_id ue_rid, dl_msg_lc_info& subpdu, unsigned rem_bytes)
 {
-  subpdu.lcid        = lcid_dl_sch_t::MIN_RESERVED;
+  subpdu.lcid        = lcid_dl_sch_t::INVALID;
   subpdu.sched_bytes = 0;
 
   // Allocate ConRes CE ID if pending.
@@ -921,7 +962,7 @@ unsigned logical_channel_system::allocate_mac_ce(soa::row_id ue_rid, dl_msg_lc_i
   if (lcid.is_var_len_ce()) {
     alloc_bytes = get_mac_sdu_required_bytes(ce_size);
   } else {
-    alloc_bytes = ce_size + FIXED_SIZED_MAC_CE_SUBHEADER_SIZE;
+    alloc_bytes = ce_size + get_mac_ce_subheader_size(lcid);
   }
 
   // Verify there is space for both MAC CE and subheader.
@@ -953,7 +994,7 @@ logical_channel_system::allocate_ue_con_res_id_mac_ce(soa::row_id ue_rid, dl_msg
     return 0;
   }
 
-  subpdu.lcid        = lcid_dl_sch_t::MIN_RESERVED;
+  subpdu.lcid        = lcid_dl_sch_t::INVALID;
   subpdu.sched_bytes = 0;
 
   static constexpr auto ce_size     = lcid_dl_sch_t{lcid_dl_sch_t::UE_CON_RES_ID}.sizeof_ce();
@@ -966,6 +1007,7 @@ logical_channel_system::allocate_ue_con_res_id_mac_ce(soa::row_id ue_rid, dl_msg
 
   if (alloc_bytes > 0) {
     ue_ctx.pending_con_res_id = false;
+    refresh_fallback_pending_data(ue_rid);
 
     subpdu.lcid        = lcid_dl_sch_t{lcid_dl_sch_t::UE_CON_RES_ID};
     subpdu.sched_bytes = ce_size;
@@ -1018,10 +1060,7 @@ unsigned ue_logical_channel_repository::total_dl_pending_bytes() const
 
 unsigned ue_logical_channel_repository::dl_pending_bytes() const
 {
-  auto u = get_ue_row();
-  if (u.at<ue_context>().fallback_state) {
-    return pending_con_res_ce_bytes() + pending_bytes(LCID_SRB0) + pending_bytes(LCID_SRB1);
-  }
+  auto     u     = get_ue_row();
   unsigned bytes = pending_ce_bytes();
   auto&    ue_ch = u.at<ue_dl_channel_context>();
   for (auto [lcid, lc_rid] : ue_ch.channels) {
@@ -1034,15 +1073,147 @@ unsigned ue_logical_channel_repository::dl_pending_bytes() const
 
 unsigned ue_logical_channel_repository::ul_pending_bytes() const
 {
-  auto u = get_ue_row();
-  if (u.at<ue_context>().fallback_state) {
-    return pending_bytes(uint_to_lcg_id(0U));
-  }
+  auto     u     = get_ue_row();
   unsigned bytes = 0;
   for (const auto& [lcgid, ul_ch_ctx] : u.at<ue_ul_channel_context>().lcgs) {
     bytes += pending_bytes(lcgid);
   }
   return bytes;
+}
+
+unsigned ue_logical_channel_repository::fallback_dl_pending_bytes() const
+{
+  return pending_con_res_ce_bytes() + pending_bytes(LCID_SRB0) + pending_bytes(LCID_SRB1);
+}
+
+unsigned ue_logical_channel_repository::fallback_ul_pending_bytes() const
+{
+  return pending_bytes(uint_to_lcg_id(0U));
+}
+
+ue_logical_channel_repository::dl_transport_block_selection
+ue_logical_channel_repository::select_dl_transport_block(ran_slice_id_t slice_id) const
+{
+  const auto& ue_ch = get_ue_row().at<ue_dl_channel_context>();
+  // No channel of this slice restricts the block, so it serves the whole slice.
+  if (std::find(ue_ch.restricted_slices.begin(), ue_ch.restricted_slices.end(), slice_id) ==
+      ue_ch.restricted_slices.end()) {
+    return {{}, dl_pending_bytes(slice_id)};
+  }
+
+  const logical_channel_config_list& lc_cfgs = cfg();
+  // Resolves the row of a channel of the slice, so that its slice and its buffer are read with one lookup.
+  const auto slice_row = [&](lcid_t lcid) -> std::optional<soa::row_id> {
+    if (not lc_cfgs.contains(lcid)) {
+      return std::nullopt;
+    }
+    const std::optional<soa::row_id> lc_rid = parent->lc_mapper.find_row_id(ue_index, lcid);
+    if (not lc_rid.has_value() or parent->lc_mapper.dl_slice_id(*lc_rid) != slice_id) {
+      return std::nullopt;
+    }
+    return lc_rid;
+  };
+
+  dl_transport_block_selection selection{{}, dl_pending_bytes(slice_id)};
+  bool                         serves_data = false;
+  for (const lcid_t lcid : get_prioritized_logical_channels()) {
+    const std::optional<soa::row_id> lc_rid = slice_row(lcid);
+    // An idle channel neither fills the block nor closes a restriction of it.
+    if (not lc_rid.has_value() or parent->lc_mapper.dl_buf_st(*lc_rid).value() == 0) {
+      continue;
+    }
+    if (selection.restrictions.admits(*lc_cfgs[lcid])) {
+      selection.restrictions.narrow(*lc_cfgs[lcid]);
+      serves_data = true;
+      continue;
+    }
+    const unsigned dropped = parent->dl_pending_bytes(*lc_rid);
+    selection.pending_bytes -= std::min(selection.pending_bytes, dropped);
+  }
+  if (serves_data) {
+    return selection;
+  }
+
+  // Nothing is buffered, so the block carries what the channel it would serve first asks for.
+  for (const lcid_t lcid : get_prioritized_logical_channels()) {
+    if (not slice_row(lcid).has_value()) {
+      continue;
+    }
+    selection.restrictions.narrow(*lc_cfgs[lcid]);
+    if (selection.restrictions.is_restricted()) {
+      break;
+    }
+  }
+  return selection;
+}
+
+ue_logical_channel_repository::ul_grant_selection
+ue_logical_channel_repository::select_ul_grant(ran_slice_id_t slice_id) const
+{
+  const auto& ue_ul_ch = get_ue_row().at<ue_ul_channel_context>();
+  // No channel of this slice restricts the grant, so every group of the slice can be served on it.
+  if (std::find(ue_ul_ch.restricted_slices.begin(), ue_ul_ch.restricted_slices.end(), slice_id) ==
+      ue_ul_ch.restricted_slices.end()) {
+    return {{}, ul_pending_bytes(slice_id)};
+  }
+
+  // Resolves the row of a group of the slice, so that its slice and its buffer are read with one lookup.
+  const auto slice_row = [&](lcg_id_t lcgid) -> std::optional<soa::row_id> {
+    const std::optional<soa::row_id> lcg_rid = parent->lc_mapper.find_row_id(ue_index, lcgid);
+    if (not lcg_rid.has_value() or parent->lc_mapper.ul_slice_id(*lcg_rid) != slice_id) {
+      return std::nullopt;
+    }
+    return lcg_rid;
+  };
+
+  ul_grant_selection          selection{{}, ul_pending_bytes(slice_id)};
+  std::optional<ul_harq_mode> with_data;
+  std::optional<ul_harq_mode> configured;
+  for (const logical_channel_config_ptr& lc_cfg : cfg()) {
+    if (not lc_cfg->allowed_harq_mode.has_value()) {
+      continue;
+    }
+    const std::optional<soa::row_id> lcg_rid = slice_row(lc_cfg->lc_group);
+    if (not lcg_rid.has_value()) {
+      continue;
+    }
+    // Mode A outranks mode B, so it wins whichever channel is seen first.
+    const ul_harq_mode mode = *lc_cfg->allowed_harq_mode;
+    if (not configured.has_value() or mode == ul_harq_mode::mode_a) {
+      configured = mode;
+    }
+    if (parent->lc_mapper.ul_buf_st(*lcg_rid).value() > 0 and
+        (not with_data.has_value() or mode == ul_harq_mode::mode_a)) {
+      with_data = mode;
+      if (mode == ul_harq_mode::mode_a) {
+        // No channel left can outrank mode A with data.
+        break;
+      }
+    }
+  }
+  selection.restrictions.harq_mode = with_data.has_value() ? with_data : configured;
+  if (not selection.restrictions.is_restricted()) {
+    // Nothing closed on the grant, so every group of the slice can be served on it.
+    return selection;
+  }
+
+  // [Implementation-defined] The buffer status is reported per group, so a group is dropped only where the grant
+  // serves no channel of it. A group whose channels disagree is kept whole, and costs the grant the padding of the
+  // channels it cannot serve, rather than being split along a volume the UE never reports.
+  bounded_bitset<MAX_NOF_LCGS> served_groups(MAX_NOF_LCGS);
+  for (const logical_channel_config_ptr& lc_cfg : cfg()) {
+    if (ue_ul_ch.lcgs.contains(lc_cfg->lc_group) and selection.restrictions.admits(*lc_cfg)) {
+      served_groups.set(lc_cfg->lc_group);
+    }
+  }
+  for (const auto& [lcgid, lcg_rid] : ue_ul_ch.lcgs) {
+    if (served_groups.test(lcgid) or parent->lc_mapper.ul_slice_id(lcg_rid) != slice_id) {
+      continue;
+    }
+    const unsigned dropped = parent->ul_pending_bytes(lcgid, lcg_rid);
+    selection.pending_bytes -= std::min(selection.pending_bytes, dropped);
+  }
+  return selection;
 }
 
 double ue_logical_channel_repository::average_dl_bit_rate(lcid_t lcid) const
@@ -1073,6 +1244,18 @@ slot_point ue_logical_channel_repository_view::pending_sr_slot_rx() const
   return parent->pending_sr_slot_rx(ue_row_id);
 }
 
+uint16_t ue_logical_channel_repository_view::fallback_dl_arrival_age() const
+{
+  return parent->next_fallback_dl_arrival_seq -
+         get_ue_row().at<logical_channel_system::ue_context>().fallback_dl_arrival_seq;
+}
+
+uint16_t ue_logical_channel_repository_view::fallback_ul_arrival_age() const
+{
+  return parent->next_fallback_ul_arrival_seq -
+         get_ue_row().at<logical_channel_system::ue_context>().fallback_ul_arrival_seq;
+}
+
 void ue_logical_channel_repository_view::handle_mac_ce_indication(const mac_ce_info& ce)
 {
   parent->handle_mac_ce_indication(ue_row_id, ce);
@@ -1089,6 +1272,7 @@ void ue_logical_channel_repository::handle_sr_indication(slot_point uci_slot)
     // This is a transition from SR not pending to SR pending.
     parent->handle_sr_indication(ue_row_id, uci_slot);
     parent->ues_with_pending_sr.set(ue_index, true);
+    parent->refresh_fallback_pending_data(ue_row_id);
   }
 }
 
@@ -1146,6 +1330,7 @@ void ue_logical_channel_repository::reset_sr_indication()
     // This is a transition from SR pending to not pending.
     parent->reset_sr_indication(ue_row_id);
     parent->ues_with_pending_sr.set(ue_index, false);
+    parent->refresh_fallback_pending_data(ue_row_id);
   }
 }
 
@@ -1236,18 +1421,30 @@ unsigned ocudu::build_dl_fallback_transport_block_info(dl_msg_tb_info&          
   return total_subpdu_bytes;
 }
 
-unsigned ocudu::build_dl_transport_block_info(dl_msg_tb_info&                tb_info,
-                                              ue_logical_channel_repository& lch_mng,
-                                              units::bytes                   tb_size_bytes,
-                                              ran_slice_id_t                 slice_id)
+unsigned ocudu::build_dl_transport_block_info(dl_msg_tb_info&                 tb_info,
+                                              ue_logical_channel_repository&  lch_mng,
+                                              units::bytes                    tb_size_bytes,
+                                              ran_slice_id_t                  slice_id,
+                                              dl_transport_block_restrictions restrictions)
 {
+  // A channel the block does not accept is left for another block.
+  const logical_channel_config_list& lc_cfgs = lch_mng.cfg();
+
   unsigned total_subpdu_bytes = 0;
   total_subpdu_bytes += allocate_mac_ces(tb_info, lch_mng, tb_size_bytes);
   for (const auto lcid : lch_mng.get_prioritized_logical_channels()) {
-    if (lch_mng.get_slice_id(lcid) == slice_id) {
-      total_subpdu_bytes += allocate_mac_sdus(
-          tb_info, lch_mng, units::bytes{tb_size_bytes.value() - total_subpdu_bytes}, uint_to_lcid(lcid));
+    // An idle channel neither fills the block nor closes a restriction of it.
+    if (lch_mng.get_slice_id(lcid) != slice_id or not lch_mng.has_pending_bytes(lcid)) {
+      continue;
     }
+    if (lc_cfgs.contains(lcid)) {
+      if (not restrictions.admits(*lc_cfgs[lcid])) {
+        continue;
+      }
+      restrictions.narrow(*lc_cfgs[lcid]);
+    }
+    total_subpdu_bytes +=
+        allocate_mac_sdus(tb_info, lch_mng, units::bytes{tb_size_bytes.value() - total_subpdu_bytes}, lcid);
   }
   return total_subpdu_bytes;
 }

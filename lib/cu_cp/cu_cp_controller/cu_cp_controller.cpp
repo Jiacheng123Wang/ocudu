@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -21,14 +22,18 @@ cu_cp_controller::cu_cp_controller(const cu_cp_controller_config& configuration,
                                               .common_task_sched = dependencies.common_task_sched,
                                               .logger            = logger,
                                               .ng_setup_notifier = dependencies.ng_setup_notifier}),
-  du_mng(du_connection_manager_config{.max_nof_dus = configuration.max_nof_dus},
+  du_mng(du_connection_manager_config{.max_nof_dus      = configuration.max_nof_dus,
+                                      .f1_setup_timeout = configuration.f1_setup_timeout},
          du_connection_manager_dependencies{.dus               = dependencies.dus,
                                             .cu_cp_exec        = ctrl_exec,
+                                            .timers            = dependencies.timers,
                                             .common_task_sched = dependencies.common_task_sched,
                                             .logger            = logger}),
-  cu_up_mng(cu_up_connection_manager_config{.max_nof_cu_ups = configuration.max_nof_cu_ups},
+  cu_up_mng(cu_up_connection_manager_config{.max_nof_cu_ups   = configuration.max_nof_cu_ups,
+                                            .e1_setup_timeout = configuration.e1_setup_timeout},
             cu_up_connection_manager_dependencies{.cu_ups            = dependencies.cu_ups,
                                                   .cu_cp_exec        = dependencies.ctrl_exec,
+                                                  .timers            = dependencies.timers,
                                                   .common_task_sched = dependencies.common_task_sched,
                                                   .logger            = logger}),
   xnc_mng(xnc_connection_manager_dependencies{.xnaps             = dependencies.xncs,
@@ -92,7 +97,52 @@ bool cu_cp_controller::request_ue_setup() const
   return true;
 }
 
-bool cu_cp_controller::is_supported_plmn(const plmn_identity& plmn) const
+std::optional<std::vector<cu_cp_amf_index_t>>
+cu_cp_controller::admit_ue_setup(establishment_cause_t establishment_cause)
 {
-  return amf_mng.is_amf_connected(plmn);
+  return amf_sel.admit_ue_setup(amf_mng.get_amf_candidates(), establishment_cause);
+}
+
+bool cu_cp_controller::request_ue_resume(cu_cp_amf_index_t     amf_index,
+                                         resume_cause_t        resume_cause,
+                                         span<const s_nssai_t> allowed_nssai)
+{
+  std::vector<amf_candidate> candidates = amf_mng.get_amf_candidates();
+  auto candidate = std::find_if(candidates.begin(), candidates.end(), [amf_index](const amf_candidate& item) {
+    return item.amf_index == amf_index;
+  });
+  if (candidate == candidates.end()) {
+    logger.warning("Accepting UE resume. Cause: amf_index={} of the UE is unknown", amf_index);
+    return true;
+  }
+
+  if (not amf_sel.is_ue_resume_accepted(*candidate, resume_cause, allowed_nssai)) {
+    logger.info("Rejecting UE resume. Cause: The overload of amf_index={} rejects the UE", amf_index);
+    return false;
+  }
+  return true;
+}
+
+std::optional<cu_cp_amf_index_t> cu_cp_controller::select_amf(const amf_selection_request& request)
+{
+  return amf_sel.select_amf(amf_mng.get_amf_candidates(), request);
+}
+
+std::optional<cu_cp_amf_index_t> cu_cp_controller::select_amf_for_amf_set(const plmn_identity& plmn,
+                                                                          uint16_t             amf_set_id,
+                                                                          cu_cp_amf_index_t    requesting_amf_index)
+{
+  std::vector<amf_candidate> candidates = amf_mng.get_amf_candidates();
+  candidates.erase(std::remove_if(candidates.begin(),
+                                  candidates.end(),
+                                  [requesting_amf_index](const amf_candidate& candidate) {
+                                    return candidate.amf_index == requesting_amf_index;
+                                  }),
+                   candidates.end());
+  return amf_sel.select_amf_for_amf_set(candidates, plmn, amf_set_id);
+}
+
+std::optional<cu_cp_amf_index_t> cu_cp_controller::select_amf_for_guami(const guami_t& guami)
+{
+  return amf_sel.select_amf_for_guami(amf_mng.get_amf_candidates(), guami);
 }

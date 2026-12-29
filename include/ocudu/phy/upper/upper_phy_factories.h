@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -324,10 +325,19 @@ struct upper_phy_factory_configuration {
   /// - \c lut: for using a look-up table CRC calculator, or
   /// - \c clmul: for using a look-up table CRC calculator (x86_64 CPUs only).
   std::string crc_calculator_type;
+  /// DFT processor type. See \ref create_dft_processor_factory for the available types.
+  std::string dft_processor_type;
   /// \brief Correction factor for the PRACH detection threshold.
   ///
   /// Scales the default PRACH detection threshold for the current configuration by the given value.
   float prach_th_correction_factor;
+  /// \brief PRACH detection acceleration mode.
+  ///
+  /// Use one of these options:
+  /// - \c auto: offload the detection to an NVIDIA GPU when the build and the host provide one, or
+  /// - \c enabled: offload the detection and refuse to start when no GPU is available, or
+  /// - \c disabled: detect on the CPU side.
+  std::string prach_acceleration_mode = "auto";
   /// \brief PUSCH channel estimator frequency-domain smoothing strategy.
   ///
   /// Use one of these options:

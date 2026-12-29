@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@
 #include "ocudu/f1ap/f1ap_ue_id_types.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/ran/rnti.h"
+#include "ocudu/rlc/rlc_rx.h"
 
 namespace ocudu {
 
@@ -21,17 +23,14 @@ namespace odu {
 /// \brief This class holds the context of an UE in the DU.
 struct du_ue_context {
   du_ue_context(du_ue_index_t ue_index_, du_cell_index_t pcell_index_, rnti_t rnti_, nr_cell_global_id_t nr_cgi_) :
-    ue_index(ue_index_),
-    rnti(rnti_),
-    f1ap_ue_id(int_to_gnb_du_ue_f1ap_id(ue_index_)),
-    pcell_index(pcell_index_),
-    nr_cgi(nr_cgi_)
+    ue_index(ue_index_), rnti(rnti_), pcell_index(pcell_index_), nr_cgi(nr_cgi_)
   {
   }
 
   const du_ue_index_t ue_index;
   rnti_t              rnti = rnti_t::INVALID_RNTI;
-  gnb_du_ue_f1ap_id_t f1ap_ue_id;
+  /// gNB-DU UE F1AP ID that the F1AP allocated to the UE. It differs from the UE index, which the DU reuses.
+  gnb_du_ue_f1ap_id_t f1ap_ue_id = gnb_du_ue_f1ap_id_t::invalid;
   du_cell_index_t     pcell_index;
   /// \brief The NR Cell Global Identity of the UE's serving cell.
   nr_cell_global_id_t nr_cgi;
@@ -95,8 +94,11 @@ public:
   /// \brief Access to the MAC RLF notifier for this UE.
   virtual mac_ue_radio_link_notifier& get_mac_rlf_notifier() = 0;
 
-  /// \brief Access to the RLC RLF notifier for this UE.
-  virtual rlc_tx_upper_layer_control_notifier& get_rlc_rlf_notifier() = 0;
+  /// \brief Access to the RLC TX RLF notifier for this UE.
+  virtual rlc_tx_upper_layer_control_notifier& get_rlc_tx_rlf_notifier() = 0;
+
+  /// \brief Access to the RLC RX RLF notifier for this UE.
+  virtual rlc_rx_upper_layer_control_notifier& get_rlc_rx_rlf_notifier() = 0;
 };
 
 class du_ue : public du_ue_context, public du_ue_controller

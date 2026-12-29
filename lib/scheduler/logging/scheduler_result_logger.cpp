@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,7 +9,7 @@
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/csi_report/csi_report_formatters.h"
 #include "ocudu/ran/prach/ra_helper.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/support/format/custom_formattable.h"
 #include "ocudu/support/format/fmt_to_c_str.h"
 
@@ -170,17 +171,19 @@ static auto make_ul_dci_log_entry(const dci_ul_info& dci)
       ndi                = true;
       tpc_cmd            = dci0_0.tpc_command;
     } break;
-    case dci_ul_rnti_config_type::c_rnti_f0_1: {
-      const auto& dci0_1 = dci.as_c_rnti_f0_1();
-      h_id               = dci0_1.harq_process_number;
-      ndi                = dci0_1.new_data_indicator;
-      rv                 = dci0_1.redundancy_version;
-      mcs                = dci0_1.modulation_coding_scheme;
-      tpc_cmd            = dci0_1.tpc_command;
-      dai                = dci0_1.first_dl_assignment_index;
-      nof_layers         = dci0_1.precoding_info_nof_layers;
-      ant                = dci0_1.antenna_ports;
-      csi_request        = dci0_1.csi_request;
+    case dci_ul_rnti_config_type::c_rnti_f0_1:
+    case dci_ul_rnti_config_type::cs_rnti_f0_1: {
+      const dci_0_1_configuration& dci0_1 =
+          dci.type() == dci_ul_rnti_config_type::c_rnti_f0_1 ? dci.as_c_rnti_f0_1() : dci.as_cs_rnti_f0_1();
+      h_id        = dci0_1.harq_process_number;
+      ndi         = dci0_1.new_data_indicator;
+      rv          = dci0_1.redundancy_version;
+      mcs         = dci0_1.modulation_coding_scheme;
+      tpc_cmd     = dci0_1.tpc_command;
+      dai         = dci0_1.first_dl_assignment_index;
+      nof_layers  = dci0_1.precoding_info_nof_layers;
+      ant         = dci0_1.antenna_ports;
+      csi_request = dci0_1.csi_request;
     } break;
     default:
       report_fatal_error("Invalid UL DCI format");
@@ -209,7 +212,7 @@ static auto make_dl_pdcch_log_entry(const pdcch_dl_information& pdcch)
     fmt::format_to(ctx.out(),
                    "\n- DL PDCCH: rnti={} type={} cs_id={} ss_id={} format={} cce={} al={} {}",
                    rnti,
-                   dci_dl_rnti_config_rnti_type(dci_type),
+                   dci_type,
                    fmt::underlying(cs_id),
                    fmt::underlying(ss_id),
                    dci_dl_rnti_config_format(dci_type),
@@ -231,7 +234,7 @@ static auto make_ul_pdcch_log_entry(const pdcch_ul_information& pdcch)
     fmt::format_to(ctx.out(),
                    "\n- UL PDCCH: rnti={} type={} cs_id={} ss_id={} format={} cce={} al={} {}",
                    rnti,
-                   dci_ul_rnti_config_rnti_type(dci_type),
+                   dci_type,
                    fmt::underlying(cid),
                    fmt::underlying(ssid),
                    dci_ul_rnti_config_format(dci_type),
@@ -377,7 +380,7 @@ static auto make_paging_info_log_entry(const dl_paging_allocation& pg_info)
   });
 }
 
-static auto make_info_log_entry(const sched_result& result, bool log_broadcast, bool& push_failed)
+static auto make_info_log_entry(sched_slot_result_reader result, bool log_broadcast, bool& push_failed)
 {
   using sib_entry_t    = decltype(make_sib_info_log_entry(std::declval<sib_information>()));
   using rar_entry_t    = decltype(make_rar_info_log_entry(std::declval<rar_information>()));
@@ -395,21 +398,24 @@ static auto make_info_log_entry(const sched_result& result, bool log_broadcast, 
     }
   };
 
+  const auto dl = result.dl();
+  const auto ul = result.ul();
+
   if (log_broadcast) {
-    for (const auto& sib : result.dl.bc.sibs) {
+    for (const auto& sib : dl.sibs()) {
       checked_push(make_sib_info_log_entry(sib));
     }
   }
-  for (const auto& rar : result.dl.rar_grants) {
+  for (const auto& rar : dl.rar_grants()) {
     checked_push(make_rar_info_log_entry(rar));
   }
-  for (const auto& ue_msg : result.dl.ue_grants) {
+  for (const auto& ue_msg : dl.ue_grants()) {
     checked_push(make_ue_dl_msg_info_log_entry(ue_msg));
   }
-  for (const auto& ue_msg : result.ul.puschs) {
+  for (const auto& ue_msg : ul.puschs()) {
     checked_push(make_ue_ul_msg_info_log_entry(ue_msg));
   }
-  for (const auto& pg : result.dl.paging_grants) {
+  for (const auto& pg : dl.paging_grants()) {
     checked_push(make_paging_info_log_entry(pg));
   }
 
@@ -581,6 +587,7 @@ static auto make_ue_dl_msg_debug_log_entry(const dl_msg_alloc& ue_grant)
   return make_formattable([ue_idx     = ue_grant.context.ue_index,
                            rnti       = ue_grant.pdsch_cfg.rnti,
                            h_id       = ue_grant.pdsch_cfg.harq_id,
+                           ss_id      = ue_grant.context.ss_id,
                            rb         = ue_grant.pdsch_cfg.rbs,
                            symbols    = ue_grant.pdsch_cfg.symbols,
                            tbs        = ue_grant.pdsch_cfg.codewords[0].tb_size_bytes,
@@ -605,18 +612,20 @@ static auto make_ue_dl_msg_debug_log_entry(const dl_msg_alloc& ue_grant)
                            lc_grants_cw1  = ue_grant.tb_list.size() > 1
                                                 ? ue_grant.tb_list[1].lc_chs_to_sched
                                                 : static_vector<dl_msg_lc_info, MAX_LC_PER_TB>{}](auto& ctx) {
-    fmt::format_to(ctx.out(),
-                   "\n- UE PDSCH: ue={} c-rnti={} h_id={} rb={} symb={} cw[0]: tbs={} mcs={} rv={} nrtx={} k1={}",
-                   ue_idx,
-                   rnti,
-                   h_id,
-                   rb,
-                   symbols,
-                   tbs,
-                   mcs,
-                   rv,
-                   nof_retxs,
-                   k1);
+    fmt::format_to(
+        ctx.out(),
+        "\n- UE PDSCH: ue={} c-rnti={} h_id={} ss_id={} rb={} symb={} cw[0]: tbs={} mcs={} rv={} nrtx={} k1={}",
+        ue_idx,
+        rnti,
+        h_id,
+        fmt::underlying(ss_id),
+        rb,
+        symbols,
+        tbs,
+        mcs,
+        rv,
+        nof_retxs,
+        k1);
     if (has_cw1) {
       fmt::format_to(ctx.out(), " cw[1]: tbs={} mcs={} rv={}", tbs_cw1, mcs_cw1, rv_cw1);
     }
@@ -632,20 +641,20 @@ static auto make_ue_dl_msg_debug_log_entry(const dl_msg_alloc& ue_grant)
     if (nof_reps > 1) {
       fmt::format_to(ctx.out(), " reps={} reps_remaining={}", nof_reps, reps_remaining);
     }
-    if (not lc_grants.empty()) {
-      for (const dl_msg_lc_info& lc : lc_grants) {
+    const auto format_lc_grants = [&ctx](const static_vector<dl_msg_lc_info, MAX_LC_PER_TB>& grants,
+                                         const char*                                         list_prefix) {
+      for (const dl_msg_lc_info& lc : grants) {
         fmt::format_to(
-            ctx.out(), "{}lcid={}: size={}", (&lc == &lc_grants.front()) ? " grants: " : ", ", lc.lcid, lc.sched_bytes);
-      }
-      if (not lc_grants_cw1.empty()) {
-        for (const dl_msg_lc_info& lc : lc_grants_cw1) {
-          fmt::format_to(ctx.out(),
-                         "{}lcid={}: size={}",
-                         (&lc == &lc_grants_cw1.front()) ? " cw[1] grants: " : ", ",
-                         lc.lcid,
-                         lc.sched_bytes);
+            ctx.out(), "{}lcid={}: size={}", (&lc == &grants.front()) ? list_prefix : ", ", lc.lcid, lc.sched_bytes);
+        if (lc.lcid == lcid_dl_sch_t::TA_CMD and std::holds_alternative<ta_cmd_ce_payload>(lc.ce_payload)) {
+          const auto& ce = std::get<ta_cmd_ce_payload>(lc.ce_payload);
+          fmt::format_to(ctx.out(), " tag_id={} ta_cmd={}", ce.tag_id.value(), ce.ta_cmd);
         }
       }
+    };
+    if (not lc_grants.empty()) {
+      format_lc_grants(lc_grants, " grants: ");
+      format_lc_grants(lc_grants_cw1, " cw[1] grants: ");
     }
     return ctx.out();
   });
@@ -679,19 +688,21 @@ static auto make_paging_debug_log_entry(const dl_paging_allocation& pg)
 static auto make_pusch_debug_log_entry(const ul_sched_info& ul_info)
 {
   return make_formattable([ul_info](auto& ctx) {
-    fmt::format_to(ctx.out(),
-                   "\n- UE PUSCH: ue={} {}c-rnti={} h_id={} rb={} symb={} tbs={} rv={} nrtx={} nof_layers={} cg={}",
-                   ul_info.context.ue_index,
-                   ul_info.context.ue_index == INVALID_DU_UE_INDEX ? "t" : "",
-                   ul_info.pusch_cfg.rnti,
-                   ul_info.pusch_cfg.harq_id,
-                   ul_info.pusch_cfg.rbs,
-                   ul_info.pusch_cfg.symbols,
-                   ul_info.pusch_cfg.tb_size_bytes,
-                   ul_info.pusch_cfg.rv_index,
-                   ul_info.context.nof_retxs,
-                   ul_info.pusch_cfg.nof_layers,
-                   ul_info.pusch_cfg.is_cg ? "Yes" : "No");
+    fmt::format_to(
+        ctx.out(),
+        "\n- UE PUSCH: ue={} {}c-rnti={} h_id={} ss_id={} rb={} symb={} tbs={} rv={} nrtx={} nof_layers={} cg={}",
+        ul_info.context.ue_index,
+        ul_info.context.ue_index == INVALID_DU_UE_INDEX ? "t" : "",
+        ul_info.pusch_cfg.rnti,
+        ul_info.pusch_cfg.harq_id,
+        fmt::underlying(ul_info.context.ss_id),
+        ul_info.pusch_cfg.rbs,
+        ul_info.pusch_cfg.symbols,
+        ul_info.pusch_cfg.tb_size_bytes,
+        ul_info.pusch_cfg.rv_index,
+        ul_info.context.nof_retxs,
+        ul_info.pusch_cfg.nof_layers,
+        ul_info.pusch_cfg.is_cg ? "Yes" : "No");
     if (ul_info.context.olla_offset.has_value()) {
       fmt::format_to(ctx.out(), " olla={:.3}", ul_info.context.olla_offset.value());
     }
@@ -828,7 +839,7 @@ static auto make_prach_debug_log_entry(const prach_occasion_info& prach)
   });
 }
 
-static auto make_debug_log_entry(const sched_result& result, bool log_broadcast, bool& push_failed)
+static auto make_debug_log_entry(sched_slot_result_reader result, bool log_broadcast, bool& push_failed)
 {
   using ssb_entry_t      = decltype(make_ssb_debug_log_entry(std::declval<ssb_information>()));
   using dl_pdcch_entry_t = decltype(make_dl_pdcch_log_entry(std::declval<pdcch_dl_information>()));
@@ -865,48 +876,51 @@ static auto make_debug_log_entry(const sched_result& result, bool log_broadcast,
     }
   };
 
+  const auto dl = result.dl();
+  const auto ul = result.ul();
+
   if (log_broadcast) {
-    for (const auto& ssb : result.dl.bc.ssb_info) {
+    for (const auto& ssb : dl.ssb_info()) {
       checked_push(make_ssb_debug_log_entry(ssb));
     }
-    for (const auto& csi : result.dl.csi_rs) {
+    for (const auto& csi : dl.csi_rs()) {
       checked_push(make_csi_rs_log_entry(csi));
     }
-    for (const auto& prs : result.dl.prs) {
+    for (const auto& prs : dl.prs()) {
       checked_push(make_prs_log_entry(prs));
     }
-    for (const auto& sib : result.dl.bc.sibs) {
+    for (const auto& sib : dl.sibs()) {
       checked_push(make_sib_debug_log_entry(sib));
     }
   }
-  for (const auto& pdcch : result.dl.dl_pdcchs) {
+  for (const auto& pdcch : dl.dl_pdcchs()) {
     if (log_broadcast or pdcch.ctx.rnti != rnti_t::SI_RNTI) {
       checked_push(make_dl_pdcch_log_entry(pdcch));
     }
   }
-  for (const auto& pdcch : result.dl.ul_pdcchs) {
+  for (const auto& pdcch : dl.ul_pdcchs()) {
     checked_push(make_ul_pdcch_log_entry(pdcch));
   }
-  for (const auto& rar : result.dl.rar_grants) {
+  for (const auto& rar : dl.rar_grants()) {
     checked_push(make_rar_debug_log_entry(rar));
   }
-  for (const auto& grant : result.dl.ue_grants) {
+  for (const auto& grant : dl.ue_grants()) {
     checked_push(make_ue_dl_msg_debug_log_entry(grant));
   }
-  for (const auto& pg : result.dl.paging_grants) {
+  for (const auto& pg : dl.paging_grants()) {
     checked_push(make_paging_debug_log_entry(pg));
   }
-  for (const auto& pusch : result.ul.puschs) {
+  for (const auto& pusch : ul.puschs()) {
     checked_push(make_pusch_debug_log_entry(pusch));
   }
-  for (const auto& pucch : result.ul.pucchs) {
+  for (const auto& pucch : ul.pucchs()) {
     checked_push(make_pucch_debug_log_entry(pucch));
   }
-  for (const auto& srs : result.ul.srss) {
+  for (const auto& srs : ul.srss()) {
     checked_push(make_srs_debug_log_entry(srs));
   }
   if (log_broadcast) {
-    for (const auto& prach : result.ul.prachs) {
+    for (const auto& prach : ul.prachs()) {
       checked_push(make_prach_debug_log_entry(prach));
     }
   }
@@ -925,87 +939,98 @@ scheduler_result_logger::scheduler_result_logger(bool log_broadcast_, pci_t pci_
 {
 }
 
-void scheduler_result_logger::log_debug(const sched_result& result, std::chrono::microseconds decision_latency)
+void scheduler_result_logger::log_debug(sched_slot_result_reader result, std::chrono::microseconds decision_latency)
 {
-  const bool broadcast_is_empty = result.dl.bc.ssb_info.empty() and result.dl.bc.sibs.empty() and
-                                  result.dl.csi_rs.empty() and result.dl.prs.empty() and result.ul.prachs.empty();
+  const auto dl = result.dl();
+  const auto ul = result.ul();
 
+  const bool broadcast_is_empty =
+      dl.ssb_info().empty() and dl.sibs().empty() and dl.csi_rs().empty() and dl.prs().empty() and ul.prachs().empty();
+
+  const auto dl_pdcchs = dl.dl_pdcchs();
   const bool non_broadcast_is_empty =
-      std::none_of(result.dl.dl_pdcchs.begin(),
-                   result.dl.dl_pdcchs.end(),
+      std::none_of(dl_pdcchs.begin(),
+                   dl_pdcchs.end(),
                    [](const pdcch_dl_information& pdcch) { return pdcch.ctx.rnti != rnti_t::SI_RNTI; }) and
-      result.dl.ul_pdcchs.empty() and result.dl.paging_grants.empty() and result.dl.rar_grants.empty() and
-      result.dl.ue_grants.empty() and result.ul.puschs.empty() and result.ul.pucchs.empty() and result.ul.srss.empty();
+      dl.ul_pdcchs().empty() and dl.paging_grants().empty() and dl.rar_grants().empty() and dl.ue_grants().empty() and
+      ul.puschs().empty() and ul.pucchs().empty() and ul.srss().empty();
 
-  const bool failed_attempts =
-      result.failed_attempts.dl_pdcch + result.failed_attempts.ul_pdcch + result.failed_attempts.uci > 0;
-  const bool slot_is_logged =
+  const failed_alloc_attempts& attempts        = result.failed_attempts();
+  const bool                   failed_attempts = attempts.dl_pdcch + attempts.ul_pdcch + attempts.uci > 0;
+  const bool                   slot_is_logged =
       (log_broadcast and not broadcast_is_empty) or not non_broadcast_is_empty or failed_attempts;
 
   if (slot_is_logged) {
-    unsigned nof_pdschs = result.dl.paging_grants.size() + result.dl.rar_grants.size() + result.dl.ue_grants.size();
+    unsigned nof_pdschs = dl.paging_grants().size() + dl.rar_grants().size() + dl.ue_grants().size();
     if (log_broadcast) {
-      nof_pdschs += result.dl.bc.sibs.size();
+      nof_pdschs += dl.sibs().size();
     }
-    const unsigned nof_puschs       = result.ul.puschs.size();
-    const unsigned nof_pucchs       = result.ul.pucchs.size();
-    const unsigned nof_failed_pdcch = result.failed_attempts.dl_pdcch + result.failed_attempts.ul_pdcch;
-    const unsigned nof_failed_uci   = result.failed_attempts.uci;
+    const unsigned nof_puschs       = ul.puschs().size();
+    const unsigned nof_pucchs       = ul.pucchs().size();
+    const unsigned nof_failed_pdcch = attempts.dl_pdcch + attempts.ul_pdcch;
+    const unsigned nof_failed_uci   = attempts.uci;
     bool           push_failed      = false;
-    logger.debug("Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}, {} attempted PDCCH{}, {} attempted "
-                 "UCI{}):{}",
-                 pci,
-                 decision_latency.count(),
-                 nof_pdschs,
-                 nof_pdschs == 1 ? "" : "s",
-                 nof_puschs,
-                 nof_puschs == 1 ? "" : "s",
-                 nof_pucchs,
-                 nof_pucchs == 1 ? "" : "s",
-                 nof_failed_pdcch,
-                 nof_failed_pdcch == 1 ? "" : "s",
-                 nof_failed_uci,
-                 nof_failed_uci == 1 ? "" : "s",
-                 make_debug_log_entry(result, log_broadcast, push_failed));
+    log_with_event_time(logger.debug,
+                        event_time,
+                        "Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}, {} attempted PDCCH{}, {} "
+                        "attempted UCI{}):{}",
+                        pci,
+                        decision_latency.count(),
+                        nof_pdschs,
+                        nof_pdschs == 1 ? "" : "s",
+                        nof_puschs,
+                        nof_puschs == 1 ? "" : "s",
+                        nof_pucchs,
+                        nof_pucchs == 1 ? "" : "s",
+                        nof_failed_pdcch,
+                        nof_failed_pdcch == 1 ? "" : "s",
+                        nof_failed_uci,
+                        nof_failed_uci == 1 ? "" : "s",
+                        make_debug_log_entry(result, log_broadcast, push_failed));
     if (push_failed) {
       logger.error("Scheduler result log entry exceeded segment size and was dropped");
     }
   }
 }
 
-void scheduler_result_logger::log_info(const sched_result& result, std::chrono::microseconds decision_latency)
+void scheduler_result_logger::log_info(sched_slot_result_reader result, std::chrono::microseconds decision_latency)
 {
-  const bool failed_attempts =
-      result.failed_attempts.dl_pdcch + result.failed_attempts.ul_pdcch + result.failed_attempts.uci > 0;
-  bool slot_is_logged = (log_broadcast and not result.dl.bc.sibs.empty()) or not result.dl.rar_grants.empty() or
-                        not result.dl.ue_grants.empty() or not result.ul.puschs.empty() or
-                        not result.dl.paging_grants.empty() or failed_attempts;
+  const auto dl = result.dl();
+  const auto ul = result.ul();
+
+  const failed_alloc_attempts& attempts        = result.failed_attempts();
+  const bool                   failed_attempts = attempts.dl_pdcch + attempts.ul_pdcch + attempts.uci > 0;
+  bool slot_is_logged = (log_broadcast and not dl.sibs().empty()) or not dl.rar_grants().empty() or
+                        not dl.ue_grants().empty() or not ul.puschs().empty() or not dl.paging_grants().empty() or
+                        failed_attempts;
 
   if (slot_is_logged) {
-    unsigned nof_pdschs = result.dl.paging_grants.size() + result.dl.rar_grants.size() + result.dl.ue_grants.size();
+    unsigned nof_pdschs = dl.paging_grants().size() + dl.rar_grants().size() + dl.ue_grants().size();
     if (log_broadcast) {
-      nof_pdschs += result.dl.bc.sibs.size();
+      nof_pdschs += dl.sibs().size();
     }
-    const unsigned nof_puschs  = result.ul.puschs.size();
-    const unsigned nof_pucchs  = result.ul.pucchs.size();
+    const unsigned nof_puschs  = ul.puschs().size();
+    const unsigned nof_pucchs  = ul.pucchs().size();
     bool           push_failed = false;
-    logger.info("Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}): {}",
-                pci,
-                decision_latency.count(),
-                nof_pdschs,
-                nof_pdschs == 1 ? "" : "s",
-                nof_puschs,
-                nof_puschs == 1 ? "" : "s",
-                nof_pucchs,
-                nof_pucchs == 1 ? "" : "s",
-                make_info_log_entry(result, log_broadcast, push_failed));
+    log_with_event_time(logger.info,
+                        event_time,
+                        "Slot decisions pci={} t={}us ({} PDSCH{}, {} PUSCH{}, {} PUCCH{}): {}",
+                        pci,
+                        decision_latency.count(),
+                        nof_pdschs,
+                        nof_pdschs == 1 ? "" : "s",
+                        nof_puschs,
+                        nof_puschs == 1 ? "" : "s",
+                        nof_pucchs,
+                        nof_pucchs == 1 ? "" : "s",
+                        make_info_log_entry(result, log_broadcast, push_failed));
     if (push_failed) {
       logger.error("Scheduler result log entry exceeded segment size and was dropped");
     }
   }
 }
 
-void scheduler_result_logger::on_scheduler_result(const sched_result&       result,
+void scheduler_result_logger::on_scheduler_result(sched_slot_result_reader  result,
                                                   std::chrono::microseconds decision_latency)
 {
   if (not enabled) {

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -93,9 +94,9 @@ struct formatter<ocudu::pusch_processor::uci_description> {
   }
 };
 
-/// \brief Custom formatter for \c pusch_processor::pdu_t.
+/// \brief Custom formatter for \c pusch_processor::ue_grant.
 template <>
-struct formatter<ocudu::pusch_processor::pdu_t> {
+struct formatter<ocudu::pusch_processor::ue_grant> {
   /// Helper used to parse formatting options and format fields.
   ocudu::delimited_formatter helper;
 
@@ -109,10 +110,52 @@ struct formatter<ocudu::pusch_processor::pdu_t> {
   }
 
   template <typename FormatContext>
-  auto format(const ocudu::pusch_processor::pdu_t& pdu, FormatContext& ctx) const
+  auto format(const ocudu::pusch_processor::ue_grant& ue, FormatContext& ctx) const
   {
-    helper.format_always(ctx, "rnti={}", pdu.rnti);
-    helper.format_always(ctx, "harq_id={}", underlying(pdu.harq_id));
+    helper.format_always(ctx, "rnti={}", ue.context.rnti);
+    helper.format_always(ctx, "harq_id={}", underlying(ue.context.harq_id));
+    if (ue.context.n_rapid.has_value()) {
+      helper.format_always(ctx, "n_rapid={}", *ue.context.n_rapid);
+    }
+
+    // UCI description.
+    helper.format_always(ctx, ue.uci);
+
+    helper.format_always(ctx, "mod={}", to_string(ue.mcs_descr.modulation));
+    // The code rate identifies the MCS alongside the modulation, so every reception prints it.
+    helper.format_always(ctx, "tcr={}", ue.mcs_descr.get_normalised_target_code_rate());
+
+    // PUSCH data codeword if available.
+    if (ue.codeword.has_value()) {
+      helper.format_always(ctx, *ue.codeword);
+    }
+
+    helper.format_if_verbose(ctx, "n_id={}", ue.n_id);
+    helper.format_if_verbose(ctx, "tbs_lbrm={}bytes", ue.tbs_lbrm);
+    helper.format_if_verbose(ctx, "dmrs_ports={:n}", ue.dmrs_ports);
+
+    return ctx.out();
+  }
+};
+
+/// \brief Custom formatter for \c pusch_processor::common_parameters.
+template <>
+struct formatter<ocudu::pusch_processor::common_parameters> {
+  /// Helper used to parse formatting options and format fields.
+  ocudu::delimited_formatter helper;
+
+  /// Default constructor.
+  formatter() = default;
+
+  template <typename ParseContext>
+  auto parse(ParseContext& ctx)
+  {
+    return helper.parse(ctx);
+  }
+
+  template <typename FormatContext>
+  auto format(const ocudu::pusch_processor::common_parameters& pdu, FormatContext& ctx) const
+  {
     if (pdu.slot_offset != 0) {
       helper.format_always(ctx, "ue_ul_slot={}", pdu.slot - pdu.slot_offset);
       helper.format_if_verbose(ctx, "slot_offset={}", pdu.slot_offset);
@@ -121,29 +164,10 @@ struct formatter<ocudu::pusch_processor::pdu_t> {
     helper.format_always(ctx, "prb={}", pdu.freq_alloc);
     helper.format_always(ctx, "symb=[{}, {})", pdu.start_symbol_index, pdu.start_symbol_index + pdu.nof_symbols);
 
-    // UCI description.
-    helper.format_always(ctx, pdu.uci);
-
     // Verbose parameters.
-    helper.format_always(ctx, "mod={}", to_string(pdu.mcs_descr.modulation));
-    // THE CODE RATE IS ALWAYS PRINTED (design section 19.408 of the LLR AI detection workflow). Every reception carries the
-    // modulation and the target code rate of its own grant, which together identify the MCS. Without it, a block-error analysis
-    // has to pair each reception with a separately logged scheduling decision, and that pairing is what produced a table showing
-    // 64QAM at five decibels -- a pair of numbers that cannot belong together. The code rate is the same information without the
-    // join.
-    helper.format_always(ctx, "tcr={}", pdu.mcs_descr.get_normalised_target_code_rate());
-
-    // PUSCH data codeword if available.
-    if (pdu.codeword.has_value()) {
-      helper.format_always(ctx, *pdu.codeword);
-    }
-
-    helper.format_if_verbose(ctx, "n_id={}", pdu.n_id);
     helper.format_if_verbose(ctx, "dmrs_mask={}", pdu.dmrs_symbol_mask);
-    helper.format_if_verbose(ctx, "tbs_lbrm={}bytes", pdu.tbs_lbrm);
     helper.format_if_verbose(ctx, "slot={}", pdu.slot);
     helper.format_if_verbose(ctx, "cp={}", pdu.cp.to_string());
-    helper.format_if_verbose(ctx, "nof_layers={}", pdu.nof_tx_layers);
     helper.format_if_verbose(ctx, "ports={}", ocudu::span<const uint8_t>(pdu.rx_ports));
     helper.format_if_verbose(ctx, "dc_position={}", pdu.dc_position);
 
@@ -186,40 +210,6 @@ struct formatter<ocudu::pusch_decoder_result> {
     helper.format_if_verbose(ctx, "max_iter={}", result.ldpc_decoder_stats.get_max());
     helper.format_if_verbose(ctx, "min_iter={}", result.ldpc_decoder_stats.get_min());
     helper.format_if_verbose(ctx, "nof_cb={}", result.nof_codeblocks_total);
-
-    // LDPC decoder performance fields (debug log only): the decoder implementation type as configured, the
-    // wall-clock time spent in the LDPC decode block (whole decoding attempt, CRC OK or not), the total Metal
-    // library call duration (GPU-side, only for the Metal decoder; "na" for CPU decoders) and the uncoded payload
-    // (MAC PDU) size in bytes. The times are printed in microseconds, consistently with the t=/uci_t=/ret_t=
-    // pipeline latencies of the enclosing log entry.
-    helper.format_if_verbose(ctx, "ldpc={}", result.ldpc_decoder_type.empty() ? "na" : result.ldpc_decoder_type);
-    helper.format_if_verbose(
-        ctx, "dec_t={:.1f}us", static_cast<float>(result.ldpc_decode_elapsed.count()) * 1e-3F);
-    if (result.ldpc_metal_elapsed.has_value()) {
-      helper.format_if_verbose(
-          ctx, "metal_t={:.1f}us", static_cast<float>(result.ldpc_metal_elapsed->count()) * 1e-3F);
-    } else {
-      helper.format_if_verbose(ctx, "metal_t=na");
-    }
-    helper.format_if_verbose(ctx, "mac_pdu={}B", result.mac_pdu_bytes);
-    // RX phase-segment elapsed times (debug log, one record per PUSCH regardless of the CRC outcome):
-    // time-frequency transform (t2f), channel estimation (ce) and equalization+demodulation (eqdem).
-    // Printed in microseconds, consistently with the other *_t fields of the enclosing log entry.
-    if (result.t2f_elapsed.has_value()) {
-      helper.format_if_verbose(ctx, "t2f_t={:.1f}us", static_cast<float>(result.t2f_elapsed->count()) * 1e-3F);
-    } else {
-      helper.format_if_verbose(ctx, "t2f_t=na");
-    }
-    if (result.ce_elapsed.has_value()) {
-      helper.format_if_verbose(ctx, "ce_t={:.1f}us", static_cast<float>(result.ce_elapsed->count()) * 1e-3F);
-    } else {
-      helper.format_if_verbose(ctx, "ce_t=na");
-    }
-    if (result.eqdem_elapsed.has_value()) {
-      helper.format_if_verbose(ctx, "eqdem_t={:.1f}us", static_cast<float>(result.eqdem_elapsed->count()) * 1e-3F);
-    } else {
-      helper.format_if_verbose(ctx, "eqdem_t=na");
-    }
 
     return ctx.out();
   }

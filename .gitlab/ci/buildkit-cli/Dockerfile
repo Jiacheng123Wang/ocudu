@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 ARG UBUNTU_VERSION=24.04
-ARG COSIGN_VERSION=v2.6.4
-ARG REGCLIENT_VERSION=v0.11.5
-ARG SYFT_VERSION=v1.48.0
-ARG GRYPE_VERSION=v0.115.0
+ARG COSIGN_VERSION=v3.1.3
+ARG REGCLIENT_VERSION=v0.11.6
+ARG SYFT_VERSION=v1.52.0
+ARG GRYPE_VERSION=v0.119.0
 
 FROM ubuntu:${UBUNTU_VERSION} AS builder
-ARG BUILDKIT_CLI_VERSION=0.31.2
+ARG BUILDKIT_CLI_VERSION=0.33.1
 
 RUN export DEBIAN_FRONTEND=noninteractive && \
     apt update && apt dist-upgrade -y && \

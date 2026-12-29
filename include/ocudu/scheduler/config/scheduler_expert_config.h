@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -99,6 +100,7 @@ struct scheduler_ta_control_config {
   /// This parameter specifies the mandatory waiting period (i.e. the prohibit period) that must elapse after the
   /// Timing Advance command (TA_CMD) is issued before the system begins its Timing Advance measurements.
   /// The delay allows the system to settle, ensuring that measurements are taken under stable conditions.
+  /// It adds to the delay after which the UE applies the TA_CMD, as per TS 38.213, Section 4.2.
   unsigned measurement_prohibit_period{0};
   /// \brief Timing Advance Command (T_A) offset threshold.
   ///
@@ -161,7 +163,7 @@ struct scheduler_ue_expert_config {
   /// Set boundaries, in number of RBs, for UE PUSCH grants.
   interval<unsigned> pusch_nof_rbs{1, MAX_NOF_PRBS};
   /// Direct Current (DC) offset, in number of subcarriers, used in PUSCH, by default. The gNB may supersede this DC
-  /// offset value through RRC messaging. See TS38.331 - "txDirectCurrentLocation".
+  /// offset value through RRC messaging. See TS 38.331 - "txDirectCurrentLocation".
   dc_offset_t initial_ul_dc_offset{dc_offset_t::center};
   /// Maximum number of PDSCH grants per slot.
   unsigned max_pdschs_per_slot = MAX_PDSCH_PDUS_PER_SLOT;
@@ -229,9 +231,6 @@ struct scheduler_ue_expert_config {
   ul_power_control ul_power_ctrl = ul_power_control{};
   /// TA control parameters.
   scheduler_ta_control_config ta_control;
-  /// \bierf Defines a time window starting from the last sent aperiodic SRS within which any new allocation of
-  /// aperiodic SRS is not allowed. Only applies to aperiodic SRS.
-  std::optional<srs_periodicity> srs_prohibit_time;
 };
 
 /// \brief System Information scheduling statically configurable expert parameters.
@@ -264,8 +263,10 @@ struct scheduler_ra_expert_config {
   /// the RAR. Defaults to MAX_PREAMBLES_PER_PRACH_OCCASION, i.e. no filtering.
   unsigned backoff_indicator_max_preambles = MAX_PREAMBLES_PER_PRACH_OCCASION;
   /// \brief Requested Backoff Indicator duration signalled in the RAR when congestion control is triggered. Mapped
-  /// by the RA scheduler to the closest value in TS38.321, Table 7.2-1.
+  /// by the RA scheduler to the closest value in TS 38.321, Table 7.2-1.
   std::chrono::milliseconds backoff_indicator_duration{40};
+  /// \brief SINR threshold, in dB, below which a CBRA Msg3 CRC KO is considered DTX, dropping its retransmissions.
+  float msg3_dtx_sinr_threshold_dB = -15.0F;
   /// \brief Whether pending UCI may be multiplexed into Contention-free (CF) RAR UL grants, rather than restricting
   /// the CF RAR UL grants to slots where the UE has no pending PUCCH.
   /// \remark The TS 38.321 and TS 38.213 are very unclear on whether UCI should be multiplexed in RAR UL grants for

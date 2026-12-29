@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu_scheduler_adapter.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/scheduler/scheduler_factory.h"
 #include "ocudu/support/async/async_timer.h"
 #include "ocudu/support/executors/execute_until_success.h"
+#include <algorithm>
 
 using namespace ocudu;
 
@@ -38,6 +40,7 @@ make_scheduler_ue_reconfiguration_request(const mac_ue_reconfiguration_request& 
 ocudu_scheduler_adapter::ocudu_scheduler_adapter(const ocudu_mac_sched_config& params, rnti_manager& rnti_mng_) :
   rnti_mng(rnti_mng_),
   rlf_handler(params.mac_cfg, params.ctrl_exec),
+  cg_pusch_sinr_threshold_dB(params.sched_cfg.ue.cg_pusch_sinr_threshold_dB),
   ctrl_exec(params.ctrl_exec),
   timers(params.timers),
   logger(ocudulog::fetch_basic_logger("MAC")),
@@ -52,6 +55,12 @@ ocudu_scheduler_adapter::ocudu_scheduler_adapter(const ocudu_mac_sched_config& p
 
 void ocudu_scheduler_adapter::add_cell(const mac_scheduler_cell_creation_request& msg)
 {
+  // Create the configured grant PUSCH DTX detector with the first cell that has configured grants, as only the UEs of
+  // those cells have a CS-RNTI.
+  if (msg.cell_params.sched_req.ran.init_bwp.cg_cfg.has_value() and cg_dtx == nullptr) {
+    cg_dtx = std::make_unique<cg_dtx_detector>(cg_pusch_sinr_threshold_dB);
+  }
+
   // Setup UCI decoder for new cell.
   cell_handlers.emplace(msg.cell_params.cell_index, *this, msg.cell_params.sched_req);
 
@@ -82,6 +91,11 @@ async_task<bool> ocudu_scheduler_adapter::handle_ue_creation_request(const mac_u
 
     // Add UE to RLF handler.
     rlf_handler.add_ue(msg.ue_index, *msg.rlf_notifier);
+    // A new UE has no configured grant until its first reconfiguration. A reused ue_index must not inherit the
+    // CS-RNTI of the previous UE.
+    if (cg_dtx != nullptr) {
+      cg_dtx->set_cs_rnti(msg.ue_index, rnti_t::INVALID_RNTI);
+    }
 
     // In case of CFRA, store the RA preamble.
     if (msg.cfra_preamble_index.has_value()) {
@@ -107,14 +121,23 @@ async_task<bool> ocudu_scheduler_adapter::handle_ue_reconfiguration_request(cons
   return launch_async([this, msg](coro_context<async_task<bool>>& ctx) {
     CORO_BEGIN(ctx);
 
+    // Store the CS-RNTI before the scheduler receives the configuration, so that it is known before the CRC of any
+    // configured grant PUSCH arrives. A configuration without CS-RNTI does not clear it: the MAC keeps the old
+    // CS-RNTI in the RNTI table until the scheduler stops using it, and the CRCs that the table maps to the UE on
+    // that CS-RNTI must still be recognized as configured grant PUSCHs. Once the table frees it, no CRC on that CS-RNTI
+    // reaches this UE anymore.
+    if (cg_dtx != nullptr and msg.assigned_cs_rnti.has_value()) {
+      cg_dtx->set_cs_rnti(msg.ue_index, msg.assigned_cs_rnti.value());
+    }
+
     // Reconfigure UE in the scheduler.
     sched_impl->handle_ue_reconfiguration_request(make_scheduler_ue_reconfiguration_request(msg));
 
-    // Await Scheduler notification.
-    CORO_AWAIT(sched_cfg_notif_map[msg.ue_index].ue_config_ready);
+    // Await Scheduler notification, which reports whether the scheduler accepted the new configuration.
+    CORO_AWAIT_VALUE(bool res, sched_cfg_notif_map[msg.ue_index].ue_config_ready);
     sched_cfg_notif_map[msg.ue_index].ue_config_ready.reset();
 
-    CORO_RETURN(true);
+    CORO_RETURN(res);
   });
 }
 
@@ -283,13 +306,24 @@ void ocudu_scheduler_adapter::handle_ul_ta_report_indication(const mac_ta_report
   sched_impl->handle_ul_ta_report_indication(ind);
 }
 
+void ocudu_scheduler_adapter::handle_cg_confirmation_indication(const mac_cg_confirmation_ce_info& cg_conf)
+{
+  // Forward the CG Confirmation to the scheduler.
+  cg_confirmation_indication_message ind{};
+  ind.cell_index = cg_conf.cell_index;
+  ind.ue_index   = cg_conf.ue_index;
+  ind.rnti       = cg_conf.rnti;
+  ind.slot_rx    = cg_conf.slot_rx;
+  sched_impl->handle_cg_confirmation_message(ind);
+}
+
 void ocudu_scheduler_adapter::handle_crnti_ce_indication(du_ue_index_t old_ue_index, du_cell_index_t cell_index)
 {
   rlf_handler.handle_crnti_ce(old_ue_index);
   sched_impl->handle_crnti_ce_received(old_ue_index);
 }
 
-const sched_result& ocudu_scheduler_adapter::slot_indication(slot_point_extended slot_tx, du_cell_index_t cell_idx)
+sched_slot_result_reader ocudu_scheduler_adapter::slot_indication(slot_point_extended slot_tx, du_cell_index_t cell_idx)
 {
   using namespace std::chrono;
 
@@ -299,11 +333,13 @@ const sched_result& ocudu_scheduler_adapter::slot_indication(slot_point_extended
     last_slot_tp.store(slot_tp, std::memory_order_relaxed);
   }
 
-  const sched_result& res = sched_impl->slot_indication(slot_tx, cell_idx);
+  const auto res = sched_impl->slot_indication(slot_tx, cell_idx);
 
-  if (res.success) {
+  if (res.success()) {
     // Store UCI PDUs for later decoding.
-    cell_handlers[cell_idx].uci_decoder.store_uci(slot_tx.without_hyper_sfn(), res.ul.pucchs.unsorted(), res.ul.puschs);
+    const auto ul_res = res.ul();
+    cell_handlers[cell_idx].uci_decoder.store_uci(
+        slot_tx.without_hyper_sfn(), ul_res.pucchs().unsorted(), ul_res.puschs());
   }
 
   return res;
@@ -372,8 +408,17 @@ void ocudu_scheduler_adapter::handle_paging_information(const paging_information
   pg_info.paging_identity       = msg.paging_identity;
   pg_info.paging_type_indicator = msg.paging_type_indicator;
   pg_info.ue_identity           = msg.ue_identity;
-  pg_info.paging_cells.resize(msg.paging_cells.size());
-  pg_info.paging_cells.assign(msg.paging_cells.begin(), msg.paging_cells.end());
+  // Each cell is paged once, and the list holds at most the cells of the DU.
+  for (du_cell_index_t cell_index : msg.paging_cells) {
+    if (std::find(pg_info.paging_cells.begin(), pg_info.paging_cells.end(), cell_index) != pg_info.paging_cells.end()) {
+      continue;
+    }
+    if (pg_info.paging_cells.full()) {
+      logger.warning("ue_id={}: Ignoring paging cells beyond the maximum of {}", msg.ue_identity, MAX_NOF_DU_CELLS);
+      break;
+    }
+    pg_info.paging_cells.push_back(cell_index);
+  }
 
   sched_impl->handle_paging_information(pg_info);
 }
@@ -384,6 +429,9 @@ ocudu_scheduler_adapter::cell_handler::cell_handler(ocudu_scheduler_adapter&    
   pos_handler(parent_.pos_handler->add_cell(sched_cfg.cell_index)),
   cell_idx(sched_cfg.cell_index),
   parent(parent_),
+  // The cell handler copies the pointer before the cell receives any CRC, so that adding a later cell with configured
+  // grants, which creates the detector, does not race with the CRC handling of the other cells.
+  cg_dtx(sched_cfg.ran.init_bwp.cg_cfg.has_value() ? parent_.cg_dtx.get() : nullptr),
   rach_handler(parent.rach_handler.add_cell(sched_cfg))
 {
 }
@@ -420,9 +468,15 @@ void ocudu_scheduler_adapter::cell_handler::handle_crc(const mac_crc_indication_
   for (const auto& crc : ind.crcs) {
     // If Msg3, ignore the CRC result.
     // Note: UE index is invalid for Msg3 CRCs because no UE has been allocated yet.
-    if (crc.ue_index != INVALID_DU_UE_INDEX) {
-      parent.rlf_handler.handle_crc(crc.ue_index, cell_idx, crc.tb_crc_success);
+    if (crc.ue_index == INVALID_DU_UE_INDEX) {
+      continue;
     }
+    // The UE skips a configured grant occasion when it has no data to send, so a DTX says nothing about the radio
+    // link. It neither increments nor resets the count of consecutive CRC KOs.
+    if (cg_dtx != nullptr and cg_dtx->is_dtx(crc.ue_index, crc.rnti, crc.tb_crc_success, crc.ul_sinr_dB)) {
+      continue;
+    }
+    parent.rlf_handler.handle_crc(crc.ue_index, cell_idx, crc.tb_crc_success);
   }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,6 +21,7 @@ static void fill_du_high_metrics_layers_section(YAML::Node node, const du_high_u
   node["enable_rlc"]      = config.enable_rlc;
   node["enable_mac"]      = config.enable_mac;
   node["enable_du_proc"]  = config.enable_du_proc;
+  node["enable_udp_f1u"]  = config.enable_udp_f1u;
 }
 
 static void fill_du_high_metrics_section(YAML::Node node, const du_high_unit_metrics_config& config)
@@ -92,6 +94,7 @@ static YAML::Node build_du_section(const du_high_unit_config& config)
   rlc_node["srb_rx_window_seg_pool_size"] = config.rlc_cfg.srb_rx_window_seg_pool_size;
   rlc_node["srb_tx_window_seg_size"]      = config.rlc_cfg.srb_tx_window_seg_size;
   rlc_node["srb_tx_window_seg_pool_size"] = config.rlc_cfg.srb_tx_window_seg_pool_size;
+  rlc_node["pdu_recycler_size"]           = config.rlc_cfg.pdu_recycler_size;
   node["rlc"]                             = rlc_node;
 
   return node;
@@ -187,6 +190,116 @@ static YAML::Node build_du_high_cmas_section(const du_high_unit_sib_config::cmas
   return node;
 }
 
+static YAML::Node build_du_high_pci_range_list(span<const pci_range_config> ranges)
+{
+  YAML::Node node;
+  for (const auto& range : ranges) {
+    YAML::Node range_node;
+    range_node["start"] = range.start;
+    range_node["size"]  = range.size;
+    node.push_back(range_node);
+  }
+  return node;
+}
+
+static YAML::Node build_du_high_sib2_section(const du_high_unit_sib_config::sib2_config& config)
+{
+  YAML::Node node;
+
+  node["q_hyst"]                    = config.q_hyst;
+  node["thresh_serving_low_p"]      = config.thresh_serving_low_p;
+  node["cell_reselection_priority"] = config.cell_reselection_priority;
+  node["q_rx_lev_min"]              = config.q_rx_lev_min;
+  node["s_intra_search_p"]          = config.s_intra_search_p;
+  node["t_reselection_nr"]          = config.t_reselection_nr;
+
+  return node;
+}
+
+static YAML::Node build_du_high_sib3_section(const du_high_unit_sib_config::sib3_config& config)
+{
+  YAML::Node node;
+
+  for (const auto& neigh : config.intra_freq_neigh_cell_list) {
+    YAML::Node neigh_node;
+    neigh_node["pci"] = neigh.pci;
+    // The offset is an int8_t, which the emitter would write as a character.
+    neigh_node["q_offset_cell"] = static_cast<int>(neigh.q_offset_cell);
+    node["intra_freq_neigh_cell_list"].push_back(neigh_node);
+  }
+  if (!config.intra_freq_excluded_cell_list.empty()) {
+    node["intra_freq_excluded_cell_list"] = build_du_high_pci_range_list(config.intra_freq_excluded_cell_list);
+  }
+
+  return node;
+}
+
+static YAML::Node build_du_high_sib4_section(const du_high_unit_sib_config::sib4_config& config)
+{
+  YAML::Node node;
+
+  for (const auto& carrier : config.inter_freq_carrier_freq_list) {
+    YAML::Node carrier_node;
+    carrier_node["arfcn"]                      = carrier.arfcn;
+    carrier_node["ssb_scs"]                    = scs_to_khz(carrier.ssb_scs);
+    carrier_node["derive_ssb_index_from_cell"] = carrier.derive_ssb_index_from_cell;
+    carrier_node["q_rx_lev_min"]               = carrier.q_rx_lev_min;
+    carrier_node["thresh_x_high_p"]            = carrier.thresh_x_high_p;
+    carrier_node["thresh_x_low_p"]             = carrier.thresh_x_low_p;
+    carrier_node["q_offset_freq"]              = carrier.q_offset_freq;
+    node["inter_freq_carrier_freq_list"].push_back(carrier_node);
+  }
+
+  return node;
+}
+
+static YAML::Node build_du_high_sib5_section(const du_high_unit_sib_config::sib5_config& config)
+{
+  YAML::Node node;
+
+  node["t_reselection_eutra"] = config.t_reselection_eutra;
+  for (const auto& carrier : config.carrier_freq_list_eutra) {
+    YAML::Node carrier_node;
+    carrier_node["earfcn"]                 = carrier.earfcn;
+    carrier_node["allowed_meas_bandwidth"] = carrier.allowed_meas_bandwidth;
+    carrier_node["presence_antenna_port1"] = carrier.presence_antenna_port1;
+    if (carrier.cell_reselection_priority.has_value()) {
+      carrier_node["cell_reselection_priority"] = carrier.cell_reselection_priority.value();
+    }
+    carrier_node["thresh_x_high"] = carrier.thresh_x_high;
+    carrier_node["thresh_x_low"]  = carrier.thresh_x_low;
+    carrier_node["q_rx_lev_min"]  = carrier.q_rx_lev_min;
+    carrier_node["q_qual_min"]    = carrier.q_qual_min;
+    carrier_node["p_max_eutra"]   = carrier.p_max_eutra;
+    node["carrier_freq_list_eutra"].push_back(carrier_node);
+  }
+
+  return node;
+}
+
+static YAML::Node build_du_high_sib16_section(const du_high_unit_sib_config::sib16_config& config)
+{
+  YAML::Node node;
+
+  for (const auto& freq : config.freq_prio_list_slicing) {
+    YAML::Node freq_node;
+    freq_node["dl_implicit_carrier_freq"] = freq.dl_implicit_carrier_freq;
+    for (const auto& slice : freq.slice_info_list) {
+      YAML::Node slice_node;
+      slice_node["nsag_id"]              = slice.nsag_id;
+      slice_node["allowed"]              = slice.allowed;
+      slice_node["reselection_priority"] = slice.reselection_priority;
+      if (!slice.cells.empty()) {
+        slice_node["cells_allowed"] = build_du_high_pci_range_list(slice.cells);
+      }
+      freq_node["slice_info_list"].push_back(slice_node);
+    }
+    node["freq_prio_list_slicing"].push_back(freq_node);
+  }
+
+  return node;
+}
+
 static YAML::Node build_du_high_sib_section(const du_high_unit_sib_config& config)
 {
   YAML::Node node;
@@ -216,6 +329,23 @@ static YAML::Node build_du_high_sib_section(const du_high_unit_sib_config& confi
     }
 
     node["si_sched_info"].push_back(si_node);
+  }
+
+  // A SIB listed in si_sched_info needs its block to be accepted on parsing.
+  if (config.sib2_cfg.has_value()) {
+    node["sib2"] = build_du_high_sib2_section(config.sib2_cfg.value());
+  }
+  if (config.sib3_cfg.has_value()) {
+    node["sib3"] = build_du_high_sib3_section(config.sib3_cfg.value());
+  }
+  if (config.sib4_cfg.has_value()) {
+    node["sib4"] = build_du_high_sib4_section(config.sib4_cfg.value());
+  }
+  if (config.sib5_cfg.has_value()) {
+    node["sib5"] = build_du_high_sib5_section(config.sib5_cfg.value());
+  }
+  if (config.sib16_cfg.has_value()) {
+    node["sib16"] = build_du_high_sib16_section(config.sib16_cfg.value());
   }
 
   if (config.etws_cfg.has_value()) {
@@ -289,18 +419,17 @@ static YAML::Node build_du_high_pdcch_section(const du_high_unit_pdcch_config& c
   return node;
 }
 
-static std::string to_string(pdsch_mcs_table table)
+static std::string to_string(resource_allocation res_alloc)
 {
-  switch (table) {
-    case pdsch_mcs_table::qam64:
-      return "qam64";
-    case pdsch_mcs_table::qam256:
-      return "qam256";
-    default:
-      ocudu_assert(0, "Invalid PDSCH MCS table");
-      break;
+  switch (res_alloc) {
+    case resource_allocation::type_0:
+      return "type0";
+    case resource_allocation::type_1:
+      return "type1";
+    case resource_allocation::dynamic_switch:
+      return "dynamic_switch";
   }
-  return {};
+  return "";
 }
 
 static std::string to_string(dc_offset_t dc_offset)
@@ -352,6 +481,8 @@ static YAML::Node build_du_high_pdsch_section(const du_high_unit_pdsch_config& c
   node["harq_la_ri_drop_threshold"]        = static_cast<unsigned>(config.harq_la_ri_drop_threshold);
   node["dmrs_additional_position"]         = config.dmrs_add_pos;
   node["interleaving_bundle_size"]         = static_cast<unsigned>(config.interleaving_bundle_size);
+  node["resource_allocation"]              = to_string(config.res_alloc);
+  node["rbg_size"]                         = config.rbg_sz == rbg_size::config1 ? "config1" : "config2";
   node["enable_csi_rs_pdsch_multiplexing"] = config.enable_csi_rs_pdsch_multiplexing;
 
   if (config.max_rank.has_value()) {
@@ -474,25 +605,28 @@ static YAML::Node build_du_high_pucch_section(const du_high_unit_pucch_config& c
   node["nof_cell_res_set_configs"] = config.nof_cell_res_set_configs;
   node["nof_cell_sr_res"]          = config.nof_cell_sr_resources;
   node["nof_cell_csi_res"]         = config.nof_cell_csi_resources;
-  node["f0_intraslot_freq_hop"]    = config.f0_intraslot_freq_hopping;
-  node["f1_enable_occ"]            = config.f1_enable_occ;
-  node["f1_nof_cyclic_shifts"]     = config.f1_nof_cyclic_shifts;
-  node["f1_intraslot_freq_hop"]    = config.f1_intraslot_freq_hopping;
-  node["f2_max_nof_rbs"]           = config.f2_max_nof_rbs;
-  node["f2_max_code_rate"]         = to_string(config.f2_max_code_rate);
-  node["f2_intraslot_freq_hop"]    = config.f2_intraslot_freq_hopping;
-  node["f3_max_nof_rbs"]           = config.f3_max_nof_rbs;
-  node["f3_max_code_rate"]         = to_string(config.f3_max_code_rate);
-  node["f3_intraslot_freq_hop"]    = config.f3_intraslot_freq_hopping;
-  node["f3_additional_dmrs"]       = config.f3_additional_dmrs;
-  node["f3_pi2_bpsk"]              = config.f3_pi2_bpsk;
-  node["f4_intraslot_freq_hop"]    = config.f4_intraslot_freq_hopping;
-  node["f4_max_code_rate"]         = to_string(config.f4_max_code_rate);
-  node["f4_additional_dmrs"]       = config.f4_additional_dmrs;
-  node["f4_pi2_bpsk"]              = config.f4_pi2_bpsk;
-  node["f4_occ_length"]            = config.f4_occ_length;
-  node["min_k1"]                   = config.min_k1;
-  node["max_consecutive_kos"]      = config.max_consecutive_kos;
+  if (config.nof_edge_prbs.has_value()) {
+    node["nof_edge_prbs"] = config.nof_edge_prbs.value();
+  }
+  node["f0_intraslot_freq_hop"] = config.f0_intraslot_freq_hopping;
+  node["f1_enable_occ"]         = config.f1_enable_occ;
+  node["f1_nof_cyclic_shifts"]  = config.f1_nof_cyclic_shifts;
+  node["f1_intraslot_freq_hop"] = config.f1_intraslot_freq_hopping;
+  node["f2_max_nof_rbs"]        = config.f2_max_nof_rbs;
+  node["f2_max_code_rate"]      = to_string(config.f2_max_code_rate);
+  node["f2_intraslot_freq_hop"] = config.f2_intraslot_freq_hopping;
+  node["f3_max_nof_rbs"]        = config.f3_max_nof_rbs;
+  node["f3_max_code_rate"]      = to_string(config.f3_max_code_rate);
+  node["f3_intraslot_freq_hop"] = config.f3_intraslot_freq_hopping;
+  node["f3_additional_dmrs"]    = config.f3_additional_dmrs;
+  node["f3_pi2_bpsk"]           = config.f3_pi2_bpsk;
+  node["f4_intraslot_freq_hop"] = config.f4_intraslot_freq_hopping;
+  node["f4_max_code_rate"]      = to_string(config.f4_max_code_rate);
+  node["f4_additional_dmrs"]    = config.f4_additional_dmrs;
+  node["f4_pi2_bpsk"]           = config.f4_pi2_bpsk;
+  node["f4_occ_length"]         = config.f4_occ_length;
+  node["min_k1"]                = config.min_k1;
+  node["max_consecutive_kos"]   = config.max_consecutive_kos;
   if (config.sinr_threshold_dB.has_value()) {
     node["sinr_threshold"] = config.sinr_threshold_dB.value();
   }
@@ -543,6 +677,7 @@ static YAML::Node build_du_high_prach_section(const du_high_unit_rach_config& co
   node["zero_correlation_zone"]     = config.zero_correlation_zone;
   node["fixed_msg3_mcs"]            = config.fixed_msg3_mcs;
   node["max_msg3_harq_retx"]        = config.max_msg3_harq_retx;
+  node["msg3_dtx_sinr_threshold"]   = config.msg3_dtx_sinr_threshold;
   if (config.backoff_indicator_snr_threshold.has_value()) {
     node["backoff_indicator_snr_threshold"] = config.backoff_indicator_snr_threshold.value();
   }
@@ -551,7 +686,7 @@ static YAML::Node build_du_high_prach_section(const du_high_unit_rach_config& co
   node["preamble_rx_target_pw"]           = config.preamble_rx_target_pw;
   node["preamble_trans_max"]              = static_cast<unsigned>(config.preamble_trans_max);
   node["power_ramping_step_db"]           = static_cast<unsigned>(config.power_ramping_step_db);
-  node["nof_ssb_per_ro"]                  = static_cast<unsigned>(ssb_per_rach_occ_to_float(config.nof_ssb_per_ro));
+  node["nof_ssb_per_ro"]                  = to_string(config.nof_ssb_per_ro);
   node["nof_cb_preambles_per_ssb"]        = static_cast<unsigned>(config.nof_cb_preambles_per_ssb);
   node["nof_prach_guardbands_rbs"]        = config.nof_prach_guardbands_rbs;
   for (auto id : config.ports) {
@@ -616,8 +751,8 @@ static std::string to_string(pcch_config::nof_pf_per_drx_cycle cycle)
       return "quarterT";
     case pcch_config::nof_pf_per_drx_cycle::oneEighthT:
       return "oneEighthT";
-    case pcch_config::nof_pf_per_drx_cycle::oneSixteethT:
-      return "oneSixteethT";
+    case pcch_config::nof_pf_per_drx_cycle::oneSixteenthT:
+      return "oneSixteenthT";
     default:
       ocudu_assert(0, "Invalid PCCH config");
       break;
@@ -756,6 +891,26 @@ static YAML::Node build_du_high_drx_section(const du_high_unit_drx_config& confi
   return node;
 }
 
+static YAML::Node build_du_high_cg_section(const du_high_configured_grants& config)
+{
+  YAML::Node node;
+
+  if (config.periodicity_slots.has_value()) {
+    node["periodicity_slots"] = config.periodicity_slots.value();
+  }
+  node["type2"]              = config.type2;
+  node["mcs"]                = config.mcs;
+  node["nof_harq_processes"] = config.nof_harq_processes;
+  node["max_nof_cg_rbs"]     = config.max_nof_cell_cg_rbs;
+  node["grant_size"]         = config.grant_size;
+  if (config.requested_bitrate.has_value()) {
+    node["requested_bitrate"] = config.requested_bitrate.value();
+  }
+  node["sinr_threshold"] = config.sinr_threshold_dB;
+
+  return node;
+}
+
 static YAML::Node build_du_high_slice(const du_high_unit_cell_slice_config& config)
 {
   YAML::Node node;
@@ -786,7 +941,10 @@ static YAML::Node build_cell_entry(const du_high_unit_base_cell_config& config)
   node["channel_bandwidth_MHz"] = bs_channel_bandwidth_to_MHz(config.channel_bw_mhz);
   node["nof_antennas_ul"]       = config.nof_antennas_ul;
   node["nof_antennas_dl"]       = config.nof_antennas_dl;
-  node["plmn"]                  = config.plmn;
+  if (config.tx_ant_topology.has_value()) {
+    node["tx_ant_topology"] = to_string(*config.tx_ant_topology);
+  }
+  node["plmn"] = config.plmn;
   if (!config.additional_plmns.empty()) {
     node["additional_plmns"] = config.additional_plmns;
   }
@@ -829,6 +987,13 @@ static YAML::Node build_cell_entry(const du_high_unit_base_cell_config& config)
       ha_node["vertical_confidence"]       = static_cast<unsigned>(ha_cfg->vertical_confidence);
     }
   }
+  if (config.antenna_orientation_cfg.has_value()) {
+    YAML::Node orientation_node           = node["antenna_orientation"];
+    orientation_node["bearing"]           = config.antenna_orientation_cfg->bearing;
+    orientation_node["downtilt"]          = config.antenna_orientation_cfg->downtilt;
+    orientation_node["slant"]             = config.antenna_orientation_cfg->slant;
+    orientation_node["report_zenith_aoa"] = config.antenna_orientation_cfg->report_zenith_aoa;
+  }
   if (config.band.has_value()) {
     node["band"] = static_cast<unsigned>(config.band.value());
   }
@@ -864,6 +1029,9 @@ static YAML::Node build_cell_entry(const du_high_unit_base_cell_config& config)
   if (config.drx_cfg.long_cycle != 0) {
     node["drx"] = build_du_high_drx_section(config.drx_cfg);
   }
+  if (config.cg_cfg.periodicity_slots.has_value()) {
+    node["cg"] = build_du_high_cg_section(config.cg_cfg);
+  }
   fill_du_high_sched_expert_section(node, config.scheduler_cfg);
 
   if (config.ntn_cfg) {
@@ -873,6 +1041,24 @@ static YAML::Node build_cell_entry(const du_high_unit_base_cell_config& config)
   for (auto& slice : config.slice_cfg) {
     node["slicing"].push_back(build_du_high_slice(slice));
   }
+
+  switch (config.rlm_cfg.resource_type) {
+    case rlm_resource_type::default_type:
+      node["rlm"]["rlm_resource_type"] = "default_type";
+      break;
+    case rlm_resource_type::ssb:
+      node["rlm"]["rlm_resource_type"] = "ssb";
+      break;
+    case rlm_resource_type::csi_rs:
+      node["rlm"]["rlm_resource_type"] = "csi_rs";
+      break;
+    case rlm_resource_type::ssb_and_csi_rs:
+      node["rlm"]["rlm_resource_type"] = "ssb_and_csi_rs";
+      break;
+  }
+  node["redcap"]["enabled"]                = config.redcap_cfg.enabled;
+  node["redcap"]["intra_freq_reselection"] = config.redcap_cfg.intra_freq_reselection;
+  node["redcap"]["cell_barred"]            = config.redcap_cfg.cell_barred;
 
   return node;
 }
@@ -897,11 +1083,12 @@ static void fill_du_high_am_section(YAML::Node node, const du_high_unit_rlc_am_c
     tx_node["queue-size"]         = config.tx.queue_size;
   }
   {
-    YAML::Node rx_node           = node["rx"];
-    rx_node["sn"]                = config.rx.sn_field_length;
-    rx_node["t-reassembly"]      = config.rx.t_reassembly;
-    rx_node["t-status-prohibit"] = config.rx.t_status_prohibit;
-    rx_node["max_sn_per_status"] = config.rx.max_sn_per_status;
+    YAML::Node rx_node                 = node["rx"];
+    rx_node["sn"]                      = config.rx.sn_field_length;
+    rx_node["t-reassembly"]            = config.rx.t_reassembly;
+    rx_node["t-status-prohibit"]       = config.rx.t_status_prohibit;
+    rx_node["max_sn_per_status"]       = config.rx.max_sn_per_status;
+    rx_node["max_nof_stored_segments"] = config.rx.max_nof_stored_segments;
   }
 }
 
@@ -913,9 +1100,10 @@ static void fill_du_high_um_bidir_section(YAML::Node node, const du_high_unit_rl
     tx_node["queue-size"] = config.tx.queue_size;
   }
   {
-    YAML::Node rx_node      = node["rx"];
-    rx_node["sn"]           = config.rx.sn_field_length;
-    rx_node["t-reassembly"] = config.rx.t_reassembly;
+    YAML::Node rx_node                 = node["rx"];
+    rx_node["sn"]                      = config.rx.sn_field_length;
+    rx_node["t-reassembly"]            = config.rx.t_reassembly;
+    rx_node["max_nof_stored_segments"] = config.rx.max_nof_stored_segments;
   }
 }
 
@@ -937,9 +1125,17 @@ static void fill_du_high_f1u_qos_section(YAML::Node node, const du_high_unit_f1u
 
 static void fill_du_high_mac_qos_section(YAML::Node node, const du_high_unit_mac_config& config)
 {
-  YAML::Node trig_node    = node["triggered_ul_grant"];
-  trig_node["delay"]      = static_cast<unsigned>(config.triggered_ul_grant->delay.count());
-  trig_node["grant_size"] = static_cast<unsigned>(config.triggered_ul_grant->grant_size.value());
+  if (config.triggered_ul_grant.has_value()) {
+    YAML::Node trig_node    = node["triggered_ul_grant"];
+    trig_node["delay"]      = static_cast<unsigned>(config.triggered_ul_grant->delay.count());
+    trig_node["grant_size"] = static_cast<unsigned>(config.triggered_ul_grant->grant_size.value());
+  }
+  if (config.allowed_harq_mode.has_value()) {
+    node["allowed_harq_mode"] = *config.allowed_harq_mode;
+  }
+  if (config.dl_harq_feedback.has_value()) {
+    node["dl_harq_feedback"] = *config.dl_harq_feedback;
+  }
 }
 
 static void fill_du_high_qos_entry(YAML::Node node, const du_high_unit_qos_config& config)
@@ -947,8 +1143,9 @@ static void fill_du_high_qos_entry(YAML::Node node, const du_high_unit_qos_confi
   node["five_qi"] = to_underlying(config.five_qi);
   fill_du_high_rlc_qos_section(node["rlc"], config.rlc);
   fill_du_high_f1u_qos_section(node["f1u_du"], config.f1u_du);
-  // The MAC section is only emitted when it carries non-default values (optional triggered UL grant).
-  if (config.mac.triggered_ul_grant.has_value()) {
+  // The MAC section is only emitted when it carries non-default values.
+  if (config.mac.triggered_ul_grant.has_value() or config.mac.allowed_harq_mode.has_value() or
+      config.mac.dl_harq_feedback.has_value()) {
     fill_du_high_mac_qos_section(node["mac"], config.mac);
   }
 }

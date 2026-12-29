@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,6 +21,9 @@ public:
 
   /// \brief Connect the CU-UP to CU-CP via E1AP interface.
   [[nodiscard]] virtual bool connect_to_cu_cp() = 0;
+
+  /// Tears the E1 TNL association with the CU-CP down.
+  virtual async_task<void> disconnect_from_cu_cp() = 0;
 
   /// \brief Initiates the E1 Setup procedure as per TS 38.463, Section 8.2.3.
   /// \param[in] request The E1SetupRequest message to transmit.
@@ -91,10 +95,10 @@ public:
   virtual async_task<void> on_e1_reset_received(const e1ap_reset& msg) = 0;
 
   /// \brief Schedules async task on CU-UP.
-  virtual void on_schedule_cu_up_async_task(async_task<void> task) = 0;
+  [[nodiscard]] virtual bool on_schedule_cu_up_async_task(async_task<void> task) = 0;
 
   /// \brief Schedules async task on UE.
-  virtual void on_schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) = 0;
+  [[nodiscard]] virtual bool on_schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) = 0;
 };
 
 /// Methods used by E1AP to notify the CU-UP manager of connection drops.

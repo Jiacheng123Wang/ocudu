@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -281,9 +282,6 @@ protected:
   // Number of test repetitions for each test case.
   static constexpr unsigned nof_repetitions = 100;
 
-  // Maximum number of resource block groups per BWP.
-  const unsigned MAX_NOF_RBGS = 18;
-
   // DCI payload size configuration parameters.
   dci_size_config dci_config;
 
@@ -495,7 +493,7 @@ protected:
     }
 
     if (dci_config.frequency_hopping_configured &&
-        (dci_config.pusch_res_allocation_type != resource_allocation::resource_allocation_type_0)) {
+        (dci_config.pusch_res_allocation_type != resource_allocation::type_0)) {
       // Set the frequency hopping flag.
       uniform_distribution flag_dist{0, 1};
       config.frequency_hopping_flag = static_cast<bool>(flag_dist(rgen));
@@ -1633,6 +1631,6 @@ INSTANTIATE_TEST_SUITE_P(DciPacking,
                              // UL PT-RS configured.
                              ::testing::Values(false, true),
                              // UL/DL resource allocation type.
-                             ::testing::Values(resource_allocation::resource_allocation_type_0,
-                                               resource_allocation::resource_allocation_type_1,
+                             ::testing::Values(resource_allocation::type_0,
+                                               resource_allocation::type_1,
                                                resource_allocation::dynamic_switch)));

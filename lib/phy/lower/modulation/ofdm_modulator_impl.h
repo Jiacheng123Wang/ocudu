@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,7 +61,7 @@ public:
   }
 
   // See the interface for documentation.
-  void modulate(span<cf_t>                  ouput,
+  void modulate(span<ci16_t>                output,
                 const resource_grid_reader& grid,
                 span<const cf_t>            port_weights,
                 unsigned                    symbol_index) override;
@@ -94,7 +95,7 @@ public:
   void set_center_frequency(double center_frequency_Hz) override;
 
   // See interface for documentation;
-  void modulate(span<cf_t>                  output,
+  void modulate(span<ci16_t>                output,
                 const resource_grid_reader& grid,
                 span<const cf_t>            port_weights,
                 unsigned                    slot_index) override;

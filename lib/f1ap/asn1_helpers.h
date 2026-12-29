@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -79,10 +80,13 @@ asn1::f1ap::srbs_setup_mod_list_l make_srb_setupmod_list(span<const srb_id_t> sr
 f1ap_srb_failed_to_setup make_srb_failed_to_setupmod(const asn1::f1ap::srbs_failed_to_be_setup_item_s& asn1_type);
 f1ap_srb_failed_to_setup make_srb_failed_to_setupmod(const asn1::f1ap::srbs_failed_to_be_setup_mod_item_s& asn1_type);
 
+/// \brief Conversion helpers from ASN.1 TS 38.473 DRB to_setup/to_modify types to the respective common types.
+/// \return The converted DRB, or an error if one of its UL UP TNL Information items is not a supported GTP tunnel.
+expected<f1ap_drb_to_setup>  make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_item_s& drb_item);
+expected<f1ap_drb_to_setup>  make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_mod_item_s& drb_item);
+expected<f1ap_drb_to_modify> make_drb_to_modify(const asn1::f1ap::drbs_to_be_modified_item_s& drb_item);
+
 /// \brief Conversion helpers between DRB to_setup/to_modify common types and respective ASN.1 TS 38.473 types.
-f1ap_drb_to_setup                       make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_item_s& drb_item);
-f1ap_drb_to_setup                       make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_mod_item_s& drb_item);
-f1ap_drb_to_modify                      make_drb_to_modify(const asn1::f1ap::drbs_to_be_modified_item_s& drb_item);
 asn1::f1ap::drbs_to_be_setup_item_s     make_drb_to_setup(const f1ap_drb_to_setup& drb_item);
 asn1::f1ap::drbs_to_be_setup_mod_item_s make_drb_to_setupmod(const f1ap_drb_to_setup& drb_item);
 asn1::f1ap::drbs_to_be_modified_item_s  make_drb_to_mod(const f1ap_drb_to_modify& drb_item);
@@ -94,9 +98,12 @@ asn1::f1ap::drbs_to_be_modified_list_l  make_drb_to_modify_list(span<const f1ap_
 asn1::f1ap::drbs_setup_list_l     make_drbs_setup_list(span<const f1ap_drb_setupmod> drbs);
 asn1::f1ap::drbs_setup_mod_list_l make_drbs_setup_mod_list(span<const f1ap_drb_setupmod> drbs);
 asn1::f1ap::drbs_modified_list_l  make_drbs_modified_list(span<const f1ap_drb_setupmod> drbs);
-f1ap_drb_setupmod                 make_drb_setupmod(const asn1::f1ap::drbs_setup_item_s& drb);
-f1ap_drb_setupmod                 make_drb_setupmod(const asn1::f1ap::drbs_setup_mod_item_s& drb);
-f1ap_drb_setupmod                 make_drb_setupmod(const asn1::f1ap::drbs_modified_item_s& drb);
+
+/// \brief Conversion helpers from ASN.1 TS 38.473 DRB setup/setupmod/modified types to the common type.
+/// \return The converted DRB, or an error if one of its DL UP TNL Information items is not a supported GTP tunnel.
+expected<f1ap_drb_setupmod> make_drb_setupmod(const asn1::f1ap::drbs_setup_item_s& drb);
+expected<f1ap_drb_setupmod> make_drb_setupmod(const asn1::f1ap::drbs_setup_mod_item_s& drb);
+expected<f1ap_drb_setupmod> make_drb_setupmod(const asn1::f1ap::drbs_modified_item_s& drb);
 
 /// Convert F1AP failed to setup/modify types to respective ASN.1 TS 38.473 types.
 asn1::f1ap::drbs_failed_to_be_setup_list_l
@@ -111,6 +118,17 @@ f1ap_drb_failed_to_setupmod make_drb_failed_to_setupmod(const asn1::f1ap::drbs_f
 f1ap_drb_failed_to_setupmod
 make_drb_failed_to_setupmod(const asn1::f1ap::drbs_failed_to_be_setup_mod_item_s& asn1_type);
 f1ap_drb_failed_to_setupmod make_drb_failed_to_setupmod(const asn1::f1ap::drbs_failed_to_be_modified_item_s& asn1_type);
+
+/// \brief Convert the geographical coordinates of a cell antenna to ASN.1, as per TS 38.473 section 9.3.1.191.
+///
+/// \remark The caller must set the position definition type to "direct".
+asn1::f1ap::geographical_coordinates_s geographical_coordinates_to_asn1(const geographical_coordinates_t& geo);
+
+/// Convert the UL Angle of Arrival of a positioning measurement to ASN.1, as per TS 38.473 section 9.3.1.167.
+asn1::f1ap::ul_ao_a_s ul_aoa_to_asn1(const odu::pos_meas_result_ul_aoa& aoa);
+
+/// Convert the Zenith Angle of Arrival of a positioning measurement to ASN.1, as per TS 38.473 section 9.3.1.239.
+asn1::f1ap::zo_a_info_s zoa_to_asn1(const odu::pos_meas_result_zoa& zoa);
 
 /// Convert F1AP TRP info to ASN.1.
 asn1::f1ap::trp_info_s trp_info_to_asn1(const odu::du_trp_info& trp);

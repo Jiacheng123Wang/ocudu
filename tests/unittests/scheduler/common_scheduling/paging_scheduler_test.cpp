@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,7 +31,7 @@ get_random_nof_pf_per_drx_cycle(const sched_cell_configuration_request_message& 
       pcch_config::nof_pf_per_drx_cycle::halfT,
       pcch_config::nof_pf_per_drx_cycle::quarterT,
       pcch_config::nof_pf_per_drx_cycle::oneEighthT,
-      pcch_config::nof_pf_per_drx_cycle::oneSixteethT};
+      pcch_config::nof_pf_per_drx_cycle::oneSixteenthT};
   // oneT is invalid for SS/PBCH and CORESET multiplexing pattern 1 (paging_search_space_id == 0).
   const unsigned start_idx =
       cell_cfg.ran.dl_cfg_common.init_dl_bwp.pdcch_common.paging_search_space_id == to_search_space_id(0) ? 1U : 0U;
@@ -65,13 +66,12 @@ public:
 
   bool is_ue_allocated_paging_grant(five_g_s_tmsi s_tmsi)
   {
-    return std::any_of(res_grid[0].result.dl.paging_grants.begin(),
-                       res_grid[0].result.dl.paging_grants.end(),
-                       [&s_tmsi](const auto& grant) {
-                         return std::any_of(grant.paging_ue_list.begin(),
-                                            grant.paging_ue_list.end(),
-                                            [&s_tmsi](const auto& ue) { return ue.paging_identity == s_tmsi; });
-                       });
+    const auto pg_grants = res_grid[0].result_reader().dl().paging_grants();
+    return std::any_of(pg_grants.begin(), pg_grants.end(), [&s_tmsi](const auto& grant) {
+      return std::any_of(grant.paging_ue_list.begin(), grant.paging_ue_list.end(), [&s_tmsi](const auto& ue) {
+        return ue.paging_identity == s_tmsi;
+      });
+    });
   }
 
   static five_g_s_tmsi generate_five_g_s_tmsi()

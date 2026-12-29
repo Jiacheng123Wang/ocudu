@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -70,13 +71,15 @@ int main(int argc, char** argv)
 
   benchmarker perf_meas("Modulation mapper", nof_repetitions);
 
-  for (modulation_scheme modulation : {modulation_scheme::PI_2_BPSK,
-                                       modulation_scheme::BPSK,
-                                       modulation_scheme::QPSK,
-                                       modulation_scheme::QAM16,
-                                       modulation_scheme::QAM64,
-                                       modulation_scheme::QAM256,
-                                       modulation_scheme::QAM1024}) {
+  for (modulation_scheme modulation : {
+           modulation_scheme::PI_2_BPSK,
+           modulation_scheme::BPSK,
+           modulation_scheme::QPSK,
+           modulation_scheme::QAM16,
+           modulation_scheme::QAM64,
+           modulation_scheme::QAM256,
+           modulation_scheme::QAM1024,
+       }) {
     for (unsigned nof_symbols : {38880}) {
       // Calculate number of bytes.
       unsigned nof_bits = nof_symbols * get_bits_per_symbol(modulation);
@@ -103,10 +106,6 @@ int main(int argc, char** argv)
       perf_meas.new_measure(to_string(modulation) + " mapper ci8_t " + std::to_string(nof_symbols), nof_bits, [&]() {
         modulator->modulate(ci8_symbols, packed_data, modulation);
       });
-
-      if (modulation >= modulation_scheme::QAM1024) {
-        continue;
-      }
 
       // Measure performance of the demodulation mapper.
       perf_meas.new_measure(to_string(modulation) + " demapper " + std::to_string(nof_symbols), nof_bits, [&]() {

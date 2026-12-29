@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,6 +17,7 @@
 #include "ue_context/ue_cell_repository.h"
 #include "ocudu/adt/mpmc_queue.h"
 #include "ocudu/adt/unique_function.h"
+#include "ocudu/ran/prach/prach_constants.h"
 #include "ocudu/support/math/math_utils.h"
 #include "ocudu/support/memory_pool/bounded_object_pool.h"
 
@@ -30,14 +32,14 @@ class ocudu::cell_event_dispatcher
   static constexpr size_t PAGING_POOL_SIZE = 128;
   // [Implementation defined] System information updates are rare, so only a few can be in flight at any moment.
   static constexpr size_t SI_POOL_SIZE = 4;
-  // [Implementation defined] Lower layers report at most one RACH indication per slot, so the pool only needs to
-  // cover the slots that can elapse before the events are dispatched.
-  static constexpr size_t RACH_POOL_SIZE = 8;
+  // [Implementation defined] Lower layers report at most one RACH indication per PRACH time-domain occasion, so the
+  // pool covers every occasion of the slots that can elapse before the events are dispatched.
+  static constexpr size_t RACH_POOL_SIZE = 8 * prach_constants::MAX_NOF_PRACH_TD_OCCASIONS;
   // [Implementation defined] Lower layers report one CRC indication per PUSCH PDU, so the pool has to cover a full
   // slot of PUSCH PDUs times the slots that can elapse before the events are dispatched.
   static constexpr size_t CRC_POOL_SIZE = MAX_PUSCH_PDUS_PER_SLOT * 4;
-  // [Implementation defined] Positioning measurements are rare, so only a few can be in flight at any moment.
-  static constexpr size_t POSITIONING_POOL_SIZE = 4;
+  // [Implementation defined] Every concurrent positioning measurement of the DU can target this cell.
+  static constexpr size_t POSITIONING_POOL_SIZE = MAX_NOF_CONCURRENT_POSITIONING_MEASUREMENTS;
   // [Implementation defined] Number of UCI PDUs that can be in flight at any moment.
   static constexpr size_t UCI_POOL_SIZE = MAX_PUCCH_PDUS_PER_SLOT * 4;
   // [Implementation defined] Number of SRS PDUs that can be in flight at any moment.
@@ -51,34 +53,42 @@ class ocudu::cell_event_dispatcher
   static constexpr size_t MAC_REPORT_POOL_SIZE = MAX_PUSCH_PDUS_PER_SLOT * 8;
   // [Implementation defined] Slice reconfigurations are rare, so only a few can be in flight at any moment.
   static constexpr size_t SLICE_RECONF_POOL_SIZE = 4;
+  // [Implementation defined] CG Confirmation MAC CEs are reported like the BSR, PHR and TA reports: at most one per
+  // PUSCH PDU, over the same path, so the pool is sized like theirs.
+  // NOTE: the cap on the CG Type 2 activations per slot does not bound this, as it limits the rate at which the
+  // confirmations are generated, not the rate at which they arrive: each UE sends its CE on its own next UL
+  // opportunity, so in TDD the confirmations triggered over a whole DL run can land in the same few UL slots.
+  static constexpr size_t CG_CONFIRMATIONS_POOL_SIZE = MAX_PUSCH_PDUS_PER_SLOT * 8;
 
   /// \brief Capacity of the queue of pending events.
   ///
   /// It holds every payload the pools can hand out, so that an event type is only ever limited by its own pool and
   /// never by another type having filled the queue.
-  static constexpr size_t EVENT_QUEUE_SIZE = PAGING_POOL_SIZE +         // paging
-                                             2 * SI_POOL_SIZE +         // SI and ETWS/CMAS SI updates
-                                             RACH_POOL_SIZE +           // RACH indications
-                                             CRC_POOL_SIZE +            // CRC indications
-                                             POSITIONING_POOL_SIZE +    // positioning measurement requests
-                                             UCI_POOL_SIZE +            // UCI PDUs
-                                             SRS_POOL_SIZE +            // SRS PDUs
-                                             UE_CONFIG_EVENT_SIZE +     // UE creation/reconfiguration/deletion
-                                             3 * MAC_REPORT_POOL_SIZE + // BSR, PHR and TA reports
-                                             SLICE_RECONF_POOL_SIZE;    // slice reconfigurations
+  static constexpr size_t EVENT_QUEUE_SIZE = PAGING_POOL_SIZE +          // paging
+                                             2 * SI_POOL_SIZE +          // SI and ETWS/CMAS SI updates
+                                             RACH_POOL_SIZE +            // RACH indications
+                                             CRC_POOL_SIZE +             // CRC indications
+                                             2 * POSITIONING_POOL_SIZE + // positioning requests and stops
+                                             UCI_POOL_SIZE +             // UCI PDUs
+                                             SRS_POOL_SIZE +             // SRS PDUs
+                                             UE_CONFIG_EVENT_SIZE +      // UE creation/reconfiguration/deletion
+                                             3 * MAC_REPORT_POOL_SIZE +  // BSR, PHR and TA reports
+                                             SLICE_RECONF_POOL_SIZE +    // slice reconfigurations
+                                             CG_CONFIRMATIONS_POOL_SIZE; // CG confirmations
 
-  using paging_pool       = bounded_object_pool<sched_paging_information>;
-  using si_pool           = bounded_object_pool<si_scheduling_update_request>;
-  using pws_si_pool       = bounded_object_pool<pws_si_scheduling_update_request>;
-  using rach_pool         = bounded_object_pool<rach_indication_message>;
-  using crc_pool          = bounded_object_pool<ul_crc_indication>;
-  using pos_req_pool      = bounded_object_pool<positioning_measurement_request::cell_info>;
-  using srs_pool          = bounded_object_pool<srs_indication::srs_indication_pdu>;
-  using uci_pool          = bounded_object_pool<uci_indication::uci_pdu>;
-  using bsr_pool          = bounded_object_pool<ul_bsr_indication_message>;
-  using phr_pool          = bounded_object_pool<ul_phr_indication_message>;
-  using ta_report_pool    = bounded_object_pool<ul_ta_report_indication_message>;
-  using slice_reconf_pool = bounded_object_pool<du_cell_slice_reconfig_request>;
+  using paging_pool          = bounded_object_pool<sched_paging_information>;
+  using si_pool              = bounded_object_pool<si_scheduling_update_request>;
+  using pws_si_pool          = bounded_object_pool<pws_si_scheduling_update_request>;
+  using rach_pool            = bounded_object_pool<rach_indication_message>;
+  using crc_pool             = bounded_object_pool<ul_crc_indication>;
+  using pos_req_pool         = bounded_object_pool<positioning_measurement_request::cell_info>;
+  using srs_pool             = bounded_object_pool<srs_indication::srs_indication_pdu>;
+  using uci_pool             = bounded_object_pool<uci_indication::uci_pdu>;
+  using bsr_pool             = bounded_object_pool<ul_bsr_indication_message>;
+  using phr_pool             = bounded_object_pool<ul_phr_indication_message>;
+  using ta_report_pool       = bounded_object_pool<ul_ta_report_indication_message>;
+  using slice_reconf_pool    = bounded_object_pool<du_cell_slice_reconfig_request>;
+  using cg_confirmation_pool = bounded_object_pool<cg_confirmation_indication_message>;
 
   /// Event enqueued and dispatched by this class.
   struct event_t {
@@ -113,6 +123,7 @@ public:
     pending_phrs(MAC_REPORT_POOL_SIZE),
     pending_ta_reports(MAC_REPORT_POOL_SIZE),
     pending_slice_reconfs(SLICE_RECONF_POOL_SIZE),
+    pending_cg_confirmations(CG_CONFIRMATIONS_POOL_SIZE),
     pending_events(EVENT_QUEUE_SIZE)
   {
   }
@@ -199,6 +210,8 @@ private:
       return "TA report";
     } else if constexpr (std::is_same_v<PDUType, du_cell_slice_reconfig_request>) {
       return "slice reconfiguration";
+    } else if constexpr (std::is_same_v<PDUType, cg_confirmation_indication_message>) {
+      return "CG confirmation";
     } else {
       return "unknown";
     }
@@ -207,18 +220,19 @@ private:
   const cell_configuration& cell_cfg;
   ocudulog::basic_logger&   logger;
 
-  paging_pool       pending_pagings;
-  si_pool           pending_si_reqs;
-  pws_si_pool       pending_pws_si_reqs;
-  rach_pool         pending_rachs;
-  crc_pool          pending_crcs;
-  pos_req_pool      pending_pos_reqs;
-  srs_pool          pending_srss;
-  uci_pool          pending_ucis;
-  bsr_pool          pending_bsrs;
-  phr_pool          pending_phrs;
-  ta_report_pool    pending_ta_reports;
-  slice_reconf_pool pending_slice_reconfs;
+  paging_pool          pending_pagings;
+  si_pool              pending_si_reqs;
+  pws_si_pool          pending_pws_si_reqs;
+  rach_pool            pending_rachs;
+  crc_pool             pending_crcs;
+  pos_req_pool         pending_pos_reqs;
+  srs_pool             pending_srss;
+  uci_pool             pending_ucis;
+  bsr_pool             pending_bsrs;
+  phr_pool             pending_phrs;
+  ta_report_pool       pending_ta_reports;
+  slice_reconf_pool    pending_slice_reconfs;
+  cg_confirmation_pool pending_cg_confirmations;
 
   std::tuple<paging_pool*,
              si_pool*,
@@ -231,7 +245,8 @@ private:
              bsr_pool*,
              phr_pool*,
              ta_report_pool*,
-             slice_reconf_pool*>
+             slice_reconf_pool*,
+             cg_confirmation_pool*>
       pools{&pending_pagings,
             &pending_si_reqs,
             &pending_pws_si_reqs,
@@ -243,7 +258,8 @@ private:
             &pending_bsrs,
             &pending_phrs,
             &pending_ta_reports,
-            &pending_slice_reconfs};
+            &pending_slice_reconfs,
+            &pending_cg_confirmations};
 
   event_queue pending_events;
 
@@ -461,8 +477,15 @@ void cell_event_manager::handle_ue_crc(slot_point sl_rx, const ul_crc_pdu_indica
   }
 
   // Update HARQ.
-  const bool was_pending_cfra = ue_cc->get_pcell_state().conres_st == ue_conres_state::pending_cfra;
-  const auto crc_process_res  = ue_cc->handle_crc_pdu(sl_rx, crc);
+  const ue_conres_state conres_st        = ue_cc->get_pcell_state().conres_st;
+  const bool            was_pending_cfra = conres_st == ue_conres_state::pending_cfra;
+  // A CFRA UE that switched to a RACH-less handover can still have its Msg3 CRC in flight. The RA entry outlives the
+  // Msg3 HARQ, so its existence is enough to tell that a CRC for HARQ 0, which the UE HARQ entity does not track, is
+  // the Msg3 one.
+  const bool was_pending_msg3_of_rach_less = conres_st == ue_conres_state::pending_rach_less and
+                                             crc.harq_id == to_harq_id(0) and
+                                             ra_ue_repo.find(crc.rnti) != ra_ue_repo.end();
+  const auto crc_process_res = ue_cc->handle_crc_pdu(sl_rx, crc);
   if (not crc_process_res.has_value()) {
     if (crc_process_res.error() == ue_cell::crc_not_concluded::held_for_bundle) {
       // An occasion of a PUSCH repetition bundle that is still being received. Its result was folded into the
@@ -473,42 +496,59 @@ void cell_event_manager::handle_ue_crc(slot_point sl_rx, const ul_crc_pdu_indica
     // needs the state shared by the UEs of the cell group, so hand it over to the UE scheduler.
     if (was_pending_cfra and crc.tb_crc_success) {
       ue_ev_handler.handle_cfra_msg3_acked(crc.ue_index);
+    } else if (was_pending_msg3_of_rach_less and crc.tb_crc_success) {
+      // The decoded Msg3 is the first PUSCH of the UE in the cell, which completes its access.
+      ue_ev_handler.handle_rach_less_ho_first_pusch(crc.ue_index);
     }
     return;
   }
 
-  // \ref pusch_transmitted is true if the gnb detected that the PUSCH was transmitted, false if it was DTX.
-  auto [tbs, pusch_transmitted] = crc_process_res.value();
-  if (not pusch_transmitted) {
-    ev_logger.enqueue(scheduler_event_logger::crc_event{crc.ue_index,
-                                                        crc.rnti,
-                                                        cell_cfg.cell_index,
-                                                        sl_rx,
-                                                        crc.harq_id,
-                                                        scheduler_event_logger::crc_event::crc_res_t::dtx,
-                                                        crc.ul_sinr_dB});
+  const ue_cell::crc_outcome& outcome = crc_process_res.value();
+
+  const ul_crc_status crc_status = not outcome.pusch_transmitted ? ul_crc_status::dtx
+                                   : crc.tb_crc_success          ? ul_crc_status::ok
+                                                                 : ul_crc_status::ko;
+
+  // Log event.
+  const ul_crc_event event{crc.ue_index,
+                           crc.rnti,
+                           cell_cfg.cell_index,
+                           sl_rx,
+                           crc.harq_id,
+                           crc_status,
+                           outcome.tbs,
+                           crc.ul_sinr_dB,
+                           crc.ul_rsrp_dBFS,
+                           crc.time_advance_offset};
+  ev_tracer.on_event(event);
+  ev_logger.enqueue(event);
+
+  if (not outcome.pusch_transmitted) {
     return;
+  }
+
+  // The first decoded PUSCH of a RACH-less handover is the access of the UE to the cell (TS 38.321, Section 5.33).
+  if (crc.tb_crc_success and ue_cc->get_pcell_state().conres_st == ue_conres_state::pending_rach_less) {
+    ue_ev_handler.handle_rach_less_ho_first_pusch(crc.ue_index);
+  }
+
+  // Notify the CG scheduler that a CG PUSCH of this UE was decoded. A CRC OK proves the UE holds the grant, as only
+  // this UE transmits on its CG resource; a CRC KO does not, as it may not come from a transmission of the UE. A CRC
+  // for a dynamic grant says nothing about the activation DCI. Type 1 CG has no activation, so its CRCs are not
+  // forwarded.
+  // NOTE: a CG PUSCH implies that the cell has a CG configured.
+  if (outcome.is_cg and crc.tb_crc_success and cell_cfg.params.init_bwp.cg_cfg->is_type2()) {
+    ue_ev_handler.handle_cg_activation_complete_indication(crc.ue_index);
   }
 
   // Process Timing Advance Offset.
   if (crc.tb_crc_success and crc.time_advance_offset.has_value() and crc.ul_sinr_dB.has_value()) {
     ue_ev_handler.handle_ul_n_ta_update(
-        ue_cc->ue_index, ue_cc->cfg().tag_id(), crc.time_advance_offset.value(), crc.ul_sinr_dB.value());
+        ue_cc->ue_index, DEFAULT_TAG_ID, crc.time_advance_offset.value(), crc.ul_sinr_dB.value());
   }
 
-  // Log event.
-  ev_logger.enqueue(scheduler_event_logger::crc_event{crc.ue_index,
-                                                      crc.rnti,
-                                                      cell_cfg.cell_index,
-                                                      sl_rx,
-                                                      crc.harq_id,
-                                                      crc.tb_crc_success
-                                                          ? scheduler_event_logger::crc_event::crc_res_t::ok
-                                                          : scheduler_event_logger::crc_event::crc_res_t::ko,
-                                                      crc.ul_sinr_dB});
-
   // Notify metrics handler.
-  metrics.handle_crc_indication(sl_rx, crc, tbs);
+  metrics.handle_crc_indication(sl_rx, crc, outcome.tbs);
 }
 
 void cell_event_manager::handle_positioning_measurement_request(const positioning_measurement_request::cell_info& req)
@@ -720,7 +760,7 @@ void cell_event_manager::handle_srs_indication(const srs_indication& srs)
 
         // Notify UL TA update.
         ue_ev_handler.handle_ul_n_ta_update(
-            ue_cc->ue_index, ue_cc->cfg().tag_id(), srs_ptr->time_advance_offset.value(), sinr_dB);
+            ue_cc->ue_index, DEFAULT_TAG_ID, srs_ptr->time_advance_offset.value(), sinr_dB);
 
         // Report the SRS PDU to the metrics handler.
         metrics.handle_srs_indication(*srs_ptr, ue_cc->channel_state_manager().get_nof_ul_layers());
@@ -798,7 +838,7 @@ void cell_event_manager::handle_uci_pdu(slot_point uci_sl, const uci_indication:
 
     if (action->time_advance_offset.has_value()) {
       ue_ev_handler.handle_ul_n_ta_update(
-          ue_cc->ue_index, ue_cc->cfg().tag_id(), *action->time_advance_offset, action->ul_sinr_dB.value());
+          ue_cc->ue_index, DEFAULT_TAG_ID, *action->time_advance_offset, action->ul_sinr_dB.value());
     }
   }
 
@@ -873,6 +913,18 @@ void cell_event_manager::handle_csi(ue_cell& ue_cc, slot_point sl_rx, const csi_
   ev_logger.enqueue(event);
 }
 
+void cell_event_manager::handle_cg_confirmation_message(const cg_confirmation_indication_message& cg_conf_ind)
+{
+  auto cg_ptr = dispatcher->create_pdu(cg_conf_ind);
+  if (cg_ptr == nullptr) {
+    return;
+  }
+  dispatcher->push("CG confirmation", [this, ue_idx = cg_conf_ind.ue_index, cg_ptr = std::move(cg_ptr)]() {
+    ue_ev_handler.handle_cg_activation_complete_indication(ue_idx);
+    ev_logger.enqueue(*cg_ptr);
+  });
+}
+
 void cell_event_manager::handle_uci_indication_timeout(slot_point uci_slot, rnti_t crnti, const uci_action& action)
 {
   // Notify respective DL HARQ that the UCI went missing.
@@ -907,7 +959,7 @@ void cell_event_manager::handle_uci_indication_timeout(slot_point uci_slot, rnti
 
 static void handle_discarded_pusch(const cell_slot_resource_allocator& prev_slot_result, ue_cell_repository& ue_cell_db)
 {
-  for (const ul_sched_info& grant : prev_slot_result.result.ul.puschs) {
+  for (const ul_sched_info& grant : prev_slot_result.result_reader().ul().puschs()) {
     ue_cell* ue_cc = ue_cell_db.find_by_rnti(grant.pusch_cfg.rnti);
     if (ue_cc == nullptr) {
       // UE has been removed.
@@ -922,8 +974,8 @@ static void handle_discarded_pusch(const cell_slot_resource_allocator& prev_slot
       if (h_ul->nof_retxs() == 0) {
         // Given that the PUSCH grant was discarded before it reached the PHY, the "new_data" flag was not handled
         // and the UL softbuffer was not reset. To avoid mixing different TBs in the softbuffer, it is important to
-        // reset the UL HARQ process.
-        h_ul->reset();
+        // release the UL HARQ process. The UE received the UL DCI, so the NDI is kept and the next newTx toggles it.
+        h_ul->discard_sent_tx();
       } else {
         // To avoid a long UL HARQ timeout window (due to lack of CRC indication), it is important to force a NACK
         // in the UL HARQ process.
@@ -937,6 +989,10 @@ void cell_event_manager::handle_error_indication(slot_point sl_tx, scheduler_slo
 {
   auto handle_error_impl = [this, sl_tx, event]() {
     // Handle Error Indication.
+
+    // Forward to the cell group (to the CG scheduler): this is done before the slot history lookup below, as the
+    // configured grant scheduler does not need the slot result.
+    ue_ev_handler.handle_error_indication(sl_tx, event);
 
     const cell_slot_resource_allocator* prev_slot_result = res_grid.get_history(sl_tx);
     if (prev_slot_result == nullptr) {

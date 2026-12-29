@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -41,6 +42,11 @@ add_executable(serving_cell_config_converter_test ../du_manager/serving_cell_con
 target_link_libraries(serving_cell_config_converter_test ocudu_du_manager ocudu_support asn1_utils rrc_nr_asn1 ocudulog gtest ocudu_gtest_main)
 gtest_discover_tests(serving_cell_config_converter_test)
 
+add_executable(cell_group_config_release_test cell_group_config_release_test.cpp)
+target_include_directories(cell_group_config_release_test PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(cell_group_config_release_test ocudu_du_manager ocudu_support asn1_utils rrc_nr_asn1 ocudulog gtest ocudu_gtest_main)
+gtest_discover_tests(cell_group_config_release_test)
+
 add_executable(mac_cell_group_config_converter_test ../du_manager/mac_cell_group_config_converter_test.cpp)
 target_link_libraries(mac_cell_group_config_converter_test ocudu_du_manager ocudu_support asn1_utils rrc_nr_asn1 ocudulog gtest ocudu_gtest_main)
 gtest_discover_tests(mac_cell_group_config_converter_test)
@@ -63,6 +69,8 @@ add_executable(du_manager_procedure_test
         procedures/du_param_config_procedure_test.cpp
         procedures/du_pws_broadcast_procedure_test.cpp
         procedures/du_cell_stop_procedure_test.cpp
+        procedures/du_positioning_measurement_procedure_test.cpp
+        procedures/du_ue_e_cid_measurement_procedure_test.cpp
 )
 target_include_directories(du_manager_procedure_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(du_manager_procedure_test du_manager_test_helpers gtest ocudu_gtest_main)
@@ -72,10 +80,14 @@ add_executable(du_ran_resource_manager_test
         du_ran_resource_manager_test.cpp
         du_drx_resource_manager_test.cpp
         du_tar_config_test.cpp
+        du_ue_koffset_config_test.cpp
         du_csi_codebook_config_test.cpp
+        du_pdsch_mimo_layers_config_test.cpp
+        du_pusch_mimo_config_test.cpp
         decode_ue_nr_cap_container_test.cpp
         du_meas_config_manager_test.cpp
-        du_pxsch_repetition_resource_manager_test.cpp)
+        du_pxsch_repetition_resource_manager_test.cpp
+        du_pdsch_res_alloc_resource_manager_test.cpp)
 target_include_directories(du_ran_resource_manager_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(du_ran_resource_manager_test du_manager_test_helpers sched_test_doubles gtest ocudu_gtest_main)
 gtest_discover_tests(du_ran_resource_manager_test)
@@ -110,7 +122,23 @@ target_include_directories(du_cell_config_ssb_validation_test PRIVATE ${CMAKE_SO
 target_link_libraries(du_cell_config_ssb_validation_test ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
 gtest_discover_tests(du_cell_config_ssb_validation_test)
 
+add_executable(du_cell_config_pucch_validation_test du_cell_config_pucch_validation_test.cpp)
+target_link_libraries(du_cell_config_pucch_validation_test ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
+gtest_discover_tests(du_cell_config_pucch_validation_test)
+
+add_executable(du_cell_config_srs_validation_test du_cell_config_srs_validation_test.cpp)
+target_link_libraries(du_cell_config_srs_validation_test ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
+gtest_discover_tests(du_cell_config_srs_validation_test)
+
+add_executable(du_cell_config_prach_validation_test du_cell_config_prach_validation_test.cpp)
+target_link_libraries(du_cell_config_prach_validation_test ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
+gtest_discover_tests(du_cell_config_prach_validation_test)
+
 add_executable(asn1_sib1_tac_list_test asn1_sib1_tac_list_test.cpp)
 target_include_directories(asn1_sib1_tac_list_test PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(asn1_sib1_tac_list_test du_manager_converters ocudu_du_manager ocudu_support ocudulog gtest gtest_main)
 gtest_discover_tests(asn1_sib1_tac_list_test)
+
+add_executable(allowed_harq_mode_converter_test allowed_harq_mode_converter_test.cpp)
+target_link_libraries(allowed_harq_mode_converter_test ocudu_du_manager ocudu_support asn1_utils rrc_nr_asn1 ocudulog gtest ocudu_gtest_main)
+gtest_discover_tests(allowed_harq_mode_converter_test)

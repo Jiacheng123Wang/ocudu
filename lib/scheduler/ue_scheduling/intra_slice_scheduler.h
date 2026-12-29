@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "../policy/scheduler_policy.h"
 #include "../slicing/ran_slice_candidate.h"
+#include "pdcch_cce_budget_tracker.h"
 #include "ue_cell_grid_allocator.h"
 
 namespace ocudu {
@@ -28,8 +30,10 @@ public:
                         cell_metrics_handler&             cell_metrics_,
                         ocudulog::basic_logger&           logger_);
 
-  /// Reset context in preparation for new slot.
-  void slot_indication(slot_point sl_tx);
+  /// \brief Reset context in preparation for new slot.
+  /// \param[in] sl_tx Slot of the PDCCH.
+  /// \param[in] nof_ran_slices Number of RAN slice IDs of the cell, up to the highest one in use.
+  void slot_indication(slot_point sl_tx, unsigned nof_ran_slices);
 
   /// Called once all the UE grants have been allocated for a slot and cell.
   void post_process_results();
@@ -101,6 +105,8 @@ private:
 
   // Called when bitmap of used VRBs needs to be recalculated.
   void update_used_dl_vrbs(const dl_ran_slice_candidate& slice);
+  // Marks the VRBs of a PDSCH grant as used. A type 0 bitmap must have the size of used_dl_vrbs.
+  void mark_used_dl_vrbs(const vrb_alloc& vrbs);
   void update_used_ul_vrbs(const ul_ran_slice_candidate& slice);
 
   const scheduler_ue_expert_config& expert_cfg;
@@ -118,6 +124,9 @@ private:
   /// Handler of grid allocations.
   ue_cell_grid_allocator ue_alloc;
 
+  // Distribution of PDCCH CCEs between DL and UL UE grants.
+  pdcch_cce_budget_tracker pdcch_cce_budget;
+
   // Slot at which PDCCH is scheduled.
   slot_point pdcch_slot;
 
@@ -133,6 +142,10 @@ private:
 
   slot_point pdsch_slot;
   slot_point pusch_slot;
+  /// k2 of the UL slice candidate \c used_ul_vrbs was computed for.
+  unsigned pusch_k2 = 0;
+  /// Koffset in slots of the UL slice candidate \c used_ul_vrbs was computed for.
+  unsigned   pusch_ntn_koffset = 0;
   vrb_bitmap used_dl_vrbs;
   bool       enable_pdsch_interleaving = false;
   vrb_bitmap used_ul_vrbs;

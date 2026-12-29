@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -46,6 +47,6 @@ set(SOURCES
 )
 
 add_library(ocudu_e2 STATIC ${SOURCES})
-target_link_libraries(ocudu_e2 e2ap_asn1 ocudu_support)
+target_link_libraries(ocudu_e2 e2ap_asn1 e2sm_ccc_asn1 ocudu_support)
 
 target_include_directories(ocudu_e2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

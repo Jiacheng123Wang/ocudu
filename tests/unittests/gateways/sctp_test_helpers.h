@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -108,6 +109,18 @@ public:
     }
     sub_map[fd].handle_receive();
   }
+  /// Signals an IO error on the given file descriptor. As the epoll broker, it deregisters the file descriptor before
+  /// it calls the error callback of the subscriber.
+  void handle_error(int fd, error_code code)
+  {
+    auto it = sub_map.find(fd);
+    if (it == sub_map.end()) {
+      return;
+    }
+    error_callback_t err_handler = std::move(it->second.handle_error);
+    sub_map.erase(it);
+    err_handler(code);
+  }
   bool accept_next_fd = true;
 
 private:
@@ -184,7 +197,7 @@ public:
 
   std::optional<test_recv_data> try_receive()
   {
-    static constexpr uint32_t network_gateway_sctp_max_len = 9100;
+    static constexpr uint32_t network_gateway_sctp_max_len = 65535;
 
     test_recv_data data;
 

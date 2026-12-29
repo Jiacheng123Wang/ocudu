@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -35,7 +36,7 @@ public:
     // Pack XNAP PDU into SCTP SDU.
     byte_buffer   tx_sdu{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(tx_sdu);
-    if (msg.pdu.pack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, msg.pdu) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Failed to pack XNAP PDU");
       return false;
     }
@@ -72,7 +73,7 @@ public:
     // Unpack SCTP SDU into XNAP PDU.
     asn1::cbit_ref bref(sdu);
     xnap_message   msg;
-    if (msg.pdu.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(msg.pdu, bref) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Couldn't unpack XNAP PDU");
       return false;
     }
@@ -110,17 +111,23 @@ public:
 
   void stop() override { sctp_server->stop(); }
 
-  void attach_cu_cp(ocucp::cu_cp_xnc_handler& xnc_handler_) override
+  void attach_cu_cp(ocucp::cu_cp_xnc_handler& xnc_handler_) override { xnc_handler = &xnc_handler_; }
+
+  bool listen() override
   {
-    xnc_handler = &xnc_handler_;
+    ocudu_assert(xnc_handler, "CU-CP must be attached before listening for Xn-C connections");
 
     // Start listening for new CU-CP SCTP connections.
-    bool result = sctp_server->listen();
-    report_error_if_not(result, "Failed to start SCTP server.\n");
+    if (!sctp_server->listen()) {
+      return false;
+    }
+
     fmt::print("{}: Listening for new connections on bind addresses {}, port {}...\n",
                params.sctp.if_name,
                fmt::join(params.sctp.bind_addresses, ","),
                params.sctp.bind_port);
+
+    return true;
   }
 
   async_task<bool> connect_to_peer(std::vector<transport_layer_address> peer_addrs) override

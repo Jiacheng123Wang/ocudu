@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/cu_cp/ue_task_scheduler.h"
 #include "ocudu/ran/cause/e1ap_cause_converters.h"
+#include <algorithm>
 
 using namespace ocudu;
 using namespace ocudu::ocucp;
@@ -20,6 +22,7 @@ bool handle_bearer_context_modification_response(
     ngap_pdu_session_resource_modify_response&       response_msg,
     f1ap_ue_context_modification_request&            ue_context_mod_request,
     const ngap_pdu_session_resource_modify_request&  modify_request,
+    const e1ap_bearer_context_modification_request&  bearer_context_modification_request,
     const e1ap_bearer_context_modification_response& bearer_context_modification_response,
     up_config_update&                                next_config,
     ocudulog::basic_logger&                          logger);
@@ -80,11 +83,16 @@ void pdu_session_resource_modification_routine::operator()(
 
   {
     // Calculate next user-plane configuration based on incoming modify message.
-    next_config = up_resource_mng.calculate_update(modify_request);
+    next_config = up_resource_mng.calculate_update(modify_request, rrc_ue->get_capabilities());
     // TODO:
     // - check if next_config can be applied - check if too many DRB IDs are stale to add new PDU sessions,
     // - check if the KgNB refresh could make enough stale DRB IDs available again
     // - if yes, perform intra-cell HO before continuing the procedure, else return early.
+  }
+
+  if (next_config.pdu_sessions_to_modify_list.empty()) {
+    logger.info("ue={}: \"{}\" No PDU sessions to modify", modify_request.ue_index, name());
+    CORO_EARLY_RETURN(generate_pdu_session_resource_modify_response(false));
   }
 
   {
@@ -101,11 +109,18 @@ void pdu_session_resource_modification_routine::operator()(
     if (!handle_bearer_context_modification_response(response_msg,
                                                      ue_context_mod_request,
                                                      modify_request,
+                                                     bearer_context_modification_request,
                                                      bearer_context_modification_response,
                                                      next_config,
                                                      logger)) {
       logger.warning("ue={}: \"{}\" failed to modify bearer at CU-UP", modify_request.ue_index, name());
       CORO_EARLY_RETURN(generate_pdu_session_resource_modify_response(false));
+    }
+
+    // Report the PDU sessions that the CU-UP failed to modify if none is left to modify at the DU and the UE.
+    if (next_config.pdu_sessions_to_modify_list.empty()) {
+      logger.info("ue={}: \"{}\" CU-UP failed to modify all PDU sessions", modify_request.ue_index, name());
+      CORO_EARLY_RETURN(generate_pdu_session_resource_modify_response(true));
     }
   }
 
@@ -114,6 +129,10 @@ void pdu_session_resource_modification_routine::operator()(
     ue_context_mod_request.ue_index = modify_request.ue_index;
     ue_context_mod_request.cu_to_du_rrc_info.emplace();
     ue_context_mod_request.cu_to_du_rrc_info->meas_cfg = rrc_ue->get_packed_meas_config();
+    // Add the ongoing location measurements of the UE, so that the DU keeps their measurement gaps.
+    if (std::optional<byte_buffer> location_meas_info = rrc_ue->get_packed_location_meas_info()) {
+      ue_context_mod_request.cu_to_du_rrc_info->ie_exts.emplace().location_meas_info = std::move(location_meas_info);
+    }
 
     CORO_AWAIT_VALUE(ue_context_modification_response,
                      f1ap_ue_ctxt_mng.handle_ue_context_modification_request(ue_context_mod_request));
@@ -143,10 +162,23 @@ void pdu_session_resource_modification_routine::operator()(
         bearer_context_modification_response,
         e1ap_bearer_ctxt_mng.handle_bearer_context_modification_request(bearer_context_modification_request));
 
+    // The DU has already applied the modification, so a PDU session that the CU-UP fails to modify now cannot be left
+    // out of the UE configuration. Release the UE instead.
+    if (!bearer_context_modification_response.pdu_session_resource_failed_to_modify_list.empty()) {
+      logger.warning("ue={}: \"{}\" CU-UP failed to modify PDU sessions after the DU modified the UE context. "
+                     "Releasing the UE",
+                     modify_request.ue_index,
+                     name());
+      ue_task_sched.schedule_async_task(cu_cp_notifier.handle_ue_context_release(
+          {modify_request.ue_index, {}, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason}));
+      CORO_EARLY_RETURN(generate_pdu_session_resource_modify_response(false));
+    }
+
     // Handle BearerContextModificationResponse.
     if (!handle_bearer_context_modification_response(response_msg,
                                                      ue_context_mod_request,
                                                      modify_request,
+                                                     bearer_context_modification_request,
                                                      bearer_context_modification_response,
                                                      next_config,
                                                      logger)) {
@@ -186,8 +218,37 @@ void pdu_session_resource_modification_routine::operator()(
 
     CORO_AWAIT_VALUE(rrc_reconfig_result, rrc_ue->handle_rrc_reconfiguration_request(rrc_reconfig_args));
 
+    // A cancel means that an RRC Reestablishment takes over the UE context. Keep the UE and remove the new DRBs,
+    // because the UE did not receive them. Release the UE if existing DRBs changed, because the CU-CP cannot restore
+    // them.
+    if (rrc_reconfig_result == rrc_procedure_outcome::cancelled) {
+      if (adds_drbs_only(next_config)) {
+        logger.info(
+            "ue={}: \"{}\" RRC reconfiguration cancelled. Removing the new DRBs", modify_request.ue_index, name());
+        CORO_AWAIT_VALUE(bearers_removed,
+                         remove_bearers_at_cu_up_and_du(e1ap_bearer_ctxt_mng,
+                                                        f1ap_ue_ctxt_mng,
+                                                        generate_bearer_context_removal_request(),
+                                                        generate_drb_release_request()));
+        if (bearers_removed) {
+          CORO_EARLY_RETURN(generate_cancelled_pdu_session_resource_modify_response());
+        }
+        logger.warning(
+            "ue={}: \"{}\" Could not remove the new DRBs. Releasing the UE", modify_request.ue_index, name());
+      } else {
+        logger.info("ue={}: \"{}\" RRC reconfiguration cancelled. Releasing the UE, because existing DRBs changed",
+                    modify_request.ue_index,
+                    name());
+      }
+      // Request the release before the RRC Reestablishment moves the UE context to the new UE.
+      CORO_AWAIT(cu_cp_notifier.handle_ue_context_release(
+          {modify_request.ue_index, {}, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason}));
+      CORO_EARLY_RETURN(generate_cancelled_pdu_session_resource_modify_response());
+    }
+
     // Handle RRCReconfiguration result.
-    if (!handle_rrc_reconfiguration_response(response_msg, modify_request, rrc_reconfig_result, logger)) {
+    if (!handle_rrc_reconfiguration_response(
+            response_msg, modify_request, rrc_reconfig_result == rrc_procedure_outcome::success, logger)) {
       logger.warning("ue={}: \"{}\" RRC reconfiguration failed", modify_request.ue_index, name());
       // Notify NGAP to request UE context release from AMF.
       ue_task_sched.schedule_async_task(cu_cp_notifier.handle_ue_context_release(
@@ -206,6 +267,46 @@ void pdu_session_resource_modification_routine::operator()(
   }
   // We are done.
   CORO_RETURN(generate_pdu_session_resource_modify_response(true));
+}
+
+bool pdu_session_resource_modification_routine::adds_drbs_only(const up_config_update& config)
+{
+  if (not config.pdu_sessions_to_remove_list.empty()) {
+    return false;
+  }
+  return std::all_of(
+      config.pdu_sessions_to_modify_list.begin(), config.pdu_sessions_to_modify_list.end(), [](const auto& session) {
+        return session.second.drb_to_modify.empty() and session.second.drb_to_remove.empty();
+      });
+}
+
+e1ap_bearer_context_modification_request
+pdu_session_resource_modification_routine::generate_bearer_context_removal_request() const
+{
+  e1ap_bearer_context_modification_request request;
+  request.ue_index                                   = modify_request.ue_index;
+  e1ap_ng_ran_bearer_context_mod_request& ng_ran_req = request.ng_ran_bearer_context_mod_request.emplace();
+  for (const auto& [psi, session] : next_config.pdu_sessions_to_modify_list) {
+    e1ap_pdu_session_res_to_modify_item item;
+    item.pdu_session_id = psi;
+    for (const auto& [drb_id, drb] : session.drb_to_add) {
+      item.drb_to_rem_list_ng_ran.push_back(drb_id);
+    }
+    ng_ran_req.pdu_session_res_to_modify_list.emplace(psi, item);
+  }
+  return request;
+}
+
+f1ap_ue_context_modification_request pdu_session_resource_modification_routine::generate_drb_release_request() const
+{
+  f1ap_ue_context_modification_request request;
+  request.ue_index = modify_request.ue_index;
+  for (const auto& [psi, session] : next_config.pdu_sessions_to_modify_list) {
+    for (const auto& [drb_id, drb] : session.drb_to_add) {
+      request.drbs_to_be_released_list.push_back(drb_id);
+    }
+  }
+  return request;
 }
 
 static void fill_e1ap_pdu_session_res_to_modify_list(
@@ -362,23 +463,24 @@ static bool update_modify_list_with_bearer_ctxt_mod_response(
   return true;
 }
 
-/// \brief Processes the response of a Bearer Context Modification Request.
+/// \brief Processes the PDU sessions that the CU-UP failed to modify.
 /// \param[out] response_msg Reference to the final NGAP response.
-/// \param[out] next_config Const reference to the calculated config update.
-/// \param[in] pdu_session_resource_failed_list Const reference to the failed PDU sessions of the Bearer Context
-/// Modification Response.
-static void update_failed_list_with_bearer_ctxt_mod_response(
-    ngap_pdu_session_resource_modify_response&                                        response_msg,
-    up_config_update&                                                                 next_config,
-    const slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_resource_failed_item>& pdu_session_resource_failed_list)
+/// \param[out] next_config Reference to the calculated config update.
+/// \param[in] pdu_session_resource_failed_to_modify_list Const reference to the PDU sessions that failed to be modified
+/// of the Bearer Context Modification Response.
+static void update_failed_to_modify_list_with_bearer_ctxt_mod_response(
+    ngap_pdu_session_resource_modify_response& response_msg,
+    up_config_update&                          next_config,
+    const slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_resource_failed_item>&
+        pdu_session_resource_failed_to_modify_list)
 {
-  for (const auto& e1ap_item : pdu_session_resource_failed_list) {
+  for (const auto& e1ap_item : pdu_session_resource_failed_to_modify_list) {
     // Remove from next config.
-    next_config.pdu_sessions_to_setup_list.erase(e1ap_item.pdu_session_id);
+    next_config.pdu_sessions_to_modify_list.erase(e1ap_item.pdu_session_id);
     response_msg.pdu_session_res_modify_list.erase(e1ap_item.pdu_session_id);
 
     // Add to list taking cause received from CU-UP.
-    ngap_pdu_session_res_setup_failed_item failed_item;
+    ngap_pdu_session_resource_failed_to_modify_item failed_item;
     failed_item.pdu_session_id              = e1ap_item.pdu_session_id;
     failed_item.unsuccessful_transfer.cause = e1ap_to_ngap_cause(e1ap_item.cause);
     response_msg.pdu_session_res_failed_to_modify_list.emplace(failed_item.pdu_session_id, failed_item);
@@ -390,10 +492,18 @@ bool handle_bearer_context_modification_response(
     ngap_pdu_session_resource_modify_response&       response_msg,
     f1ap_ue_context_modification_request&            ue_context_mod_request,
     const ngap_pdu_session_resource_modify_request&  modify_request,
+    const e1ap_bearer_context_modification_request&  bearer_context_modification_request,
     const e1ap_bearer_context_modification_response& bearer_context_modification_response,
     up_config_update&                                next_config,
     ocudulog::basic_logger&                          logger)
 {
+  // Check that the failed lists only contain PDU sessions that the request asked the CU-UP to set up or modify, and
+  // that the CU-UP does not also list as modified. The request never asks the CU-UP to set up a PDU session, so the
+  // failed list must be empty. This is checked before the modified list adds DRBs to the request to the DU.
+  if (!validate_failed_lists(bearer_context_modification_request, bearer_context_modification_response, logger)) {
+    return false;
+  }
+
   // Traverse modify list.
   if (!update_modify_list_with_bearer_ctxt_mod_response(response_msg.pdu_session_res_modify_list,
                                                         ue_context_mod_request,
@@ -404,9 +514,9 @@ bool handle_bearer_context_modification_response(
     return false;
   }
 
-  // Traverse failed list.
-  update_failed_list_with_bearer_ctxt_mod_response(
-      response_msg, next_config, bearer_context_modification_response.pdu_session_resource_failed_list);
+  // Traverse failed to modify list.
+  update_failed_to_modify_list_with_bearer_ctxt_mod_response(
+      response_msg, next_config, bearer_context_modification_response.pdu_session_resource_failed_to_modify_list);
 
   return bearer_context_modification_response.success;
 }
@@ -506,12 +616,13 @@ bool handle_rrc_reconfiguration_response(ngap_pdu_session_resource_modify_respon
 
 // Helper to mark all PDU sessions that were requested to be set up as failed.
 static void mark_all_sessions_as_failed(ngap_pdu_session_resource_modify_response&      response_msg,
-                                        const ngap_pdu_session_resource_modify_request& modify_request)
+                                        const ngap_pdu_session_resource_modify_request& modify_request,
+                                        ngap_cause_t                                    cause)
 {
   for (const auto& modify_item : modify_request.pdu_session_res_modify_items) {
     ngap_pdu_session_resource_failed_to_modify_item failed_item;
     failed_item.pdu_session_id              = modify_item.pdu_session_id;
-    failed_item.unsuccessful_transfer.cause = ngap_cause_radio_network_t::unspecified;
+    failed_item.unsuccessful_transfer.cause = cause;
     response_msg.pdu_session_res_failed_to_modify_list.emplace(failed_item.pdu_session_id, failed_item);
   }
   // No PDU session modified can be successful at the same time.
@@ -539,7 +650,14 @@ pdu_session_resource_modification_routine::generate_pdu_session_resource_modify_
     }
   } else {
     logger.warning("ue={}: \"{}\" failed", modify_request.ue_index, name());
-    mark_all_sessions_as_failed(response_msg, modify_request);
+    mark_all_sessions_as_failed(response_msg, modify_request, ngap_cause_radio_network_t::unspecified);
   }
+  return response_msg;
+}
+
+ngap_pdu_session_resource_modify_response
+pdu_session_resource_modification_routine::generate_cancelled_pdu_session_resource_modify_response()
+{
+  mark_all_sessions_as_failed(response_msg, modify_request, ngap_cause_radio_network_t::interaction_with_other_proc);
   return response_msg;
 }

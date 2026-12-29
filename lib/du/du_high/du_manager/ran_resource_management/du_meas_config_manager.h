@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,14 +61,29 @@ class du_meas_config_manager
 public:
   du_meas_config_manager(span<const du_cell_config> cell_cfg_list);
 
-  /// Update UE config based on UE measConfig given by the CU-CP.
+  /// Update the measurement gap of the UE based on the measConfig and the LocationMeasurementInfo given by the CU-CP.
   ///
   /// \param ue_cfg UE resource configuration to update with the computed measurement gap.
   /// \param meas_cfg Packed measConfig provided by the CU-CP.
+  /// \param location_meas_info Packed LocationMeasurementInfo provided by the CU-CP.
   /// \param ue_caps Decoded UE capabilities, used to extract the UE supported gap patterns.
-  void update(du_ue_resource_config& ue_cfg, const byte_buffer& meas_cfg, const ue_capability_summary* ue_caps);
+  /// \return false if no measurement gap can enclose the PRS of the location measurements.
+  bool update(du_ue_resource_config&       ue_cfg,
+              const byte_buffer&           meas_cfg,
+              const byte_buffer&           location_meas_info,
+              const ue_capability_summary* ue_caps);
 
 private:
+  /// Sets the SSB measurement gap of the UE from its measConfig.
+  void update_ssb_meas_gap(du_ue_resource_config&             ue_cfg,
+                           const byte_buffer&                 meas_cfg,
+                           const supported_meas_gap_patterns& supported_patterns);
+
+  /// Sets the measurement gap of the UE from its SSB measurement gap and the PRS of its location measurements.
+  bool update_location_meas(du_ue_resource_config&             ue_cfg,
+                            const byte_buffer&                 location_meas_info,
+                            const supported_meas_gap_patterns& supported_patterns);
+
   span<const du_cell_config> cell_cfg_list;
   ocudulog::basic_logger&    logger;
 };

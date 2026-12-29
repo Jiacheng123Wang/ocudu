@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -88,8 +89,6 @@ bool ue_context_setup_procedure::find_or_create_f1ap_ue_context()
   ue_ctxt = ue_ctxt_list.find(request.ue_index);
   if (ue_ctxt != nullptr) {
     logger.debug("{}: UE context found", f1ap_ue_log_prefix{ue_ctxt->ue_ids, name()});
-    // Reset release state so the context can be released again if needed (e.g. RRC Resume flow).
-    ue_ctxt->reset_release_state(); // TODO: This is a temporary solution, F1AP context should not be reused
     return true;
   }
 
@@ -102,7 +101,8 @@ bool ue_context_setup_procedure::find_or_create_f1ap_ue_context()
   }
 
   // Create F1AP UE context.
-  ue_ctxt = &ue_ctxt_list.add_ue(request.ue_index, tmp_cu_ue_f1ap_id);
+  ue_ctxt         = &ue_ctxt_list.add_ue(request.ue_index, tmp_cu_ue_f1ap_id);
+  ue_ctxt_created = true;
   logger.info("{}: UE successfully created.", f1ap_ue_log_prefix{ue_ctxt->ue_ids, name()});
 
   return true;
@@ -210,10 +210,8 @@ f1ap_ue_context_setup_response ue_context_setup_procedure::handle_procedure_resu
 
   } else if (transaction_sink.cancelled()) {
     // The transaction was cancelled because the F1AP UE context is being torn down (e.g. F1AP/DU stop). The
-    // standard UE removal path already owns cleaning up this UE context; removing it here too would erase the
-    // very object whose transaction manager is still unwinding its own cancel_all() call.
-    logger.warning("{} cancelled. Cause: F1AP UE context is being torn down",
-                   f1ap_ue_log_prefix{ue_ctxt->ue_ids, name()});
+    // standard UE removal path removes this UE context.
+    logger.info("{} cancelled. Cause: F1AP UE context is being torn down", f1ap_ue_log_prefix{ue_ctxt->ue_ids, name()});
     return resp;
   } else {
     logger.warning("{} failed. Cause: Timeout reached while waiting for DU response, timeout={}ms",
@@ -221,8 +219,11 @@ f1ap_ue_context_setup_response ue_context_setup_procedure::handle_procedure_resu
                    f1ap_cfg.proc_timeout.count());
   }
 
-  // Delete created F1AP UE context.
-  ue_ctxt_list.remove_ue(request.ue_index);
+  // Delete the F1AP UE context only if this procedure created it. An F1AP UE context that existed before stays, so
+  // that the UE release can send the UE Context Release Command to the DU.
+  if (ue_ctxt_created) {
+    ue_ctxt_list.remove_ue(request.ue_index);
+  }
 
   return resp;
 }
@@ -415,8 +416,12 @@ static void fill_f1ap_ue_context_setup_response(f1ap_ue_context_setup_response& 
     f1ap_potential_sp_cell_item potential_sp_cell_item;
 
     for (const auto& asn1_potential_sp_cell_item : asn1_failure->potential_sp_cell_list) {
-      potential_sp_cell_item.potential_sp_cell_id =
-          cgi_from_asn1(asn1_potential_sp_cell_item->potential_sp_cell_item().potential_sp_cell_id).value();
+      auto cgi = cgi_from_asn1(asn1_potential_sp_cell_item->potential_sp_cell_item().potential_sp_cell_id);
+      // Leave out a cell whose NR-CGI is invalid, e.g. with a PLMN that is not BCD.
+      if (not cgi.has_value()) {
+        continue;
+      }
+      potential_sp_cell_item.potential_sp_cell_id = cgi.value();
 
       response.potential_sp_cell_list.push_back(potential_sp_cell_item);
     }
@@ -461,8 +466,15 @@ static void fill_f1ap_ue_context_setup_response(f1ap_ue_context_setup_response& 
   // drbs setup list
   if (asn1_response->drbs_setup_list_present) {
     for (auto asn1_drbs_setup_list_item : asn1_response->drbs_setup_list) {
-      auto& asn1_drb_mod_item = asn1_drbs_setup_list_item.value().drbs_setup_item();
-      response.drbs_setup_list.push_back(make_drb_setupmod(asn1_drb_mod_item));
+      auto&                       asn1_drb_mod_item = asn1_drbs_setup_list_item.value().drbs_setup_item();
+      expected<f1ap_drb_setupmod> drb_setup         = make_drb_setupmod(asn1_drb_mod_item);
+      if (not drb_setup.has_value()) {
+        // The DL UP TNL Information is not an IPv4 or IPv6 GTP tunnel, so the DRB cannot be used.
+        response.drbs_failed_to_be_setup_list.push_back(
+            {uint_to_drb_id(asn1_drb_mod_item.drb_id), cause_protocol_t::semantic_error});
+        continue;
+      }
+      response.drbs_setup_list.push_back(std::move(drb_setup.value()));
     }
   }
 
@@ -488,8 +500,12 @@ static void fill_f1ap_ue_context_setup_response(f1ap_ue_context_setup_response& 
       f1ap_scell_failed_to_setup_mod_item scell_failed_to_setup_item;
 
       // scell id
-      scell_failed_to_setup_item.scell_id =
-          cgi_from_asn1(asn1_scell_failed_to_setup_item->scell_failedto_setup_item().scell_id).value();
+      auto cgi = cgi_from_asn1(asn1_scell_failed_to_setup_item->scell_failedto_setup_item().scell_id);
+      // Leave out an SCell whose NR-CGI is invalid, e.g. with a PLMN that is not BCD.
+      if (not cgi.has_value()) {
+        continue;
+      }
+      scell_failed_to_setup_item.scell_id = cgi.value();
 
       // cause
       if (asn1_scell_failed_to_setup_item->scell_failedto_setup_item().cause_present) {

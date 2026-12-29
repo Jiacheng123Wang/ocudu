@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -108,6 +109,7 @@ void to_json(nlohmann::json& json, const scheduler_cell_metrics& metrics)
   // Cell metrics.
   auto& cell_json                         = json["cell_metrics"];
   cell_json["pci"]                        = metrics.pci;
+  cell_json["nci"]                        = metrics.nci.value();
   cell_json["error_indication_count"]     = metrics.nof_error_indications;
   cell_json["average_latency"]            = metrics.average_decision_latency.count();
   cell_json["max_latency"]                = metrics.max_decision_latency.count();
@@ -120,6 +122,7 @@ void to_json(nlohmann::json& json, const scheduler_cell_metrics& metrics)
   cell_json["latency_histogram"]          = metrics.latency_histogram;
   cell_json["msg3_nof_ok"]                = metrics.nof_msg3_ok;
   cell_json["msg3_nof_nok"]               = metrics.nof_msg3_nok;
+  cell_json["msg3_nof_dtx"]               = metrics.nof_msg3_dtx;
   cell_json["nof_conres_timer_expired"]   = metrics.nof_conres_timer_expired;
   cell_json["nof_conres_ce_never_acked"]  = metrics.nof_conres_ce_never_acked;
   cell_json["total_prach_preambles"]      = metrics.total_prach_preambles;

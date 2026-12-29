@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,20 +11,7 @@ namespace ocudu {
 
 std::ostream& operator<<(std::ostream& os, const pdsch_mcs_table& mcs_table)
 {
-  switch (mcs_table) {
-    case pdsch_mcs_table::qam64:
-      fmt::print(os, "qam64");
-      break;
-    case pdsch_mcs_table::qam256:
-      fmt::print(os, "qam256");
-      break;
-    case pdsch_mcs_table::qam64LowSe:
-      fmt::print(os, "qam64LowSe");
-      break;
-    case pdsch_mcs_table::qam1024:
-      fmt::print(os, "qam1024");
-      break;
-  }
+  fmt::print(os, to_string(mcs_table));
   return os;
 }
 
@@ -34,7 +22,7 @@ using namespace ocudu;
 // Combined test parameters. MCS table and index.
 using pdsch_mcs_param = std::tuple<pdsch_mcs_table, unsigned>;
 
-// Combined expected values from TS38.211 Tables 6.3.3.1-5, 6.3.3.1-6 and 6.3.3.1-7.
+// Combined expected values from TS 38.211 Tables 6.3.3.1-5, 6.3.3.1-6 and 6.3.3.1-7.
 static const std::map<pdsch_mcs_param, std::tuple<unsigned, float, float>> pdsch_mcs_expected = {
     {{pdsch_mcs_table::qam64, 0}, {2, 120.0F, 0.2344F}},
     {{pdsch_mcs_table::qam64, 1}, {2, 157.0F, 0.3066F}},

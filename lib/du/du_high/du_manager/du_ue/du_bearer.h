@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,6 +17,7 @@
 #include "ocudu/ran/up_transport_layer_info.h"
 #include "ocudu/rlc/rlc_config.h"
 #include "ocudu/rlc/rlc_entity.h"
+#include "ocudu/rlc/rlc_rx.h"
 #include <map>
 
 namespace ocudu {
@@ -99,7 +101,9 @@ struct du_ue_drb {
 
   bool stopped = false;
 
-  /// \brief Stops DRB by disconnecting MAC, RLC and F1-U notifiers and stopping the RLC timers.
+  /// \brief Stops DRB by detaching it from the F1-U GW, disconnecting MAC, RLC and F1-U notifiers and stopping the
+  /// RLC timers.
+  /// \remark This method must be called from the UE execution context.
   void stop();
 };
 
@@ -118,7 +122,8 @@ struct drb_creation_info {
   gtpu_teid_pool&                      teid_pool;
   const du_manager_params&             du_params;
   const du_manager_mem_resources&      du_mem_resources;
-  rlc_tx_upper_layer_control_notifier& rlc_rlf_notifier;
+  rlc_tx_upper_layer_control_notifier& rlc_tx_rlf_notifier;
+  rlc_rx_upper_layer_control_notifier& rlc_rx_rlf_notifier;
 };
 
 /// \brief Creates a DRB instance for the whole DU.

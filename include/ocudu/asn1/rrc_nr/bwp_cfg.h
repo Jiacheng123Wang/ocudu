@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,7 +11,7 @@
 
 #pragma once
 
-#include "common.h"
+#include "ocudu/asn1/rrc_nr/common.h"
 
 namespace asn1 {
 namespace rrc_nr {
@@ -22,11 +23,10 @@ namespace rrc_nr {
 // Alpha ::= ENUMERATED
 struct alpha_opts {
   enum options { alpha0, alpha04, alpha05, alpha06, alpha07, alpha08, alpha09, alpha1, nulltype } value;
-  typedef float number_type;
 
-  const char* to_string() const;
-  float       to_number() const;
-  const char* to_number_string() const;
+  static const asn1::table::enum_desc desc;
+  float                               to_number() const;
+  const char*                         to_number_string() const;
 };
 using alpha_e = enumerated<alpha_opts>;
 
@@ -34,18 +34,16 @@ using alpha_e = enumerated<alpha_opts>;
 struct ssb_cfg_r16_s {
   struct half_frame_idx_r16_opts {
     enum options { zero, one, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using half_frame_idx_r16_e_ = enumerated<half_frame_idx_r16_opts>;
   struct ssb_periodicity_r16_opts {
     enum options { ms5, ms10, ms20, ms40, ms80, ms160, spare2, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ssb_periodicity_r16_e_ = enumerated<ssb_periodicity_r16_opts>;
   struct sfn0_offset_r16_s_ {
@@ -66,10 +64,7 @@ struct ssb_cfg_r16_s {
   uint8_t                sfn_ssb_offset_r16    = 0;
   int8_t                 ss_pbch_block_pwr_r16 = -60;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SSB-InfoNcell-r16 ::= SEQUENCE
@@ -80,10 +75,7 @@ struct ssb_info_ncell_r16_s {
   uint8_t       ssb_idx_ncell_r16         = 0;
   ssb_cfg_r16_s ssb_cfg_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-PRS-Info-r16 ::= SEQUENCE
@@ -93,10 +85,7 @@ struct dl_prs_info_r16_s {
   uint8_t  dl_prs_res_set_id_r16     = 0;
   uint8_t  dl_prs_res_id_r16         = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRS-PosResourceSet-r16 ::= SEQUENCE
@@ -107,64 +96,54 @@ struct srs_pos_res_set_r16_s {
       using aperiodic_srs_res_trigger_list_r16_l_ = bounded_array<uint8_t, 3>;
 
       // member variables
-      bool                                  ext = false;
       aperiodic_srs_res_trigger_list_r16_l_ aperiodic_srs_res_trigger_list_r16;
       // ...
     };
     struct semi_persistent_r16_s_ {
-      bool ext = false;
       // ...
     };
     struct periodic_r16_s_ {
-      bool ext = false;
       // ...
     };
     struct types_opts {
       enum options { aperiodic_r16, semi_persistent_r16, periodic_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    res_type_r16_c_() = default;
-    res_type_r16_c_(const res_type_r16_c_& other);
-    res_type_r16_c_& operator=(const res_type_r16_c_& other);
-    ~res_type_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    aperiodic_r16_s_& aperiodic_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    aperiodic_r16_s_&                             aperiodic_r16()
     {
-      assert_choice_type(types::aperiodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::aperiodic_r16, c.type, "resourceType-r16");
       return c.get<aperiodic_r16_s_>();
     }
     semi_persistent_r16_s_& semi_persistent_r16()
     {
-      assert_choice_type(types::semi_persistent_r16, type_, "resourceType-r16");
+      assert_choice_type(types::semi_persistent_r16, c.type, "resourceType-r16");
       return c.get<semi_persistent_r16_s_>();
     }
     periodic_r16_s_& periodic_r16()
     {
-      assert_choice_type(types::periodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::periodic_r16, c.type, "resourceType-r16");
       return c.get<periodic_r16_s_>();
     }
     const aperiodic_r16_s_& aperiodic_r16() const
     {
-      assert_choice_type(types::aperiodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::aperiodic_r16, c.type, "resourceType-r16");
       return c.get<aperiodic_r16_s_>();
     }
     const semi_persistent_r16_s_& semi_persistent_r16() const
     {
-      assert_choice_type(types::semi_persistent_r16, type_, "resourceType-r16");
+      assert_choice_type(types::semi_persistent_r16, c.type, "resourceType-r16");
       return c.get<semi_persistent_r16_s_>();
     }
     const periodic_r16_s_& periodic_r16() const
     {
-      assert_choice_type(types::periodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::periodic_r16, c.type, "resourceType-r16");
       return c.get<periodic_r16_s_>();
     }
     aperiodic_r16_s_&       set_aperiodic_r16();
@@ -172,58 +151,51 @@ struct srs_pos_res_set_r16_s {
     periodic_r16_s_&        set_periodic_r16();
 
   private:
-    types                                                                      type_;
-    choice_buffer_t<aperiodic_r16_s_, periodic_r16_s_, semi_persistent_r16_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<res_type_r16_c_,
+                                types,
+                                choice_buffer_t<aperiodic_r16_s_, periodic_r16_s_, semi_persistent_r16_s_>>
+        c;
   };
   struct pathloss_ref_rs_pos_r16_c_ {
     struct types_opts {
       enum options { ssb_idx_serving_r16, ssb_ncell_r16, dl_prs_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    pathloss_ref_rs_pos_r16_c_() = default;
-    pathloss_ref_rs_pos_r16_c_(const pathloss_ref_rs_pos_r16_c_& other);
-    pathloss_ref_rs_pos_r16_c_& operator=(const pathloss_ref_rs_pos_r16_c_& other);
-    ~pathloss_ref_rs_pos_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx_serving_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx_serving_r16()
     {
-      assert_choice_type(types::ssb_idx_serving_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::ssb_idx_serving_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<uint8_t>();
     }
     ssb_info_ncell_r16_s& ssb_ncell_r16()
     {
-      assert_choice_type(types::ssb_ncell_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::ssb_ncell_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<ssb_info_ncell_r16_s>();
     }
     dl_prs_info_r16_s& dl_prs_r16()
     {
-      assert_choice_type(types::dl_prs_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::dl_prs_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<dl_prs_info_r16_s>();
     }
     const uint8_t& ssb_idx_serving_r16() const
     {
-      assert_choice_type(types::ssb_idx_serving_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::ssb_idx_serving_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<uint8_t>();
     }
     const ssb_info_ncell_r16_s& ssb_ncell_r16() const
     {
-      assert_choice_type(types::ssb_ncell_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::ssb_ncell_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<ssb_info_ncell_r16_s>();
     }
     const dl_prs_info_r16_s& dl_prs_r16() const
     {
-      assert_choice_type(types::dl_prs_r16, type_, "pathlossReferenceRS-Pos-r16");
+      assert_choice_type(types::dl_prs_r16, c.type, "pathlossReferenceRS-Pos-r16");
       return c.get<dl_prs_info_r16_s>();
     }
     uint8_t&              set_ssb_idx_serving_r16();
@@ -231,14 +203,13 @@ struct srs_pos_res_set_r16_s {
     dl_prs_info_r16_s&    set_dl_prs_r16();
 
   private:
-    types                                                    type_;
-    choice_buffer_t<dl_prs_info_r16_s, ssb_info_ncell_r16_s> c;
-
-    void destroy_();
+    asn1::table::choice_storage<pathloss_ref_rs_pos_r16_c_,
+                                types,
+                                choice_buffer_t<dl_prs_info_r16_s, ssb_info_ncell_r16_s, uint8_t>>
+        c;
   };
 
   // member variables
-  bool                       ext                             = false;
   bool                       alpha_r16_present               = false;
   bool                       p0_r16_present                  = false;
   bool                       pathloss_ref_rs_pos_r16_present = false;
@@ -250,10 +221,7 @@ struct srs_pos_res_set_r16_s {
   pathloss_ref_rs_pos_r16_c_ pathloss_ref_rs_pos_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRS-PeriodicityAndOffset-r16 ::= CHOICE
@@ -284,222 +252,214 @@ struct srs_periodicity_and_offset_r16_c {
       // ...
       nulltype
     } value;
-    typedef uint32_t number_type;
 
-    const char* to_string() const;
-    uint32_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint32_t                            to_number() const;
   };
   using types = enumerated<types_opts, true>;
 
-  // choice methods
-  srs_periodicity_and_offset_r16_c() = default;
-  srs_periodicity_and_offset_r16_c(const srs_periodicity_and_offset_r16_c& other);
-  srs_periodicity_and_offset_r16_c& operator=(const srs_periodicity_and_offset_r16_c& other);
-  ~srs_periodicity_and_offset_r16_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  uint8_t& sl2()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  uint8_t&                                      sl2()
   {
-    assert_choice_type(types::sl2, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl2, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl4()
   {
-    assert_choice_type(types::sl4, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl4, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl5()
   {
-    assert_choice_type(types::sl5, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl5, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl8()
   {
-    assert_choice_type(types::sl8, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl8, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl10()
   {
-    assert_choice_type(types::sl10, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl10, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl16()
   {
-    assert_choice_type(types::sl16, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl16, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl20()
   {
-    assert_choice_type(types::sl20, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl20, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl32()
   {
-    assert_choice_type(types::sl32, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl32, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl40()
   {
-    assert_choice_type(types::sl40, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl40, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl64()
   {
-    assert_choice_type(types::sl64, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl64, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl80()
   {
-    assert_choice_type(types::sl80, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl80, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint8_t& sl160()
   {
-    assert_choice_type(types::sl160, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl160, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   uint16_t& sl320()
   {
-    assert_choice_type(types::sl320, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl320, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl640()
   {
-    assert_choice_type(types::sl640, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl640, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl1280()
   {
-    assert_choice_type(types::sl1280, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl1280, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl2560()
   {
-    assert_choice_type(types::sl2560, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl2560, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl5120()
   {
-    assert_choice_type(types::sl5120, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl5120, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl10240()
   {
-    assert_choice_type(types::sl10240, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl10240, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl40960()
   {
-    assert_choice_type(types::sl40960, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl40960, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   uint32_t& sl81920()
   {
-    assert_choice_type(types::sl81920, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl81920, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint32_t>();
   }
   const uint8_t& sl2() const
   {
-    assert_choice_type(types::sl2, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl2, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl4() const
   {
-    assert_choice_type(types::sl4, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl4, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl5() const
   {
-    assert_choice_type(types::sl5, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl5, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl8() const
   {
-    assert_choice_type(types::sl8, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl8, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl10() const
   {
-    assert_choice_type(types::sl10, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl10, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl16() const
   {
-    assert_choice_type(types::sl16, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl16, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl20() const
   {
-    assert_choice_type(types::sl20, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl20, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl32() const
   {
-    assert_choice_type(types::sl32, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl32, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl40() const
   {
-    assert_choice_type(types::sl40, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl40, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl64() const
   {
-    assert_choice_type(types::sl64, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl64, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl80() const
   {
-    assert_choice_type(types::sl80, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl80, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint8_t& sl160() const
   {
-    assert_choice_type(types::sl160, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl160, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint8_t>();
   }
   const uint16_t& sl320() const
   {
-    assert_choice_type(types::sl320, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl320, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl640() const
   {
-    assert_choice_type(types::sl640, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl640, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl1280() const
   {
-    assert_choice_type(types::sl1280, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl1280, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl2560() const
   {
-    assert_choice_type(types::sl2560, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl2560, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl5120() const
   {
-    assert_choice_type(types::sl5120, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl5120, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl10240() const
   {
-    assert_choice_type(types::sl10240, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl10240, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl40960() const
   {
-    assert_choice_type(types::sl40960, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl40960, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint16_t>();
   }
   const uint32_t& sl81920() const
   {
-    assert_choice_type(types::sl81920, type_, "SRS-PeriodicityAndOffset-r16");
+    assert_choice_type(types::sl81920, c.type, "SRS-PeriodicityAndOffset-r16");
     return c.get<uint32_t>();
   }
   void      set_sl1();
@@ -525,72 +485,61 @@ struct srs_periodicity_and_offset_r16_c {
   uint32_t& set_sl81920();
 
 private:
-  types               type_;
-  pod_choice_buffer_t c;
-
-  void destroy_();
+  asn1::table::choice_storage<srs_periodicity_and_offset_r16_c, types, choice_buffer_t<uint16_t, uint32_t, uint8_t>> c;
 };
 
 // SRS-PeriodicityAndOffsetExt-r16 ::= CHOICE
 struct srs_periodicity_and_offset_ext_r16_c {
   struct types_opts {
     enum options { sl128, sl256, sl512, sl20480, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  srs_periodicity_and_offset_ext_r16_c() = default;
-  srs_periodicity_and_offset_ext_r16_c(const srs_periodicity_and_offset_ext_r16_c& other);
-  srs_periodicity_and_offset_ext_r16_c& operator=(const srs_periodicity_and_offset_ext_r16_c& other);
-  ~srs_periodicity_and_offset_ext_r16_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  uint8_t& sl128()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  uint8_t&                                      sl128()
   {
-    assert_choice_type(types::sl128, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl128, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint8_t>();
   }
   uint16_t& sl256()
   {
-    assert_choice_type(types::sl256, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl256, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl512()
   {
-    assert_choice_type(types::sl512, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl512, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   uint16_t& sl20480()
   {
-    assert_choice_type(types::sl20480, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl20480, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   const uint8_t& sl128() const
   {
-    assert_choice_type(types::sl128, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl128, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint8_t>();
   }
   const uint16_t& sl256() const
   {
-    assert_choice_type(types::sl256, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl256, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl512() const
   {
-    assert_choice_type(types::sl512, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl512, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   const uint16_t& sl20480() const
   {
-    assert_choice_type(types::sl20480, type_, "SRS-PeriodicityAndOffsetExt-r16");
+    assert_choice_type(types::sl20480, c.type, "SRS-PeriodicityAndOffsetExt-r16");
     return c.get<uint16_t>();
   }
   uint8_t&  set_sl128();
@@ -599,10 +548,7 @@ struct srs_periodicity_and_offset_ext_r16_c {
   uint16_t& set_sl20480();
 
 private:
-  types               type_;
-  pod_choice_buffer_t c;
-
-  void destroy_();
+  asn1::table::choice_storage<srs_periodicity_and_offset_ext_r16_c, types, choice_buffer_t<uint16_t, uint8_t>> c;
 };
 
 // SRS-SpatialRelationInfoPos-r16 ::= CHOICE
@@ -614,49 +560,39 @@ struct srs_spatial_relation_info_pos_r16_c {
           struct types_opts {
             enum options { srs_res_id_r16, srs_pos_res_id_r16, nulltype } value;
 
-            const char* to_string() const;
+            static const asn1::table::enum_desc desc;
           };
           using types = enumerated<types_opts>;
 
-          // choice methods
-          res_sel_r16_c_() = default;
-          res_sel_r16_c_(const res_sel_r16_c_& other);
-          res_sel_r16_c_& operator=(const res_sel_r16_c_& other);
-          ~res_sel_r16_c_() { destroy_(); }
-          void          set(types::options e = types::nulltype);
-          types         type() const { return type_; }
-          OCUDUASN_CODE pack(bit_ref& bref) const;
-          OCUDUASN_CODE unpack(cbit_ref& bref);
-          void          to_json(json_writer& j) const;
-          // getters
-          uint8_t& srs_res_id_r16()
+          static const asn1::table::choice_storage_desc storage_desc;
+          void                                          set(types::options e = types::nulltype) { c.set(e); }
+          types                                         type() const { return c.type; }
+          static const asn1::table::choice_desc         desc;
+          uint8_t&                                      srs_res_id_r16()
           {
-            assert_choice_type(types::srs_res_id_r16, type_, "resourceSelection-r16");
+            assert_choice_type(types::srs_res_id_r16, c.type, "resourceSelection-r16");
             return c.get<uint8_t>();
           }
           uint8_t& srs_pos_res_id_r16()
           {
-            assert_choice_type(types::srs_pos_res_id_r16, type_, "resourceSelection-r16");
+            assert_choice_type(types::srs_pos_res_id_r16, c.type, "resourceSelection-r16");
             return c.get<uint8_t>();
           }
           const uint8_t& srs_res_id_r16() const
           {
-            assert_choice_type(types::srs_res_id_r16, type_, "resourceSelection-r16");
+            assert_choice_type(types::srs_res_id_r16, c.type, "resourceSelection-r16");
             return c.get<uint8_t>();
           }
           const uint8_t& srs_pos_res_id_r16() const
           {
-            assert_choice_type(types::srs_pos_res_id_r16, type_, "resourceSelection-r16");
+            assert_choice_type(types::srs_pos_res_id_r16, c.type, "resourceSelection-r16");
             return c.get<uint8_t>();
           }
           uint8_t& set_srs_res_id_r16();
           uint8_t& set_srs_pos_res_id_r16();
 
         private:
-          types               type_;
-          pod_choice_buffer_t c;
-
-          void destroy_();
+          asn1::table::choice_storage<res_sel_r16_c_, types, choice_buffer_t<uint8_t>> c;
         };
 
         // member variables
@@ -666,49 +602,42 @@ struct srs_spatial_relation_info_pos_r16_c {
       struct types_opts {
         enum options { ssb_idx_serving_r16, csi_rs_idx_serving_r16, srs_spatial_relation_r16, nulltype } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using types = enumerated<types_opts>;
 
-      // choice methods
-      ref_sig_r16_c_() = default;
-      ref_sig_r16_c_(const ref_sig_r16_c_& other);
-      ref_sig_r16_c_& operator=(const ref_sig_r16_c_& other);
-      ~ref_sig_r16_c_() { destroy_(); }
-      void          set(types::options e = types::nulltype);
-      types         type() const { return type_; }
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
-      // getters
-      uint8_t& ssb_idx_serving_r16()
+      static const asn1::table::choice_storage_desc storage_desc;
+      void                                          set(types::options e = types::nulltype) { c.set(e); }
+      types                                         type() const { return c.type; }
+      static const asn1::table::choice_desc         desc;
+      uint8_t&                                      ssb_idx_serving_r16()
       {
-        assert_choice_type(types::ssb_idx_serving_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::ssb_idx_serving_r16, c.type, "referenceSignal-r16");
         return c.get<uint8_t>();
       }
       uint8_t& csi_rs_idx_serving_r16()
       {
-        assert_choice_type(types::csi_rs_idx_serving_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::csi_rs_idx_serving_r16, c.type, "referenceSignal-r16");
         return c.get<uint8_t>();
       }
       srs_spatial_relation_r16_s_& srs_spatial_relation_r16()
       {
-        assert_choice_type(types::srs_spatial_relation_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::srs_spatial_relation_r16, c.type, "referenceSignal-r16");
         return c.get<srs_spatial_relation_r16_s_>();
       }
       const uint8_t& ssb_idx_serving_r16() const
       {
-        assert_choice_type(types::ssb_idx_serving_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::ssb_idx_serving_r16, c.type, "referenceSignal-r16");
         return c.get<uint8_t>();
       }
       const uint8_t& csi_rs_idx_serving_r16() const
       {
-        assert_choice_type(types::csi_rs_idx_serving_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::csi_rs_idx_serving_r16, c.type, "referenceSignal-r16");
         return c.get<uint8_t>();
       }
       const srs_spatial_relation_r16_s_& srs_spatial_relation_r16() const
       {
-        assert_choice_type(types::srs_spatial_relation_r16, type_, "referenceSignal-r16");
+        assert_choice_type(types::srs_spatial_relation_r16, c.type, "referenceSignal-r16");
         return c.get<srs_spatial_relation_r16_s_>();
       }
       uint8_t&                     set_ssb_idx_serving_r16();
@@ -716,10 +645,7 @@ struct srs_spatial_relation_info_pos_r16_c {
       srs_spatial_relation_r16_s_& set_srs_spatial_relation_r16();
 
     private:
-      types                                        type_;
-      choice_buffer_t<srs_spatial_relation_r16_s_> c;
-
-      void destroy_();
+      asn1::table::choice_storage<ref_sig_r16_c_, types, choice_buffer_t<srs_spatial_relation_r16_s_, uint8_t>> c;
     };
 
     // member variables
@@ -730,49 +656,42 @@ struct srs_spatial_relation_info_pos_r16_c {
   struct types_opts {
     enum options { serving_rs_r16, ssb_ncell_r16, dl_prs_r16, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  srs_spatial_relation_info_pos_r16_c() = default;
-  srs_spatial_relation_info_pos_r16_c(const srs_spatial_relation_info_pos_r16_c& other);
-  srs_spatial_relation_info_pos_r16_c& operator=(const srs_spatial_relation_info_pos_r16_c& other);
-  ~srs_spatial_relation_info_pos_r16_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  serving_rs_r16_s_& serving_rs_r16()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  serving_rs_r16_s_&                            serving_rs_r16()
   {
-    assert_choice_type(types::serving_rs_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::serving_rs_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<serving_rs_r16_s_>();
   }
   ssb_info_ncell_r16_s& ssb_ncell_r16()
   {
-    assert_choice_type(types::ssb_ncell_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::ssb_ncell_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<ssb_info_ncell_r16_s>();
   }
   dl_prs_info_r16_s& dl_prs_r16()
   {
-    assert_choice_type(types::dl_prs_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::dl_prs_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<dl_prs_info_r16_s>();
   }
   const serving_rs_r16_s_& serving_rs_r16() const
   {
-    assert_choice_type(types::serving_rs_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::serving_rs_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<serving_rs_r16_s_>();
   }
   const ssb_info_ncell_r16_s& ssb_ncell_r16() const
   {
-    assert_choice_type(types::ssb_ncell_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::ssb_ncell_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<ssb_info_ncell_r16_s>();
   }
   const dl_prs_info_r16_s& dl_prs_r16() const
   {
-    assert_choice_type(types::dl_prs_r16, type_, "SRS-SpatialRelationInfoPos-r16");
+    assert_choice_type(types::dl_prs_r16, c.type, "SRS-SpatialRelationInfoPos-r16");
     return c.get<dl_prs_info_r16_s>();
   }
   serving_rs_r16_s_&    set_serving_rs_r16();
@@ -780,17 +699,16 @@ struct srs_spatial_relation_info_pos_r16_c {
   dl_prs_info_r16_s&    set_dl_prs_r16();
 
 private:
-  types                                                                       type_;
-  choice_buffer_t<dl_prs_info_r16_s, serving_rs_r16_s_, ssb_info_ncell_r16_s> c;
-
-  void destroy_();
+  asn1::table::choice_storage<srs_spatial_relation_info_pos_r16_c,
+                              types,
+                              choice_buffer_t<dl_prs_info_r16_s, serving_rs_r16_s_, ssb_info_ncell_r16_s>>
+      c;
 };
 
 // SlotOffsetForRemainingHops-r18 ::= SEQUENCE
 struct slot_offset_for_remaining_hops_r18_s {
   struct slot_offset_remaining_hops_r18_c_ {
     struct aperiodic_r18_s_ {
-      bool    ext                        = false;
       bool    slot_offset_r18_present    = false;
       bool    start_position_r18_present = false;
       uint8_t slot_offset_r18            = 1;
@@ -798,7 +716,6 @@ struct slot_offset_for_remaining_hops_r18_s {
       // ...
     };
     struct semi_persistent_r18_s_ {
-      bool                                 ext                                       = false;
       bool                                 periodicity_and_offset_sp_r18_present     = false;
       bool                                 periodicity_and_offset_sp_ext_r18_present = false;
       bool                                 start_position_r18_present                = false;
@@ -808,7 +725,6 @@ struct slot_offset_for_remaining_hops_r18_s {
       // ...
     };
     struct periodic_r18_s_ {
-      bool                                 ext                                      = false;
       bool                                 periodicity_and_offset_p_r18_present     = false;
       bool                                 periodicity_and_offset_p_ext_r18_present = false;
       bool                                 start_position_r18_present               = false;
@@ -820,49 +736,42 @@ struct slot_offset_for_remaining_hops_r18_s {
     struct types_opts {
       enum options { aperiodic_r18, semi_persistent_r18, periodic_r18, /*...*/ nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    slot_offset_remaining_hops_r18_c_() = default;
-    slot_offset_remaining_hops_r18_c_(const slot_offset_remaining_hops_r18_c_& other);
-    slot_offset_remaining_hops_r18_c_& operator=(const slot_offset_remaining_hops_r18_c_& other);
-    ~slot_offset_remaining_hops_r18_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    aperiodic_r18_s_& aperiodic_r18()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    aperiodic_r18_s_&                             aperiodic_r18()
     {
-      assert_choice_type(types::aperiodic_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::aperiodic_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<aperiodic_r18_s_>();
     }
     semi_persistent_r18_s_& semi_persistent_r18()
     {
-      assert_choice_type(types::semi_persistent_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::semi_persistent_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<semi_persistent_r18_s_>();
     }
     periodic_r18_s_& periodic_r18()
     {
-      assert_choice_type(types::periodic_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::periodic_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<periodic_r18_s_>();
     }
     const aperiodic_r18_s_& aperiodic_r18() const
     {
-      assert_choice_type(types::aperiodic_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::aperiodic_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<aperiodic_r18_s_>();
     }
     const semi_persistent_r18_s_& semi_persistent_r18() const
     {
-      assert_choice_type(types::semi_persistent_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::semi_persistent_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<semi_persistent_r18_s_>();
     }
     const periodic_r18_s_& periodic_r18() const
     {
-      assert_choice_type(types::periodic_r18, type_, "slotOffsetRemainingHops-r18");
+      assert_choice_type(types::periodic_r18, c.type, "slotOffsetRemainingHops-r18");
       return c.get<periodic_r18_s_>();
     }
     aperiodic_r18_s_&       set_aperiodic_r18();
@@ -870,44 +779,36 @@ struct slot_offset_for_remaining_hops_r18_s {
     periodic_r18_s_&        set_periodic_r18();
 
   private:
-    types                                                                      type_;
-    choice_buffer_t<aperiodic_r18_s_, periodic_r18_s_, semi_persistent_r18_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<slot_offset_remaining_hops_r18_c_,
+                                types,
+                                choice_buffer_t<aperiodic_r18_s_, periodic_r18_s_, semi_persistent_r18_s_>>
+        c;
   };
 
   // member variables
   slot_offset_remaining_hops_r18_c_ slot_offset_remaining_hops_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // TxHoppingConfig-r18 ::= SEQUENCE
 struct tx_hop_cfg_r18_s {
   struct overlap_value_r18_opts {
     enum options { zero_rb, one_rb, two_rb, four_rb, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using overlap_value_r18_e_                       = enumerated<overlap_value_r18_opts>;
   using slot_offset_for_remaining_hops_list_r18_l_ = dyn_array<slot_offset_for_remaining_hops_r18_s>;
 
   // member variables
-  bool                                       ext = false;
   overlap_value_r18_e_                       overlap_value_r18;
   uint8_t                                    nof_hops_r18 = 1;
   slot_offset_for_remaining_hops_list_r18_l_ slot_offset_for_remaining_hops_list_r18;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRS-PosResource-r16 ::= SEQUENCE
@@ -927,52 +828,44 @@ struct srs_pos_res_r16_s {
     };
     struct types_opts {
       enum options { n2_r16, n4_r16, n8_r16, /*...*/ nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    tx_comb_r16_c_() = default;
-    tx_comb_r16_c_(const tx_comb_r16_c_& other);
-    tx_comb_r16_c_& operator=(const tx_comb_r16_c_& other);
-    ~tx_comb_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    n2_r16_s_& n2_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    n2_r16_s_&                                    n2_r16()
     {
-      assert_choice_type(types::n2_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n2_r16, c.type, "transmissionComb-r16");
       return c.get<n2_r16_s_>();
     }
     n4_r16_s_& n4_r16()
     {
-      assert_choice_type(types::n4_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n4_r16, c.type, "transmissionComb-r16");
       return c.get<n4_r16_s_>();
     }
     n8_r16_s_& n8_r16()
     {
-      assert_choice_type(types::n8_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n8_r16, c.type, "transmissionComb-r16");
       return c.get<n8_r16_s_>();
     }
     const n2_r16_s_& n2_r16() const
     {
-      assert_choice_type(types::n2_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n2_r16, c.type, "transmissionComb-r16");
       return c.get<n2_r16_s_>();
     }
     const n4_r16_s_& n4_r16() const
     {
-      assert_choice_type(types::n4_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n4_r16, c.type, "transmissionComb-r16");
       return c.get<n4_r16_s_>();
     }
     const n8_r16_s_& n8_r16() const
     {
-      assert_choice_type(types::n8_r16, type_, "transmissionComb-r16");
+      assert_choice_type(types::n8_r16, c.type, "transmissionComb-r16");
       return c.get<n8_r16_s_>();
     }
     n2_r16_s_& set_n2_r16();
@@ -980,18 +873,14 @@ struct srs_pos_res_r16_s {
     n8_r16_s_& set_n8_r16();
 
   private:
-    types                                            type_;
-    choice_buffer_t<n2_r16_s_, n4_r16_s_, n8_r16_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<tx_comb_r16_c_, types, choice_buffer_t<n2_r16_s_, n4_r16_s_, n8_r16_s_>> c;
   };
   struct res_map_r16_s_ {
     struct nrof_symbols_r16_opts {
       enum options { n1, n2, n4, n8, n12, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using nrof_symbols_r16_e_ = enumerated<nrof_symbols_r16_opts>;
 
@@ -1000,19 +889,17 @@ struct srs_pos_res_r16_s {
     nrof_symbols_r16_e_ nrof_symbols_r16;
   };
   struct freq_hop_r16_s_ {
-    bool    ext       = false;
     uint8_t c_srs_r16 = 0;
     // ...
   };
   struct group_or_seq_hop_r16_opts {
     enum options { neither, group_hop, seq_hop, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using group_or_seq_hop_r16_e_ = enumerated<group_or_seq_hop_r16_opts>;
   struct res_type_r16_c_ {
     struct aperiodic_r16_s_ {
-      bool    ext                     = false;
       bool    slot_offset_r16_present = false;
       uint8_t slot_offset_r16         = 1;
       // ...
@@ -1020,15 +907,13 @@ struct srs_pos_res_r16_s {
     struct semi_persistent_r16_s_ {
       struct srs_pos_periodic_cfg_hyper_sfn_idx_r18_opts {
         enum options { even0, odd1, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using srs_pos_periodic_cfg_hyper_sfn_idx_r18_e_ = enumerated<srs_pos_periodic_cfg_hyper_sfn_idx_r18_opts>;
 
       // member variables
-      bool                             ext = false;
       srs_periodicity_and_offset_r16_c periodicity_and_offset_sp_r16;
       // ...
       // group 0
@@ -1037,23 +922,18 @@ struct srs_pos_res_r16_s {
       bool                                      srs_pos_periodic_cfg_hyper_sfn_idx_r18_present = false;
       srs_pos_periodic_cfg_hyper_sfn_idx_r18_e_ srs_pos_periodic_cfg_hyper_sfn_idx_r18;
 
-      // sequence methods
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
+      static const asn1::table::seq_desc desc;
     };
     struct periodic_r16_s_ {
       struct srs_pos_periodic_cfg_hyper_sfn_idx_r18_opts {
         enum options { even0, odd1, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using srs_pos_periodic_cfg_hyper_sfn_idx_r18_e_ = enumerated<srs_pos_periodic_cfg_hyper_sfn_idx_r18_opts>;
 
       // member variables
-      bool                             ext = false;
       srs_periodicity_and_offset_r16_c periodicity_and_offset_p_r16;
       // ...
       // group 0
@@ -1062,57 +942,47 @@ struct srs_pos_res_r16_s {
       bool                                      srs_pos_periodic_cfg_hyper_sfn_idx_r18_present = false;
       srs_pos_periodic_cfg_hyper_sfn_idx_r18_e_ srs_pos_periodic_cfg_hyper_sfn_idx_r18;
 
-      // sequence methods
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
+      static const asn1::table::seq_desc desc;
     };
     struct types_opts {
       enum options { aperiodic_r16, semi_persistent_r16, periodic_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    res_type_r16_c_() = default;
-    res_type_r16_c_(const res_type_r16_c_& other);
-    res_type_r16_c_& operator=(const res_type_r16_c_& other);
-    ~res_type_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    aperiodic_r16_s_& aperiodic_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    aperiodic_r16_s_&                             aperiodic_r16()
     {
-      assert_choice_type(types::aperiodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::aperiodic_r16, c.type, "resourceType-r16");
       return c.get<aperiodic_r16_s_>();
     }
     semi_persistent_r16_s_& semi_persistent_r16()
     {
-      assert_choice_type(types::semi_persistent_r16, type_, "resourceType-r16");
+      assert_choice_type(types::semi_persistent_r16, c.type, "resourceType-r16");
       return c.get<semi_persistent_r16_s_>();
     }
     periodic_r16_s_& periodic_r16()
     {
-      assert_choice_type(types::periodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::periodic_r16, c.type, "resourceType-r16");
       return c.get<periodic_r16_s_>();
     }
     const aperiodic_r16_s_& aperiodic_r16() const
     {
-      assert_choice_type(types::aperiodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::aperiodic_r16, c.type, "resourceType-r16");
       return c.get<aperiodic_r16_s_>();
     }
     const semi_persistent_r16_s_& semi_persistent_r16() const
     {
-      assert_choice_type(types::semi_persistent_r16, type_, "resourceType-r16");
+      assert_choice_type(types::semi_persistent_r16, c.type, "resourceType-r16");
       return c.get<semi_persistent_r16_s_>();
     }
     const periodic_r16_s_& periodic_r16() const
     {
-      assert_choice_type(types::periodic_r16, type_, "resourceType-r16");
+      assert_choice_type(types::periodic_r16, c.type, "resourceType-r16");
       return c.get<periodic_r16_s_>();
     }
     aperiodic_r16_s_&       set_aperiodic_r16();
@@ -1120,14 +990,13 @@ struct srs_pos_res_r16_s {
     periodic_r16_s_&        set_periodic_r16();
 
   private:
-    types                                                                      type_;
-    choice_buffer_t<aperiodic_r16_s_, periodic_r16_s_, semi_persistent_r16_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<res_type_r16_c_,
+                                types,
+                                choice_buffer_t<aperiodic_r16_s_, periodic_r16_s_, semi_persistent_r16_s_>>
+        c;
   };
 
   // member variables
-  bool                                ext                                   = false;
   bool                                spatial_relation_info_pos_r16_present = false;
   uint8_t                             srs_pos_res_id_r16                    = 0;
   tx_comb_r16_c_                      tx_comb_r16;
@@ -1142,10 +1011,7 @@ struct srs_pos_res_r16_s {
   // group 0
   copy_ptr<tx_hop_cfg_r18_s> tx_hop_cfg_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP ::= SEQUENCE
@@ -1154,73 +1020,62 @@ struct bwp_s {
   uint16_t             location_and_bw = 0;
   subcarrier_spacing_e subcarrier_spacing;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RACH-ConfigGeneric ::= SEQUENCE
 struct rach_cfg_generic_s {
   struct msg1_fdm_opts {
     enum options { one, two, four, eight, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg1_fdm_e_ = enumerated<msg1_fdm_opts>;
   struct preamb_trans_max_opts {
     enum options { n3, n4, n5, n6, n7, n8, n10, n20, n50, n100, n200, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using preamb_trans_max_e_ = enumerated<preamb_trans_max_opts>;
   struct pwr_ramp_step_opts {
     enum options { db0, db2, db4, db6, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pwr_ramp_step_e_ = enumerated<pwr_ramp_step_opts>;
   struct ra_resp_win_opts {
     enum options { sl1, sl2, sl4, sl8, sl10, sl20, sl40, sl80, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ra_resp_win_e_ = enumerated<ra_resp_win_opts>;
   struct prach_cfg_period_scaling_iab_r16_opts {
     enum options { scf1, scf2, scf4, scf8, scf16, scf32, scf64, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using prach_cfg_period_scaling_iab_r16_e_ = enumerated<prach_cfg_period_scaling_iab_r16_opts>;
   struct ra_resp_win_v1610_opts {
     enum options { sl60, sl160, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ra_resp_win_v1610_e_ = enumerated<ra_resp_win_v1610_opts>;
   struct ra_resp_win_v1700_opts {
     enum options { sl240, sl320, sl640, sl960, sl1280, sl1920, sl2560, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using ra_resp_win_v1700_e_ = enumerated<ra_resp_win_v1700_opts>;
 
   // member variables
-  bool                ext           = false;
   uint16_t            prach_cfg_idx = 0;
   msg1_fdm_e_         msg1_fdm;
   uint16_t            msg1_freq_start           = 0;
@@ -1245,42 +1100,33 @@ struct rach_cfg_generic_s {
   bool                 ra_resp_win_v1700_present = false;
   ra_resp_win_v1700_e_ ra_resp_win_v1700;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RA-Prioritization ::= SEQUENCE
 struct ra_prioritization_s {
   struct pwr_ramp_step_high_prio_opts {
     enum options { db0, db2, db4, db6, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pwr_ramp_step_high_prio_e_ = enumerated<pwr_ramp_step_high_prio_opts>;
   struct scaling_factor_bi_opts {
     enum options { zero, dot25, dot5, dot75, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using scaling_factor_bi_e_ = enumerated<scaling_factor_bi_opts>;
 
   // member variables
-  bool                       ext                       = false;
   bool                       scaling_factor_bi_present = false;
   pwr_ramp_step_high_prio_e_ pwr_ramp_step_high_prio;
   scaling_factor_bi_e_       scaling_factor_bi;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RA-PrioritizationSliceInfo-r17 ::= SEQUENCE
@@ -1288,15 +1134,11 @@ struct ra_prioritization_slice_info_r17_s {
   using nsag_id_list_r17_l_ = bounded_array<fixed_bitstring<8>, 8>;
 
   // member variables
-  bool                ext = false;
   nsag_id_list_r17_l_ nsag_id_list_r17;
   ra_prioritization_s ra_prioritization_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RA-PrioritizationSliceInfoList-r17 ::= SEQUENCE (SIZE (1..8)) OF RA-PrioritizationSliceInfo-r17
@@ -1304,14 +1146,10 @@ using ra_prioritization_slice_info_list_r17_l = dyn_array<ra_prioritization_slic
 
 // RA-PrioritizationForSlicing-r17 ::= SEQUENCE
 struct ra_prioritization_for_slicing_r17_s {
-  bool                                    ext = false;
   ra_prioritization_slice_info_list_r17_l ra_prioritization_slice_info_list_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // NSAG-List-r17 ::= SEQUENCE (SIZE (1..8)) OF BIT STRING (SIZE (8))
@@ -1328,20 +1166,16 @@ struct feature_combination_r17_s {
   bool            spare1_present           = false;
   nsag_list_r17_l nsag_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MsgA-DMRS-Config-r16 ::= SEQUENCE
 struct msg_a_dmrs_cfg_r16_s {
   struct msg_a_dmrs_add_position_r16_opts {
     enum options { pos0, pos1, pos3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg_a_dmrs_add_position_r16_e_ = enumerated<msg_a_dmrs_add_position_r16_opts>;
 
@@ -1358,48 +1192,41 @@ struct msg_a_dmrs_cfg_r16_s {
   uint32_t                       msg_a_scrambling_id0_r16       = 0;
   uint32_t                       msg_a_scrambling_id1_r16       = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MsgA-PUSCH-Resource-r16 ::= SEQUENCE
 struct msg_a_pusch_res_r16_s {
   struct nrof_msg_a_po_per_slot_r16_opts {
     enum options { one, two, three, six, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nrof_msg_a_po_per_slot_r16_e_ = enumerated<nrof_msg_a_po_per_slot_r16_opts>;
   struct map_type_msg_a_pusch_r16_opts {
     enum options { type_a, type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_type_msg_a_pusch_r16_e_ = enumerated<map_type_msg_a_pusch_r16_opts>;
   struct nrof_msg_a_po_fdm_r16_opts {
     enum options { one, two, four, eight, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nrof_msg_a_po_fdm_r16_e_ = enumerated<nrof_msg_a_po_fdm_r16_opts>;
   struct msg_a_alpha_r16_opts {
     enum options { alpha0, alpha04, alpha05, alpha06, alpha07, alpha08, alpha09, alpha1, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using msg_a_alpha_r16_e_ = enumerated<msg_a_alpha_r16_opts>;
 
   // member variables
-  bool                          ext                                            = false;
   bool                          msg_a_pusch_time_domain_alloc_r16_present      = false;
   bool                          start_symbol_and_len_msg_a_po_r16_present      = false;
   bool                          map_type_msg_a_pusch_r16_present               = false;
@@ -1429,10 +1256,7 @@ struct msg_a_pusch_res_r16_s {
   uint8_t                       nrof_interlaces_per_msg_a_po_r16       = 1;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MsgA-PUSCH-Config-r16 ::= SEQUENCE
@@ -1440,7 +1264,7 @@ struct msg_a_pusch_cfg_r16_s {
   struct msg_a_transform_precoder_r16_opts {
     enum options { enabled, disabled, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using msg_a_transform_precoder_r16_e_ = enumerated<msg_a_transform_precoder_r16_opts>;
 
@@ -1456,10 +1280,7 @@ struct msg_a_pusch_cfg_r16_s {
   uint16_t                        msg_a_data_scrambling_idx_r16 = 0;
   int8_t                          msg_a_delta_preamb_r16        = -1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // FeatureCombinationPreambles-r17 ::= SEQUENCE
@@ -1485,18 +1306,16 @@ struct feature_combination_preambs_r17_s {
         spare1,
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using ra_size_group_a_r17_e_ = enumerated<ra_size_group_a_r17_opts>;
     struct msg_pwr_offset_group_b_r17_opts {
       enum options { minusinfinity, db0, db5, db8, db10, db12, db15, db18, nulltype } value;
-      typedef int8_t number_type;
 
-      const char* to_string() const;
-      int8_t      to_number() const;
+      static const asn1::table::enum_desc desc;
+      int8_t                              to_number() const;
     };
     using msg_pwr_offset_group_b_r17_e_ = enumerated<msg_pwr_offset_group_b_r17_opts>;
 
@@ -1507,23 +1326,20 @@ struct feature_combination_preambs_r17_s {
   };
   struct msg1_repeat_num_r18_opts {
     enum options { n2, n4, n8, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg1_repeat_num_r18_e_ = enumerated<msg1_repeat_num_r18_opts>;
   struct msg1_repeat_time_offset_ro_group_r18_opts {
     enum options { n4, n8, n16, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg1_repeat_time_offset_ro_group_r18_e_ = enumerated<msg1_repeat_time_offset_ro_group_r18_opts>;
 
   // member variables
-  bool                      ext                                  = false;
   bool                      ssb_shared_ro_mask_idx_r17_present   = false;
   bool                      group_bcfg_r17_present               = false;
   bool                      separate_msg_a_pusch_cfg_r17_present = false;
@@ -1546,10 +1362,7 @@ struct feature_combination_preambs_r17_s {
   msg1_repeat_num_r18_e_                  msg1_repeat_num_r18;
   msg1_repeat_time_offset_ro_group_r18_e_ msg1_repeat_time_offset_ro_group_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RACH-ConfigCommon ::= SEQUENCE
@@ -1557,144 +1370,130 @@ struct rach_cfg_common_s {
   struct ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_ {
     struct one_eighth_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_eighth_e_ = enumerated<one_eighth_opts>;
     struct one_fourth_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_fourth_e_ = enumerated<one_fourth_opts>;
     struct one_half_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_half_e_ = enumerated<one_half_opts>;
     struct one_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_e_ = enumerated<one_opts>;
     struct two_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using two_e_ = enumerated<two_opts>;
     struct types_opts {
       enum options { one_eighth, one_fourth, one_half, one, two, four, eight, sixteen, nulltype } value;
-      typedef float number_type;
 
-      const char* to_string() const;
-      float       to_number() const;
-      const char* to_number_string() const;
+      static const asn1::table::enum_desc desc;
+      float                               to_number() const;
+      const char*                         to_number_string() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_() = default;
-    ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_(const ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_& other);
-    ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_&
-    operator=(const ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_& other);
-    ~ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    one_eighth_e_& one_eighth()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    one_eighth_e_&                                one_eighth()
     {
-      assert_choice_type(types::one_eighth, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_eighth, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_eighth_e_>();
     }
     one_fourth_e_& one_fourth()
     {
-      assert_choice_type(types::one_fourth, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_fourth, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_fourth_e_>();
     }
     one_half_e_& one_half()
     {
-      assert_choice_type(types::one_half, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_half, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_half_e_>();
     }
     one_e_& one()
     {
-      assert_choice_type(types::one, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_e_>();
     }
     two_e_& two()
     {
-      assert_choice_type(types::two, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::two, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<two_e_>();
     }
     uint8_t& four()
     {
-      assert_choice_type(types::four, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::four, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     uint8_t& eight()
     {
-      assert_choice_type(types::eight, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::eight, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     uint8_t& sixteen()
     {
-      assert_choice_type(types::sixteen, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::sixteen, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     const one_eighth_e_& one_eighth() const
     {
-      assert_choice_type(types::one_eighth, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_eighth, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_eighth_e_>();
     }
     const one_fourth_e_& one_fourth() const
     {
-      assert_choice_type(types::one_fourth, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_fourth, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_fourth_e_>();
     }
     const one_half_e_& one_half() const
     {
-      assert_choice_type(types::one_half, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one_half, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_half_e_>();
     }
     const one_e_& one() const
     {
-      assert_choice_type(types::one, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::one, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<one_e_>();
     }
     const two_e_& two() const
     {
-      assert_choice_type(types::two, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::two, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<two_e_>();
     }
     const uint8_t& four() const
     {
-      assert_choice_type(types::four, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::four, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     const uint8_t& eight() const
     {
-      assert_choice_type(types::eight, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::eight, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     const uint8_t& sixteen() const
     {
-      assert_choice_type(types::sixteen, type_, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
+      assert_choice_type(types::sixteen, c.type, "ssb-perRACH-OccasionAndCB-PreamblesPerSSB");
       return c.get<uint8_t>();
     }
     one_eighth_e_& set_one_eighth();
@@ -1707,10 +1506,10 @@ struct rach_cfg_common_s {
     uint8_t&       set_sixteen();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ssb_per_rach_occasion_and_cb_preambs_per_ssb_c_,
+                                types,
+                                choice_buffer_t<one_e_, one_eighth_e_, one_fourth_e_, one_half_e_, two_e_, uint8_t>>
+        c;
   };
   struct group_bcfg_s_ {
     struct ra_msg3_size_group_a_opts {
@@ -1733,18 +1532,16 @@ struct rach_cfg_common_s {
         spare1,
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using ra_msg3_size_group_a_e_ = enumerated<ra_msg3_size_group_a_opts>;
     struct msg_pwr_offset_group_b_opts {
       enum options { minusinfinity, db0, db5, db8, db10, db12, db15, db18, nulltype } value;
-      typedef int8_t number_type;
 
-      const char* to_string() const;
-      int8_t      to_number() const;
+      static const asn1::table::enum_desc desc;
+      int8_t                              to_number() const;
     };
     using msg_pwr_offset_group_b_e_ = enumerated<msg_pwr_offset_group_b_opts>;
 
@@ -1755,66 +1552,54 @@ struct rach_cfg_common_s {
   };
   struct ra_contention_resolution_timer_opts {
     enum options { sf8, sf16, sf24, sf32, sf40, sf48, sf56, sf64, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ra_contention_resolution_timer_e_ = enumerated<ra_contention_resolution_timer_opts>;
   struct prach_root_seq_idx_c_ {
     struct types_opts {
       enum options { l839, l139, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    prach_root_seq_idx_c_() = default;
-    prach_root_seq_idx_c_(const prach_root_seq_idx_c_& other);
-    prach_root_seq_idx_c_& operator=(const prach_root_seq_idx_c_& other);
-    ~prach_root_seq_idx_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint16_t& l839()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint16_t&                                     l839()
     {
-      assert_choice_type(types::l839, type_, "prach-RootSequenceIndex");
+      assert_choice_type(types::l839, c.type, "prach-RootSequenceIndex");
       return c.get<uint16_t>();
     }
     uint8_t& l139()
     {
-      assert_choice_type(types::l139, type_, "prach-RootSequenceIndex");
+      assert_choice_type(types::l139, c.type, "prach-RootSequenceIndex");
       return c.get<uint8_t>();
     }
     const uint16_t& l839() const
     {
-      assert_choice_type(types::l839, type_, "prach-RootSequenceIndex");
+      assert_choice_type(types::l839, c.type, "prach-RootSequenceIndex");
       return c.get<uint16_t>();
     }
     const uint8_t& l139() const
     {
-      assert_choice_type(types::l139, type_, "prach-RootSequenceIndex");
+      assert_choice_type(types::l139, c.type, "prach-RootSequenceIndex");
       return c.get<uint8_t>();
     }
     uint16_t& set_l839();
     uint8_t&  set_l139();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<prach_root_seq_idx_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct restricted_set_cfg_opts {
     enum options { unrestricted_set, restricted_set_type_a, restricted_set_type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using restricted_set_cfg_e_ = enumerated<restricted_set_cfg_opts>;
   struct ra_prioritization_for_access_id_r16_s_ {
@@ -1824,57 +1609,45 @@ struct rach_cfg_common_s {
   struct prach_root_seq_idx_r16_c_ {
     struct types_opts {
       enum options { l571, l1151, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    prach_root_seq_idx_r16_c_() = default;
-    prach_root_seq_idx_r16_c_(const prach_root_seq_idx_r16_c_& other);
-    prach_root_seq_idx_r16_c_& operator=(const prach_root_seq_idx_r16_c_& other);
-    ~prach_root_seq_idx_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint16_t& l571()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint16_t&                                     l571()
     {
-      assert_choice_type(types::l571, type_, "prach-RootSequenceIndex-r16");
+      assert_choice_type(types::l571, c.type, "prach-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     uint16_t& l1151()
     {
-      assert_choice_type(types::l1151, type_, "prach-RootSequenceIndex-r16");
+      assert_choice_type(types::l1151, c.type, "prach-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     const uint16_t& l571() const
     {
-      assert_choice_type(types::l571, type_, "prach-RootSequenceIndex-r16");
+      assert_choice_type(types::l571, c.type, "prach-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     const uint16_t& l1151() const
     {
-      assert_choice_type(types::l1151, type_, "prach-RootSequenceIndex-r16");
+      assert_choice_type(types::l1151, c.type, "prach-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     uint16_t& set_l571();
     uint16_t& set_l1151();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<prach_root_seq_idx_r16_c_, types, choice_buffer_t<uint16_t>> c;
   };
   using feature_combination_preambs_list_r17_l_ = dyn_array<feature_combination_preambs_r17_s>;
 
   // member variables
-  bool                                            ext                                                  = false;
   bool                                            total_nof_ra_preambs_present                         = false;
   bool                                            ssb_per_rach_occasion_and_cb_preambs_per_ssb_present = false;
   bool                                            group_bcfg_present                                   = false;
@@ -1900,57 +1673,48 @@ struct rach_cfg_common_s {
   copy_ptr<ra_prioritization_for_slicing_r17_s>     ra_prioritization_for_slicing_r17;
   copy_ptr<feature_combination_preambs_list_r17_l_> feature_combination_preambs_list_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RACH-ConfigGenericTwoStepRA-r16 ::= SEQUENCE
 struct rach_cfg_generic_two_step_ra_r16_s {
   struct msg_a_ro_fdm_r16_opts {
     enum options { one, two, four, eight, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg_a_ro_fdm_r16_e_ = enumerated<msg_a_ro_fdm_r16_opts>;
   struct msg_a_preamb_pwr_ramp_step_r16_opts {
     enum options { db0, db2, db4, db6, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg_a_preamb_pwr_ramp_step_r16_e_ = enumerated<msg_a_preamb_pwr_ramp_step_r16_opts>;
   struct msg_b_resp_win_r16_opts {
     enum options { sl1, sl2, sl4, sl8, sl10, sl20, sl40, sl80, sl160, sl320, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using msg_b_resp_win_r16_e_ = enumerated<msg_b_resp_win_r16_opts>;
   struct preamb_trans_max_r16_opts {
     enum options { n3, n4, n5, n6, n7, n8, n10, n20, n50, n100, n200, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using preamb_trans_max_r16_e_ = enumerated<preamb_trans_max_r16_opts>;
   struct msg_b_resp_win_v1700_opts {
     enum options { sl240, sl640, sl960, sl1280, sl1920, sl2560, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using msg_b_resp_win_v1700_e_ = enumerated<msg_b_resp_win_v1700_opts>;
 
   // member variables
-  bool                              ext                                         = false;
   bool                              msg_a_prach_cfg_idx_r16_present             = false;
   bool                              msg_a_ro_fdm_r16_present                    = false;
   bool                              msg_a_ro_freq_start_r16_present             = false;
@@ -1972,10 +1736,7 @@ struct rach_cfg_generic_two_step_ra_r16_s {
   bool                    msg_b_resp_win_v1700_present = false;
   msg_b_resp_win_v1700_e_ msg_b_resp_win_v1700;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // GroupB-ConfiguredTwoStepRA-r16 ::= SEQUENCE
@@ -2000,18 +1761,16 @@ struct group_b_cfg_two_step_ra_r16_s {
       spare1,
       nulltype
     } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using ra_msg_a_size_group_a_r16_e_ = enumerated<ra_msg_a_size_group_a_r16_opts>;
   struct msg_pwr_offset_group_b_r16_opts {
     enum options { minusinfinity, db0, db5, db8, db10, db12, db15, db18, nulltype } value;
-    typedef int8_t number_type;
 
-    const char* to_string() const;
-    int8_t      to_number() const;
+    static const asn1::table::enum_desc desc;
+    int8_t                              to_number() const;
   };
   using msg_pwr_offset_group_b_r16_e_ = enumerated<msg_pwr_offset_group_b_r16_opts>;
 
@@ -2020,10 +1779,7 @@ struct group_b_cfg_two_step_ra_r16_s {
   msg_pwr_offset_group_b_r16_e_ msg_pwr_offset_group_b_r16;
   uint8_t                       nof_ra_preambs_group_a_r16 = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RACH-ConfigCommonTwoStepRA-r16 ::= SEQUENCE
@@ -2031,145 +1787,130 @@ struct rach_cfg_common_two_step_ra_r16_s {
   struct msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_ {
     struct one_eighth_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_eighth_e_ = enumerated<one_eighth_opts>;
     struct one_fourth_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_fourth_e_ = enumerated<one_fourth_opts>;
     struct one_half_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_half_e_ = enumerated<one_half_opts>;
     struct one_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, n36, n40, n44, n48, n52, n56, n60, n64, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using one_e_ = enumerated<one_opts>;
     struct two_opts {
       enum options { n4, n8, n12, n16, n20, n24, n28, n32, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using two_e_ = enumerated<two_opts>;
     struct types_opts {
       enum options { one_eighth, one_fourth, one_half, one, two, four, eight, sixteen, nulltype } value;
-      typedef float number_type;
 
-      const char* to_string() const;
-      float       to_number() const;
-      const char* to_number_string() const;
+      static const asn1::table::enum_desc desc;
+      float                               to_number() const;
+      const char*                         to_number_string() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_() = default;
-    msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_(
-        const msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_& other);
-    msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_&
-    operator=(const msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_& other);
-    ~msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    one_eighth_e_& one_eighth()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    one_eighth_e_&                                one_eighth()
     {
-      assert_choice_type(types::one_eighth, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_eighth, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_eighth_e_>();
     }
     one_fourth_e_& one_fourth()
     {
-      assert_choice_type(types::one_fourth, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_fourth, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_fourth_e_>();
     }
     one_half_e_& one_half()
     {
-      assert_choice_type(types::one_half, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_half, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_half_e_>();
     }
     one_e_& one()
     {
-      assert_choice_type(types::one, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_e_>();
     }
     two_e_& two()
     {
-      assert_choice_type(types::two, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::two, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<two_e_>();
     }
     uint8_t& four()
     {
-      assert_choice_type(types::four, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::four, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     uint8_t& eight()
     {
-      assert_choice_type(types::eight, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::eight, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     uint8_t& sixteen()
     {
-      assert_choice_type(types::sixteen, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::sixteen, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     const one_eighth_e_& one_eighth() const
     {
-      assert_choice_type(types::one_eighth, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_eighth, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_eighth_e_>();
     }
     const one_fourth_e_& one_fourth() const
     {
-      assert_choice_type(types::one_fourth, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_fourth, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_fourth_e_>();
     }
     const one_half_e_& one_half() const
     {
-      assert_choice_type(types::one_half, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one_half, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_half_e_>();
     }
     const one_e_& one() const
     {
-      assert_choice_type(types::one, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::one, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<one_e_>();
     }
     const two_e_& two() const
     {
-      assert_choice_type(types::two, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::two, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<two_e_>();
     }
     const uint8_t& four() const
     {
-      assert_choice_type(types::four, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::four, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& eight() const
     {
-      assert_choice_type(types::eight, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::eight, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& sixteen() const
     {
-      assert_choice_type(types::sixteen, type_, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
+      assert_choice_type(types::sixteen, c.type, "msgA-SSB-PerRACH-OccasionAndCB-PreamblesPerSSB-r16");
       return c.get<uint8_t>();
     }
     one_eighth_e_& set_one_eighth();
@@ -2182,70 +1923,62 @@ struct rach_cfg_common_two_step_ra_r16_s {
     uint8_t&       set_sixteen();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_c_,
+                                types,
+                                choice_buffer_t<one_e_, one_eighth_e_, one_fourth_e_, one_half_e_, two_e_, uint8_t>>
+        c;
   };
   struct msg_a_prach_root_seq_idx_r16_c_ {
     struct types_opts {
       enum options { l839, l139, l571, l1151, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    msg_a_prach_root_seq_idx_r16_c_() = default;
-    msg_a_prach_root_seq_idx_r16_c_(const msg_a_prach_root_seq_idx_r16_c_& other);
-    msg_a_prach_root_seq_idx_r16_c_& operator=(const msg_a_prach_root_seq_idx_r16_c_& other);
-    ~msg_a_prach_root_seq_idx_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint16_t& l839()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint16_t&                                     l839()
     {
-      assert_choice_type(types::l839, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l839, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     uint8_t& l139()
     {
-      assert_choice_type(types::l139, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l139, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint8_t>();
     }
     uint16_t& l571()
     {
-      assert_choice_type(types::l571, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l571, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     uint16_t& l1151()
     {
-      assert_choice_type(types::l1151, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l1151, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     const uint16_t& l839() const
     {
-      assert_choice_type(types::l839, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l839, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     const uint8_t& l139() const
     {
-      assert_choice_type(types::l139, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l139, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint8_t>();
     }
     const uint16_t& l571() const
     {
-      assert_choice_type(types::l571, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l571, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     const uint16_t& l1151() const
     {
-      assert_choice_type(types::l1151, type_, "msgA-PRACH-RootSequenceIndex-r16");
+      assert_choice_type(types::l1151, c.type, "msgA-PRACH-RootSequenceIndex-r16");
       return c.get<uint16_t>();
     }
     uint16_t& set_l839();
@@ -2254,23 +1987,19 @@ struct rach_cfg_common_two_step_ra_r16_s {
     uint16_t& set_l1151();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<msg_a_prach_root_seq_idx_r16_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct msg_a_trans_max_r16_opts {
     enum options { n1, n2, n4, n6, n8, n10, n20, n50, n100, n200, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using msg_a_trans_max_r16_e_ = enumerated<msg_a_trans_max_r16_opts>;
   struct msg_a_restricted_set_cfg_r16_opts {
     enum options { unrestricted_set, restricted_set_type_a, restricted_set_type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using msg_a_restricted_set_cfg_r16_e_ = enumerated<msg_a_restricted_set_cfg_r16_opts>;
   struct ra_prioritization_for_access_id_two_step_r16_s_ {
@@ -2279,16 +2008,14 @@ struct rach_cfg_common_two_step_ra_r16_s {
   };
   struct ra_contention_resolution_timer_r16_opts {
     enum options { sf8, sf16, sf24, sf32, sf40, sf48, sf56, sf64, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ra_contention_resolution_timer_r16_e_   = enumerated<ra_contention_resolution_timer_r16_opts>;
   using feature_combination_preambs_list_r17_l_ = dyn_array<feature_combination_preambs_r17_s>;
 
   // member variables
-  bool                               ext                                                            = false;
   bool                               msg_a_total_nof_ra_preambs_r16_present                         = false;
   bool                               msg_a_ssb_per_rach_occasion_and_cb_preambs_per_ssb_r16_present = false;
   bool                               msg_a_cb_preambs_per_ssb_per_shared_ro_r16_present             = false;
@@ -2321,10 +2048,7 @@ struct rach_cfg_common_two_step_ra_r16_s {
   copy_ptr<ra_prioritization_for_slicing_r17_s>     ra_prioritization_for_slicing_two_step_r17;
   copy_ptr<feature_combination_preambs_list_r17_l_> feature_combination_preambs_list_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MsgA-ConfigCommon-r16 ::= SEQUENCE
@@ -2333,25 +2057,18 @@ struct msg_a_cfg_common_r16_s {
   rach_cfg_common_two_step_ra_r16_s rach_cfg_common_two_step_ra_r16;
   msg_a_pusch_cfg_r16_s             msg_a_pusch_cfg_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // AdditionalRACH-Config-r17 ::= SEQUENCE
 struct add_rach_cfg_r17_s {
-  bool                   ext                          = false;
   bool                   rach_cfg_common_r17_present  = false;
   bool                   msg_a_cfg_common_r17_present = false;
   rach_cfg_common_s      rach_cfg_common_r17;
   msg_a_cfg_common_r16_s msg_a_cfg_common_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // AdditionalRACH-ConfigList-r17 ::= SEQUENCE (SIZE (1..256)) OF AdditionalRACH-Config-r17
@@ -2361,15 +2078,13 @@ using add_rach_cfg_list_r17_l = dyn_array<add_rach_cfg_r17_s>;
 struct advanced_receiver_mu_mimo_r18_s {
   struct mcs_table_r18_opts {
     enum options { qam1024, qam256, qam64, spare1, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_r18_e_ = enumerated<mcs_table_r18_opts>;
 
   // member variables
-  bool             ext                                      = false;
   bool             precoding_and_res_alloc_r18_present      = false;
   bool             pdsch_time_domain_alloc_r18_present      = false;
   bool             mcs_table_r18_present                    = false;
@@ -2379,10 +2094,7 @@ struct advanced_receiver_mu_mimo_r18_s {
   mcs_table_r18_e_ mcs_table_r18;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-TimeDomainResourceAllocation-r16 ::= SEQUENCE
@@ -2390,28 +2102,25 @@ struct pdsch_time_domain_res_alloc_r16_s {
   struct map_type_r16_opts {
     enum options { type_a, type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_type_r16_e_ = enumerated<map_type_r16_opts>;
   struct repeat_num_r16_opts {
     enum options { n2, n3, n4, n5, n6, n7, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using repeat_num_r16_e_ = enumerated<repeat_num_r16_opts>;
   struct repeat_num_v1730_opts {
     enum options { n2, n3, n4, n5, n6, n7, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using repeat_num_v1730_e_ = enumerated<repeat_num_v1730_opts>;
 
   // member variables
-  bool              ext                    = false;
   bool              k0_r16_present         = false;
   bool              repeat_num_r16_present = false;
   uint8_t           k0_r16                 = 0;
@@ -2426,10 +2135,7 @@ struct pdsch_time_domain_res_alloc_r16_s {
   bool                repeat_num_v1730_present = false;
   repeat_num_v1730_e_ repeat_num_v1730;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-TimeDomainResourceAllocationList-r16 ::= SEQUENCE (SIZE (1..16)) OF PDSCH-TimeDomainResourceAllocation-r16
@@ -2442,142 +2148,123 @@ struct rate_match_pattern_s {
       struct symbols_in_res_block_c_ {
         struct types_opts {
           enum options { one_slot, two_slots, nulltype } value;
-          typedef uint8_t number_type;
 
-          const char* to_string() const;
-          uint8_t     to_number() const;
+          static const asn1::table::enum_desc desc;
+          uint8_t                             to_number() const;
         };
         using types = enumerated<types_opts>;
 
-        // choice methods
-        symbols_in_res_block_c_() = default;
-        symbols_in_res_block_c_(const symbols_in_res_block_c_& other);
-        symbols_in_res_block_c_& operator=(const symbols_in_res_block_c_& other);
-        ~symbols_in_res_block_c_() { destroy_(); }
-        void          set(types::options e = types::nulltype);
-        types         type() const { return type_; }
-        OCUDUASN_CODE pack(bit_ref& bref) const;
-        OCUDUASN_CODE unpack(cbit_ref& bref);
-        void          to_json(json_writer& j) const;
-        // getters
-        fixed_bitstring<14>& one_slot()
+        static const asn1::table::choice_storage_desc storage_desc;
+        void                                          set(types::options e = types::nulltype) { c.set(e); }
+        types                                         type() const { return c.type; }
+        static const asn1::table::choice_desc         desc;
+        fixed_bitstring<14>&                          one_slot()
         {
-          assert_choice_type(types::one_slot, type_, "symbolsInResourceBlock");
+          assert_choice_type(types::one_slot, c.type, "symbolsInResourceBlock");
           return c.get<fixed_bitstring<14>>();
         }
         fixed_bitstring<28>& two_slots()
         {
-          assert_choice_type(types::two_slots, type_, "symbolsInResourceBlock");
+          assert_choice_type(types::two_slots, c.type, "symbolsInResourceBlock");
           return c.get<fixed_bitstring<28>>();
         }
         const fixed_bitstring<14>& one_slot() const
         {
-          assert_choice_type(types::one_slot, type_, "symbolsInResourceBlock");
+          assert_choice_type(types::one_slot, c.type, "symbolsInResourceBlock");
           return c.get<fixed_bitstring<14>>();
         }
         const fixed_bitstring<28>& two_slots() const
         {
-          assert_choice_type(types::two_slots, type_, "symbolsInResourceBlock");
+          assert_choice_type(types::two_slots, c.type, "symbolsInResourceBlock");
           return c.get<fixed_bitstring<28>>();
         }
         fixed_bitstring<14>& set_one_slot();
         fixed_bitstring<28>& set_two_slots();
 
       private:
-        types                                type_;
-        choice_buffer_t<fixed_bitstring<28>> c;
-
-        void destroy_();
+        asn1::table::choice_storage<symbols_in_res_block_c_, types, choice_buffer_t<fixed_bitstring<28>>> c;
       };
       struct periodicity_and_pattern_c_ {
         struct types_opts {
           enum options { n2, n4, n5, n8, n10, n20, n40, nulltype } value;
-          typedef uint8_t number_type;
 
-          const char* to_string() const;
-          uint8_t     to_number() const;
+          static const asn1::table::enum_desc desc;
+          uint8_t                             to_number() const;
         };
         using types = enumerated<types_opts>;
 
-        // choice methods
-        periodicity_and_pattern_c_() = default;
-        periodicity_and_pattern_c_(const periodicity_and_pattern_c_& other);
-        periodicity_and_pattern_c_& operator=(const periodicity_and_pattern_c_& other);
-        ~periodicity_and_pattern_c_() { destroy_(); }
-        void          set(types::options e = types::nulltype);
-        types         type() const { return type_; }
-        OCUDUASN_CODE pack(bit_ref& bref) const;
-        OCUDUASN_CODE unpack(cbit_ref& bref);
-        void          to_json(json_writer& j) const;
-        // getters
-        fixed_bitstring<2>& n2()
+        static const asn1::table::choice_storage_desc storage_desc;
+        void                                          set(types::options e = types::nulltype) { c.set(e); }
+        types                                         type() const { return c.type; }
+        static const asn1::table::choice_desc         desc;
+        fixed_bitstring<2>&                           n2()
         {
-          assert_choice_type(types::n2, type_, "periodicityAndPattern");
+          assert_choice_type(types::n2, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<2>>();
         }
         fixed_bitstring<4>& n4()
         {
-          assert_choice_type(types::n4, type_, "periodicityAndPattern");
+          assert_choice_type(types::n4, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<4>>();
         }
         fixed_bitstring<5>& n5()
         {
-          assert_choice_type(types::n5, type_, "periodicityAndPattern");
+          assert_choice_type(types::n5, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<5>>();
         }
         fixed_bitstring<8>& n8()
         {
-          assert_choice_type(types::n8, type_, "periodicityAndPattern");
+          assert_choice_type(types::n8, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<8>>();
         }
         fixed_bitstring<10>& n10()
         {
-          assert_choice_type(types::n10, type_, "periodicityAndPattern");
+          assert_choice_type(types::n10, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<10>>();
         }
         fixed_bitstring<20>& n20()
         {
-          assert_choice_type(types::n20, type_, "periodicityAndPattern");
+          assert_choice_type(types::n20, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<20>>();
         }
         fixed_bitstring<40>& n40()
         {
-          assert_choice_type(types::n40, type_, "periodicityAndPattern");
+          assert_choice_type(types::n40, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<40>>();
         }
         const fixed_bitstring<2>& n2() const
         {
-          assert_choice_type(types::n2, type_, "periodicityAndPattern");
+          assert_choice_type(types::n2, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<2>>();
         }
         const fixed_bitstring<4>& n4() const
         {
-          assert_choice_type(types::n4, type_, "periodicityAndPattern");
+          assert_choice_type(types::n4, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<4>>();
         }
         const fixed_bitstring<5>& n5() const
         {
-          assert_choice_type(types::n5, type_, "periodicityAndPattern");
+          assert_choice_type(types::n5, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<5>>();
         }
         const fixed_bitstring<8>& n8() const
         {
-          assert_choice_type(types::n8, type_, "periodicityAndPattern");
+          assert_choice_type(types::n8, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<8>>();
         }
         const fixed_bitstring<10>& n10() const
         {
-          assert_choice_type(types::n10, type_, "periodicityAndPattern");
+          assert_choice_type(types::n10, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<10>>();
         }
         const fixed_bitstring<20>& n20() const
         {
-          assert_choice_type(types::n20, type_, "periodicityAndPattern");
+          assert_choice_type(types::n20, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<20>>();
         }
         const fixed_bitstring<40>& n40() const
         {
-          assert_choice_type(types::n40, type_, "periodicityAndPattern");
+          assert_choice_type(types::n40, c.type, "periodicityAndPattern");
           return c.get<fixed_bitstring<40>>();
         }
         fixed_bitstring<2>&  set_n2();
@@ -2589,14 +2276,10 @@ struct rate_match_pattern_s {
         fixed_bitstring<40>& set_n40();
 
       private:
-        types                                type_;
-        choice_buffer_t<fixed_bitstring<40>> c;
-
-        void destroy_();
+        asn1::table::choice_storage<periodicity_and_pattern_c_, types, choice_buffer_t<fixed_bitstring<40>>> c;
       };
 
       // member variables
-      bool                       ext                             = false;
       bool                       periodicity_and_pattern_present = false;
       fixed_bitstring<275>       res_blocks;
       symbols_in_res_block_c_    symbols_in_res_block;
@@ -2606,59 +2289,48 @@ struct rate_match_pattern_s {
     struct types_opts {
       enum options { bitmaps, coreset, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    pattern_type_c_() = default;
-    pattern_type_c_(const pattern_type_c_& other);
-    pattern_type_c_& operator=(const pattern_type_c_& other);
-    ~pattern_type_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    bitmaps_s_& bitmaps()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    bitmaps_s_&                                   bitmaps()
     {
-      assert_choice_type(types::bitmaps, type_, "patternType");
+      assert_choice_type(types::bitmaps, c.type, "patternType");
       return c.get<bitmaps_s_>();
     }
     uint8_t& coreset()
     {
-      assert_choice_type(types::coreset, type_, "patternType");
+      assert_choice_type(types::coreset, c.type, "patternType");
       return c.get<uint8_t>();
     }
     const bitmaps_s_& bitmaps() const
     {
-      assert_choice_type(types::bitmaps, type_, "patternType");
+      assert_choice_type(types::bitmaps, c.type, "patternType");
       return c.get<bitmaps_s_>();
     }
     const uint8_t& coreset() const
     {
-      assert_choice_type(types::coreset, type_, "patternType");
+      assert_choice_type(types::coreset, c.type, "patternType");
       return c.get<uint8_t>();
     }
     bitmaps_s_& set_bitmaps();
     uint8_t&    set_coreset();
 
   private:
-    types                       type_;
-    choice_buffer_t<bitmaps_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<pattern_type_c_, types, choice_buffer_t<bitmaps_s_, uint8_t>> c;
   };
   struct dummy_opts {
     enum options { dyn, semi_static, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using dummy_e_ = enumerated<dummy_opts>;
 
   // member variables
-  bool                 ext                        = false;
   bool                 subcarrier_spacing_present = false;
   uint8_t              rate_match_pattern_id      = 0;
   pattern_type_c_      pattern_type;
@@ -2669,10 +2341,7 @@ struct rate_match_pattern_s {
   bool    coreset_r16_present = false;
   uint8_t coreset_r16         = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // ControlResourceSet ::= SEQUENCE
@@ -2681,18 +2350,16 @@ struct coreset_s {
     struct interleaved_s_ {
       struct reg_bundle_size_opts {
         enum options { n2, n3, n6, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using reg_bundle_size_e_ = enumerated<reg_bundle_size_opts>;
       struct interleaver_size_opts {
         enum options { n2, n3, n6, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using interleaver_size_e_ = enumerated<interleaver_size_opts>;
 
@@ -2705,19 +2372,14 @@ struct coreset_s {
     struct types_opts {
       enum options { interleaved, non_interleaved, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    cce_reg_map_type_c_() = default;
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    interleaved_s_& interleaved()
+    void                                  set(types::options e = types::nulltype);
+    types                                 type() const { return type_; }
+    static const asn1::table::choice_desc desc;
+    interleaved_s_&                       interleaved()
     {
       assert_choice_type(types::interleaved, type_, "cce-REG-MappingType");
       return c;
@@ -2737,22 +2399,20 @@ struct coreset_s {
   struct precoder_granularity_opts {
     enum options { same_as_reg_bundle, all_contiguous_rbs, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using precoder_granularity_e_             = enumerated<precoder_granularity_opts>;
   using tci_states_pdcch_to_add_list_l_     = dyn_array<uint8_t>;
   using tci_states_pdcch_to_release_list_l_ = dyn_array<uint8_t>;
   struct apply_indicated_tci_state_r18_opts {
     enum options { first, second, both, none, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using apply_indicated_tci_state_r18_e_ = enumerated<apply_indicated_tci_state_r18_opts>;
 
   // member variables
-  bool                                ext                              = false;
   bool                                tci_present_in_dci_present       = false;
   bool                                pdcch_dmrs_scrambling_id_present = false;
   uint8_t                             coreset_id                       = 0;
@@ -2779,10 +2439,7 @@ struct coreset_s {
   bool                             apply_indicated_tci_state_r18_present = false;
   apply_indicated_tci_state_r18_e_ apply_indicated_tci_state_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SearchSpace ::= SEQUENCE
@@ -2807,162 +2464,154 @@ struct search_space_s {
         sl2560,
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    monitoring_slot_periodicity_and_offset_c_() = default;
-    monitoring_slot_periodicity_and_offset_c_(const monitoring_slot_periodicity_and_offset_c_& other);
-    monitoring_slot_periodicity_and_offset_c_& operator=(const monitoring_slot_periodicity_and_offset_c_& other);
-    ~monitoring_slot_periodicity_and_offset_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& sl2()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      sl2()
     {
-      assert_choice_type(types::sl2, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl2, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl4()
     {
-      assert_choice_type(types::sl4, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl4, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl5()
     {
-      assert_choice_type(types::sl5, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl5, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl8()
     {
-      assert_choice_type(types::sl8, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl8, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl10()
     {
-      assert_choice_type(types::sl10, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl10, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl16()
     {
-      assert_choice_type(types::sl16, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl16, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl20()
     {
-      assert_choice_type(types::sl20, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl20, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl40()
     {
-      assert_choice_type(types::sl40, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl40, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl80()
     {
-      assert_choice_type(types::sl80, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl80, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl160()
     {
-      assert_choice_type(types::sl160, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl160, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint16_t& sl320()
     {
-      assert_choice_type(types::sl320, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl320, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     uint16_t& sl640()
     {
-      assert_choice_type(types::sl640, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl640, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     uint16_t& sl1280()
     {
-      assert_choice_type(types::sl1280, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl1280, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     uint16_t& sl2560()
     {
-      assert_choice_type(types::sl2560, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl2560, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint8_t& sl2() const
     {
-      assert_choice_type(types::sl2, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl2, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl4() const
     {
-      assert_choice_type(types::sl4, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl4, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl5() const
     {
-      assert_choice_type(types::sl5, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl5, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl8() const
     {
-      assert_choice_type(types::sl8, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl8, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl10() const
     {
-      assert_choice_type(types::sl10, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl10, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl16() const
     {
-      assert_choice_type(types::sl16, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl16, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl20() const
     {
-      assert_choice_type(types::sl20, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl20, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl40() const
     {
-      assert_choice_type(types::sl40, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl40, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl80() const
     {
-      assert_choice_type(types::sl80, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl80, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl160() const
     {
-      assert_choice_type(types::sl160, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl160, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint16_t& sl320() const
     {
-      assert_choice_type(types::sl320, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl320, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint16_t& sl640() const
     {
-      assert_choice_type(types::sl640, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl640, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint16_t& sl1280() const
     {
-      assert_choice_type(types::sl1280, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl1280, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint16_t& sl2560() const
     {
-      assert_choice_type(types::sl2560, type_, "monitoringSlotPeriodicityAndOffset");
+      assert_choice_type(types::sl2560, c.type, "monitoringSlotPeriodicityAndOffset");
       return c.get<uint16_t>();
     }
     void      set_sl1();
@@ -2982,50 +2631,42 @@ struct search_space_s {
     uint16_t& set_sl2560();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<monitoring_slot_periodicity_and_offset_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct nrof_candidates_s_ {
     struct aggregation_level1_opts {
       enum options { n0, n1, n2, n3, n4, n5, n6, n8, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using aggregation_level1_e_ = enumerated<aggregation_level1_opts>;
     struct aggregation_level2_opts {
       enum options { n0, n1, n2, n3, n4, n5, n6, n8, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using aggregation_level2_e_ = enumerated<aggregation_level2_opts>;
     struct aggregation_level4_opts {
       enum options { n0, n1, n2, n3, n4, n5, n6, n8, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using aggregation_level4_e_ = enumerated<aggregation_level4_opts>;
     struct aggregation_level8_opts {
       enum options { n0, n1, n2, n3, n4, n5, n6, n8, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using aggregation_level8_e_ = enumerated<aggregation_level8_opts>;
     struct aggregation_level16_opts {
       enum options { n0, n1, n2, n3, n4, n5, n6, n8, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using aggregation_level16_e_ = enumerated<aggregation_level16_opts>;
 
@@ -3039,49 +2680,43 @@ struct search_space_s {
   struct search_space_type_c_ {
     struct common_s_ {
       struct dci_format0_0_and_format1_0_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format2_0_s_ {
         struct nrof_candidates_sfi_s_ {
           struct aggregation_level1_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level1_e_ = enumerated<aggregation_level1_opts>;
           struct aggregation_level2_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level2_e_ = enumerated<aggregation_level2_opts>;
           struct aggregation_level4_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level4_e_ = enumerated<aggregation_level4_opts>;
           struct aggregation_level8_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level8_e_ = enumerated<aggregation_level8_opts>;
           struct aggregation_level16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level16_e_ = enumerated<aggregation_level16_opts>;
 
@@ -3099,38 +2734,32 @@ struct search_space_s {
         };
 
         // member variables
-        bool                   ext = false;
         nrof_candidates_sfi_s_ nrof_candidates_sfi;
         // ...
       };
       struct dci_format2_1_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format2_2_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format2_3_s_ {
         struct dummy1_opts {
           enum options { sl1, sl2, sl4, sl5, sl8, sl10, sl16, sl20, nulltype } value;
-          typedef uint8_t number_type;
 
-          const char* to_string() const;
-          uint8_t     to_number() const;
+          static const asn1::table::enum_desc desc;
+          uint8_t                             to_number() const;
         };
         using dummy1_e_ = enumerated<dummy1_opts>;
         struct dummy2_opts {
           enum options { n1, n2, nulltype } value;
-          typedef uint8_t number_type;
 
-          const char* to_string() const;
-          uint8_t     to_number() const;
+          static const asn1::table::enum_desc desc;
+          uint8_t                             to_number() const;
         };
         using dummy2_e_ = enumerated<dummy2_opts>;
 
         // member variables
-        bool      ext            = false;
         bool      dummy1_present = false;
         dummy1_e_ dummy1;
         dummy2_e_ dummy2;
@@ -3153,7 +2782,7 @@ struct search_space_s {
       struct dci_formats_opts {
         enum options { formats0_neg0_and_neg1_neg0, formats0_neg1_and_neg1_neg1, nulltype } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using dci_formats_e_ = enumerated<dci_formats_opts>;
       struct dci_formats_sl_r16_opts {
@@ -3166,7 +2795,7 @@ struct search_space_s {
           nulltype
         } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using dci_formats_sl_r16_e_ = enumerated<dci_formats_sl_r16_opts>;
       struct dci_formats_ext_r16_opts {
@@ -3176,7 +2805,7 @@ struct search_space_s {
           nulltype
         } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using dci_formats_ext_r16_e_ = enumerated<dci_formats_ext_r16_opts>;
       struct dci_formats_sl_prs_r18_opts {
@@ -3188,12 +2817,11 @@ struct search_space_s {
           nulltype
         } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using dci_formats_sl_prs_r18_e_ = enumerated<dci_formats_sl_prs_r18_opts>;
 
       // member variables
-      bool           ext = false;
       dci_formats_e_ dci_formats;
       // ...
       // group 0
@@ -3207,57 +2835,44 @@ struct search_space_s {
       bool                      dci_formats_sl_prs_r18_present = false;
       dci_formats_sl_prs_r18_e_ dci_formats_sl_prs_r18;
 
-      // sequence methods
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
+      static const asn1::table::seq_desc desc;
     };
     struct types_opts {
       enum options { common, ue_specific, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    search_space_type_c_() = default;
-    search_space_type_c_(const search_space_type_c_& other);
-    search_space_type_c_& operator=(const search_space_type_c_& other);
-    ~search_space_type_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    common_s_& common()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    common_s_&                                    common()
     {
-      assert_choice_type(types::common, type_, "searchSpaceType");
+      assert_choice_type(types::common, c.type, "searchSpaceType");
       return c.get<common_s_>();
     }
     ue_specific_s_& ue_specific()
     {
-      assert_choice_type(types::ue_specific, type_, "searchSpaceType");
+      assert_choice_type(types::ue_specific, c.type, "searchSpaceType");
       return c.get<ue_specific_s_>();
     }
     const common_s_& common() const
     {
-      assert_choice_type(types::common, type_, "searchSpaceType");
+      assert_choice_type(types::common, c.type, "searchSpaceType");
       return c.get<common_s_>();
     }
     const ue_specific_s_& ue_specific() const
     {
-      assert_choice_type(types::ue_specific, type_, "searchSpaceType");
+      assert_choice_type(types::ue_specific, c.type, "searchSpaceType");
       return c.get<ue_specific_s_>();
     }
     common_s_&      set_common();
     ue_specific_s_& set_ue_specific();
 
   private:
-    types                                      type_;
-    choice_buffer_t<common_s_, ue_specific_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<search_space_type_c_, types, choice_buffer_t<common_s_, ue_specific_s_>> c;
   };
 
   // member variables
@@ -3275,10 +2890,7 @@ struct search_space_s {
   nrof_candidates_s_                        nrof_candidates;
   search_space_type_c_                      search_space_type;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SearchSpaceExt-r16 ::= SEQUENCE
@@ -3289,42 +2901,37 @@ struct search_space_ext_r16_s {
         struct nrof_candidates_ci_r16_s_ {
           struct aggregation_level1_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level1_r16_e_ = enumerated<aggregation_level1_r16_opts>;
           struct aggregation_level2_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level2_r16_e_ = enumerated<aggregation_level2_r16_opts>;
           struct aggregation_level4_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level4_r16_e_ = enumerated<aggregation_level4_r16_opts>;
           struct aggregation_level8_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level8_r16_e_ = enumerated<aggregation_level8_r16_opts>;
           struct aggregation_level16_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level16_r16_e_ = enumerated<aggregation_level16_r16_opts>;
 
@@ -3342,7 +2949,6 @@ struct search_space_ext_r16_s {
         };
 
         // member variables
-        bool                      ext = false;
         nrof_candidates_ci_r16_s_ nrof_candidates_ci_r16;
         // ...
       };
@@ -3350,42 +2956,37 @@ struct search_space_ext_r16_s {
         struct nrof_candidates_iab_r16_s_ {
           struct aggregation_level1_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level1_r16_e_ = enumerated<aggregation_level1_r16_opts>;
           struct aggregation_level2_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level2_r16_e_ = enumerated<aggregation_level2_r16_opts>;
           struct aggregation_level4_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level4_r16_e_ = enumerated<aggregation_level4_r16_opts>;
           struct aggregation_level8_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level8_r16_e_ = enumerated<aggregation_level8_r16_opts>;
           struct aggregation_level16_r16_opts {
             enum options { n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level16_r16_e_ = enumerated<aggregation_level16_r16_opts>;
 
@@ -3403,17 +3004,14 @@ struct search_space_ext_r16_s {
         };
 
         // member variables
-        bool                       ext = false;
         nrof_candidates_iab_r16_s_ nrof_candidates_iab_r16;
         // ...
       };
       struct dci_format2_6_r16_s_ {
-        bool ext = false;
         // ...
       };
 
       // member variables
-      bool                 ext                       = false;
       bool                 dci_format2_4_r16_present = false;
       bool                 dci_format2_5_r16_present = false;
       bool                 dci_format2_6_r16_present = false;
@@ -3437,10 +3035,7 @@ struct search_space_ext_r16_s {
   search_space_group_id_list_r16_l_ search_space_group_id_list_r16;
   fixed_bitstring<5>                freq_monitor_locations_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SearchSpaceExt-v1700 ::= SEQUENCE
@@ -3448,83 +3043,74 @@ struct search_space_ext_v1700_s {
   struct monitoring_slot_periodicity_and_offset_v1710_c_ {
     struct types_opts {
       enum options { sl32, sl64, sl128, sl5120, sl10240, sl20480, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    monitoring_slot_periodicity_and_offset_v1710_c_() = default;
-    monitoring_slot_periodicity_and_offset_v1710_c_(const monitoring_slot_periodicity_and_offset_v1710_c_& other);
-    monitoring_slot_periodicity_and_offset_v1710_c_&
-    operator=(const monitoring_slot_periodicity_and_offset_v1710_c_& other);
-    ~monitoring_slot_periodicity_and_offset_v1710_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& sl32()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      sl32()
     {
-      assert_choice_type(types::sl32, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl32, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     uint8_t& sl64()
     {
-      assert_choice_type(types::sl64, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl64, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     uint8_t& sl128()
     {
-      assert_choice_type(types::sl128, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl128, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     uint16_t& sl5120()
     {
-      assert_choice_type(types::sl5120, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl5120, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     uint16_t& sl10240()
     {
-      assert_choice_type(types::sl10240, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl10240, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     uint16_t& sl20480()
     {
-      assert_choice_type(types::sl20480, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl20480, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     const uint8_t& sl32() const
     {
-      assert_choice_type(types::sl32, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl32, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     const uint8_t& sl64() const
     {
-      assert_choice_type(types::sl64, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl64, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     const uint8_t& sl128() const
     {
-      assert_choice_type(types::sl128, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl128, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint8_t>();
     }
     const uint16_t& sl5120() const
     {
-      assert_choice_type(types::sl5120, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl5120, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     const uint16_t& sl10240() const
     {
-      assert_choice_type(types::sl10240, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl10240, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     const uint16_t& sl20480() const
     {
-      assert_choice_type(types::sl20480, type_, "monitoringSlotPeriodicityAndOffset-v1710");
+      assert_choice_type(types::sl20480, c.type, "monitoringSlotPeriodicityAndOffset-v1710");
       return c.get<uint16_t>();
     }
     uint8_t&  set_sl32();
@@ -3535,103 +3121,85 @@ struct search_space_ext_v1700_s {
     uint16_t& set_sl20480();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::
+        choice_storage<monitoring_slot_periodicity_and_offset_v1710_c_, types, choice_buffer_t<uint16_t, uint8_t>>
+            c;
   };
   struct monitoring_slots_within_slot_group_r17_c_ {
     struct types_opts {
       enum options { slot_group_len4_r17, slot_group_len8_r17, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    monitoring_slots_within_slot_group_r17_c_() = default;
-    monitoring_slots_within_slot_group_r17_c_(const monitoring_slots_within_slot_group_r17_c_& other);
-    monitoring_slots_within_slot_group_r17_c_& operator=(const monitoring_slots_within_slot_group_r17_c_& other);
-    ~monitoring_slots_within_slot_group_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<4>& slot_group_len4_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<4>&                           slot_group_len4_r17()
     {
-      assert_choice_type(types::slot_group_len4_r17, type_, "monitoringSlotsWithinSlotGroup-r17");
+      assert_choice_type(types::slot_group_len4_r17, c.type, "monitoringSlotsWithinSlotGroup-r17");
       return c.get<fixed_bitstring<4>>();
     }
     fixed_bitstring<8>& slot_group_len8_r17()
     {
-      assert_choice_type(types::slot_group_len8_r17, type_, "monitoringSlotsWithinSlotGroup-r17");
+      assert_choice_type(types::slot_group_len8_r17, c.type, "monitoringSlotsWithinSlotGroup-r17");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<4>& slot_group_len4_r17() const
     {
-      assert_choice_type(types::slot_group_len4_r17, type_, "monitoringSlotsWithinSlotGroup-r17");
+      assert_choice_type(types::slot_group_len4_r17, c.type, "monitoringSlotsWithinSlotGroup-r17");
       return c.get<fixed_bitstring<4>>();
     }
     const fixed_bitstring<8>& slot_group_len8_r17() const
     {
-      assert_choice_type(types::slot_group_len8_r17, type_, "monitoringSlotsWithinSlotGroup-r17");
+      assert_choice_type(types::slot_group_len8_r17, c.type, "monitoringSlotsWithinSlotGroup-r17");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<4>& set_slot_group_len4_r17();
     fixed_bitstring<8>& set_slot_group_len8_r17();
 
   private:
-    types                               type_;
-    choice_buffer_t<fixed_bitstring<8>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<monitoring_slots_within_slot_group_r17_c_, types, choice_buffer_t<fixed_bitstring<8>>>
+        c;
   };
   struct search_space_type_r17_s_ {
     struct common_r17_s_ {
       struct dci_format4_0_r17_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format4_1_r17_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format4_2_r17_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format4_1_and_format4_2_r17_s_ {
-        bool ext = false;
         // ...
       };
       struct dci_format2_7_r17_s_ {
         struct nrof_candidates_pei_r17_s_ {
           struct aggregation_level4_r17_opts {
             enum options { n0, n1, n2, n3, n4, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level4_r17_e_ = enumerated<aggregation_level4_r17_opts>;
           struct aggregation_level8_r17_opts {
             enum options { n0, n1, n2, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level8_r17_e_ = enumerated<aggregation_level8_r17_opts>;
           struct aggregation_level16_r17_opts {
             enum options { n0, n1, nulltype } value;
-            typedef uint8_t number_type;
 
-            const char* to_string() const;
-            uint8_t     to_number() const;
+            static const asn1::table::enum_desc desc;
+            uint8_t                             to_number() const;
           };
           using aggregation_level16_r17_e_ = enumerated<aggregation_level16_r17_opts>;
 
@@ -3645,7 +3213,6 @@ struct search_space_ext_v1700_s {
         };
 
         // member variables
-        bool                       ext = false;
         nrof_candidates_pei_r17_s_ nrof_candidates_pei_r17;
         // ...
       };
@@ -3681,10 +3248,7 @@ struct search_space_ext_v1700_s {
   search_space_group_id_list_r17_l_               search_space_group_id_list_r17;
   uint8_t                                         search_space_linking_id_r17 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SearchSpaceExt-v1800 ::= SEQUENCE
@@ -3692,12 +3256,10 @@ struct search_space_ext_v1800_s {
   struct search_space_type_r18_c_ {
     struct common_r18_s_ {
       struct dci_format2_9_r18_s_ {
-        bool ext = false;
         // ...
       };
 
       // member variables
-      bool                 ext                       = false;
       bool                 dci_format2_9_r18_present = false;
       dci_format2_9_r18_s_ dci_format2_9_r18;
       // ...
@@ -3706,12 +3268,11 @@ struct search_space_ext_v1800_s {
       struct dci_formats_mc_r18_opts {
         enum options { formats0_neg3, formats1_neg3, formats0_neg3_and_neg1_neg3, nulltype } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using dci_formats_mc_r18_e_ = enumerated<dci_formats_mc_r18_opts>;
 
       // member variables
-      bool                  ext                        = false;
       bool                  dci_formats_mc_r18_present = false;
       dci_formats_mc_r18_e_ dci_formats_mc_r18;
       // ...
@@ -3719,59 +3280,46 @@ struct search_space_ext_v1800_s {
     struct types_opts {
       enum options { common_r18, ue_specific_r18, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    search_space_type_r18_c_() = default;
-    search_space_type_r18_c_(const search_space_type_r18_c_& other);
-    search_space_type_r18_c_& operator=(const search_space_type_r18_c_& other);
-    ~search_space_type_r18_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    common_r18_s_& common_r18()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    common_r18_s_&                                common_r18()
     {
-      assert_choice_type(types::common_r18, type_, "searchSpaceType-r18");
+      assert_choice_type(types::common_r18, c.type, "searchSpaceType-r18");
       return c.get<common_r18_s_>();
     }
     ue_specific_r18_s_& ue_specific_r18()
     {
-      assert_choice_type(types::ue_specific_r18, type_, "searchSpaceType-r18");
+      assert_choice_type(types::ue_specific_r18, c.type, "searchSpaceType-r18");
       return c.get<ue_specific_r18_s_>();
     }
     const common_r18_s_& common_r18() const
     {
-      assert_choice_type(types::common_r18, type_, "searchSpaceType-r18");
+      assert_choice_type(types::common_r18, c.type, "searchSpaceType-r18");
       return c.get<common_r18_s_>();
     }
     const ue_specific_r18_s_& ue_specific_r18() const
     {
-      assert_choice_type(types::ue_specific_r18, type_, "searchSpaceType-r18");
+      assert_choice_type(types::ue_specific_r18, c.type, "searchSpaceType-r18");
       return c.get<ue_specific_r18_s_>();
     }
     common_r18_s_&      set_common_r18();
     ue_specific_r18_s_& set_ue_specific_r18();
 
   private:
-    types                                              type_;
-    choice_buffer_t<common_r18_s_, ue_specific_r18_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<search_space_type_r18_c_, types, choice_buffer_t<common_r18_s_, ue_specific_r18_s_>> c;
   };
 
   // member variables
   bool                     search_space_type_r18_present = false;
   search_space_type_r18_c_ search_space_type_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDCCH-ConfigCommon ::= SEQUENCE
@@ -3800,42 +3348,35 @@ struct pdcch_cfg_common_s {
         nulltype
       } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    first_pdcch_monitoring_occasion_of_po_c_() = default;
-    first_pdcch_monitoring_occasion_of_po_c_(const first_pdcch_monitoring_occasion_of_po_c_& other);
-    first_pdcch_monitoring_occasion_of_po_c_& operator=(const first_pdcch_monitoring_occasion_of_po_c_& other);
-    ~first_pdcch_monitoring_occasion_of_po_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    scs15_kh_zone_t_l_& scs15_kh_zone_t()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    scs15_kh_zone_t_l_&                           scs15_kh_zone_t()
     {
-      assert_choice_type(types::scs15_kh_zone_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs15_kh_zone_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs15_kh_zone_t_l_>();
     }
     scs30_kh_zone_t_scs15_kh_zhalf_t_l_& scs30_kh_zone_t_scs15_kh_zhalf_t()
     {
-      assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs30_kh_zone_t_scs15_kh_zhalf_t_l_>();
     }
     scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_& scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t()
     {
       assert_choice_type(
-          types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+          types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>();
     }
     scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_&
     scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t()
     {
       assert_choice_type(types::scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_>();
     }
@@ -3843,7 +3384,7 @@ struct pdcch_cfg_common_s {
     scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t()
     {
       assert_choice_type(types::scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_>();
     }
@@ -3851,43 +3392,43 @@ struct pdcch_cfg_common_s {
     scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t()
     {
       assert_choice_type(types::scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_>();
     }
     scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_& scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t()
     {
       assert_choice_type(
-          types::scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+          types::scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_>();
     }
     scs120_kh_zone_sixteenth_t_l_& scs120_kh_zone_sixteenth_t()
     {
-      assert_choice_type(types::scs120_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs120_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_sixteenth_t_l_>();
     }
     const scs15_kh_zone_t_l_& scs15_kh_zone_t() const
     {
-      assert_choice_type(types::scs15_kh_zone_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs15_kh_zone_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs15_kh_zone_t_l_>();
     }
     const scs30_kh_zone_t_scs15_kh_zhalf_t_l_& scs30_kh_zone_t_scs15_kh_zhalf_t() const
     {
-      assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs30_kh_zone_t_scs15_kh_zhalf_t_l_>();
     }
     const scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_&
     scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t() const
     {
       assert_choice_type(
-          types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+          types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>();
     }
     const scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_&
     scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t() const
     {
       assert_choice_type(types::scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_>();
     }
@@ -3895,7 +3436,7 @@ struct pdcch_cfg_common_s {
     scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t() const
     {
       assert_choice_type(types::scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_>();
     }
@@ -3903,7 +3444,7 @@ struct pdcch_cfg_common_s {
     scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t() const
     {
       assert_choice_type(types::scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t,
-                         type_,
+                         c.type,
                          "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_>();
     }
@@ -3911,12 +3452,12 @@ struct pdcch_cfg_common_s {
     scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t() const
     {
       assert_choice_type(
-          types::scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+          types::scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_>();
     }
     const scs120_kh_zone_sixteenth_t_l_& scs120_kh_zone_sixteenth_t() const
     {
-      assert_choice_type(types::scs120_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO");
+      assert_choice_type(types::scs120_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO");
       return c.get<scs120_kh_zone_sixteenth_t_l_>();
     }
     scs15_kh_zone_t_l_&                                      set_scs15_kh_zone_t();
@@ -3932,67 +3473,57 @@ struct pdcch_cfg_common_s {
     scs120_kh_zone_sixteenth_t_l_&                        set_scs120_kh_zone_sixteenth_t();
 
   private:
-    types type_;
-    choice_buffer_t<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_,
-                    scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_,
-                    scs120_kh_zone_sixteenth_t_l_,
-                    scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_,
-                    scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_,
-                    scs15_kh_zone_t_l_,
-                    scs30_kh_zone_t_scs15_kh_zhalf_t_l_,
-                    scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>
+    asn1::table::choice_storage<
+        first_pdcch_monitoring_occasion_of_po_c_,
+        types,
+        choice_buffer_t<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_,
+                        scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_,
+                        scs120_kh_zone_sixteenth_t_l_,
+                        scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_,
+                        scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_,
+                        scs15_kh_zone_t_l_,
+                        scs30_kh_zone_t_scs15_kh_zhalf_t_l_,
+                        scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>>
         c;
-
-    void destroy_();
   };
   using common_search_space_list_ext_r16_l_ = dyn_array<search_space_ext_r16_s>;
   struct sdt_search_space_r17_c_ {
     struct types_opts {
       enum options { new_search_space, existing_search_space, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    sdt_search_space_r17_c_() = default;
-    sdt_search_space_r17_c_(const sdt_search_space_r17_c_& other);
-    sdt_search_space_r17_c_& operator=(const sdt_search_space_r17_c_& other);
-    ~sdt_search_space_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    search_space_s& new_search_space()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    search_space_s&                               new_search_space()
     {
-      assert_choice_type(types::new_search_space, type_, "sdt-SearchSpace-r17");
+      assert_choice_type(types::new_search_space, c.type, "sdt-SearchSpace-r17");
       return c.get<search_space_s>();
     }
     uint8_t& existing_search_space()
     {
-      assert_choice_type(types::existing_search_space, type_, "sdt-SearchSpace-r17");
+      assert_choice_type(types::existing_search_space, c.type, "sdt-SearchSpace-r17");
       return c.get<uint8_t>();
     }
     const search_space_s& new_search_space() const
     {
-      assert_choice_type(types::new_search_space, type_, "sdt-SearchSpace-r17");
+      assert_choice_type(types::new_search_space, c.type, "sdt-SearchSpace-r17");
       return c.get<search_space_s>();
     }
     const uint8_t& existing_search_space() const
     {
-      assert_choice_type(types::existing_search_space, type_, "sdt-SearchSpace-r17");
+      assert_choice_type(types::existing_search_space, c.type, "sdt-SearchSpace-r17");
       return c.get<uint8_t>();
     }
     search_space_s& set_new_search_space();
     uint8_t&        set_existing_search_space();
 
   private:
-    types                           type_;
-    choice_buffer_t<search_space_s> c;
-
-    void destroy_();
+    asn1::table::choice_storage<sdt_search_space_r17_c_, types, choice_buffer_t<search_space_s, uint8_t>> c;
   };
   using common_search_space_list_ext2_r17_l_ = dyn_array<search_space_ext_v1700_s>;
   struct first_pdcch_monitoring_occasion_of_po_v1710_c_ {
@@ -4001,50 +3532,42 @@ struct pdcch_cfg_common_s {
     struct types_opts {
       enum options { scs480_kh_zone_eighth_t, scs480_kh_zone_sixteenth_t, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    first_pdcch_monitoring_occasion_of_po_v1710_c_() = default;
-    first_pdcch_monitoring_occasion_of_po_v1710_c_(const first_pdcch_monitoring_occasion_of_po_v1710_c_& other);
-    first_pdcch_monitoring_occasion_of_po_v1710_c_&
-    operator=(const first_pdcch_monitoring_occasion_of_po_v1710_c_& other);
-    ~first_pdcch_monitoring_occasion_of_po_v1710_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    scs480_kh_zone_eighth_t_l_& scs480_kh_zone_eighth_t()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    scs480_kh_zone_eighth_t_l_&                   scs480_kh_zone_eighth_t()
     {
-      assert_choice_type(types::scs480_kh_zone_eighth_t, type_, "firstPDCCH-MonitoringOccasionOfPO-v1710");
+      assert_choice_type(types::scs480_kh_zone_eighth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO-v1710");
       return c.get<scs480_kh_zone_eighth_t_l_>();
     }
     scs480_kh_zone_sixteenth_t_l_& scs480_kh_zone_sixteenth_t()
     {
-      assert_choice_type(types::scs480_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO-v1710");
+      assert_choice_type(types::scs480_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO-v1710");
       return c.get<scs480_kh_zone_sixteenth_t_l_>();
     }
     const scs480_kh_zone_eighth_t_l_& scs480_kh_zone_eighth_t() const
     {
-      assert_choice_type(types::scs480_kh_zone_eighth_t, type_, "firstPDCCH-MonitoringOccasionOfPO-v1710");
+      assert_choice_type(types::scs480_kh_zone_eighth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO-v1710");
       return c.get<scs480_kh_zone_eighth_t_l_>();
     }
     const scs480_kh_zone_sixteenth_t_l_& scs480_kh_zone_sixteenth_t() const
     {
-      assert_choice_type(types::scs480_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPO-v1710");
+      assert_choice_type(types::scs480_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPO-v1710");
       return c.get<scs480_kh_zone_sixteenth_t_l_>();
     }
     scs480_kh_zone_eighth_t_l_&    set_scs480_kh_zone_eighth_t();
     scs480_kh_zone_sixteenth_t_l_& set_scs480_kh_zone_sixteenth_t();
 
   private:
-    types                                                                      type_;
-    choice_buffer_t<scs480_kh_zone_eighth_t_l_, scs480_kh_zone_sixteenth_t_l_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<first_pdcch_monitoring_occasion_of_po_v1710_c_,
+                                types,
+                                choice_buffer_t<scs480_kh_zone_eighth_t_l_, scs480_kh_zone_sixteenth_t_l_>>
+        c;
   };
   struct pei_cfg_bwp_r17_s_ {
     struct first_pdcch_monitoring_occasion_of_pei_o_r17_c_ {
@@ -4076,36 +3599,28 @@ struct pdcch_cfg_common_s {
           nulltype
         } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using types = enumerated<types_opts>;
 
-      // choice methods
-      first_pdcch_monitoring_occasion_of_pei_o_r17_c_() = default;
-      first_pdcch_monitoring_occasion_of_pei_o_r17_c_(const first_pdcch_monitoring_occasion_of_pei_o_r17_c_& other);
-      first_pdcch_monitoring_occasion_of_pei_o_r17_c_&
-      operator=(const first_pdcch_monitoring_occasion_of_pei_o_r17_c_& other);
-      ~first_pdcch_monitoring_occasion_of_pei_o_r17_c_() { destroy_(); }
-      void          set(types::options e = types::nulltype);
-      types         type() const { return type_; }
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
-      // getters
-      scs15_kh_zone_t_l_& scs15_kh_zone_t()
+      static const asn1::table::choice_storage_desc storage_desc;
+      void                                          set(types::options e = types::nulltype) { c.set(e); }
+      types                                         type() const { return c.type; }
+      static const asn1::table::choice_desc         desc;
+      scs15_kh_zone_t_l_&                           scs15_kh_zone_t()
       {
-        assert_choice_type(types::scs15_kh_zone_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs15_kh_zone_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs15_kh_zone_t_l_>();
       }
       scs30_kh_zone_t_scs15_kh_zhalf_t_l_& scs30_kh_zone_t_scs15_kh_zhalf_t()
       {
-        assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs30_kh_zone_t_scs15_kh_zhalf_t_l_>();
       }
       scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_& scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t()
       {
         assert_choice_type(types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>();
       }
@@ -4113,7 +3628,7 @@ struct pdcch_cfg_common_s {
       scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t()
       {
         assert_choice_type(types::scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_>();
       }
@@ -4122,7 +3637,7 @@ struct pdcch_cfg_common_s {
       {
         assert_choice_type(
             types::scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t,
-            type_,
+            c.type,
             "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_>();
       }
@@ -4131,7 +3646,7 @@ struct pdcch_cfg_common_s {
       {
         assert_choice_type(
             types::scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t,
-            type_,
+            c.type,
             "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_>();
       }
@@ -4139,41 +3654,41 @@ struct pdcch_cfg_common_s {
       scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t()
       {
         assert_choice_type(types::scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_>();
       }
       scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_& scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t()
       {
         assert_choice_type(
-            types::scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+            types::scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_>();
       }
       scs480_kh_zone_eighth_t_l_& scs480_kh_zone_eighth_t()
       {
-        assert_choice_type(types::scs480_kh_zone_eighth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs480_kh_zone_eighth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_eighth_t_l_>();
       }
       scs480_kh_zone_sixteenth_t_l_& scs480_kh_zone_sixteenth_t()
       {
-        assert_choice_type(types::scs480_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs480_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_sixteenth_t_l_>();
       }
       const scs15_kh_zone_t_l_& scs15_kh_zone_t() const
       {
-        assert_choice_type(types::scs15_kh_zone_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs15_kh_zone_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs15_kh_zone_t_l_>();
       }
       const scs30_kh_zone_t_scs15_kh_zhalf_t_l_& scs30_kh_zone_t_scs15_kh_zhalf_t() const
       {
-        assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs30_kh_zone_t_scs15_kh_zhalf_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs30_kh_zone_t_scs15_kh_zhalf_t_l_>();
       }
       const scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_&
       scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t() const
       {
         assert_choice_type(types::scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>();
       }
@@ -4181,7 +3696,7 @@ struct pdcch_cfg_common_s {
       scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t() const
       {
         assert_choice_type(types::scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_>();
       }
@@ -4190,7 +3705,7 @@ struct pdcch_cfg_common_s {
       {
         assert_choice_type(
             types::scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t,
-            type_,
+            c.type,
             "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_>();
       }
@@ -4199,7 +3714,7 @@ struct pdcch_cfg_common_s {
       {
         assert_choice_type(
             types::scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t,
-            type_,
+            c.type,
             "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_>();
       }
@@ -4207,24 +3722,24 @@ struct pdcch_cfg_common_s {
       scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t() const
       {
         assert_choice_type(types::scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t,
-                           type_,
+                           c.type,
                            "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_>();
       }
       const scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_& scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t() const
       {
         assert_choice_type(
-            types::scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+            types::scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_>();
       }
       const scs480_kh_zone_eighth_t_l_& scs480_kh_zone_eighth_t() const
       {
-        assert_choice_type(types::scs480_kh_zone_eighth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs480_kh_zone_eighth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_eighth_t_l_>();
       }
       const scs480_kh_zone_sixteenth_t_l_& scs480_kh_zone_sixteenth_t() const
       {
-        assert_choice_type(types::scs480_kh_zone_sixteenth_t, type_, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
+        assert_choice_type(types::scs480_kh_zone_sixteenth_t, c.type, "firstPDCCH-MonitoringOccasionOfPEI-O-r17");
         return c.get<scs480_kh_zone_sixteenth_t_l_>();
       }
       scs15_kh_zone_t_l_&                  set_scs15_kh_zone_t();
@@ -4244,20 +3759,20 @@ struct pdcch_cfg_common_s {
       scs480_kh_zone_sixteenth_t_l_&                      set_scs480_kh_zone_sixteenth_t();
 
     private:
-      types type_;
-      choice_buffer_t<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_,
-                      scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_,
-                      scs15_kh_zone_t_l_,
-                      scs30_kh_zone_t_scs15_kh_zhalf_t_l_,
-                      scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_,
-                      scs480_kh_zone_eighth_t_l_,
-                      scs480_kh_zone_sixteenth_t_l_,
-                      scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_,
-                      scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_,
-                      scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>
+      asn1::table::choice_storage<
+          first_pdcch_monitoring_occasion_of_pei_o_r17_c_,
+          types,
+          choice_buffer_t<scs120_kh_zhalf_t_scs60_kh_zquarter_t_scs30_kh_zone_eighth_t_scs15_kh_zone_sixteenth_t_l_,
+                          scs120_kh_zone_t_scs60_kh_zhalf_t_scs30_kh_zquarter_t_scs15_kh_zone_eighth_t_l_,
+                          scs15_kh_zone_t_l_,
+                          scs30_kh_zone_t_scs15_kh_zhalf_t_l_,
+                          scs480_kh_zhalf_t_scs120_kh_zone_eighth_t_scs60_kh_zone_sixteenth_t_l_,
+                          scs480_kh_zone_eighth_t_l_,
+                          scs480_kh_zone_sixteenth_t_l_,
+                          scs480_kh_zone_t_scs120_kh_zquarter_t_scs60_kh_zone_eighth_t_scs30_kh_zone_sixteenth_t_l_,
+                          scs480_kh_zquarter_t_scs120_kh_zone_sixteenth_t_l_,
+                          scs60_kh_zone_t_scs30_kh_zhalf_t_scs15_kh_zquarter_t_l_>>
           c;
-
-      void destroy_();
     };
 
     // member variables
@@ -4266,16 +3781,14 @@ struct pdcch_cfg_common_s {
   };
   struct apply_indicated_tci_state_r18_opts {
     enum options { first, second, both, none, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using apply_indicated_tci_state_r18_e_    = enumerated<apply_indicated_tci_state_r18_opts>;
   using common_search_space_list_ext_r18_l_ = dyn_array<search_space_ext_v1800_s>;
 
   // member variables
-  bool                        ext                                 = false;
   bool                        coreset_zero_present                = false;
   bool                        common_coreset_present              = false;
   bool                        search_space_zero_present           = false;
@@ -4316,10 +3829,7 @@ struct pdcch_cfg_common_s {
   uint8_t                                       search_space_multicast_mcch_r18 = 0;
   uint8_t                                       search_space_multicast_mtch_r18 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-TimeDomainResourceAllocation ::= SEQUENCE
@@ -4327,7 +3837,7 @@ struct pdsch_time_domain_res_alloc_s {
   struct map_type_opts {
     enum options { type_a, type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_type_e_ = enumerated<map_type_opts>;
 
@@ -4337,10 +3847,7 @@ struct pdsch_time_domain_res_alloc_s {
   map_type_e_ map_type;
   uint8_t     start_symbol_and_len = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-TimeDomainResourceAllocationList ::= SEQUENCE (SIZE (1..16)) OF PDSCH-TimeDomainResourceAllocation
@@ -4348,19 +3855,14 @@ using pdsch_time_domain_res_alloc_list_l = dyn_array<pdsch_time_domain_res_alloc
 
 // PDSCH-ConfigCommon ::= SEQUENCE
 struct pdsch_cfg_common_s {
-  bool                               ext = false;
   pdsch_time_domain_res_alloc_list_l pdsch_time_domain_alloc_list;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-DownlinkCommon ::= SEQUENCE
 struct bwp_dl_common_s {
-  bool                                ext                      = false;
   bool                                pdcch_cfg_common_present = false;
   bool                                pdsch_cfg_common_present = false;
   bwp_s                               generic_params;
@@ -4368,10 +3870,7 @@ struct bwp_dl_common_s {
   setup_release_c<pdsch_cfg_common_s> pdsch_cfg_common;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-TimeDomainResourceAllocation ::= SEQUENCE
@@ -4379,7 +3878,7 @@ struct pusch_time_domain_res_alloc_s {
   struct map_type_opts {
     enum options { type_a, type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_type_e_ = enumerated<map_type_opts>;
 
@@ -4389,10 +3888,7 @@ struct pusch_time_domain_res_alloc_s {
   map_type_e_ map_type;
   uint8_t     start_symbol_and_len = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-TimeDomainResourceAllocationList ::= SEQUENCE (SIZE (1..16)) OF PUSCH-TimeDomainResourceAllocation
@@ -4400,7 +3896,6 @@ using pusch_time_domain_res_alloc_list_l = dyn_array<pusch_time_domain_res_alloc
 
 // PUSCH-ConfigCommon ::= SEQUENCE
 struct pusch_cfg_common_s {
-  bool                               ext                                           = false;
   bool                               group_hop_enabled_transform_precoding_present = false;
   bool                               msg3_delta_preamb_present                     = false;
   bool                               p0_nominal_with_grant_present                 = false;
@@ -4409,10 +3904,7 @@ struct pusch_cfg_common_s {
   int16_t                            p0_nominal_with_grant = -202;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-ConfigCommon ::= SEQUENCE
@@ -4420,26 +3912,24 @@ struct pucch_cfg_common_s {
   struct pucch_group_hop_opts {
     enum options { neither, enable, disable, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using pucch_group_hop_e_ = enumerated<pucch_group_hop_opts>;
   struct intra_slot_fh_r17_opts {
     enum options { from_lower_edge, from_upper_edge, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using intra_slot_fh_r17_e_ = enumerated<intra_slot_fh_r17_opts>;
   struct add_prb_offset_r17_opts {
     enum options { n2, n3, n4, n6, n8, n9, n10, n12, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using add_prb_offset_r17_e_ = enumerated<add_prb_offset_r17_opts>;
 
   // member variables
-  bool               ext                      = false;
   bool               pucch_res_common_present = false;
   bool               hop_id_present           = false;
   bool               p0_nominal_present       = false;
@@ -4458,19 +3948,15 @@ struct pucch_cfg_common_s {
   uint8_t               pucch_res_common_red_cap_r17 = 0;
   add_prb_offset_r17_e_ add_prb_offset_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // NumberOfMsg3-Repetitions-r17 ::= ENUMERATED
 struct nof_msg3_repeats_r17_opts {
   enum options { n1, n2, n3, n4, n7, n8, n12, n16, nulltype } value;
-  typedef uint8_t number_type;
 
-  const char* to_string() const;
-  uint8_t     to_number() const;
+  static const asn1::table::enum_desc desc;
+  uint8_t                             to_number() const;
 };
 using nof_msg3_repeats_r17_e = enumerated<nof_msg3_repeats_r17_opts>;
 
@@ -4478,72 +3964,63 @@ using nof_msg3_repeats_r17_e = enumerated<nof_msg3_repeats_r17_opts>;
 struct rach_cfg_two_ta_r18_s {
   struct ssb_per_rach_occasion_r18_opts {
     enum options { one_eighth, one_fourth, one_half, one, two, four, eight, sixteen, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using ssb_per_rach_occasion_r18_e_ = enumerated<ssb_per_rach_occasion_r18_opts>;
   struct prach_root_seq_idx_r18_c_ {
     struct types_opts {
       enum options { l839, l139, l571, l1151, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    prach_root_seq_idx_r18_c_() = default;
-    prach_root_seq_idx_r18_c_(const prach_root_seq_idx_r18_c_& other);
-    prach_root_seq_idx_r18_c_& operator=(const prach_root_seq_idx_r18_c_& other);
-    ~prach_root_seq_idx_r18_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint16_t& l839()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint16_t&                                     l839()
     {
-      assert_choice_type(types::l839, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l839, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     uint8_t& l139()
     {
-      assert_choice_type(types::l139, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l139, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint8_t>();
     }
     uint16_t& l571()
     {
-      assert_choice_type(types::l571, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l571, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     uint16_t& l1151()
     {
-      assert_choice_type(types::l1151, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l1151, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     const uint16_t& l839() const
     {
-      assert_choice_type(types::l839, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l839, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     const uint8_t& l139() const
     {
-      assert_choice_type(types::l139, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l139, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint8_t>();
     }
     const uint16_t& l571() const
     {
-      assert_choice_type(types::l571, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l571, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     const uint16_t& l1151() const
     {
-      assert_choice_type(types::l1151, type_, "prach-RootSequenceIndex-r18");
+      assert_choice_type(types::l1151, c.type, "prach-RootSequenceIndex-r18");
       return c.get<uint16_t>();
     }
     uint16_t& set_l839();
@@ -4552,20 +4029,16 @@ struct rach_cfg_two_ta_r18_s {
     uint16_t& set_l1151();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<prach_root_seq_idx_r18_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct two_ta_restricted_set_cfg_r18_opts {
     enum options { unrestricted_set, restricted_set_type_a, restricted_set_type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using two_ta_restricted_set_cfg_r18_e_ = enumerated<two_ta_restricted_set_cfg_r18_opts>;
 
   // member variables
-  bool                         ext                                 = false;
   bool                         ssb_per_rach_occasion_r18_present   = false;
   bool                         msg1_subcarrier_spacing_r18_present = false;
   uint8_t                      add_pci_and_rach_idx_r18            = 1;
@@ -4578,10 +4051,7 @@ struct rach_cfg_two_ta_r18_s {
   bool                             two_ta_restricted_set_cfg_r18_present = false;
   two_ta_restricted_set_cfg_r18_e_ two_ta_restricted_set_cfg_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-UplinkCommon ::= SEQUENCE
@@ -4592,15 +4062,13 @@ struct bwp_ul_common_s {
   using add_rach_per_pci_to_release_list_r18_l_ = bounded_array<uint8_t, 7>;
   struct preamb_trans_max_msg1_repeat_r18_opts {
     enum options { n1, n2, n4, n6, n8, n10, n20, n50, n100, n200, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using preamb_trans_max_msg1_repeat_r18_e_ = enumerated<preamb_trans_max_msg1_repeat_r18_opts>;
 
   // member variables
-  bool                                ext                      = false;
   bool                                rach_cfg_common_present  = false;
   bool                                pusch_cfg_common_present = false;
   bool                                pucch_cfg_common_present = false;
@@ -4633,10 +4101,7 @@ struct bwp_ul_common_s {
   uint8_t                                           rsrp_thres_msg1_repeat_num8_r18 = 0;
   preamb_trans_max_msg1_repeat_r18_e_               preamb_trans_max_msg1_repeat_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BFR-CSIRS-Resource ::= SEQUENCE
@@ -4644,30 +4109,22 @@ struct bfr_csi_rs_res_s {
   using ra_occasion_list_l_ = dyn_array<uint16_t>;
 
   // member variables
-  bool                ext                   = false;
   bool                ra_preamb_idx_present = false;
   uint8_t             csi_rs                = 0;
   ra_occasion_list_l_ ra_occasion_list;
   uint8_t             ra_preamb_idx = 0;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BFR-SSB-Resource ::= SEQUENCE
 struct bfr_ssb_res_s {
-  bool    ext           = false;
   uint8_t ssb           = 0;
   uint8_t ra_preamb_idx = 0;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // INT-ConfigurationPerServingCell ::= SEQUENCE
@@ -4675,41 +4132,32 @@ struct int_cfg_per_serving_cell_s {
   uint8_t serving_cell_id = 0;
   uint8_t position_in_dci = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DownlinkPreemption ::= SEQUENCE
 struct dl_preemption_s {
   struct time_freq_set_opts {
     enum options { set0, set1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using time_freq_set_e_            = enumerated<time_freq_set_opts>;
   using int_cfg_per_serving_cell_l_ = dyn_array<int_cfg_per_serving_cell_s>;
 
   // member variables
-  bool                        ext      = false;
   uint32_t                    int_rnti = 0;
   time_freq_set_e_            time_freq_set;
   uint8_t                     dci_payload_size = 0;
   int_cfg_per_serving_cell_l_ int_cfg_per_serving_cell;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-TPC-CommandConfig ::= SEQUENCE
 struct pusch_tpc_cmd_cfg_s {
-  bool    ext                 = false;
   bool    tpc_idx_present     = false;
   bool    tpc_idx_sul_present = false;
   bool    target_cell_present = false;
@@ -4718,15 +4166,11 @@ struct pusch_tpc_cmd_cfg_s {
   uint8_t target_cell         = 0;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-TPC-CommandConfig ::= SEQUENCE
 struct pucch_tpc_cmd_cfg_s {
-  bool    ext                         = false;
   bool    tpc_idx_pcell_present       = false;
   bool    tpc_idx_pucch_scell_present = false;
   uint8_t tpc_idx_pcell               = 1;
@@ -4738,15 +4182,11 @@ struct pucch_tpc_cmd_cfg_s {
   uint8_t tpc_idx_pucch_s_scell_r17                               = 1;
   uint8_t tpc_idx_pucch_s_scell_secondary_pucch_group_r17         = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRS-TPC-CommandConfig ::= SEQUENCE
 struct srs_tpc_cmd_cfg_s {
-  bool    ext                            = false;
   bool    start_bit_of_format2_3_present = false;
   bool    field_type_format2_3_present   = false;
   uint8_t start_bit_of_format2_3         = 1;
@@ -4756,42 +4196,35 @@ struct srs_tpc_cmd_cfg_s {
   bool    start_bit_of_format2_3_sul_present = false;
   uint8_t start_bit_of_format2_3_sul         = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CI-ConfigurationPerServingCell-r16 ::= SEQUENCE
 struct ci_cfg_per_serving_cell_r16_s {
   struct ci_payload_size_r16_opts {
     enum options { n1, n2, n4, n5, n7, n8, n10, n14, n16, n20, n28, n32, n35, n42, n56, n112, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ci_payload_size_r16_e_ = enumerated<ci_payload_size_r16_opts>;
   struct time_freq_region_r16_s_ {
     struct time_dur_for_ci_r16_opts {
       enum options { n2, n4, n7, n14, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using time_dur_for_ci_r16_e_ = enumerated<time_dur_for_ci_r16_opts>;
     struct time_granularity_for_ci_r16_opts {
       enum options { n1, n2, n4, n7, n14, n28, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using time_granularity_for_ci_r16_e_ = enumerated<time_granularity_for_ci_r16_opts>;
 
     // member variables
-    bool                           ext                         = false;
     bool                           time_dur_for_ci_r16_present = false;
     time_dur_for_ci_r16_e_         time_dur_for_ci_r16;
     time_granularity_for_ci_r16_e_ time_granularity_for_ci_r16;
@@ -4809,10 +4242,7 @@ struct ci_cfg_per_serving_cell_r16_s {
   ci_payload_size_r16_e_  ci_payload_size_r16;
   time_freq_region_r16_s_ time_freq_region_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // UplinkCancellation-r16 ::= SEQUENCE
@@ -4820,16 +4250,12 @@ struct ul_cancellation_r16_s {
   using ci_cfg_per_serving_cell_r16_l_ = dyn_array<ci_cfg_per_serving_cell_r16_s>;
 
   // member variables
-  bool                           ext                         = false;
   uint32_t                       ci_rnti_r16                 = 0;
   uint8_t                        dci_payload_size_for_ci_r16 = 0;
   ci_cfg_per_serving_cell_r16_l_ ci_cfg_per_serving_cell_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CellGroupForSwitch-r16 ::= SEQUENCE (SIZE (1..16)) OF INTEGER (0..31)
@@ -4844,10 +4270,7 @@ struct search_space_switch_cfg_r16_s {
   cell_groups_for_switch_list_r16_l_ cell_groups_for_switch_list_r16;
   uint8_t                            search_space_switch_delay_r16 = 10;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SearchSpaceSwitchConfig-r17 ::= SEQUENCE
@@ -4857,10 +4280,7 @@ struct search_space_switch_cfg_r17_s {
   uint8_t search_space_switch_timer_r17         = 1;
   uint8_t search_space_switch_delay_r17         = 10;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDCCH-Config ::= SEQUENCE
@@ -4874,10 +4294,9 @@ struct pdcch_cfg_s {
   using search_spaces_to_add_mod_list_ext_r16_l_  = dyn_array<search_space_ext_r16_s>;
   struct monitoring_cap_cfg_r16_opts {
     enum options { r15monitoringcap, r16monitoringcap, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using monitoring_cap_cfg_r16_e_                  = enumerated<monitoring_cap_cfg_r16_opts>;
   using search_spaces_to_add_mod_list_ext_v1700_l_ = dyn_array<search_space_ext_v1700_s>;
@@ -4885,7 +4304,6 @@ struct pdcch_cfg_s {
   using search_spaces_to_add_mod_list_ext_v1800_l_ = dyn_array<search_space_ext_v1800_s>;
 
   // member variables
-  bool                                 ext                   = false;
   bool                                 dl_preemption_present = false;
   bool                                 tpc_pusch_present     = false;
   bool                                 tpc_pucch_present     = false;
@@ -4916,10 +4334,7 @@ struct pdcch_cfg_s {
   bool                                                 pdcch_monitoring_resumption_after_nack_r18_present = false;
   copy_ptr<search_spaces_to_add_mod_list_ext_v1800_l_> search_spaces_to_add_mod_list_ext_v1800;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PTRS-DownlinkConfig ::= SEQUENCE
@@ -4928,24 +4343,21 @@ struct ptrs_dl_cfg_s {
   using time_density_l_ = std::array<uint8_t, 3>;
   struct res_elem_offset_opts {
     enum options { offset01, offset10, offset11, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using res_elem_offset_e_ = enumerated<res_elem_offset_opts>;
   struct max_nrof_ports_r16_opts {
     enum options { n1, n2, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using max_nrof_ports_r16_e_ = enumerated<max_nrof_ports_r16_opts>;
 
   // member variables
-  bool               ext                     = false;
   bool               freq_density_present    = false;
   bool               time_density_present    = false;
   bool               epre_ratio_present      = false;
@@ -4959,25 +4371,20 @@ struct ptrs_dl_cfg_s {
   bool                  max_nrof_ports_r16_present = false;
   max_nrof_ports_r16_e_ max_nrof_ports_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DMRS-DownlinkConfig ::= SEQUENCE
 struct dmrs_dl_cfg_s {
   struct dmrs_add_position_opts {
     enum options { pos0, pos1, pos3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using dmrs_add_position_e_ = enumerated<dmrs_add_position_opts>;
 
   // member variables
-  bool                           ext                       = false;
   bool                           dmrs_type_present         = false;
   bool                           dmrs_add_position_present = false;
   bool                           max_len_present           = false;
@@ -4994,10 +4401,7 @@ struct dmrs_dl_cfg_s {
   // group 1
   bool dmrs_type_enh_r18_present = false;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // QCL-Info ::= SEQUENCE
@@ -5006,59 +4410,48 @@ struct qcl_info_s {
     struct types_opts {
       enum options { csi_rs, ssb, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_c_() = default;
-    ref_sig_c_(const ref_sig_c_& other);
-    ref_sig_c_& operator=(const ref_sig_c_& other);
-    ~ref_sig_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& csi_rs()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      csi_rs()
     {
-      assert_choice_type(types::csi_rs, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& ssb()
     {
-      assert_choice_type(types::ssb, type_, "referenceSignal");
+      assert_choice_type(types::ssb, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs() const
     {
-      assert_choice_type(types::csi_rs, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb() const
     {
-      assert_choice_type(types::ssb, type_, "referenceSignal");
+      assert_choice_type(types::ssb, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& set_csi_rs();
     uint8_t& set_ssb();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_c_, types, choice_buffer_t<uint8_t>> c;
   };
   struct qcl_type_opts {
     enum options { type_a, type_b, type_c, type_d, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using qcl_type_e_ = enumerated<qcl_type_opts>;
 
   // member variables
-  bool        ext            = false;
   bool        cell_present   = false;
   bool        bwp_id_present = false;
   uint8_t     cell           = 0;
@@ -5067,25 +4460,20 @@ struct qcl_info_s {
   qcl_type_e_ qcl_type;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // TCI-State ::= SEQUENCE
 struct tci_state_s {
   struct tag_id_ptr_r18_opts {
     enum options { n0, n1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using tag_id_ptr_r18_e_ = enumerated<tag_id_ptr_r18_opts>;
 
   // member variables
-  bool       ext               = false;
   bool       qcl_type2_present = false;
   uint8_t    tci_state_id      = 0;
   qcl_info_s qcl_type1;
@@ -5102,59 +4490,46 @@ struct tci_state_s {
   bool              tag_id_ptr_r18_present = false;
   tag_id_ptr_r18_e_ tag_id_ptr_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 struct rate_match_pattern_group_item_c_ {
   struct types_opts {
     enum options { cell_level, bwp_level, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  rate_match_pattern_group_item_c_() = default;
-  rate_match_pattern_group_item_c_(const rate_match_pattern_group_item_c_& other);
-  rate_match_pattern_group_item_c_& operator=(const rate_match_pattern_group_item_c_& other);
-  ~rate_match_pattern_group_item_c_() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  uint8_t& cell_level()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  uint8_t&                                      cell_level()
   {
-    assert_choice_type(types::cell_level, type_, "RateMatchPatternGroup-item");
+    assert_choice_type(types::cell_level, c.type, "RateMatchPatternGroup-item");
     return c.get<uint8_t>();
   }
   uint8_t& bwp_level()
   {
-    assert_choice_type(types::bwp_level, type_, "RateMatchPatternGroup-item");
+    assert_choice_type(types::bwp_level, c.type, "RateMatchPatternGroup-item");
     return c.get<uint8_t>();
   }
   const uint8_t& cell_level() const
   {
-    assert_choice_type(types::cell_level, type_, "RateMatchPatternGroup-item");
+    assert_choice_type(types::cell_level, c.type, "RateMatchPatternGroup-item");
     return c.get<uint8_t>();
   }
   const uint8_t& bwp_level() const
   {
-    assert_choice_type(types::bwp_level, type_, "RateMatchPatternGroup-item");
+    assert_choice_type(types::bwp_level, c.type, "RateMatchPatternGroup-item");
     return c.get<uint8_t>();
   }
   uint8_t& set_cell_level();
   uint8_t& set_bwp_level();
 
 private:
-  types               type_;
-  pod_choice_buffer_t c;
-
-  void destroy_();
+  asn1::table::choice_storage<rate_match_pattern_group_item_c_, types, choice_buffer_t<uint8_t>> c;
 };
 
 // RateMatchPatternGroup ::= SEQUENCE (SIZE (1..8)) OF RateMatchPatternGroup-item
@@ -5162,15 +4537,11 @@ using rate_match_pattern_group_l = dyn_array<rate_match_pattern_group_item_c_>;
 
 // CSI-FrequencyOccupation ::= SEQUENCE
 struct csi_freq_occupation_s {
-  bool     ext      = false;
   uint16_t start_rb = 0;
   uint16_t nrof_rbs = 24;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CSI-RS-ResourceMapping ::= SEQUENCE
@@ -5178,62 +4549,54 @@ struct csi_rs_res_map_s {
   struct freq_domain_alloc_c_ {
     struct types_opts {
       enum options { row1, row2, row4, other, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    freq_domain_alloc_c_() = default;
-    freq_domain_alloc_c_(const freq_domain_alloc_c_& other);
-    freq_domain_alloc_c_& operator=(const freq_domain_alloc_c_& other);
-    ~freq_domain_alloc_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<4>& row1()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<4>&                           row1()
     {
-      assert_choice_type(types::row1, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row1, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<4>>();
     }
     fixed_bitstring<12>& row2()
     {
-      assert_choice_type(types::row2, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row2, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<12>>();
     }
     fixed_bitstring<3>& row4()
     {
-      assert_choice_type(types::row4, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row4, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<3>>();
     }
     fixed_bitstring<6>& other()
     {
-      assert_choice_type(types::other, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::other, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<6>>();
     }
     const fixed_bitstring<4>& row1() const
     {
-      assert_choice_type(types::row1, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row1, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<4>>();
     }
     const fixed_bitstring<12>& row2() const
     {
-      assert_choice_type(types::row2, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row2, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<12>>();
     }
     const fixed_bitstring<3>& row4() const
     {
-      assert_choice_type(types::row4, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::row4, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<3>>();
     }
     const fixed_bitstring<6>& other() const
     {
-      assert_choice_type(types::other, type_, "frequencyDomainAllocation");
+      assert_choice_type(types::other, c.type, "frequencyDomainAllocation");
       return c.get<fixed_bitstring<6>>();
     }
     fixed_bitstring<4>&  set_row1();
@@ -5242,52 +4605,41 @@ struct csi_rs_res_map_s {
     fixed_bitstring<6>&  set_other();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<12>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<freq_domain_alloc_c_, types, choice_buffer_t<fixed_bitstring<12>>> c;
   };
   struct nrof_ports_opts {
     enum options { p1, p2, p4, p8, p12, p16, p24, p32, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nrof_ports_e_ = enumerated<nrof_ports_opts>;
   struct cdm_type_opts {
     enum options { no_cdm, fd_cdm2, cdm4_fd2_td2, cdm8_fd2_td4, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using cdm_type_e_ = enumerated<cdm_type_opts>;
   struct density_c_ {
     struct dot5_opts {
       enum options { even_prbs, odd_prbs, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using dot5_e_ = enumerated<dot5_opts>;
     struct types_opts {
       enum options { dot5, one, three, spare, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    density_c_() = default;
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    dot5_e_& dot5()
+    void                                  set(types::options e = types::nulltype);
+    types                                 type() const { return type_; }
+    static const asn1::table::choice_desc desc;
+    dot5_e_&                              dot5()
     {
       assert_choice_type(types::dot5, type_, "density");
       return c;
@@ -5308,7 +4660,6 @@ struct csi_rs_res_map_s {
   };
 
   // member variables
-  bool                  ext                                       = false;
   bool                  first_ofdm_symbol_in_time_domain2_present = false;
   freq_domain_alloc_c_  freq_domain_alloc;
   nrof_ports_e_         nrof_ports;
@@ -5319,10 +4670,7 @@ struct csi_rs_res_map_s {
   csi_freq_occupation_s freq_band;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CSI-ResourcePeriodicityAndOffset ::= CHOICE
@@ -5344,152 +4692,144 @@ struct csi_res_periodicity_and_offset_c {
       slots640,
       nulltype
     } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  csi_res_periodicity_and_offset_c() = default;
-  csi_res_periodicity_and_offset_c(const csi_res_periodicity_and_offset_c& other);
-  csi_res_periodicity_and_offset_c& operator=(const csi_res_periodicity_and_offset_c& other);
-  ~csi_res_periodicity_and_offset_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  uint8_t& slots4()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  uint8_t&                                      slots4()
   {
-    assert_choice_type(types::slots4, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots4, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots5()
   {
-    assert_choice_type(types::slots5, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots5, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots8()
   {
-    assert_choice_type(types::slots8, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots8, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots10()
   {
-    assert_choice_type(types::slots10, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots10, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots16()
   {
-    assert_choice_type(types::slots16, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots16, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots20()
   {
-    assert_choice_type(types::slots20, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots20, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots32()
   {
-    assert_choice_type(types::slots32, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots32, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots40()
   {
-    assert_choice_type(types::slots40, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots40, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots64()
   {
-    assert_choice_type(types::slots64, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots64, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots80()
   {
-    assert_choice_type(types::slots80, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots80, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint8_t& slots160()
   {
-    assert_choice_type(types::slots160, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots160, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   uint16_t& slots320()
   {
-    assert_choice_type(types::slots320, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots320, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint16_t>();
   }
   uint16_t& slots640()
   {
-    assert_choice_type(types::slots640, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots640, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint16_t>();
   }
   const uint8_t& slots4() const
   {
-    assert_choice_type(types::slots4, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots4, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots5() const
   {
-    assert_choice_type(types::slots5, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots5, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots8() const
   {
-    assert_choice_type(types::slots8, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots8, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots10() const
   {
-    assert_choice_type(types::slots10, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots10, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots16() const
   {
-    assert_choice_type(types::slots16, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots16, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots20() const
   {
-    assert_choice_type(types::slots20, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots20, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots32() const
   {
-    assert_choice_type(types::slots32, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots32, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots40() const
   {
-    assert_choice_type(types::slots40, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots40, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots64() const
   {
-    assert_choice_type(types::slots64, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots64, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots80() const
   {
-    assert_choice_type(types::slots80, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots80, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint8_t& slots160() const
   {
-    assert_choice_type(types::slots160, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots160, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint8_t>();
   }
   const uint16_t& slots320() const
   {
-    assert_choice_type(types::slots320, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots320, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint16_t>();
   }
   const uint16_t& slots640() const
   {
-    assert_choice_type(types::slots640, type_, "CSI-ResourcePeriodicityAndOffset");
+    assert_choice_type(types::slots640, c.type, "CSI-ResourcePeriodicityAndOffset");
     return c.get<uint16_t>();
   }
   uint8_t&  set_slots4();
@@ -5507,25 +4847,18 @@ struct csi_res_periodicity_and_offset_c {
   uint16_t& set_slots640();
 
 private:
-  types               type_;
-  pod_choice_buffer_t c;
-
-  void destroy_();
+  asn1::table::choice_storage<csi_res_periodicity_and_offset_c, types, choice_buffer_t<uint16_t, uint8_t>> c;
 };
 
 // ZP-CSI-RS-Resource ::= SEQUENCE
 struct zp_csi_rs_res_s {
-  bool                             ext                            = false;
   bool                             periodicity_and_offset_present = false;
   uint8_t                          zp_csi_rs_res_id               = 0;
   csi_rs_res_map_s                 res_map;
   csi_res_periodicity_and_offset_c periodicity_and_offset;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // ZP-CSI-RS-ResourceSet ::= SEQUENCE
@@ -5533,15 +4866,11 @@ struct zp_csi_rs_res_set_s {
   using zp_csi_rs_res_id_list_l_ = bounded_array<uint8_t, 16>;
 
   // member variables
-  bool                     ext                  = false;
   uint8_t                  zp_csi_rs_res_set_id = 0;
   zp_csi_rs_res_id_list_l_ zp_csi_rs_res_id_list;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MinSchedulingOffsetK0-Values-r16 ::= SEQUENCE (SIZE (1..2)) OF INTEGER (0..16)
@@ -5552,7 +4881,7 @@ struct fdm_tdm_r16_s {
   struct repeat_scheme_r16_opts {
     enum options { fdm_scheme_a, fdm_scheme_b, tdm_scheme_a, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using repeat_scheme_r16_e_ = enumerated<repeat_scheme_r16_opts>;
 
@@ -5561,10 +4890,7 @@ struct fdm_tdm_r16_s {
   repeat_scheme_r16_e_ repeat_scheme_r16;
   uint8_t              start_symbol_offset_k_r16 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SlotBased-r16 ::= SEQUENCE
@@ -5572,7 +4898,7 @@ struct slot_based_r16_s {
   struct tci_map_r16_opts {
     enum options { cyclic_map, sequential_map, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using tci_map_r16_e_ = enumerated<tci_map_r16_opts>;
 
@@ -5580,10 +4906,7 @@ struct slot_based_r16_s {
   tci_map_r16_e_ tci_map_r16;
   uint8_t        seq_offset_for_rv_r16 = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RepetitionSchemeConfig-r16 ::= CHOICE
@@ -5591,49 +4914,42 @@ struct repeat_scheme_cfg_r16_c {
   struct types_opts {
     enum options { fdm_tdm_r16, slot_based_r16, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  repeat_scheme_cfg_r16_c() = default;
-  repeat_scheme_cfg_r16_c(const repeat_scheme_cfg_r16_c& other);
-  repeat_scheme_cfg_r16_c& operator=(const repeat_scheme_cfg_r16_c& other);
-  ~repeat_scheme_cfg_r16_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  setup_release_c<fdm_tdm_r16_s>& fdm_tdm_r16()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  setup_release_c<fdm_tdm_r16_s>&               fdm_tdm_r16()
   {
-    assert_choice_type(types::fdm_tdm_r16, type_, "RepetitionSchemeConfig-r16");
+    assert_choice_type(types::fdm_tdm_r16, c.type, "RepetitionSchemeConfig-r16");
     return c.get<setup_release_c<fdm_tdm_r16_s>>();
   }
   setup_release_c<slot_based_r16_s>& slot_based_r16()
   {
-    assert_choice_type(types::slot_based_r16, type_, "RepetitionSchemeConfig-r16");
+    assert_choice_type(types::slot_based_r16, c.type, "RepetitionSchemeConfig-r16");
     return c.get<setup_release_c<slot_based_r16_s>>();
   }
   const setup_release_c<fdm_tdm_r16_s>& fdm_tdm_r16() const
   {
-    assert_choice_type(types::fdm_tdm_r16, type_, "RepetitionSchemeConfig-r16");
+    assert_choice_type(types::fdm_tdm_r16, c.type, "RepetitionSchemeConfig-r16");
     return c.get<setup_release_c<fdm_tdm_r16_s>>();
   }
   const setup_release_c<slot_based_r16_s>& slot_based_r16() const
   {
-    assert_choice_type(types::slot_based_r16, type_, "RepetitionSchemeConfig-r16");
+    assert_choice_type(types::slot_based_r16, c.type, "RepetitionSchemeConfig-r16");
     return c.get<setup_release_c<slot_based_r16_s>>();
   }
   setup_release_c<fdm_tdm_r16_s>&    set_fdm_tdm_r16();
   setup_release_c<slot_based_r16_s>& set_slot_based_r16();
 
 private:
-  types                                                                              type_;
-  choice_buffer_t<setup_release_c<fdm_tdm_r16_s>, setup_release_c<slot_based_r16_s>> c;
-
-  void destroy_();
+  asn1::table::choice_storage<repeat_scheme_cfg_r16_c,
+                              types,
+                              choice_buffer_t<setup_release_c<fdm_tdm_r16_s>, setup_release_c<slot_based_r16_s>>>
+      c;
 };
 
 // SlotBased-v1630 ::= SEQUENCE
@@ -5641,7 +4957,7 @@ struct slot_based_v1630_s {
   struct tci_map_r16_opts {
     enum options { cyclic_map, sequential_map, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using tci_map_r16_e_ = enumerated<tci_map_r16_opts>;
 
@@ -5649,20 +4965,14 @@ struct slot_based_v1630_s {
   tci_map_r16_e_ tci_map_r16;
   uint8_t        seq_offset_for_rv_r16 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RepetitionSchemeConfig-v1630 ::= SEQUENCE
 struct repeat_scheme_cfg_v1630_s {
   setup_release_c<slot_based_v1630_s> slot_based_v1630;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MultiPDSCH-TDRA-r17 ::= SEQUENCE
@@ -5670,14 +4980,10 @@ struct multi_pdsch_tdra_r17_s {
   using pdsch_tdra_list_r17_l_ = dyn_array<pdsch_time_domain_res_alloc_r16_s>;
 
   // member variables
-  bool                   ext = false;
   pdsch_tdra_list_r17_l_ pdsch_tdra_list_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // Dummy-TDRA-List ::= SEQUENCE (SIZE (1..16)) OF MultiPDSCH-TDRA-r17
@@ -5693,26 +4999,23 @@ using multi_pdsch_tdra_list_r17_l = dyn_array<multi_pdsch_tdra_r17_s>;
 struct pdsch_cfg_dci_1_3_r18_s {
   struct res_alloc_dci_1_3_r18_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_dci_1_3_r18_e_ = enumerated<res_alloc_dci_1_3_r18_opts>;
   struct rbg_size_dci_1_3_r18_opts {
     enum options { cfg1, cfg2, cfg3, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rbg_size_dci_1_3_r18_e_ = enumerated<rbg_size_dci_1_3_r18_opts>;
   struct res_alloc_type1_granularity_dci_1_3_r18_opts {
     enum options { n2, n4, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_type1_granularity_dci_1_3_r18_e_ = enumerated<res_alloc_type1_granularity_dci_1_3_r18_opts>;
 
@@ -5728,18 +5031,12 @@ struct pdsch_cfg_dci_1_3_r18_s {
   uint8_t                                    nof_bits_for_rv_dci_1_3_r18       = 0;
   uint8_t                                    harq_process_num_size_dci_1_3_r18 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-ConfigDCI-1-3-v1860 ::= SEQUENCE
 struct pdsch_cfg_dci_1_3_v1860_s {
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PDSCH-Config ::= SEQUENCE
@@ -5748,62 +5045,55 @@ struct pdsch_cfg_s {
   using tci_states_to_release_list_l_ = dyn_array<uint8_t>;
   struct vrb_to_prb_interleaver_opts {
     enum options { n2, n4, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using vrb_to_prb_interleaver_e_ = enumerated<vrb_to_prb_interleaver_opts>;
   struct res_alloc_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_e_ = enumerated<res_alloc_opts>;
   struct pdsch_aggregation_factor_opts {
     enum options { n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pdsch_aggregation_factor_e_           = enumerated<pdsch_aggregation_factor_opts>;
   using rate_match_pattern_to_add_mod_list_l_ = dyn_array<rate_match_pattern_s>;
   using rate_match_pattern_to_release_list_l_ = bounded_array<uint8_t, 4>;
   struct rbg_size_opts {
     enum options { cfg1, cfg2, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rbg_size_e_ = enumerated<rbg_size_opts>;
   struct mcs_table_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_e_ = enumerated<mcs_table_opts>;
   struct max_nrof_code_words_sched_by_dci_opts {
     enum options { n1, n2, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using max_nrof_code_words_sched_by_dci_e_ = enumerated<max_nrof_code_words_sched_by_dci_opts>;
   struct prb_bundling_type_c_ {
     struct static_bundling_s_ {
       struct bundle_size_opts {
         enum options { n4, wideband, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using bundle_size_e_ = enumerated<bundle_size_opts>;
 
@@ -5815,15 +5105,14 @@ struct pdsch_cfg_s {
       struct bundle_size_set1_opts {
         enum options { n4, wideband, n2_wideband, n4_wideband, nulltype } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using bundle_size_set1_e_ = enumerated<bundle_size_set1_opts>;
       struct bundle_size_set2_opts {
         enum options { n4, wideband, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using bundle_size_set2_e_ = enumerated<bundle_size_set2_opts>;
 
@@ -5836,49 +5125,39 @@ struct pdsch_cfg_s {
     struct types_opts {
       enum options { static_bundling, dyn_bundling, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    prb_bundling_type_c_() = default;
-    prb_bundling_type_c_(const prb_bundling_type_c_& other);
-    prb_bundling_type_c_& operator=(const prb_bundling_type_c_& other);
-    ~prb_bundling_type_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    static_bundling_s_& static_bundling()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    static_bundling_s_&                           static_bundling()
     {
-      assert_choice_type(types::static_bundling, type_, "prb-BundlingType");
+      assert_choice_type(types::static_bundling, c.type, "prb-BundlingType");
       return c.get<static_bundling_s_>();
     }
     dyn_bundling_s_& dyn_bundling()
     {
-      assert_choice_type(types::dyn_bundling, type_, "prb-BundlingType");
+      assert_choice_type(types::dyn_bundling, c.type, "prb-BundlingType");
       return c.get<dyn_bundling_s_>();
     }
     const static_bundling_s_& static_bundling() const
     {
-      assert_choice_type(types::static_bundling, type_, "prb-BundlingType");
+      assert_choice_type(types::static_bundling, c.type, "prb-BundlingType");
       return c.get<static_bundling_s_>();
     }
     const dyn_bundling_s_& dyn_bundling() const
     {
-      assert_choice_type(types::dyn_bundling, type_, "prb-BundlingType");
+      assert_choice_type(types::dyn_bundling, c.type, "prb-BundlingType");
       return c.get<dyn_bundling_s_>();
     }
     static_bundling_s_& set_static_bundling();
     dyn_bundling_s_&    set_dyn_bundling();
 
   private:
-    types                                                type_;
-    choice_buffer_t<dyn_bundling_s_, static_bundling_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<prb_bundling_type_c_, types, choice_buffer_t<dyn_bundling_s_, static_bundling_s_>> c;
   };
   using zp_csi_rs_res_to_add_mod_list_l_                            = dyn_array<zp_csi_rs_res_s>;
   using zp_csi_rs_res_to_release_list_l_                            = bounded_array<uint8_t, 32>;
@@ -5890,20 +5169,18 @@ struct pdsch_cfg_s {
   using aperiodic_zp_csi_rs_res_sets_to_release_list_dci_1_2_r16_l_ = bounded_array<uint8_t, 16>;
   struct mcs_table_dci_1_2_r16_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_dci_1_2_r16_e_ = enumerated<mcs_table_dci_1_2_r16_opts>;
   struct prb_bundling_type_dci_1_2_r16_c_ {
     struct static_bundling_r16_s_ {
       struct bundle_size_r16_opts {
         enum options { n4, wideband, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using bundle_size_r16_e_ = enumerated<bundle_size_r16_opts>;
 
@@ -5915,15 +5192,14 @@ struct pdsch_cfg_s {
       struct bundle_size_set1_r16_opts {
         enum options { n4, wideband, n2_wideband, n4_wideband, nulltype } value;
 
-        const char* to_string() const;
+        static const asn1::table::enum_desc desc;
       };
       using bundle_size_set1_r16_e_ = enumerated<bundle_size_set1_r16_opts>;
       struct bundle_size_set2_r16_opts {
         enum options { n4, wideband, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using bundle_size_set2_r16_e_ = enumerated<bundle_size_set2_r16_opts>;
 
@@ -5936,72 +5212,62 @@ struct pdsch_cfg_s {
     struct types_opts {
       enum options { static_bundling_r16, dyn_bundling_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    prb_bundling_type_dci_1_2_r16_c_() = default;
-    prb_bundling_type_dci_1_2_r16_c_(const prb_bundling_type_dci_1_2_r16_c_& other);
-    prb_bundling_type_dci_1_2_r16_c_& operator=(const prb_bundling_type_dci_1_2_r16_c_& other);
-    ~prb_bundling_type_dci_1_2_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    static_bundling_r16_s_& static_bundling_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    static_bundling_r16_s_&                       static_bundling_r16()
     {
-      assert_choice_type(types::static_bundling_r16, type_, "prb-BundlingTypeDCI-1-2-r16");
+      assert_choice_type(types::static_bundling_r16, c.type, "prb-BundlingTypeDCI-1-2-r16");
       return c.get<static_bundling_r16_s_>();
     }
     dyn_bundling_r16_s_& dyn_bundling_r16()
     {
-      assert_choice_type(types::dyn_bundling_r16, type_, "prb-BundlingTypeDCI-1-2-r16");
+      assert_choice_type(types::dyn_bundling_r16, c.type, "prb-BundlingTypeDCI-1-2-r16");
       return c.get<dyn_bundling_r16_s_>();
     }
     const static_bundling_r16_s_& static_bundling_r16() const
     {
-      assert_choice_type(types::static_bundling_r16, type_, "prb-BundlingTypeDCI-1-2-r16");
+      assert_choice_type(types::static_bundling_r16, c.type, "prb-BundlingTypeDCI-1-2-r16");
       return c.get<static_bundling_r16_s_>();
     }
     const dyn_bundling_r16_s_& dyn_bundling_r16() const
     {
-      assert_choice_type(types::dyn_bundling_r16, type_, "prb-BundlingTypeDCI-1-2-r16");
+      assert_choice_type(types::dyn_bundling_r16, c.type, "prb-BundlingTypeDCI-1-2-r16");
       return c.get<dyn_bundling_r16_s_>();
     }
     static_bundling_r16_s_& set_static_bundling_r16();
     dyn_bundling_r16_s_&    set_dyn_bundling_r16();
 
   private:
-    types                                                        type_;
-    choice_buffer_t<dyn_bundling_r16_s_, static_bundling_r16_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<prb_bundling_type_dci_1_2_r16_c_,
+                                types,
+                                choice_buffer_t<dyn_bundling_r16_s_, static_bundling_r16_s_>>
+        c;
   };
   struct res_alloc_type1_granularity_dci_1_2_r16_opts {
     enum options { n2, n4, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_type1_granularity_dci_1_2_r16_e_ = enumerated<res_alloc_type1_granularity_dci_1_2_r16_opts>;
   struct vrb_to_prb_interleaver_dci_1_2_r16_opts {
     enum options { n2, n4, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using vrb_to_prb_interleaver_dci_1_2_r16_e_ = enumerated<vrb_to_prb_interleaver_dci_1_2_r16_opts>;
   struct res_alloc_dci_1_2_r16_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_dci_1_2_r16_e_ = enumerated<res_alloc_dci_1_2_r16_opts>;
   struct dl_or_joint_tci_state_list_r17_c_ {
@@ -6016,49 +5282,42 @@ struct pdsch_cfg_s {
     struct types_opts {
       enum options { explicitlist, unified_tci_state_ref_r17, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    dl_or_joint_tci_state_list_r17_c_() = default;
-    dl_or_joint_tci_state_list_r17_c_(const dl_or_joint_tci_state_list_r17_c_& other);
-    dl_or_joint_tci_state_list_r17_c_& operator=(const dl_or_joint_tci_state_list_r17_c_& other);
-    ~dl_or_joint_tci_state_list_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    explicitlist_s_& explicitlist()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    explicitlist_s_&                              explicitlist()
     {
-      assert_choice_type(types::explicitlist, type_, "dl-OrJointTCI-StateList-r17");
+      assert_choice_type(types::explicitlist, c.type, "dl-OrJointTCI-StateList-r17");
       return c.get<explicitlist_s_>();
     }
     serving_cell_and_bwp_id_r17_s& unified_tci_state_ref_r17()
     {
-      assert_choice_type(types::unified_tci_state_ref_r17, type_, "dl-OrJointTCI-StateList-r17");
+      assert_choice_type(types::unified_tci_state_ref_r17, c.type, "dl-OrJointTCI-StateList-r17");
       return c.get<serving_cell_and_bwp_id_r17_s>();
     }
     const explicitlist_s_& explicitlist() const
     {
-      assert_choice_type(types::explicitlist, type_, "dl-OrJointTCI-StateList-r17");
+      assert_choice_type(types::explicitlist, c.type, "dl-OrJointTCI-StateList-r17");
       return c.get<explicitlist_s_>();
     }
     const serving_cell_and_bwp_id_r17_s& unified_tci_state_ref_r17() const
     {
-      assert_choice_type(types::unified_tci_state_ref_r17, type_, "dl-OrJointTCI-StateList-r17");
+      assert_choice_type(types::unified_tci_state_ref_r17, c.type, "dl-OrJointTCI-StateList-r17");
       return c.get<serving_cell_and_bwp_id_r17_s>();
     }
     explicitlist_s_&               set_explicitlist();
     serving_cell_and_bwp_id_r17_s& set_unified_tci_state_ref_r17();
 
   private:
-    types                                                           type_;
-    choice_buffer_t<explicitlist_s_, serving_cell_and_bwp_id_r17_s> c;
-
-    void destroy_();
+    asn1::table::choice_storage<dl_or_joint_tci_state_list_r17_c_,
+                                types,
+                                choice_buffer_t<explicitlist_s_, serving_cell_and_bwp_id_r17_s>>
+        c;
   };
   struct beam_app_time_r17_opts {
     enum options {
@@ -6080,23 +5339,20 @@ struct pdsch_cfg_s {
       spare1,
       nulltype
     } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using beam_app_time_r17_e_ = enumerated<beam_app_time_r17_opts>;
   struct xoverhead_multicast_r17_opts {
     enum options { xoh6, xoh12, xoh18, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using xoverhead_multicast_r17_e_ = enumerated<xoverhead_multicast_r17_opts>;
 
   // member variables
-  bool                                                              ext                                      = false;
   bool                                                              data_scrambling_id_pdsch_present         = false;
   bool                                                              dmrs_dl_for_pdsch_map_type_a_present     = false;
   bool                                                              dmrs_dl_for_pdsch_map_type_b_present     = false;
@@ -6199,10 +5455,7 @@ struct pdsch_cfg_s {
   // group 5
   copy_ptr<setup_release_c<pdsch_cfg_dci_1_3_v1860_s>> pdsch_cfg_dci_1_3_v1860;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SPS-Config ::= SEQUENCE
@@ -6227,23 +5480,20 @@ struct sps_cfg_s {
       spare1,
       nulltype
     } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using periodicity_e_ = enumerated<periodicity_opts>;
   struct pdsch_aggregation_factor_r16_opts {
     enum options { n1, n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pdsch_aggregation_factor_r16_e_ = enumerated<pdsch_aggregation_factor_r16_opts>;
 
   // member variables
-  bool           ext                 = false;
   bool           n1_pucch_an_present = false;
   bool           mcs_table_present   = false;
   periodicity_e_ periodicity;
@@ -6273,10 +5523,7 @@ struct sps_cfg_s {
   uint8_t  nrof_harq_processes_v1710             = 9;
   uint8_t  harq_proc_id_offset_v1700             = 16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RadioLinkMonitoringRS ::= SEQUENCE
@@ -6284,69 +5531,55 @@ struct radio_link_monitoring_rs_s {
   struct purpose_opts {
     enum options { beam_fail, rlf, both, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using purpose_e_ = enumerated<purpose_opts>;
   struct detection_res_c_ {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    detection_res_c_() = default;
-    detection_res_c_(const detection_res_c_& other);
-    detection_res_c_& operator=(const detection_res_c_& other);
-    ~detection_res_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "detectionResource");
+      assert_choice_type(types::ssb_idx, c.type, "detectionResource");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "detectionResource");
+      assert_choice_type(types::csi_rs_idx, c.type, "detectionResource");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "detectionResource");
+      assert_choice_type(types::ssb_idx, c.type, "detectionResource");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "detectionResource");
+      assert_choice_type(types::csi_rs_idx, c.type, "detectionResource");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx();
     uint8_t& set_csi_rs_idx();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<detection_res_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
-  bool             ext                         = false;
   uint8_t          radio_link_monitoring_rs_id = 0;
   purpose_e_       purpose;
   detection_res_c_ detection_res;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BeamLinkMonitoringRS-r17 ::= SEQUENCE
@@ -6355,61 +5588,47 @@ struct beam_link_monitoring_rs_r17_s {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    detection_res_r17_c_() = default;
-    detection_res_r17_c_(const detection_res_r17_c_& other);
-    detection_res_r17_c_& operator=(const detection_res_r17_c_& other);
-    ~detection_res_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "detectionResource-r17");
+      assert_choice_type(types::ssb_idx, c.type, "detectionResource-r17");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "detectionResource-r17");
+      assert_choice_type(types::csi_rs_idx, c.type, "detectionResource-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "detectionResource-r17");
+      assert_choice_type(types::ssb_idx, c.type, "detectionResource-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "detectionResource-r17");
+      assert_choice_type(types::csi_rs_idx, c.type, "detectionResource-r17");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx();
     uint8_t& set_csi_rs_idx();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<detection_res_r17_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
-  bool                 ext                            = false;
   uint8_t              beam_link_monitoring_rs_id_r17 = 0;
   detection_res_r17_c_ detection_res_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BeamFailureDetectionSet-r17 ::= SEQUENCE
@@ -6418,23 +5637,20 @@ struct beam_fail_detection_set_r17_s {
   using bfd_res_to_release_list_r17_l_ = dyn_array<uint8_t>;
   struct beam_fail_instance_max_count_r17_opts {
     enum options { n1, n2, n3, n4, n5, n6, n8, n10, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using beam_fail_instance_max_count_r17_e_ = enumerated<beam_fail_instance_max_count_r17_opts>;
   struct beam_fail_detection_timer_r17_opts {
     enum options { pbfd1, pbfd2, pbfd3, pbfd4, pbfd5, pbfd6, pbfd8, pbfd10, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using beam_fail_detection_timer_r17_e_ = enumerated<beam_fail_detection_timer_r17_opts>;
 
   // member variables
-  bool                                ext                                      = false;
   bool                                beam_fail_instance_max_count_r17_present = false;
   bool                                beam_fail_detection_timer_r17_present    = false;
   bfd_res_to_add_mod_list_r17_l_      bfd_res_to_add_mod_list_r17;
@@ -6443,10 +5659,7 @@ struct beam_fail_detection_set_r17_s {
   beam_fail_detection_timer_r17_e_    beam_fail_detection_timer_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BeamFailureDetection-r17 ::= SEQUENCE
@@ -6458,10 +5671,7 @@ struct beam_fail_detection_r17_s {
   beam_fail_detection_set_r17_s fail_detection_set2_r17;
   uint8_t                       add_pci_r17 = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // RadioLinkMonitoringConfig ::= SEQUENCE
@@ -6470,23 +5680,20 @@ struct radio_link_monitoring_cfg_s {
   using fail_detection_res_to_release_list_l_ = bounded_array<uint8_t, 10>;
   struct beam_fail_instance_max_count_opts {
     enum options { n1, n2, n3, n4, n5, n6, n8, n10, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using beam_fail_instance_max_count_e_ = enumerated<beam_fail_instance_max_count_opts>;
   struct beam_fail_detection_timer_opts {
     enum options { pbfd1, pbfd2, pbfd3, pbfd4, pbfd5, pbfd6, pbfd8, pbfd10, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using beam_fail_detection_timer_e_ = enumerated<beam_fail_detection_timer_opts>;
 
   // member variables
-  bool                                  ext                                  = false;
   bool                                  beam_fail_instance_max_count_present = false;
   bool                                  beam_fail_detection_timer_present    = false;
   fail_detection_res_to_add_mod_list_l_ fail_detection_res_to_add_mod_list;
@@ -6497,10 +5704,7 @@ struct radio_link_monitoring_cfg_s {
   // group 0
   copy_ptr<beam_fail_detection_r17_s> beam_fail_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SPS-ConfigToAddModList-r16 ::= SEQUENCE (SIZE (1..8)) OF SPS-Config
@@ -6521,49 +5725,39 @@ struct candidate_beam_rs_r16_s {
     struct types_opts {
       enum options { ssb_r16, csi_rs_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    candidate_beam_cfg_r16_c_() = default;
-    candidate_beam_cfg_r16_c_(const candidate_beam_cfg_r16_c_& other);
-    candidate_beam_cfg_r16_c_& operator=(const candidate_beam_cfg_r16_c_& other);
-    ~candidate_beam_cfg_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_r16()
     {
-      assert_choice_type(types::ssb_r16, type_, "candidateBeamConfig-r16");
+      assert_choice_type(types::ssb_r16, c.type, "candidateBeamConfig-r16");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_r16()
     {
-      assert_choice_type(types::csi_rs_r16, type_, "candidateBeamConfig-r16");
+      assert_choice_type(types::csi_rs_r16, c.type, "candidateBeamConfig-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_r16() const
     {
-      assert_choice_type(types::ssb_r16, type_, "candidateBeamConfig-r16");
+      assert_choice_type(types::ssb_r16, c.type, "candidateBeamConfig-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_r16() const
     {
-      assert_choice_type(types::csi_rs_r16, type_, "candidateBeamConfig-r16");
+      assert_choice_type(types::csi_rs_r16, c.type, "candidateBeamConfig-r16");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_r16();
     uint8_t& set_csi_rs_r16();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<candidate_beam_cfg_r16_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
@@ -6571,10 +5765,7 @@ struct candidate_beam_rs_r16_s {
   candidate_beam_cfg_r16_c_ candidate_beam_cfg_r16;
   uint8_t                   serving_cell_id = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BeamFailureRecoveryRSConfig-r16 ::= SEQUENCE
@@ -6583,7 +5774,6 @@ struct beam_fail_recovery_rs_cfg_r16_s {
   using candidate_beam_rs_list2_r17_l_ = dyn_array<candidate_beam_rs_r16_s>;
 
   // member variables
-  bool                          ext                        = false;
   bool                          rsrp_thres_bfr_r16_present = false;
   uint8_t                       rsrp_thres_bfr_r16         = 0;
   candidate_beam_rs_list_r16_l_ candidate_beam_rs_list_r16;
@@ -6591,10 +5781,7 @@ struct beam_fail_recovery_rs_cfg_r16_s {
   // group 0
   copy_ptr<candidate_beam_rs_list2_r17_l_> candidate_beam_rs_list2_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SPS-ConfigMulticastToAddModList-r17 ::= SEQUENCE (SIZE (1..8)) OF SPS-Config
@@ -6614,10 +5801,7 @@ struct cfr_cfg_multicast_r17_s {
   sps_cfg_multicast_to_add_mod_list_r17_l sps_cfg_multicast_to_add_mod_list_r17;
   sps_cfg_multicast_to_release_list_r17_l sps_cfg_multicast_to_release_list_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-PPW-PeriodicityAndStartSlot-r17 ::= CHOICE
@@ -6645,192 +5829,184 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
         // ...
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    scs15_c_() = default;
-    scs15_c_(const scs15_c_& other);
-    scs15_c_& operator=(const scs15_c_& other);
-    ~scs15_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& n4()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      n4()
     {
-      assert_choice_type(types::n4, type_, "scs15");
+      assert_choice_type(types::n4, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n5()
     {
-      assert_choice_type(types::n5, type_, "scs15");
+      assert_choice_type(types::n5, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n8()
     {
-      assert_choice_type(types::n8, type_, "scs15");
+      assert_choice_type(types::n8, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n10()
     {
-      assert_choice_type(types::n10, type_, "scs15");
+      assert_choice_type(types::n10, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n16()
     {
-      assert_choice_type(types::n16, type_, "scs15");
+      assert_choice_type(types::n16, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n20()
     {
-      assert_choice_type(types::n20, type_, "scs15");
+      assert_choice_type(types::n20, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n32()
     {
-      assert_choice_type(types::n32, type_, "scs15");
+      assert_choice_type(types::n32, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n40()
     {
-      assert_choice_type(types::n40, type_, "scs15");
+      assert_choice_type(types::n40, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n64()
     {
-      assert_choice_type(types::n64, type_, "scs15");
+      assert_choice_type(types::n64, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n80()
     {
-      assert_choice_type(types::n80, type_, "scs15");
+      assert_choice_type(types::n80, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint8_t& n160()
     {
-      assert_choice_type(types::n160, type_, "scs15");
+      assert_choice_type(types::n160, c.type, "scs15");
       return c.get<uint8_t>();
     }
     uint16_t& n320()
     {
-      assert_choice_type(types::n320, type_, "scs15");
+      assert_choice_type(types::n320, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint16_t& n640()
     {
-      assert_choice_type(types::n640, type_, "scs15");
+      assert_choice_type(types::n640, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint16_t& n1280()
     {
-      assert_choice_type(types::n1280, type_, "scs15");
+      assert_choice_type(types::n1280, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint16_t& n2560()
     {
-      assert_choice_type(types::n2560, type_, "scs15");
+      assert_choice_type(types::n2560, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint16_t& n5120()
     {
-      assert_choice_type(types::n5120, type_, "scs15");
+      assert_choice_type(types::n5120, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint16_t& n10240()
     {
-      assert_choice_type(types::n10240, type_, "scs15");
+      assert_choice_type(types::n10240, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint8_t& n4() const
     {
-      assert_choice_type(types::n4, type_, "scs15");
+      assert_choice_type(types::n4, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n5() const
     {
-      assert_choice_type(types::n5, type_, "scs15");
+      assert_choice_type(types::n5, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n8() const
     {
-      assert_choice_type(types::n8, type_, "scs15");
+      assert_choice_type(types::n8, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n10() const
     {
-      assert_choice_type(types::n10, type_, "scs15");
+      assert_choice_type(types::n10, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n16() const
     {
-      assert_choice_type(types::n16, type_, "scs15");
+      assert_choice_type(types::n16, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n20() const
     {
-      assert_choice_type(types::n20, type_, "scs15");
+      assert_choice_type(types::n20, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n32() const
     {
-      assert_choice_type(types::n32, type_, "scs15");
+      assert_choice_type(types::n32, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n40() const
     {
-      assert_choice_type(types::n40, type_, "scs15");
+      assert_choice_type(types::n40, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n64() const
     {
-      assert_choice_type(types::n64, type_, "scs15");
+      assert_choice_type(types::n64, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n80() const
     {
-      assert_choice_type(types::n80, type_, "scs15");
+      assert_choice_type(types::n80, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint8_t& n160() const
     {
-      assert_choice_type(types::n160, type_, "scs15");
+      assert_choice_type(types::n160, c.type, "scs15");
       return c.get<uint8_t>();
     }
     const uint16_t& n320() const
     {
-      assert_choice_type(types::n320, type_, "scs15");
+      assert_choice_type(types::n320, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint16_t& n640() const
     {
-      assert_choice_type(types::n640, type_, "scs15");
+      assert_choice_type(types::n640, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint16_t& n1280() const
     {
-      assert_choice_type(types::n1280, type_, "scs15");
+      assert_choice_type(types::n1280, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint16_t& n2560() const
     {
-      assert_choice_type(types::n2560, type_, "scs15");
+      assert_choice_type(types::n2560, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint16_t& n5120() const
     {
-      assert_choice_type(types::n5120, type_, "scs15");
+      assert_choice_type(types::n5120, c.type, "scs15");
       return c.get<uint16_t>();
     }
     const uint16_t& n10240() const
     {
-      assert_choice_type(types::n10240, type_, "scs15");
+      assert_choice_type(types::n10240, c.type, "scs15");
       return c.get<uint16_t>();
     }
     uint8_t&  set_n4();
@@ -6852,10 +6028,7 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
     uint16_t& set_n10240();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<scs15_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct scs30_c_ {
     struct types_opts {
@@ -6880,192 +6053,184 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
         // ...
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    scs30_c_() = default;
-    scs30_c_(const scs30_c_& other);
-    scs30_c_& operator=(const scs30_c_& other);
-    ~scs30_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& n8()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      n8()
     {
-      assert_choice_type(types::n8, type_, "scs30");
+      assert_choice_type(types::n8, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n10()
     {
-      assert_choice_type(types::n10, type_, "scs30");
+      assert_choice_type(types::n10, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n16()
     {
-      assert_choice_type(types::n16, type_, "scs30");
+      assert_choice_type(types::n16, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n20()
     {
-      assert_choice_type(types::n20, type_, "scs30");
+      assert_choice_type(types::n20, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n32()
     {
-      assert_choice_type(types::n32, type_, "scs30");
+      assert_choice_type(types::n32, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n40()
     {
-      assert_choice_type(types::n40, type_, "scs30");
+      assert_choice_type(types::n40, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n64()
     {
-      assert_choice_type(types::n64, type_, "scs30");
+      assert_choice_type(types::n64, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n80()
     {
-      assert_choice_type(types::n80, type_, "scs30");
+      assert_choice_type(types::n80, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n128()
     {
-      assert_choice_type(types::n128, type_, "scs30");
+      assert_choice_type(types::n128, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint8_t& n160()
     {
-      assert_choice_type(types::n160, type_, "scs30");
+      assert_choice_type(types::n160, c.type, "scs30");
       return c.get<uint8_t>();
     }
     uint16_t& n320()
     {
-      assert_choice_type(types::n320, type_, "scs30");
+      assert_choice_type(types::n320, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n640()
     {
-      assert_choice_type(types::n640, type_, "scs30");
+      assert_choice_type(types::n640, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n1280()
     {
-      assert_choice_type(types::n1280, type_, "scs30");
+      assert_choice_type(types::n1280, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n2560()
     {
-      assert_choice_type(types::n2560, type_, "scs30");
+      assert_choice_type(types::n2560, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n5120()
     {
-      assert_choice_type(types::n5120, type_, "scs30");
+      assert_choice_type(types::n5120, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n10240()
     {
-      assert_choice_type(types::n10240, type_, "scs30");
+      assert_choice_type(types::n10240, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint16_t& n20480()
     {
-      assert_choice_type(types::n20480, type_, "scs30");
+      assert_choice_type(types::n20480, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint8_t& n8() const
     {
-      assert_choice_type(types::n8, type_, "scs30");
+      assert_choice_type(types::n8, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n10() const
     {
-      assert_choice_type(types::n10, type_, "scs30");
+      assert_choice_type(types::n10, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n16() const
     {
-      assert_choice_type(types::n16, type_, "scs30");
+      assert_choice_type(types::n16, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n20() const
     {
-      assert_choice_type(types::n20, type_, "scs30");
+      assert_choice_type(types::n20, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n32() const
     {
-      assert_choice_type(types::n32, type_, "scs30");
+      assert_choice_type(types::n32, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n40() const
     {
-      assert_choice_type(types::n40, type_, "scs30");
+      assert_choice_type(types::n40, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n64() const
     {
-      assert_choice_type(types::n64, type_, "scs30");
+      assert_choice_type(types::n64, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n80() const
     {
-      assert_choice_type(types::n80, type_, "scs30");
+      assert_choice_type(types::n80, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n128() const
     {
-      assert_choice_type(types::n128, type_, "scs30");
+      assert_choice_type(types::n128, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint8_t& n160() const
     {
-      assert_choice_type(types::n160, type_, "scs30");
+      assert_choice_type(types::n160, c.type, "scs30");
       return c.get<uint8_t>();
     }
     const uint16_t& n320() const
     {
-      assert_choice_type(types::n320, type_, "scs30");
+      assert_choice_type(types::n320, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n640() const
     {
-      assert_choice_type(types::n640, type_, "scs30");
+      assert_choice_type(types::n640, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n1280() const
     {
-      assert_choice_type(types::n1280, type_, "scs30");
+      assert_choice_type(types::n1280, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n2560() const
     {
-      assert_choice_type(types::n2560, type_, "scs30");
+      assert_choice_type(types::n2560, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n5120() const
     {
-      assert_choice_type(types::n5120, type_, "scs30");
+      assert_choice_type(types::n5120, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n10240() const
     {
-      assert_choice_type(types::n10240, type_, "scs30");
+      assert_choice_type(types::n10240, c.type, "scs30");
       return c.get<uint16_t>();
     }
     const uint16_t& n20480() const
     {
-      assert_choice_type(types::n20480, type_, "scs30");
+      assert_choice_type(types::n20480, c.type, "scs30");
       return c.get<uint16_t>();
     }
     uint8_t&  set_n8();
@@ -7087,10 +6252,7 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
     uint16_t& set_n20480();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<scs30_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct scs60_c_ {
     struct types_opts {
@@ -7115,192 +6277,184 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
         // ...
         nulltype
       } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    scs60_c_() = default;
-    scs60_c_(const scs60_c_& other);
-    scs60_c_& operator=(const scs60_c_& other);
-    ~scs60_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& n16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      n16()
     {
-      assert_choice_type(types::n16, type_, "scs60");
+      assert_choice_type(types::n16, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n20()
     {
-      assert_choice_type(types::n20, type_, "scs60");
+      assert_choice_type(types::n20, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n32()
     {
-      assert_choice_type(types::n32, type_, "scs60");
+      assert_choice_type(types::n32, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n40()
     {
-      assert_choice_type(types::n40, type_, "scs60");
+      assert_choice_type(types::n40, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n64()
     {
-      assert_choice_type(types::n64, type_, "scs60");
+      assert_choice_type(types::n64, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n80()
     {
-      assert_choice_type(types::n80, type_, "scs60");
+      assert_choice_type(types::n80, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n128()
     {
-      assert_choice_type(types::n128, type_, "scs60");
+      assert_choice_type(types::n128, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint8_t& n160()
     {
-      assert_choice_type(types::n160, type_, "scs60");
+      assert_choice_type(types::n160, c.type, "scs60");
       return c.get<uint8_t>();
     }
     uint16_t& n256()
     {
-      assert_choice_type(types::n256, type_, "scs60");
+      assert_choice_type(types::n256, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n320()
     {
-      assert_choice_type(types::n320, type_, "scs60");
+      assert_choice_type(types::n320, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n640()
     {
-      assert_choice_type(types::n640, type_, "scs60");
+      assert_choice_type(types::n640, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n1280()
     {
-      assert_choice_type(types::n1280, type_, "scs60");
+      assert_choice_type(types::n1280, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n2560()
     {
-      assert_choice_type(types::n2560, type_, "scs60");
+      assert_choice_type(types::n2560, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n5120()
     {
-      assert_choice_type(types::n5120, type_, "scs60");
+      assert_choice_type(types::n5120, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n10240()
     {
-      assert_choice_type(types::n10240, type_, "scs60");
+      assert_choice_type(types::n10240, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n20480()
     {
-      assert_choice_type(types::n20480, type_, "scs60");
+      assert_choice_type(types::n20480, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint16_t& n40960()
     {
-      assert_choice_type(types::n40960, type_, "scs60");
+      assert_choice_type(types::n40960, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint8_t& n16() const
     {
-      assert_choice_type(types::n16, type_, "scs60");
+      assert_choice_type(types::n16, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n20() const
     {
-      assert_choice_type(types::n20, type_, "scs60");
+      assert_choice_type(types::n20, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n32() const
     {
-      assert_choice_type(types::n32, type_, "scs60");
+      assert_choice_type(types::n32, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n40() const
     {
-      assert_choice_type(types::n40, type_, "scs60");
+      assert_choice_type(types::n40, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n64() const
     {
-      assert_choice_type(types::n64, type_, "scs60");
+      assert_choice_type(types::n64, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n80() const
     {
-      assert_choice_type(types::n80, type_, "scs60");
+      assert_choice_type(types::n80, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n128() const
     {
-      assert_choice_type(types::n128, type_, "scs60");
+      assert_choice_type(types::n128, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint8_t& n160() const
     {
-      assert_choice_type(types::n160, type_, "scs60");
+      assert_choice_type(types::n160, c.type, "scs60");
       return c.get<uint8_t>();
     }
     const uint16_t& n256() const
     {
-      assert_choice_type(types::n256, type_, "scs60");
+      assert_choice_type(types::n256, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n320() const
     {
-      assert_choice_type(types::n320, type_, "scs60");
+      assert_choice_type(types::n320, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n640() const
     {
-      assert_choice_type(types::n640, type_, "scs60");
+      assert_choice_type(types::n640, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n1280() const
     {
-      assert_choice_type(types::n1280, type_, "scs60");
+      assert_choice_type(types::n1280, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n2560() const
     {
-      assert_choice_type(types::n2560, type_, "scs60");
+      assert_choice_type(types::n2560, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n5120() const
     {
-      assert_choice_type(types::n5120, type_, "scs60");
+      assert_choice_type(types::n5120, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n10240() const
     {
-      assert_choice_type(types::n10240, type_, "scs60");
+      assert_choice_type(types::n10240, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n20480() const
     {
-      assert_choice_type(types::n20480, type_, "scs60");
+      assert_choice_type(types::n20480, c.type, "scs60");
       return c.get<uint16_t>();
     }
     const uint16_t& n40960() const
     {
-      assert_choice_type(types::n40960, type_, "scs60");
+      assert_choice_type(types::n40960, c.type, "scs60");
       return c.get<uint16_t>();
     }
     uint8_t&  set_n16();
@@ -7322,10 +6476,7 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
     uint16_t& set_n40960();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<scs60_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
   struct scs120_c_ {
     struct types_opts {
@@ -7350,192 +6501,184 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
         // ...
         nulltype
       } value;
-      typedef uint32_t number_type;
 
-      const char* to_string() const;
-      uint32_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint32_t                            to_number() const;
     };
     using types = enumerated<types_opts, true>;
 
-    // choice methods
-    scs120_c_() = default;
-    scs120_c_(const scs120_c_& other);
-    scs120_c_& operator=(const scs120_c_& other);
-    ~scs120_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& n32()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      n32()
     {
-      assert_choice_type(types::n32, type_, "scs120");
+      assert_choice_type(types::n32, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint8_t& n40()
     {
-      assert_choice_type(types::n40, type_, "scs120");
+      assert_choice_type(types::n40, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint8_t& n64()
     {
-      assert_choice_type(types::n64, type_, "scs120");
+      assert_choice_type(types::n64, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint8_t& n80()
     {
-      assert_choice_type(types::n80, type_, "scs120");
+      assert_choice_type(types::n80, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint8_t& n128()
     {
-      assert_choice_type(types::n128, type_, "scs120");
+      assert_choice_type(types::n128, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint8_t& n160()
     {
-      assert_choice_type(types::n160, type_, "scs120");
+      assert_choice_type(types::n160, c.type, "scs120");
       return c.get<uint8_t>();
     }
     uint16_t& n256()
     {
-      assert_choice_type(types::n256, type_, "scs120");
+      assert_choice_type(types::n256, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n320()
     {
-      assert_choice_type(types::n320, type_, "scs120");
+      assert_choice_type(types::n320, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n512()
     {
-      assert_choice_type(types::n512, type_, "scs120");
+      assert_choice_type(types::n512, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n640()
     {
-      assert_choice_type(types::n640, type_, "scs120");
+      assert_choice_type(types::n640, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n1280()
     {
-      assert_choice_type(types::n1280, type_, "scs120");
+      assert_choice_type(types::n1280, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n2560()
     {
-      assert_choice_type(types::n2560, type_, "scs120");
+      assert_choice_type(types::n2560, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n5120()
     {
-      assert_choice_type(types::n5120, type_, "scs120");
+      assert_choice_type(types::n5120, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n10240()
     {
-      assert_choice_type(types::n10240, type_, "scs120");
+      assert_choice_type(types::n10240, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n20480()
     {
-      assert_choice_type(types::n20480, type_, "scs120");
+      assert_choice_type(types::n20480, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint16_t& n40960()
     {
-      assert_choice_type(types::n40960, type_, "scs120");
+      assert_choice_type(types::n40960, c.type, "scs120");
       return c.get<uint16_t>();
     }
     uint32_t& n81920()
     {
-      assert_choice_type(types::n81920, type_, "scs120");
+      assert_choice_type(types::n81920, c.type, "scs120");
       return c.get<uint32_t>();
     }
     const uint8_t& n32() const
     {
-      assert_choice_type(types::n32, type_, "scs120");
+      assert_choice_type(types::n32, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint8_t& n40() const
     {
-      assert_choice_type(types::n40, type_, "scs120");
+      assert_choice_type(types::n40, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint8_t& n64() const
     {
-      assert_choice_type(types::n64, type_, "scs120");
+      assert_choice_type(types::n64, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint8_t& n80() const
     {
-      assert_choice_type(types::n80, type_, "scs120");
+      assert_choice_type(types::n80, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint8_t& n128() const
     {
-      assert_choice_type(types::n128, type_, "scs120");
+      assert_choice_type(types::n128, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint8_t& n160() const
     {
-      assert_choice_type(types::n160, type_, "scs120");
+      assert_choice_type(types::n160, c.type, "scs120");
       return c.get<uint8_t>();
     }
     const uint16_t& n256() const
     {
-      assert_choice_type(types::n256, type_, "scs120");
+      assert_choice_type(types::n256, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n320() const
     {
-      assert_choice_type(types::n320, type_, "scs120");
+      assert_choice_type(types::n320, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n512() const
     {
-      assert_choice_type(types::n512, type_, "scs120");
+      assert_choice_type(types::n512, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n640() const
     {
-      assert_choice_type(types::n640, type_, "scs120");
+      assert_choice_type(types::n640, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n1280() const
     {
-      assert_choice_type(types::n1280, type_, "scs120");
+      assert_choice_type(types::n1280, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n2560() const
     {
-      assert_choice_type(types::n2560, type_, "scs120");
+      assert_choice_type(types::n2560, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n5120() const
     {
-      assert_choice_type(types::n5120, type_, "scs120");
+      assert_choice_type(types::n5120, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n10240() const
     {
-      assert_choice_type(types::n10240, type_, "scs120");
+      assert_choice_type(types::n10240, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n20480() const
     {
-      assert_choice_type(types::n20480, type_, "scs120");
+      assert_choice_type(types::n20480, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint16_t& n40960() const
     {
-      assert_choice_type(types::n40960, type_, "scs120");
+      assert_choice_type(types::n40960, c.type, "scs120");
       return c.get<uint16_t>();
     }
     const uint32_t& n81920() const
     {
-      assert_choice_type(types::n81920, type_, "scs120");
+      assert_choice_type(types::n81920, c.type, "scs120");
       return c.get<uint32_t>();
     }
     uint8_t&  set_n32();
@@ -7557,69 +6700,58 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
     uint32_t& set_n81920();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<scs120_c_, types, choice_buffer_t<uint16_t, uint32_t, uint8_t>> c;
   };
   struct types_opts {
     enum options { scs15, scs30, scs60, scs120, /*...*/ nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using types = enumerated<types_opts, true>;
 
-  // choice methods
-  dl_ppw_periodicity_and_start_slot_r17_c() = default;
-  dl_ppw_periodicity_and_start_slot_r17_c(const dl_ppw_periodicity_and_start_slot_r17_c& other);
-  dl_ppw_periodicity_and_start_slot_r17_c& operator=(const dl_ppw_periodicity_and_start_slot_r17_c& other);
-  ~dl_ppw_periodicity_and_start_slot_r17_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  scs15_c_& scs15()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  scs15_c_&                                     scs15()
   {
-    assert_choice_type(types::scs15, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs15, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs15_c_>();
   }
   scs30_c_& scs30()
   {
-    assert_choice_type(types::scs30, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs30, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs30_c_>();
   }
   scs60_c_& scs60()
   {
-    assert_choice_type(types::scs60, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs60, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs60_c_>();
   }
   scs120_c_& scs120()
   {
-    assert_choice_type(types::scs120, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs120, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs120_c_>();
   }
   const scs15_c_& scs15() const
   {
-    assert_choice_type(types::scs15, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs15, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs15_c_>();
   }
   const scs30_c_& scs30() const
   {
-    assert_choice_type(types::scs30, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs30, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs30_c_>();
   }
   const scs60_c_& scs60() const
   {
-    assert_choice_type(types::scs60, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs60, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs60_c_>();
   }
   const scs120_c_& scs120() const
   {
-    assert_choice_type(types::scs120, type_, "DL-PPW-PeriodicityAndStartSlot-r17");
+    assert_choice_type(types::scs120, c.type, "DL-PPW-PeriodicityAndStartSlot-r17");
     return c.get<scs120_c_>();
   }
   scs15_c_&  set_scs15();
@@ -7628,10 +6760,10 @@ struct dl_ppw_periodicity_and_start_slot_r17_c {
   scs120_c_& set_scs120();
 
 private:
-  types                                                    type_;
-  choice_buffer_t<scs120_c_, scs15_c_, scs30_c_, scs60_c_> c;
-
-  void destroy_();
+  asn1::table::choice_storage<dl_ppw_periodicity_and_start_slot_r17_c,
+                              types,
+                              choice_buffer_t<scs120_c_, scs15_c_, scs30_c_, scs60_c_>>
+      c;
 };
 
 // DL-PPW-PreConfig-r17 ::= SEQUENCE
@@ -7639,15 +6771,14 @@ struct dl_ppw_pre_cfg_r17_s {
   struct type_r17_opts {
     enum options { type1_a, type1_b, type2, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using type_r17_e_ = enumerated<type_r17_opts>;
   struct prio_r17_opts {
     enum options { st1, st2, st3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using prio_r17_e_ = enumerated<prio_r17_opts>;
 
@@ -7660,10 +6791,7 @@ struct dl_ppw_pre_cfg_r17_s {
   type_r17_e_                             type_r17;
   prio_r17_e_                             prio_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-PPW-PreConfigToAddModList-r17 ::= SEQUENCE (SIZE (1..4)) OF DL-PPW-PreConfig-r17
@@ -7676,23 +6804,20 @@ using dl_ppw_pre_cfg_to_release_list_r17_l = bounded_array<uint8_t, 4>;
 struct non_cell_defining_ssb_r17_s {
   struct ssb_periodicity_r17_opts {
     enum options { ms5, ms10, ms20, ms40, ms80, ms160, spare2, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ssb_periodicity_r17_e_ = enumerated<ssb_periodicity_r17_opts>;
   struct ssb_time_offset_r17_opts {
     enum options { ms5, ms10, ms15, ms20, ms40, ms80, spare2, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ssb_time_offset_r17_e_ = enumerated<ssb_time_offset_r17_opts>;
 
   // member variables
-  bool                   ext                         = false;
   bool                   ssb_periodicity_r17_present = false;
   bool                   ssb_time_offset_r17_present = false;
   uint32_t               absolute_freq_ssb_r17       = 0;
@@ -7700,10 +6825,7 @@ struct non_cell_defining_ssb_r17_s {
   ssb_time_offset_r17_e_ ssb_time_offset_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // TCI-InDCI-r18 ::= SEQUENCE
@@ -7711,7 +6833,7 @@ struct tci_in_dci_r18_s {
   struct apply_indicated_tci_state_dci_1_0_r18_opts {
     enum options { first, second, both, spare1, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using apply_indicated_tci_state_dci_1_0_r18_e_ = enumerated<apply_indicated_tci_state_dci_1_0_r18_opts>;
 
@@ -7720,15 +6842,11 @@ struct tci_in_dci_r18_s {
   bool                                     apply_indicated_tci_state_dci_1_0_r18_present = false;
   apply_indicated_tci_state_dci_1_0_r18_e_ apply_indicated_tci_state_dci_1_0_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-DownlinkDedicated ::= SEQUENCE
 struct bwp_dl_ded_s {
-  bool                                         ext                               = false;
   bool                                         pdcch_cfg_present                 = false;
   bool                                         pdsch_cfg_present                 = false;
   bool                                         sps_cfg_present                   = false;
@@ -7760,15 +6878,11 @@ struct bwp_dl_ded_s {
   // group 2
   copy_ptr<setup_release_c<tci_in_dci_r18_s>> tci_in_dci_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-Downlink ::= SEQUENCE
 struct bwp_dl_s {
-  bool            ext                = false;
   bool            bwp_common_present = false;
   bool            bwp_ded_present    = false;
   uint8_t         bwp_id             = 0;
@@ -7776,25 +6890,18 @@ struct bwp_dl_s {
   bwp_dl_ded_s    bwp_ded;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-DownlinkDedicatedSDT-r17 ::= SEQUENCE
 struct bwp_dl_ded_sdt_r17_s {
-  bool                         ext                   = false;
   bool                         pdcch_cfg_r17_present = false;
   bool                         pdsch_cfg_r17_present = false;
   setup_release_c<pdcch_cfg_s> pdcch_cfg_r17;
   setup_release_c<pdsch_cfg_s> pdsch_cfg_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-ResourceSet ::= SEQUENCE
@@ -7807,10 +6914,7 @@ struct pucch_res_set_s {
   res_list_l_ res_list;
   uint16_t    max_payload_size = 4;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-format0 ::= SEQUENCE
@@ -7819,10 +6923,7 @@ struct pucch_format0_s {
   uint8_t nrof_symbols      = 1;
   uint8_t start_symbol_idx  = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-format1 ::= SEQUENCE
@@ -7832,10 +6933,7 @@ struct pucch_format1_s {
   uint8_t start_symbol_idx  = 0;
   uint8_t time_domain_occ   = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-format2 ::= SEQUENCE
@@ -7844,10 +6942,7 @@ struct pucch_format2_s {
   uint8_t nrof_symbols     = 1;
   uint8_t start_symbol_idx = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-format3 ::= SEQUENCE
@@ -7856,28 +6951,23 @@ struct pucch_format3_s {
   uint8_t nrof_symbols     = 4;
   uint8_t start_symbol_idx = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-format4 ::= SEQUENCE
 struct pucch_format4_s {
   struct occ_len_opts {
     enum options { n2, n4, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using occ_len_e_ = enumerated<occ_len_opts>;
   struct occ_idx_opts {
     enum options { n0, n1, n2, n3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using occ_idx_e_ = enumerated<occ_idx_opts>;
 
@@ -7887,10 +6977,7 @@ struct pucch_format4_s {
   occ_idx_e_ occ_idx;
   uint8_t    start_symbol_idx = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-Resource ::= SEQUENCE
@@ -7898,72 +6985,64 @@ struct pucch_res_s {
   struct format_c_ {
     struct types_opts {
       enum options { format0, format1, format2, format3, format4, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    format_c_() = default;
-    format_c_(const format_c_& other);
-    format_c_& operator=(const format_c_& other);
-    ~format_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    pucch_format0_s& format0()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    pucch_format0_s&                              format0()
     {
-      assert_choice_type(types::format0, type_, "format");
+      assert_choice_type(types::format0, c.type, "format");
       return c.get<pucch_format0_s>();
     }
     pucch_format1_s& format1()
     {
-      assert_choice_type(types::format1, type_, "format");
+      assert_choice_type(types::format1, c.type, "format");
       return c.get<pucch_format1_s>();
     }
     pucch_format2_s& format2()
     {
-      assert_choice_type(types::format2, type_, "format");
+      assert_choice_type(types::format2, c.type, "format");
       return c.get<pucch_format2_s>();
     }
     pucch_format3_s& format3()
     {
-      assert_choice_type(types::format3, type_, "format");
+      assert_choice_type(types::format3, c.type, "format");
       return c.get<pucch_format3_s>();
     }
     pucch_format4_s& format4()
     {
-      assert_choice_type(types::format4, type_, "format");
+      assert_choice_type(types::format4, c.type, "format");
       return c.get<pucch_format4_s>();
     }
     const pucch_format0_s& format0() const
     {
-      assert_choice_type(types::format0, type_, "format");
+      assert_choice_type(types::format0, c.type, "format");
       return c.get<pucch_format0_s>();
     }
     const pucch_format1_s& format1() const
     {
-      assert_choice_type(types::format1, type_, "format");
+      assert_choice_type(types::format1, c.type, "format");
       return c.get<pucch_format1_s>();
     }
     const pucch_format2_s& format2() const
     {
-      assert_choice_type(types::format2, type_, "format");
+      assert_choice_type(types::format2, c.type, "format");
       return c.get<pucch_format2_s>();
     }
     const pucch_format3_s& format3() const
     {
-      assert_choice_type(types::format3, type_, "format");
+      assert_choice_type(types::format3, c.type, "format");
       return c.get<pucch_format3_s>();
     }
     const pucch_format4_s& format4() const
     {
-      assert_choice_type(types::format4, type_, "format");
+      assert_choice_type(types::format4, c.type, "format");
       return c.get<pucch_format4_s>();
     }
     pucch_format0_s& set_format0();
@@ -7973,10 +7052,11 @@ struct pucch_res_s {
     pucch_format4_s& set_format4();
 
   private:
-    types                                                                                                type_;
-    choice_buffer_t<pucch_format0_s, pucch_format1_s, pucch_format2_s, pucch_format3_s, pucch_format4_s> c;
-
-    void destroy_();
+    asn1::table::choice_storage<
+        format_c_,
+        types,
+        choice_buffer_t<pucch_format0_s, pucch_format1_s, pucch_format2_s, pucch_format3_s, pucch_format4_s>>
+        c;
   };
 
   // member variables
@@ -7987,20 +7067,16 @@ struct pucch_res_s {
   uint16_t  second_hop_prb              = 0;
   format_c_ format;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-MaxCodeRate ::= ENUMERATED
 struct pucch_max_code_rate_opts {
   enum options { zero_dot08, zero_dot15, zero_dot25, zero_dot35, zero_dot45, zero_dot60, zero_dot80, nulltype } value;
-  typedef float number_type;
 
-  const char* to_string() const;
-  float       to_number() const;
-  const char* to_number_string() const;
+  static const asn1::table::enum_desc desc;
+  float                               to_number() const;
+  const char*                         to_number_string() const;
 };
 using pucch_max_code_rate_e = enumerated<pucch_max_code_rate_opts>;
 
@@ -8008,10 +7084,9 @@ using pucch_max_code_rate_e = enumerated<pucch_max_code_rate_opts>;
 struct pucch_format_cfg_s {
   struct nrof_slots_opts {
     enum options { n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nrof_slots_e_ = enumerated<nrof_slots_opts>;
 
@@ -8025,10 +7100,7 @@ struct pucch_format_cfg_s {
   pucch_max_code_rate_e max_code_rate;
   nrof_slots_e_         nrof_slots;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SchedulingRequestResourceConfig ::= SEQUENCE
@@ -8054,139 +7126,132 @@ struct sched_request_res_cfg_s {
         nulltype
       } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    periodicity_and_offset_c_() = default;
-    periodicity_and_offset_c_(const periodicity_and_offset_c_& other);
-    periodicity_and_offset_c_& operator=(const periodicity_and_offset_c_& other);
-    ~periodicity_and_offset_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& sl2()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      sl2()
     {
-      assert_choice_type(types::sl2, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl2, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl4()
     {
-      assert_choice_type(types::sl4, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl4, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl5()
     {
-      assert_choice_type(types::sl5, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl5, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl8()
     {
-      assert_choice_type(types::sl8, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl8, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl10()
     {
-      assert_choice_type(types::sl10, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl10, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl16()
     {
-      assert_choice_type(types::sl16, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl16, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl20()
     {
-      assert_choice_type(types::sl20, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl20, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl40()
     {
-      assert_choice_type(types::sl40, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl40, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl80()
     {
-      assert_choice_type(types::sl80, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl80, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint8_t& sl160()
     {
-      assert_choice_type(types::sl160, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl160, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     uint16_t& sl320()
     {
-      assert_choice_type(types::sl320, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl320, c.type, "periodicityAndOffset");
       return c.get<uint16_t>();
     }
     uint16_t& sl640()
     {
-      assert_choice_type(types::sl640, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl640, c.type, "periodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint8_t& sl2() const
     {
-      assert_choice_type(types::sl2, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl2, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl4() const
     {
-      assert_choice_type(types::sl4, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl4, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl5() const
     {
-      assert_choice_type(types::sl5, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl5, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl8() const
     {
-      assert_choice_type(types::sl8, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl8, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl10() const
     {
-      assert_choice_type(types::sl10, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl10, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl16() const
     {
-      assert_choice_type(types::sl16, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl16, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl20() const
     {
-      assert_choice_type(types::sl20, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl20, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl40() const
     {
-      assert_choice_type(types::sl40, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl40, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl80() const
     {
-      assert_choice_type(types::sl80, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl80, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint8_t& sl160() const
     {
-      assert_choice_type(types::sl160, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl160, c.type, "periodicityAndOffset");
       return c.get<uint8_t>();
     }
     const uint16_t& sl320() const
     {
-      assert_choice_type(types::sl320, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl320, c.type, "periodicityAndOffset");
       return c.get<uint16_t>();
     }
     const uint16_t& sl640() const
     {
-      assert_choice_type(types::sl640, type_, "periodicityAndOffset");
+      assert_choice_type(types::sl640, c.type, "periodicityAndOffset");
       return c.get<uint16_t>();
     }
     void      set_sym2();
@@ -8206,10 +7271,7 @@ struct sched_request_res_cfg_s {
     uint16_t& set_sl640();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<periodicity_and_offset_c_, types, choice_buffer_t<uint16_t, uint8_t>> c;
   };
 
   // member variables
@@ -8220,10 +7282,7 @@ struct sched_request_res_cfg_s {
   periodicity_and_offset_c_ periodicity_and_offset;
   uint8_t                   res = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-SRS ::= SEQUENCE
@@ -8231,10 +7290,7 @@ struct pucch_srs_s {
   uint8_t res    = 0;
   uint8_t ul_bwp = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-SpatialRelationInfo ::= SEQUENCE
@@ -8243,49 +7299,42 @@ struct pucch_spatial_relation_info_s {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, srs, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_c_() = default;
-    ref_sig_c_(const ref_sig_c_& other);
-    ref_sig_c_& operator=(const ref_sig_c_& other);
-    ~ref_sig_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     pucch_srs_s& srs()
     {
-      assert_choice_type(types::srs, type_, "referenceSignal");
+      assert_choice_type(types::srs, c.type, "referenceSignal");
       return c.get<pucch_srs_s>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const pucch_srs_s& srs() const
     {
-      assert_choice_type(types::srs, type_, "referenceSignal");
+      assert_choice_type(types::srs, c.type, "referenceSignal");
       return c.get<pucch_srs_s>();
     }
     uint8_t&     set_ssb_idx();
@@ -8293,17 +7342,13 @@ struct pucch_spatial_relation_info_s {
     pucch_srs_s& set_srs();
 
   private:
-    types                        type_;
-    choice_buffer_t<pucch_srs_s> c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_c_, types, choice_buffer_t<pucch_srs_s, uint8_t>> c;
   };
   struct closed_loop_idx_opts {
     enum options { i0, i1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using closed_loop_idx_e_ = enumerated<closed_loop_idx_opts>;
 
@@ -8316,10 +7361,7 @@ struct pucch_spatial_relation_info_s {
   uint8_t            p0_pucch_id              = 1;
   closed_loop_idx_e_ closed_loop_idx;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // P0-PUCCH ::= SEQUENCE
@@ -8327,10 +7369,7 @@ struct p0_pucch_s {
   uint8_t p0_pucch_id    = 1;
   int8_t  p0_pucch_value = -16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-PathlossReferenceRS ::= SEQUENCE
@@ -8339,59 +7378,46 @@ struct pucch_pathloss_ref_rs_s {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_c_() = default;
-    ref_sig_c_(const ref_sig_c_& other);
-    ref_sig_c_& operator=(const ref_sig_c_& other);
-    ~ref_sig_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx();
     uint8_t& set_csi_rs_idx();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
   uint8_t    pucch_pathloss_ref_rs_id = 0;
   ref_sig_c_ ref_sig;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-PathlossReferenceRS-r16 ::= SEQUENCE
@@ -8400,59 +7426,46 @@ struct pucch_pathloss_ref_rs_r16_s {
     struct types_opts {
       enum options { ssb_idx_r16, csi_rs_idx_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_r16_c_() = default;
-    ref_sig_r16_c_(const ref_sig_r16_c_& other);
-    ref_sig_r16_c_& operator=(const ref_sig_r16_c_& other);
-    ~ref_sig_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx_r16()
     {
-      assert_choice_type(types::ssb_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::ssb_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx_r16()
     {
-      assert_choice_type(types::csi_rs_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::csi_rs_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx_r16() const
     {
-      assert_choice_type(types::ssb_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::ssb_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx_r16() const
     {
-      assert_choice_type(types::csi_rs_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::csi_rs_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx_r16();
     uint8_t& set_csi_rs_idx_r16();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_r16_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
   uint8_t        pucch_pathloss_ref_rs_id_r16 = 4;
   ref_sig_r16_c_ ref_sig_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PathlossReferenceRSs-v1610 ::= SEQUENCE (SIZE (1..60)) OF PUCCH-PathlossReferenceRS-r16
@@ -8464,7 +7477,6 @@ struct pucch_pwr_ctrl_s {
   using pathloss_ref_rss_l_ = dyn_array<pucch_pathloss_ref_rs_s>;
 
   // member variables
-  bool                ext                                    = false;
   bool                delta_f_pucch_f0_present               = false;
   bool                delta_f_pucch_f1_present               = false;
   bool                delta_f_pucch_f2_present               = false;
@@ -8482,10 +7494,7 @@ struct pucch_pwr_ctrl_s {
   // group 0
   copy_ptr<setup_release_c<dyn_seq_of<pucch_pathloss_ref_rs_r16_s, 1, 60>>> pathloss_ref_rss_v1610;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-DataToUL-ACK-r18 ::= SEQUENCE (SIZE (1..8)) OF INTEGER (0..31)
@@ -8500,52 +7509,41 @@ struct pucch_res_ext_v1610_s {
     struct interlace0_r16_c_ {
       struct types_opts {
         enum options { scs15, scs30, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using types = enumerated<types_opts>;
 
-      // choice methods
-      interlace0_r16_c_() = default;
-      interlace0_r16_c_(const interlace0_r16_c_& other);
-      interlace0_r16_c_& operator=(const interlace0_r16_c_& other);
-      ~interlace0_r16_c_() { destroy_(); }
-      void          set(types::options e = types::nulltype);
-      types         type() const { return type_; }
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
-      // getters
-      uint8_t& scs15()
+      static const asn1::table::choice_storage_desc storage_desc;
+      void                                          set(types::options e = types::nulltype) { c.set(e); }
+      types                                         type() const { return c.type; }
+      static const asn1::table::choice_desc         desc;
+      uint8_t&                                      scs15()
       {
-        assert_choice_type(types::scs15, type_, "interlace0-r16");
+        assert_choice_type(types::scs15, c.type, "interlace0-r16");
         return c.get<uint8_t>();
       }
       uint8_t& scs30()
       {
-        assert_choice_type(types::scs30, type_, "interlace0-r16");
+        assert_choice_type(types::scs30, c.type, "interlace0-r16");
         return c.get<uint8_t>();
       }
       const uint8_t& scs15() const
       {
-        assert_choice_type(types::scs15, type_, "interlace0-r16");
+        assert_choice_type(types::scs15, c.type, "interlace0-r16");
         return c.get<uint8_t>();
       }
       const uint8_t& scs30() const
       {
-        assert_choice_type(types::scs30, type_, "interlace0-r16");
+        assert_choice_type(types::scs30, c.type, "interlace0-r16");
         return c.get<uint8_t>();
       }
       uint8_t& set_scs15();
       uint8_t& set_scs30();
 
     private:
-      types               type_;
-      pod_choice_buffer_t c;
-
-      void destroy_();
+      asn1::table::choice_storage<interlace0_r16_c_, types, choice_buffer_t<uint8_t>> c;
     };
 
     // member variables
@@ -8556,18 +7554,16 @@ struct pucch_res_ext_v1610_s {
     struct occ_v1610_s_ {
       struct occ_len_v1610_opts {
         enum options { n2, n4, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using occ_len_v1610_e_ = enumerated<occ_len_v1610_opts>;
       struct occ_idx_v1610_opts {
         enum options { n0, n1, n2, n3, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using occ_idx_v1610_e_ = enumerated<occ_idx_v1610_opts>;
 
@@ -8579,73 +7575,60 @@ struct pucch_res_ext_v1610_s {
     };
     struct types_opts {
       enum options { interlace1_v1610, occ_v1610, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    format_v1610_c_() = default;
-    format_v1610_c_(const format_v1610_c_& other);
-    format_v1610_c_& operator=(const format_v1610_c_& other);
-    ~format_v1610_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& interlace1_v1610()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      interlace1_v1610()
     {
-      assert_choice_type(types::interlace1_v1610, type_, "format-v1610");
+      assert_choice_type(types::interlace1_v1610, c.type, "format-v1610");
       return c.get<uint8_t>();
     }
     occ_v1610_s_& occ_v1610()
     {
-      assert_choice_type(types::occ_v1610, type_, "format-v1610");
+      assert_choice_type(types::occ_v1610, c.type, "format-v1610");
       return c.get<occ_v1610_s_>();
     }
     const uint8_t& interlace1_v1610() const
     {
-      assert_choice_type(types::interlace1_v1610, type_, "format-v1610");
+      assert_choice_type(types::interlace1_v1610, c.type, "format-v1610");
       return c.get<uint8_t>();
     }
     const occ_v1610_s_& occ_v1610() const
     {
-      assert_choice_type(types::occ_v1610, type_, "format-v1610");
+      assert_choice_type(types::occ_v1610, c.type, "format-v1610");
       return c.get<occ_v1610_s_>();
     }
     uint8_t&      set_interlace1_v1610();
     occ_v1610_s_& set_occ_v1610();
 
   private:
-    types                         type_;
-    choice_buffer_t<occ_v1610_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<format_v1610_c_, types, choice_buffer_t<occ_v1610_s_, uint8_t>> c;
   };
   struct format_v1700_s_ {
     uint8_t nrof_prbs_r17 = 1;
   };
   struct pucch_repeat_nrof_slots_r17_opts {
     enum options { n1, n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pucch_repeat_nrof_slots_r17_e_ = enumerated<pucch_repeat_nrof_slots_r17_opts>;
   struct apply_indicated_tci_state_r18_opts {
     enum options { first, second, both, spare1, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using apply_indicated_tci_state_r18_e_ = enumerated<apply_indicated_tci_state_r18_opts>;
 
   // member variables
-  bool                   ext                         = false;
   bool                   interlace_alloc_r16_present = false;
   bool                   format_v1610_present        = false;
   interlace_alloc_r16_s_ interlace_alloc_r16;
@@ -8662,10 +7645,7 @@ struct pucch_res_ext_v1610_s {
   copy_ptr<setup_release_c<dyn_seq_of<integer<uint8_t, 0, 31>, 1, 8>>> dl_data_to_ul_ack_r18;
   copy_ptr<setup_release_c<dyn_seq_of<integer<uint8_t, 0, 31>, 1, 8>>> dl_data_to_ul_ack_dci_1_2_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-DataToUL-ACK-r16 ::= SEQUENCE (SIZE (1..8)) OF INTEGER (-1..15)
@@ -8679,17 +7659,13 @@ using dl_data_to_ul_ack_dci_1_2_r16_l = bounded_array<uint8_t, 8>;
 
 // PUCCH-SpatialRelationInfoExt-r16 ::= SEQUENCE
 struct pucch_spatial_relation_info_ext_r16_s {
-  bool    ext                                          = false;
   bool    pucch_spatial_relation_info_id_v1610_present = false;
   bool    pucch_pathloss_ref_rs_id_v1610_present       = false;
   uint8_t pucch_spatial_relation_info_id_v1610         = 9;
   uint8_t pucch_pathloss_ref_rs_id_v1610               = 4;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-ResourceGroup-r16 ::= SEQUENCE
@@ -8700,10 +7676,7 @@ struct pucch_res_group_r16_s {
   uint8_t                   pucch_res_group_id_r16 = 0;
   res_per_group_list_r16_l_ res_per_group_list_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SPS-PUCCH-AN-r16 ::= SEQUENCE
@@ -8712,10 +7685,7 @@ struct sps_pucch_an_r16_s {
   uint8_t  sps_pucch_an_res_id_r16      = 0;
   uint16_t max_payload_size_r16         = 4;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SPS-PUCCH-AN-List-r16 ::= SEQUENCE (SIZE (1..4)) OF SPS-PUCCH-AN-r16
@@ -8725,36 +7695,27 @@ using sps_pucch_an_list_r16_l = dyn_array<sps_pucch_an_r16_s>;
 struct sched_request_res_cfg_ext_v1610_s {
   struct phy_prio_idx_r16_opts {
     enum options { p0, p1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using phy_prio_idx_r16_e_ = enumerated<phy_prio_idx_r16_opts>;
 
   // member variables
-  bool                ext                      = false;
   bool                phy_prio_idx_r16_present = false;
   phy_prio_idx_r16_e_ phy_prio_idx_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-FormatConfigExt-r17 ::= SEQUENCE
 struct pucch_format_cfg_ext_r17_s {
-  bool                  ext                          = false;
   bool                  max_code_rate_lp_r17_present = false;
   pucch_max_code_rate_e max_code_rate_lp_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // UL-AccessConfigListDCI-1-2-r17 ::= SEQUENCE (SIZE (1..16)) OF INTEGER (0..15)
@@ -8764,10 +7725,9 @@ using ul_access_cfg_list_dci_1_2_r17_l = bounded_array<uint8_t, 16>;
 struct pucch_pwr_ctrl_set_info_r17_s {
   struct pucch_closed_loop_idx_r17_opts {
     enum options { i0, i1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pucch_closed_loop_idx_r17_e_ = enumerated<pucch_closed_loop_idx_r17_opts>;
 
@@ -8777,10 +7737,7 @@ struct pucch_pwr_ctrl_set_info_r17_s {
   pucch_closed_loop_idx_r17_e_ pucch_closed_loop_idx_r17;
   uint8_t                      pucch_pathloss_ref_rs_id_r17 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-DataToUL-ACK-r17 ::= SEQUENCE (SIZE (1..8)) OF INTEGER (-1..127)
@@ -8797,52 +7754,44 @@ struct sched_request_res_cfg_ext_v1700_s {
   struct periodicity_and_offset_r17_c_ {
     struct types_opts {
       enum options { sl1280, sl2560, sl5120, nulltype } value;
-      typedef uint16_t number_type;
 
-      const char* to_string() const;
-      uint16_t    to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint16_t                            to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    periodicity_and_offset_r17_c_() = default;
-    periodicity_and_offset_r17_c_(const periodicity_and_offset_r17_c_& other);
-    periodicity_and_offset_r17_c_& operator=(const periodicity_and_offset_r17_c_& other);
-    ~periodicity_and_offset_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint16_t& sl1280()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint16_t&                                     sl1280()
     {
-      assert_choice_type(types::sl1280, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl1280, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     uint16_t& sl2560()
     {
-      assert_choice_type(types::sl2560, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl2560, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     uint16_t& sl5120()
     {
-      assert_choice_type(types::sl5120, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl5120, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     const uint16_t& sl1280() const
     {
-      assert_choice_type(types::sl1280, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl1280, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     const uint16_t& sl2560() const
     {
-      assert_choice_type(types::sl2560, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl2560, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     const uint16_t& sl5120() const
     {
-      assert_choice_type(types::sl5120, type_, "periodicityAndOffset-r17");
+      assert_choice_type(types::sl5120, c.type, "periodicityAndOffset-r17");
       return c.get<uint16_t>();
     }
     uint16_t& set_sl1280();
@@ -8850,35 +7799,27 @@ struct sched_request_res_cfg_ext_v1700_s {
     uint16_t& set_sl5120();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<periodicity_and_offset_r17_c_, types, choice_buffer_t<uint16_t>> c;
   };
 
   // member variables
   bool                          periodicity_and_offset_r17_present = false;
   periodicity_and_offset_r17_c_ periodicity_and_offset_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DMRS-BundlingPUCCH-Config-r17 ::= SEQUENCE
 struct dmrs_bundling_pucch_cfg_r17_s {
   struct pucch_freq_hop_interv_r17_opts {
     enum options { s2, s4, s5, s10, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pucch_freq_hop_interv_r17_e_ = enumerated<pucch_freq_hop_interv_r17_opts>;
 
   // member variables
-  bool                         ext                                   = false;
   bool                         pucch_dmrs_bundling_r17_present       = false;
   bool                         pucch_time_domain_win_len_r17_present = false;
   bool                         pucch_win_restart_r17_present         = false;
@@ -8887,10 +7828,7 @@ struct dmrs_bundling_pucch_cfg_r17_s {
   pucch_freq_hop_interv_r17_e_ pucch_freq_hop_interv_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DL-DataToUL-ACK-v1700 ::= SEQUENCE (SIZE (1..8)) OF INTEGER (16..31)
@@ -8915,66 +7853,56 @@ struct pucch_cfg_s {
   struct subslot_len_for_pucch_r16_c_ {
     struct normal_cp_r16_opts {
       enum options { n2, n7, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using normal_cp_r16_e_ = enumerated<normal_cp_r16_opts>;
     struct extended_cp_r16_opts {
       enum options { n2, n6, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using extended_cp_r16_e_ = enumerated<extended_cp_r16_opts>;
     struct types_opts {
       enum options { normal_cp_r16, extended_cp_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    subslot_len_for_pucch_r16_c_() = default;
-    subslot_len_for_pucch_r16_c_(const subslot_len_for_pucch_r16_c_& other);
-    subslot_len_for_pucch_r16_c_& operator=(const subslot_len_for_pucch_r16_c_& other);
-    ~subslot_len_for_pucch_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    normal_cp_r16_e_& normal_cp_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    normal_cp_r16_e_&                             normal_cp_r16()
     {
-      assert_choice_type(types::normal_cp_r16, type_, "subslotLengthForPUCCH-r16");
+      assert_choice_type(types::normal_cp_r16, c.type, "subslotLengthForPUCCH-r16");
       return c.get<normal_cp_r16_e_>();
     }
     extended_cp_r16_e_& extended_cp_r16()
     {
-      assert_choice_type(types::extended_cp_r16, type_, "subslotLengthForPUCCH-r16");
+      assert_choice_type(types::extended_cp_r16, c.type, "subslotLengthForPUCCH-r16");
       return c.get<extended_cp_r16_e_>();
     }
     const normal_cp_r16_e_& normal_cp_r16() const
     {
-      assert_choice_type(types::normal_cp_r16, type_, "subslotLengthForPUCCH-r16");
+      assert_choice_type(types::normal_cp_r16, c.type, "subslotLengthForPUCCH-r16");
       return c.get<normal_cp_r16_e_>();
     }
     const extended_cp_r16_e_& extended_cp_r16() const
     {
-      assert_choice_type(types::extended_cp_r16, type_, "subslotLengthForPUCCH-r16");
+      assert_choice_type(types::extended_cp_r16, c.type, "subslotLengthForPUCCH-r16");
       return c.get<extended_cp_r16_e_>();
     }
     normal_cp_r16_e_&   set_normal_cp_r16();
     extended_cp_r16_e_& set_extended_cp_r16();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::
+        choice_storage<subslot_len_for_pucch_r16_c_, types, choice_buffer_t<extended_cp_r16_e_, normal_cp_r16_e_>>
+            c;
   };
   using spatial_relation_info_to_add_mod_list_size_ext_v1610_l_ = dyn_array<pucch_spatial_relation_info_s>;
   using spatial_relation_info_to_release_list_size_ext_v1610_l_ = dyn_array<uint8_t>;
@@ -8986,7 +7914,7 @@ struct pucch_cfg_s {
   struct map_pattern_r17_opts {
     enum options { cyclic_map, sequential_map, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_pattern_r17_e_                             = enumerated<map_pattern_r17_opts>;
   using pwr_ctrl_set_info_to_add_mod_list_r17_l_       = dyn_array<pucch_pwr_ctrl_set_info_r17_s>;
@@ -8994,7 +7922,6 @@ struct pucch_cfg_s {
   using sched_request_res_to_add_mod_list_ext_v1700_l_ = dyn_array<sched_request_res_cfg_ext_v1700_s>;
 
   // member variables
-  bool                                     ext                    = false;
   bool                                     format1_present        = false;
   bool                                     format2_present        = false;
   bool                                     format3_present        = false;
@@ -9056,10 +7983,7 @@ struct pucch_cfg_s {
   copy_ptr<setup_release_c<dyn_seq_of<integer<uint8_t, 0, 15>, 1, 8>>>   dl_data_to_ul_ack_multicast_dci_format4_1_r17;
   copy_ptr<setup_release_c<dyn_seq_of<sps_pucch_an_r16_s, 1, 4>>>        sps_pucch_an_list_multicast_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PTRS-UplinkConfig ::= SEQUENCE
@@ -9069,28 +7993,25 @@ struct ptrs_ul_cfg_s {
     using time_density_l_ = std::array<uint8_t, 3>;
     struct max_nrof_ports_opts {
       enum options { n1, n2, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using max_nrof_ports_e_ = enumerated<max_nrof_ports_opts>;
     struct res_elem_offset_opts {
       enum options { offset01, offset10, offset11, nulltype } value;
-      typedef float number_type;
 
-      const char* to_string() const;
-      float       to_number() const;
-      const char* to_number_string() const;
+      static const asn1::table::enum_desc desc;
+      float                               to_number() const;
+      const char*                         to_number_string() const;
     };
     using res_elem_offset_e_ = enumerated<res_elem_offset_opts>;
     struct ptrs_pwr_opts {
       enum options { p00, p01, p10, p11, nulltype } value;
-      typedef float number_type;
 
-      const char* to_string() const;
-      float       to_number() const;
-      const char* to_number_string() const;
+      static const asn1::table::enum_desc desc;
+      float                               to_number() const;
+      const char*                         to_number_string() const;
     };
     using ptrs_pwr_e_ = enumerated<ptrs_pwr_opts>;
 
@@ -9113,15 +8034,13 @@ struct ptrs_ul_cfg_s {
   };
   struct max_nrof_ports_sdm_r18_opts {
     enum options { n1, n2, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using max_nrof_ports_sdm_r18_e_ = enumerated<max_nrof_ports_sdm_r18_opts>;
 
   // member variables
-  bool                           ext                                 = false;
   bool                           transform_precoder_disabled_present = false;
   bool                           transform_precoder_enabled_present  = false;
   transform_precoder_disabled_s_ transform_precoder_disabled;
@@ -9131,10 +8050,7 @@ struct ptrs_ul_cfg_s {
   bool                      max_nrof_ports_sdm_r18_present = false;
   max_nrof_ports_sdm_r18_e_ max_nrof_ports_sdm_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DMRS-UplinkTransformPrecoding-r16 ::= SEQUENCE
@@ -9144,24 +8060,19 @@ struct dmrs_ul_transform_precoding_r16_s {
   uint32_t pi2_bpsk_scrambling_id0         = 0;
   uint32_t pi2_bpsk_scrambling_id1         = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DMRS-UplinkConfig ::= SEQUENCE
 struct dmrs_ul_cfg_s {
   struct dmrs_add_position_opts {
     enum options { pos0, pos1, pos3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using dmrs_add_position_e_ = enumerated<dmrs_add_position_opts>;
   struct transform_precoding_disabled_s_ {
-    bool     ext                    = false;
     bool     scrambling_id0_present = false;
     bool     scrambling_id1_present = false;
     uint32_t scrambling_id0         = 0;
@@ -9170,13 +8081,9 @@ struct dmrs_ul_cfg_s {
     // group 0
     bool dmrs_ul_r16_present = false;
 
-    // sequence methods
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
+    static const asn1::table::seq_desc desc;
   };
   struct transform_precoding_enabled_s_ {
-    bool     ext                   = false;
     bool     npusch_id_present     = false;
     bool     seq_group_hop_present = false;
     bool     seq_hop_present       = false;
@@ -9185,14 +8092,10 @@ struct dmrs_ul_cfg_s {
     // group 0
     copy_ptr<setup_release_c<dmrs_ul_transform_precoding_r16_s>> dmrs_ul_transform_precoding_r16;
 
-    // sequence methods
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
+    static const asn1::table::seq_desc desc;
   };
 
   // member variables
-  bool                            ext                                  = false;
   bool                            dmrs_type_present                    = false;
   bool                            dmrs_add_position_present            = false;
   bool                            phase_tracking_rs_present            = false;
@@ -9207,10 +8110,7 @@ struct dmrs_ul_cfg_s {
   // group 0
   bool dmrs_type_enh_r18_present = false;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // P0-PUSCH-AlphaSet ::= SEQUENCE
@@ -9221,10 +8121,7 @@ struct p0_pusch_alpha_set_s {
   int8_t  p0                    = -16;
   alpha_e alpha;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-PathlossReferenceRS ::= SEQUENCE
@@ -9233,69 +8130,55 @@ struct pusch_pathloss_ref_rs_s {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_c_() = default;
-    ref_sig_c_(const ref_sig_c_& other);
-    ref_sig_c_& operator=(const ref_sig_c_& other);
-    ~ref_sig_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx();
     uint8_t& set_csi_rs_idx();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
   uint8_t    pusch_pathloss_ref_rs_id = 0;
   ref_sig_c_ ref_sig;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRI-PUSCH-PowerControl ::= SEQUENCE
 struct sri_pusch_pwr_ctrl_s {
   struct sri_pusch_closed_loop_idx_opts {
     enum options { i0, i1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using sri_pusch_closed_loop_idx_e_ = enumerated<sri_pusch_closed_loop_idx_opts>;
 
@@ -9305,10 +8188,7 @@ struct sri_pusch_pwr_ctrl_s {
   uint8_t                      sri_p0_pusch_alpha_set_id    = 0;
   sri_pusch_closed_loop_idx_e_ sri_pusch_closed_loop_idx;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-PowerControl ::= SEQUENCE
@@ -9333,10 +8213,7 @@ struct pusch_pwr_ctrl_s {
   sri_pusch_map_to_add_mod_list_l_   sri_pusch_map_to_add_mod_list;
   sri_pusch_map_to_release_list_l_   sri_pusch_map_to_release_list;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BetaOffsets ::= SEQUENCE
@@ -9356,10 +8233,7 @@ struct beta_offsets_s {
   uint8_t beta_offset_csi_part2_idx1         = 0;
   uint8_t beta_offset_csi_part2_idx2         = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // UCI-OnPUSCH ::= SEQUENCE
@@ -9369,54 +8243,44 @@ struct uci_on_pusch_s {
     struct types_opts {
       enum options { dyn, semi_static, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    beta_offsets_c_() = default;
-    beta_offsets_c_(const beta_offsets_c_& other);
-    beta_offsets_c_& operator=(const beta_offsets_c_& other);
-    ~beta_offsets_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    dyn_l_& dyn()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    dyn_l_&                                       dyn()
     {
-      assert_choice_type(types::dyn, type_, "betaOffsets");
+      assert_choice_type(types::dyn, c.type, "betaOffsets");
       return c.get<dyn_l_>();
     }
     beta_offsets_s& semi_static()
     {
-      assert_choice_type(types::semi_static, type_, "betaOffsets");
+      assert_choice_type(types::semi_static, c.type, "betaOffsets");
       return c.get<beta_offsets_s>();
     }
     const dyn_l_& dyn() const
     {
-      assert_choice_type(types::dyn, type_, "betaOffsets");
+      assert_choice_type(types::dyn, c.type, "betaOffsets");
       return c.get<dyn_l_>();
     }
     const beta_offsets_s& semi_static() const
     {
-      assert_choice_type(types::semi_static, type_, "betaOffsets");
+      assert_choice_type(types::semi_static, c.type, "betaOffsets");
       return c.get<beta_offsets_s>();
     }
     dyn_l_&         set_dyn();
     beta_offsets_s& set_semi_static();
 
   private:
-    types                                   type_;
-    choice_buffer_t<beta_offsets_s, dyn_l_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<beta_offsets_c_, types, choice_buffer_t<beta_offsets_s, dyn_l_>> c;
   };
   struct scaling_opts {
     enum options { f0p5, f0p65, f0p8, f1, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using scaling_e_ = enumerated<scaling_opts>;
 
@@ -9425,10 +8289,7 @@ struct uci_on_pusch_s {
   beta_offsets_c_ beta_offsets;
   scaling_e_      scaling;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MinSchedulingOffsetK2-Values-r16 ::= SEQUENCE (SIZE (1..2)) OF INTEGER (0..16)
@@ -9448,104 +8309,84 @@ struct uci_on_pusch_dci_0_2_r16_s {
       using two_bits_r16_l_ = std::array<beta_offsets_s, 4>;
       struct types_opts {
         enum options { one_bit_r16, two_bits_r16, nulltype } value;
-        typedef uint8_t number_type;
 
-        const char* to_string() const;
-        uint8_t     to_number() const;
+        static const asn1::table::enum_desc desc;
+        uint8_t                             to_number() const;
       };
       using types = enumerated<types_opts>;
 
-      // choice methods
-      dyn_dci_0_2_r16_c_() = default;
-      dyn_dci_0_2_r16_c_(const dyn_dci_0_2_r16_c_& other);
-      dyn_dci_0_2_r16_c_& operator=(const dyn_dci_0_2_r16_c_& other);
-      ~dyn_dci_0_2_r16_c_() { destroy_(); }
-      void          set(types::options e = types::nulltype);
-      types         type() const { return type_; }
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
-      // getters
-      one_bit_r16_l_& one_bit_r16()
+      static const asn1::table::choice_storage_desc storage_desc;
+      void                                          set(types::options e = types::nulltype) { c.set(e); }
+      types                                         type() const { return c.type; }
+      static const asn1::table::choice_desc         desc;
+      one_bit_r16_l_&                               one_bit_r16()
       {
-        assert_choice_type(types::one_bit_r16, type_, "dynamicDCI-0-2-r16");
+        assert_choice_type(types::one_bit_r16, c.type, "dynamicDCI-0-2-r16");
         return c.get<one_bit_r16_l_>();
       }
       two_bits_r16_l_& two_bits_r16()
       {
-        assert_choice_type(types::two_bits_r16, type_, "dynamicDCI-0-2-r16");
+        assert_choice_type(types::two_bits_r16, c.type, "dynamicDCI-0-2-r16");
         return c.get<two_bits_r16_l_>();
       }
       const one_bit_r16_l_& one_bit_r16() const
       {
-        assert_choice_type(types::one_bit_r16, type_, "dynamicDCI-0-2-r16");
+        assert_choice_type(types::one_bit_r16, c.type, "dynamicDCI-0-2-r16");
         return c.get<one_bit_r16_l_>();
       }
       const two_bits_r16_l_& two_bits_r16() const
       {
-        assert_choice_type(types::two_bits_r16, type_, "dynamicDCI-0-2-r16");
+        assert_choice_type(types::two_bits_r16, c.type, "dynamicDCI-0-2-r16");
         return c.get<two_bits_r16_l_>();
       }
       one_bit_r16_l_&  set_one_bit_r16();
       two_bits_r16_l_& set_two_bits_r16();
 
     private:
-      types                                            type_;
-      choice_buffer_t<one_bit_r16_l_, two_bits_r16_l_> c;
-
-      void destroy_();
+      asn1::table::choice_storage<dyn_dci_0_2_r16_c_, types, choice_buffer_t<one_bit_r16_l_, two_bits_r16_l_>> c;
     };
     struct types_opts {
       enum options { dyn_dci_0_2_r16, semi_static_dci_0_2_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    beta_offsets_dci_0_2_r16_c_() = default;
-    beta_offsets_dci_0_2_r16_c_(const beta_offsets_dci_0_2_r16_c_& other);
-    beta_offsets_dci_0_2_r16_c_& operator=(const beta_offsets_dci_0_2_r16_c_& other);
-    ~beta_offsets_dci_0_2_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    dyn_dci_0_2_r16_c_& dyn_dci_0_2_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    dyn_dci_0_2_r16_c_&                           dyn_dci_0_2_r16()
     {
-      assert_choice_type(types::dyn_dci_0_2_r16, type_, "betaOffsetsDCI-0-2-r16");
+      assert_choice_type(types::dyn_dci_0_2_r16, c.type, "betaOffsetsDCI-0-2-r16");
       return c.get<dyn_dci_0_2_r16_c_>();
     }
     beta_offsets_s& semi_static_dci_0_2_r16()
     {
-      assert_choice_type(types::semi_static_dci_0_2_r16, type_, "betaOffsetsDCI-0-2-r16");
+      assert_choice_type(types::semi_static_dci_0_2_r16, c.type, "betaOffsetsDCI-0-2-r16");
       return c.get<beta_offsets_s>();
     }
     const dyn_dci_0_2_r16_c_& dyn_dci_0_2_r16() const
     {
-      assert_choice_type(types::dyn_dci_0_2_r16, type_, "betaOffsetsDCI-0-2-r16");
+      assert_choice_type(types::dyn_dci_0_2_r16, c.type, "betaOffsetsDCI-0-2-r16");
       return c.get<dyn_dci_0_2_r16_c_>();
     }
     const beta_offsets_s& semi_static_dci_0_2_r16() const
     {
-      assert_choice_type(types::semi_static_dci_0_2_r16, type_, "betaOffsetsDCI-0-2-r16");
+      assert_choice_type(types::semi_static_dci_0_2_r16, c.type, "betaOffsetsDCI-0-2-r16");
       return c.get<beta_offsets_s>();
     }
     dyn_dci_0_2_r16_c_& set_dyn_dci_0_2_r16();
     beta_offsets_s&     set_semi_static_dci_0_2_r16();
 
   private:
-    types                                               type_;
-    choice_buffer_t<beta_offsets_s, dyn_dci_0_2_r16_c_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<beta_offsets_dci_0_2_r16_c_, types, choice_buffer_t<beta_offsets_s, dyn_dci_0_2_r16_c_>>
+        c;
   };
   struct scaling_dci_0_2_r16_opts {
     enum options { f0p5, f0p65, f0p8, f1, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using scaling_dci_0_2_r16_e_ = enumerated<scaling_dci_0_2_r16_opts>;
 
@@ -9554,10 +8395,7 @@ struct uci_on_pusch_dci_0_2_r16_s {
   beta_offsets_dci_0_2_r16_c_ beta_offsets_dci_0_2_r16;
   scaling_dci_0_2_r16_e_      scaling_dci_0_2_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // UCI-OnPUSCH-ListDCI-0-2-r16 ::= SEQUENCE (SIZE (1..2)) OF UCI-OnPUSCH-DCI-0-2-r16
@@ -9568,15 +8406,14 @@ struct pusch_alloc_r16_s {
   struct map_type_r16_opts {
     enum options { type_a, type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_type_r16_e_ = enumerated<map_type_r16_opts>;
   struct nof_repeats_r16_opts {
     enum options { n1, n2, n3, n4, n7, n8, n12, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nof_repeats_r16_e_ = enumerated<nof_repeats_r16_opts>;
   struct nof_repeats_ext_r17_opts {
@@ -9599,23 +8436,20 @@ struct pusch_alloc_r16_s {
       spare1,
       nulltype
     } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nof_repeats_ext_r17_e_ = enumerated<nof_repeats_ext_r17_opts>;
   struct nof_slots_t_bo_ms_r17_opts {
     enum options { n1, n2, n4, n8, spare4, spare3, spare2, spare1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using nof_slots_t_bo_ms_r17_e_ = enumerated<nof_slots_t_bo_ms_r17_opts>;
 
   // member variables
-  bool               ext                              = false;
   bool               map_type_r16_present             = false;
   bool               start_symbol_and_len_r16_present = false;
   bool               start_symbol_r16_present         = false;
@@ -9635,10 +8469,7 @@ struct pusch_alloc_r16_s {
   nof_slots_t_bo_ms_r17_e_ nof_slots_t_bo_ms_r17;
   uint8_t                  extended_k2_r17 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-TimeDomainResourceAllocation-r16 ::= SEQUENCE
@@ -9646,16 +8477,12 @@ struct pusch_time_domain_res_alloc_r16_s {
   using pusch_alloc_list_r16_l_ = dyn_array<pusch_alloc_r16_s>;
 
   // member variables
-  bool                    ext            = false;
   bool                    k2_r16_present = false;
   uint8_t                 k2_r16         = 0;
   pusch_alloc_list_r16_l_ pusch_alloc_list_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-TimeDomainResourceAllocationList-r16 ::= SEQUENCE (SIZE (1..64)) OF PUSCH-TimeDomainResourceAllocation-r16
@@ -9669,142 +8496,123 @@ struct invalid_symbol_pattern_r16_s {
   struct symbols_r16_c_ {
     struct types_opts {
       enum options { one_slot, two_slots, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    symbols_r16_c_() = default;
-    symbols_r16_c_(const symbols_r16_c_& other);
-    symbols_r16_c_& operator=(const symbols_r16_c_& other);
-    ~symbols_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<14>& one_slot()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<14>&                          one_slot()
     {
-      assert_choice_type(types::one_slot, type_, "symbols-r16");
+      assert_choice_type(types::one_slot, c.type, "symbols-r16");
       return c.get<fixed_bitstring<14>>();
     }
     fixed_bitstring<28>& two_slots()
     {
-      assert_choice_type(types::two_slots, type_, "symbols-r16");
+      assert_choice_type(types::two_slots, c.type, "symbols-r16");
       return c.get<fixed_bitstring<28>>();
     }
     const fixed_bitstring<14>& one_slot() const
     {
-      assert_choice_type(types::one_slot, type_, "symbols-r16");
+      assert_choice_type(types::one_slot, c.type, "symbols-r16");
       return c.get<fixed_bitstring<14>>();
     }
     const fixed_bitstring<28>& two_slots() const
     {
-      assert_choice_type(types::two_slots, type_, "symbols-r16");
+      assert_choice_type(types::two_slots, c.type, "symbols-r16");
       return c.get<fixed_bitstring<28>>();
     }
     fixed_bitstring<14>& set_one_slot();
     fixed_bitstring<28>& set_two_slots();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<28>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<symbols_r16_c_, types, choice_buffer_t<fixed_bitstring<28>>> c;
   };
   struct periodicity_and_pattern_r16_c_ {
     struct types_opts {
       enum options { n2, n4, n5, n8, n10, n20, n40, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    periodicity_and_pattern_r16_c_() = default;
-    periodicity_and_pattern_r16_c_(const periodicity_and_pattern_r16_c_& other);
-    periodicity_and_pattern_r16_c_& operator=(const periodicity_and_pattern_r16_c_& other);
-    ~periodicity_and_pattern_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<2>& n2()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<2>&                           n2()
     {
-      assert_choice_type(types::n2, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n2, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<2>>();
     }
     fixed_bitstring<4>& n4()
     {
-      assert_choice_type(types::n4, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n4, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<4>>();
     }
     fixed_bitstring<5>& n5()
     {
-      assert_choice_type(types::n5, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n5, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<5>>();
     }
     fixed_bitstring<8>& n8()
     {
-      assert_choice_type(types::n8, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n8, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<10>& n10()
     {
-      assert_choice_type(types::n10, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n10, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<10>>();
     }
     fixed_bitstring<20>& n20()
     {
-      assert_choice_type(types::n20, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n20, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<20>>();
     }
     fixed_bitstring<40>& n40()
     {
-      assert_choice_type(types::n40, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n40, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<40>>();
     }
     const fixed_bitstring<2>& n2() const
     {
-      assert_choice_type(types::n2, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n2, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<2>>();
     }
     const fixed_bitstring<4>& n4() const
     {
-      assert_choice_type(types::n4, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n4, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<4>>();
     }
     const fixed_bitstring<5>& n5() const
     {
-      assert_choice_type(types::n5, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n5, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<5>>();
     }
     const fixed_bitstring<8>& n8() const
     {
-      assert_choice_type(types::n8, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n8, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<10>& n10() const
     {
-      assert_choice_type(types::n10, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n10, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<10>>();
     }
     const fixed_bitstring<20>& n20() const
     {
-      assert_choice_type(types::n20, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n20, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<20>>();
     }
     const fixed_bitstring<40>& n40() const
     {
-      assert_choice_type(types::n40, type_, "periodicityAndPattern-r16");
+      assert_choice_type(types::n40, c.type, "periodicityAndPattern-r16");
       return c.get<fixed_bitstring<40>>();
     }
     fixed_bitstring<2>&  set_n2();
@@ -9816,23 +8624,16 @@ struct invalid_symbol_pattern_r16_s {
     fixed_bitstring<40>& set_n40();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<40>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<periodicity_and_pattern_r16_c_, types, choice_buffer_t<fixed_bitstring<40>>> c;
   };
 
   // member variables
-  bool                           ext                                 = false;
   bool                           periodicity_and_pattern_r16_present = false;
   symbols_r16_c_                 symbols_r16;
   periodicity_and_pattern_r16_c_ periodicity_and_pattern_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-PathlossReferenceRS-r16 ::= SEQUENCE
@@ -9841,59 +8642,46 @@ struct pusch_pathloss_ref_rs_r16_s {
     struct types_opts {
       enum options { ssb_idx_r16, csi_rs_idx_r16, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_r16_c_() = default;
-    ref_sig_r16_c_(const ref_sig_r16_c_& other);
-    ref_sig_r16_c_& operator=(const ref_sig_r16_c_& other);
-    ~ref_sig_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx_r16()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx_r16()
     {
-      assert_choice_type(types::ssb_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::ssb_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx_r16()
     {
-      assert_choice_type(types::csi_rs_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::csi_rs_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx_r16() const
     {
-      assert_choice_type(types::ssb_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::ssb_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx_r16() const
     {
-      assert_choice_type(types::csi_rs_idx_r16, type_, "referenceSignal-r16");
+      assert_choice_type(types::csi_rs_idx_r16, c.type, "referenceSignal-r16");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx_r16();
     uint8_t& set_csi_rs_idx_r16();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_r16_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
   uint8_t        pusch_pathloss_ref_rs_id_r16 = 4;
   ref_sig_r16_c_ ref_sig_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // P0-PUSCH-Set-r16 ::= SEQUENCE
@@ -9901,15 +8689,11 @@ struct p0_pusch_set_r16_s {
   using p0_list_r16_l_ = bounded_array<int8_t, 2>;
 
   // member variables
-  bool           ext                 = false;
   uint8_t        p0_pusch_set_id_r16 = 0;
   p0_list_r16_l_ p0_list_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // DummyPathlossReferenceRS-v1710 ::= SEQUENCE
@@ -9918,10 +8702,7 @@ struct dummy_pathloss_ref_rs_v1710_s {
   uint8_t pusch_pathloss_ref_rs_id_r17 = 0;
   uint8_t add_pci_r17                  = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-PowerControl-v1610 ::= SEQUENCE
@@ -9941,7 +8722,6 @@ struct pusch_pwr_ctrl_v1610_s {
   using dummy_l_                              = dyn_array<dummy_pathloss_ref_rs_v1710_s>;
 
   // member variables
-  bool                                              ext                    = false;
   bool                                              olpc_param_set_present = false;
   pathloss_ref_rs_to_add_mod_list_size_ext_v1610_l_ pathloss_ref_rs_to_add_mod_list_size_ext_v1610;
   pathloss_ref_rs_to_release_list_size_ext_v1610_l_ pathloss_ref_rs_to_release_list_size_ext_v1610;
@@ -9954,10 +8734,7 @@ struct pusch_pwr_ctrl_v1610_s {
   copy_ptr<p0_pusch_set_list2_r17_l_>             p0_pusch_set_list2_r17;
   copy_ptr<dummy_l_>                              dummy;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // UL-AccessConfigListDCI-0-2-r17 ::= SEQUENCE (SIZE (1..64)) OF INTEGER (0..63)
@@ -9972,49 +8749,41 @@ struct beta_offsets_cross_pri_sel_r17_c {
   struct types_opts {
     enum options { dyn_r17, semi_static_r17, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  beta_offsets_cross_pri_sel_r17_c() = default;
-  beta_offsets_cross_pri_sel_r17_c(const beta_offsets_cross_pri_sel_r17_c& other);
-  beta_offsets_cross_pri_sel_r17_c& operator=(const beta_offsets_cross_pri_sel_r17_c& other);
-  ~beta_offsets_cross_pri_sel_r17_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  dyn_r17_l_& dyn_r17()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  dyn_r17_l_&                                   dyn_r17()
   {
-    assert_choice_type(types::dyn_r17, type_, "BetaOffsetsCrossPriSel-r17");
+    assert_choice_type(types::dyn_r17, c.type, "BetaOffsetsCrossPriSel-r17");
     return c.get<dyn_r17_l_>();
   }
   beta_offsets_cross_pri_r17_l& semi_static_r17()
   {
-    assert_choice_type(types::semi_static_r17, type_, "BetaOffsetsCrossPriSel-r17");
+    assert_choice_type(types::semi_static_r17, c.type, "BetaOffsetsCrossPriSel-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   const dyn_r17_l_& dyn_r17() const
   {
-    assert_choice_type(types::dyn_r17, type_, "BetaOffsetsCrossPriSel-r17");
+    assert_choice_type(types::dyn_r17, c.type, "BetaOffsetsCrossPriSel-r17");
     return c.get<dyn_r17_l_>();
   }
   const beta_offsets_cross_pri_r17_l& semi_static_r17() const
   {
-    assert_choice_type(types::semi_static_r17, type_, "BetaOffsetsCrossPriSel-r17");
+    assert_choice_type(types::semi_static_r17, c.type, "BetaOffsetsCrossPriSel-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   dyn_r17_l_&                   set_dyn_r17();
   beta_offsets_cross_pri_r17_l& set_semi_static_r17();
 
 private:
-  types                                                     type_;
-  choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_r17_l_> c;
-
-  void destroy_();
+  asn1::table::
+      choice_storage<beta_offsets_cross_pri_sel_r17_c, types, choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_r17_l_>>
+          c;
 };
 
 // BetaOffsetsCrossPriSelDCI-0-2-r17 ::= CHOICE
@@ -10024,99 +8793,81 @@ struct beta_offsets_cross_pri_sel_dci_0_2_r17_c {
     using two_bits_r17_l_ = std::array<beta_offsets_cross_pri_r17_l, 4>;
     struct types_opts {
       enum options { one_bit_r17, two_bits_r17, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    dyn_dci_0_2_r17_c_() = default;
-    dyn_dci_0_2_r17_c_(const dyn_dci_0_2_r17_c_& other);
-    dyn_dci_0_2_r17_c_& operator=(const dyn_dci_0_2_r17_c_& other);
-    ~dyn_dci_0_2_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    one_bit_r17_l_& one_bit_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    one_bit_r17_l_&                               one_bit_r17()
     {
-      assert_choice_type(types::one_bit_r17, type_, "dynamicDCI-0-2-r17");
+      assert_choice_type(types::one_bit_r17, c.type, "dynamicDCI-0-2-r17");
       return c.get<one_bit_r17_l_>();
     }
     two_bits_r17_l_& two_bits_r17()
     {
-      assert_choice_type(types::two_bits_r17, type_, "dynamicDCI-0-2-r17");
+      assert_choice_type(types::two_bits_r17, c.type, "dynamicDCI-0-2-r17");
       return c.get<two_bits_r17_l_>();
     }
     const one_bit_r17_l_& one_bit_r17() const
     {
-      assert_choice_type(types::one_bit_r17, type_, "dynamicDCI-0-2-r17");
+      assert_choice_type(types::one_bit_r17, c.type, "dynamicDCI-0-2-r17");
       return c.get<one_bit_r17_l_>();
     }
     const two_bits_r17_l_& two_bits_r17() const
     {
-      assert_choice_type(types::two_bits_r17, type_, "dynamicDCI-0-2-r17");
+      assert_choice_type(types::two_bits_r17, c.type, "dynamicDCI-0-2-r17");
       return c.get<two_bits_r17_l_>();
     }
     one_bit_r17_l_&  set_one_bit_r17();
     two_bits_r17_l_& set_two_bits_r17();
 
   private:
-    types                                            type_;
-    choice_buffer_t<one_bit_r17_l_, two_bits_r17_l_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<dyn_dci_0_2_r17_c_, types, choice_buffer_t<one_bit_r17_l_, two_bits_r17_l_>> c;
   };
   struct types_opts {
     enum options { dyn_dci_0_2_r17, semi_static_dci_0_2_r17, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  beta_offsets_cross_pri_sel_dci_0_2_r17_c() = default;
-  beta_offsets_cross_pri_sel_dci_0_2_r17_c(const beta_offsets_cross_pri_sel_dci_0_2_r17_c& other);
-  beta_offsets_cross_pri_sel_dci_0_2_r17_c& operator=(const beta_offsets_cross_pri_sel_dci_0_2_r17_c& other);
-  ~beta_offsets_cross_pri_sel_dci_0_2_r17_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  dyn_dci_0_2_r17_c_& dyn_dci_0_2_r17()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  dyn_dci_0_2_r17_c_&                           dyn_dci_0_2_r17()
   {
-    assert_choice_type(types::dyn_dci_0_2_r17, type_, "BetaOffsetsCrossPriSelDCI-0-2-r17");
+    assert_choice_type(types::dyn_dci_0_2_r17, c.type, "BetaOffsetsCrossPriSelDCI-0-2-r17");
     return c.get<dyn_dci_0_2_r17_c_>();
   }
   beta_offsets_cross_pri_r17_l& semi_static_dci_0_2_r17()
   {
-    assert_choice_type(types::semi_static_dci_0_2_r17, type_, "BetaOffsetsCrossPriSelDCI-0-2-r17");
+    assert_choice_type(types::semi_static_dci_0_2_r17, c.type, "BetaOffsetsCrossPriSelDCI-0-2-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   const dyn_dci_0_2_r17_c_& dyn_dci_0_2_r17() const
   {
-    assert_choice_type(types::dyn_dci_0_2_r17, type_, "BetaOffsetsCrossPriSelDCI-0-2-r17");
+    assert_choice_type(types::dyn_dci_0_2_r17, c.type, "BetaOffsetsCrossPriSelDCI-0-2-r17");
     return c.get<dyn_dci_0_2_r17_c_>();
   }
   const beta_offsets_cross_pri_r17_l& semi_static_dci_0_2_r17() const
   {
-    assert_choice_type(types::semi_static_dci_0_2_r17, type_, "BetaOffsetsCrossPriSelDCI-0-2-r17");
+    assert_choice_type(types::semi_static_dci_0_2_r17, c.type, "BetaOffsetsCrossPriSelDCI-0-2-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   dyn_dci_0_2_r17_c_&           set_dyn_dci_0_2_r17();
   beta_offsets_cross_pri_r17_l& set_semi_static_dci_0_2_r17();
 
 private:
-  types                                                             type_;
-  choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_dci_0_2_r17_c_> c;
-
-  void destroy_();
+  asn1::table::choice_storage<beta_offsets_cross_pri_sel_dci_0_2_r17_c,
+                              types,
+                              choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_dci_0_2_r17_c_>>
+      c;
 };
 
 // UL-AccessConfigListDCI-0-1-r17 ::= SEQUENCE (SIZE (1..3)) OF INTEGER (0..2)
@@ -10129,15 +8880,13 @@ using min_sched_offset_k2_values_r17_l = bounded_array<uint8_t, 2>;
 struct dmrs_bundling_pusch_cfg_r17_s {
   struct pusch_freq_hop_interv_r17_opts {
     enum options { s2, s4, s5, s6, s8, s10, s12, s14, s16, s20, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pusch_freq_hop_interv_r17_e_ = enumerated<pusch_freq_hop_interv_r17_opts>;
 
   // member variables
-  bool                         ext                                   = false;
   bool                         pusch_dmrs_bundling_r17_present       = false;
   bool                         pusch_time_domain_win_len_r17_present = false;
   bool                         pusch_win_restart_r17_present         = false;
@@ -10146,10 +8895,7 @@ struct dmrs_bundling_pusch_cfg_r17_s {
   pusch_freq_hop_interv_r17_e_ pusch_freq_hop_interv_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // MPE-Resource-r17 ::= SEQUENCE
@@ -10158,49 +8904,39 @@ struct mpe_res_r17_s {
     struct types_opts {
       enum options { csi_rs_res_r17, ssb_res_r17, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    mpe_ref_sig_r17_c_() = default;
-    mpe_ref_sig_r17_c_(const mpe_ref_sig_r17_c_& other);
-    mpe_ref_sig_r17_c_& operator=(const mpe_ref_sig_r17_c_& other);
-    ~mpe_ref_sig_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& csi_rs_res_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      csi_rs_res_r17()
     {
-      assert_choice_type(types::csi_rs_res_r17, type_, "mpe-ReferenceSignal-r17");
+      assert_choice_type(types::csi_rs_res_r17, c.type, "mpe-ReferenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& ssb_res_r17()
     {
-      assert_choice_type(types::ssb_res_r17, type_, "mpe-ReferenceSignal-r17");
+      assert_choice_type(types::ssb_res_r17, c.type, "mpe-ReferenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_res_r17() const
     {
-      assert_choice_type(types::csi_rs_res_r17, type_, "mpe-ReferenceSignal-r17");
+      assert_choice_type(types::csi_rs_res_r17, c.type, "mpe-ReferenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_res_r17() const
     {
-      assert_choice_type(types::ssb_res_r17, type_, "mpe-ReferenceSignal-r17");
+      assert_choice_type(types::ssb_res_r17, c.type, "mpe-ReferenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& set_csi_rs_res_r17();
     uint8_t& set_ssb_res_r17();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<mpe_ref_sig_r17_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
@@ -10211,10 +8947,7 @@ struct mpe_res_r17_s {
   uint8_t            add_pci_r17         = 1;
   mpe_ref_sig_r17_c_ mpe_ref_sig_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SDM-Scheme-r18 ::= SEQUENCE
@@ -10224,10 +8957,7 @@ struct sdm_scheme_r18_s {
   uint8_t max_rank_sdm_r18                 = 1;
   uint8_t max_rank_sdm_dci_0_2_r18         = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SFN-Scheme-r18 ::= SEQUENCE
@@ -10237,10 +8967,7 @@ struct sfn_scheme_r18_s {
   uint8_t max_rank_sfn_r18                 = 1;
   uint8_t max_rank_sfn_dci_0_2_r18         = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CodebookTypeUL-r18 ::= CHOICE
@@ -10248,27 +8975,21 @@ struct codebook_type_ul_r18_c {
   struct codebook1_r18_opts {
     enum options { ng1n4n1, ng1n2n2, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using codebook1_r18_e_ = enumerated<codebook1_r18_opts>;
   struct types_opts {
     enum options { codebook1_r18, codebook2_r18, codebook3_r18, codebook4_r18, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  codebook_type_ul_r18_c() = default;
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  codebook1_r18_e_& codebook1_r18()
+  void                                  set(types::options e = types::nulltype);
+  types                                 type() const { return type_; }
+  static const asn1::table::choice_desc desc;
+  codebook1_r18_e_&                     codebook1_r18()
   {
     assert_choice_type(types::codebook1_r18, type_, "CodebookTypeUL-r18");
     return c;
@@ -10292,26 +9013,23 @@ private:
 struct pusch_cfg_dci_0_3_r18_s {
   struct res_alloc_dci_0_3_r18_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_dci_0_3_r18_e_ = enumerated<res_alloc_dci_0_3_r18_opts>;
   struct rbg_size_dci_0_3_r18_opts {
     enum options { cfg2, cfg3, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rbg_size_dci_0_3_r18_e_ = enumerated<rbg_size_dci_0_3_r18_opts>;
   struct res_alloc_type1_granularity_dci_0_3_r18_opts {
     enum options { n2, n4, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_type1_granularity_dci_0_3_r18_e_ = enumerated<res_alloc_type1_granularity_dci_0_3_r18_opts>;
 
@@ -10329,10 +9047,7 @@ struct pusch_cfg_dci_0_3_r18_s {
   uint8_t                                           harq_process_num_size_dci_0_3_r18 = 0;
   setup_release_c<dyn_seq_of<uci_on_pusch_s, 1, 2>> uci_on_pusch_list_dci_0_3_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUSCH-Config ::= SEQUENCE
@@ -10340,188 +9055,171 @@ struct pusch_cfg_s {
   struct tx_cfg_opts {
     enum options { codebook, non_codebook, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using tx_cfg_e_ = enumerated<tx_cfg_opts>;
   struct freq_hop_opts {
     enum options { intra_slot, inter_slot, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using freq_hop_e_              = enumerated<freq_hop_opts>;
   using freq_hop_offset_lists_l_ = bounded_array<uint16_t, 4>;
   struct res_alloc_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_e_ = enumerated<res_alloc_opts>;
   struct pusch_aggregation_factor_opts {
     enum options { n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pusch_aggregation_factor_e_ = enumerated<pusch_aggregation_factor_opts>;
   struct mcs_table_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_e_ = enumerated<mcs_table_opts>;
   struct mcs_table_transform_precoder_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_transform_precoder_e_ = enumerated<mcs_table_transform_precoder_opts>;
   struct transform_precoder_opts {
     enum options { enabled, disabled, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using transform_precoder_e_ = enumerated<transform_precoder_opts>;
   struct codebook_subset_opts {
     enum options { fully_and_partial_and_non_coherent, partial_and_non_coherent, non_coherent, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using codebook_subset_e_ = enumerated<codebook_subset_opts>;
   struct freq_hop_dci_0_2_r16_c_ {
     struct pusch_rep_type_a_opts {
       enum options { intra_slot, inter_slot, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using pusch_rep_type_a_e_ = enumerated<pusch_rep_type_a_opts>;
     struct pusch_rep_type_b_opts {
       enum options { inter_repeat, inter_slot, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using pusch_rep_type_b_e_ = enumerated<pusch_rep_type_b_opts>;
     struct types_opts {
       enum options { pusch_rep_type_a, pusch_rep_type_b, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    freq_hop_dci_0_2_r16_c_() = default;
-    freq_hop_dci_0_2_r16_c_(const freq_hop_dci_0_2_r16_c_& other);
-    freq_hop_dci_0_2_r16_c_& operator=(const freq_hop_dci_0_2_r16_c_& other);
-    ~freq_hop_dci_0_2_r16_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    pusch_rep_type_a_e_& pusch_rep_type_a()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    pusch_rep_type_a_e_&                          pusch_rep_type_a()
     {
-      assert_choice_type(types::pusch_rep_type_a, type_, "frequencyHoppingDCI-0-2-r16");
+      assert_choice_type(types::pusch_rep_type_a, c.type, "frequencyHoppingDCI-0-2-r16");
       return c.get<pusch_rep_type_a_e_>();
     }
     pusch_rep_type_b_e_& pusch_rep_type_b()
     {
-      assert_choice_type(types::pusch_rep_type_b, type_, "frequencyHoppingDCI-0-2-r16");
+      assert_choice_type(types::pusch_rep_type_b, c.type, "frequencyHoppingDCI-0-2-r16");
       return c.get<pusch_rep_type_b_e_>();
     }
     const pusch_rep_type_a_e_& pusch_rep_type_a() const
     {
-      assert_choice_type(types::pusch_rep_type_a, type_, "frequencyHoppingDCI-0-2-r16");
+      assert_choice_type(types::pusch_rep_type_a, c.type, "frequencyHoppingDCI-0-2-r16");
       return c.get<pusch_rep_type_a_e_>();
     }
     const pusch_rep_type_b_e_& pusch_rep_type_b() const
     {
-      assert_choice_type(types::pusch_rep_type_b, type_, "frequencyHoppingDCI-0-2-r16");
+      assert_choice_type(types::pusch_rep_type_b, c.type, "frequencyHoppingDCI-0-2-r16");
       return c.get<pusch_rep_type_b_e_>();
     }
     pusch_rep_type_a_e_& set_pusch_rep_type_a();
     pusch_rep_type_b_e_& set_pusch_rep_type_b();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::
+        choice_storage<freq_hop_dci_0_2_r16_c_, types, choice_buffer_t<pusch_rep_type_a_e_, pusch_rep_type_b_e_>>
+            c;
   };
   struct codebook_subset_dci_0_2_r16_opts {
     enum options { fully_and_partial_and_non_coherent, partial_and_non_coherent, non_coherent, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using codebook_subset_dci_0_2_r16_e_ = enumerated<codebook_subset_dci_0_2_r16_opts>;
   struct mcs_table_dci_0_2_r16_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_dci_0_2_r16_e_ = enumerated<mcs_table_dci_0_2_r16_opts>;
   struct mcs_table_transform_precoder_dci_0_2_r16_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_transform_precoder_dci_0_2_r16_e_ = enumerated<mcs_table_transform_precoder_dci_0_2_r16_opts>;
   struct pusch_rep_type_ind_dci_0_2_r16_opts {
     enum options { pusch_rep_type_a, pusch_rep_type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using pusch_rep_type_ind_dci_0_2_r16_e_ = enumerated<pusch_rep_type_ind_dci_0_2_r16_opts>;
   struct res_alloc_dci_0_2_r16_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_dci_0_2_r16_e_ = enumerated<res_alloc_dci_0_2_r16_opts>;
   struct res_alloc_type1_granularity_dci_0_2_r16_opts {
     enum options { n2, n4, n8, n16, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_type1_granularity_dci_0_2_r16_e_ = enumerated<res_alloc_type1_granularity_dci_0_2_r16_opts>;
   struct pusch_rep_type_ind_dci_0_1_r16_opts {
     enum options { pusch_rep_type_a, pusch_rep_type_b, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using pusch_rep_type_ind_dci_0_1_r16_e_ = enumerated<pusch_rep_type_ind_dci_0_1_r16_opts>;
   struct freq_hop_dci_0_1_r16_opts {
     enum options { inter_repeat, inter_slot, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using freq_hop_dci_0_1_r16_e_ = enumerated<freq_hop_dci_0_1_r16_opts>;
   struct ul_full_pwr_tx_r16_opts {
     enum options { fullpwr, fullpwr_mode1, fullpwr_mode2, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using ul_full_pwr_tx_r16_e_ = enumerated<ul_full_pwr_tx_r16_opts>;
   struct map_pattern_r17_opts {
     enum options { cyclic_map, sequential_map, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_pattern_r17_e_                  = enumerated<map_pattern_r17_opts>;
   using mpe_res_pool_to_add_mod_list_r17_l_ = dyn_array<mpe_res_r17_s>;
@@ -10529,12 +9227,11 @@ struct pusch_cfg_s {
   struct apply_indicated_tci_state_r18_opts {
     enum options { first, second, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using apply_indicated_tci_state_r18_e_ = enumerated<apply_indicated_tci_state_r18_opts>;
 
   // member variables
-  bool                                                              ext                                  = false;
   bool                                                              data_scrambling_id_pusch_present     = false;
   bool                                                              tx_cfg_present                       = false;
   bool                                                              dmrs_ul_for_pusch_map_type_a_present = false;
@@ -10652,10 +9349,7 @@ struct pusch_cfg_s {
   apply_indicated_tci_state_r18_e_                   apply_indicated_tci_state_r18;
   copy_ptr<setup_release_c<pusch_cfg_dci_0_3_r18_s>> pusch_cfg_dci_0_3_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CG-UCI-OnPUSCH ::= CHOICE
@@ -10664,49 +9358,39 @@ struct cg_uci_on_pusch_c {
   struct types_opts {
     enum options { dyn, semi_static, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  cg_uci_on_pusch_c() = default;
-  cg_uci_on_pusch_c(const cg_uci_on_pusch_c& other);
-  cg_uci_on_pusch_c& operator=(const cg_uci_on_pusch_c& other);
-  ~cg_uci_on_pusch_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  dyn_l_& dyn()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  dyn_l_&                                       dyn()
   {
-    assert_choice_type(types::dyn, type_, "CG-UCI-OnPUSCH");
+    assert_choice_type(types::dyn, c.type, "CG-UCI-OnPUSCH");
     return c.get<dyn_l_>();
   }
   beta_offsets_s& semi_static()
   {
-    assert_choice_type(types::semi_static, type_, "CG-UCI-OnPUSCH");
+    assert_choice_type(types::semi_static, c.type, "CG-UCI-OnPUSCH");
     return c.get<beta_offsets_s>();
   }
   const dyn_l_& dyn() const
   {
-    assert_choice_type(types::dyn, type_, "CG-UCI-OnPUSCH");
+    assert_choice_type(types::dyn, c.type, "CG-UCI-OnPUSCH");
     return c.get<dyn_l_>();
   }
   const beta_offsets_s& semi_static() const
   {
-    assert_choice_type(types::semi_static, type_, "CG-UCI-OnPUSCH");
+    assert_choice_type(types::semi_static, c.type, "CG-UCI-OnPUSCH");
     return c.get<beta_offsets_s>();
   }
   dyn_l_&         set_dyn();
   beta_offsets_s& set_semi_static();
 
 private:
-  types                                   type_;
-  choice_buffer_t<beta_offsets_s, dyn_l_> c;
-
-  void destroy_();
+  asn1::table::choice_storage<cg_uci_on_pusch_c, types, choice_buffer_t<beta_offsets_s, dyn_l_>> c;
 };
 
 // CG-SDT-Configuration-r17 ::= SEQUENCE
@@ -10715,49 +9399,42 @@ struct cg_sdt_cfg_r17_s {
     struct types_opts {
       enum options { short_bitmap_r17, medium_bitmap_r17, long_bitmap_r17, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    sdt_ssb_subset_r17_c_() = default;
-    sdt_ssb_subset_r17_c_(const sdt_ssb_subset_r17_c_& other);
-    sdt_ssb_subset_r17_c_& operator=(const sdt_ssb_subset_r17_c_& other);
-    ~sdt_ssb_subset_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<4>& short_bitmap_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<4>&                           short_bitmap_r17()
     {
-      assert_choice_type(types::short_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::short_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<4>>();
     }
     fixed_bitstring<8>& medium_bitmap_r17()
     {
-      assert_choice_type(types::medium_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::medium_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<64>& long_bitmap_r17()
     {
-      assert_choice_type(types::long_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::long_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<64>>();
     }
     const fixed_bitstring<4>& short_bitmap_r17() const
     {
-      assert_choice_type(types::short_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::short_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<4>>();
     }
     const fixed_bitstring<8>& medium_bitmap_r17() const
     {
-      assert_choice_type(types::medium_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::medium_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<64>& long_bitmap_r17() const
     {
-      assert_choice_type(types::long_bitmap_r17, type_, "sdt-SSB-Subset-r17");
+      assert_choice_type(types::long_bitmap_r17, c.type, "sdt-SSB-Subset-r17");
       return c.get<fixed_bitstring<64>>();
     }
     fixed_bitstring<4>&  set_short_bitmap_r17();
@@ -10765,78 +9442,62 @@ struct cg_sdt_cfg_r17_s {
     fixed_bitstring<64>& set_long_bitmap_r17();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<64>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<sdt_ssb_subset_r17_c_, types, choice_buffer_t<fixed_bitstring<64>>> c;
   };
   struct sdt_ssb_per_cg_pusch_r17_opts {
     enum options { one_eighth, one_fourth, half, one, two, four, eight, sixteen, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using sdt_ssb_per_cg_pusch_r17_e_ = enumerated<sdt_ssb_per_cg_pusch_r17_opts>;
   struct sdt_alpha_r17_opts {
     enum options { alpha0, alpha04, alpha05, alpha06, alpha07, alpha08, alpha09, alpha1, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using sdt_alpha_r17_e_ = enumerated<sdt_alpha_r17_opts>;
   struct sdt_dmrs_ports_r17_c_ {
     struct types_opts {
       enum options { dmrs_type1_r17, dmrs_type2_r17, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    sdt_dmrs_ports_r17_c_() = default;
-    sdt_dmrs_ports_r17_c_(const sdt_dmrs_ports_r17_c_& other);
-    sdt_dmrs_ports_r17_c_& operator=(const sdt_dmrs_ports_r17_c_& other);
-    ~sdt_dmrs_ports_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<8>& dmrs_type1_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<8>&                           dmrs_type1_r17()
     {
-      assert_choice_type(types::dmrs_type1_r17, type_, "sdt-DMRS-Ports-r17");
+      assert_choice_type(types::dmrs_type1_r17, c.type, "sdt-DMRS-Ports-r17");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<12>& dmrs_type2_r17()
     {
-      assert_choice_type(types::dmrs_type2_r17, type_, "sdt-DMRS-Ports-r17");
+      assert_choice_type(types::dmrs_type2_r17, c.type, "sdt-DMRS-Ports-r17");
       return c.get<fixed_bitstring<12>>();
     }
     const fixed_bitstring<8>& dmrs_type1_r17() const
     {
-      assert_choice_type(types::dmrs_type1_r17, type_, "sdt-DMRS-Ports-r17");
+      assert_choice_type(types::dmrs_type1_r17, c.type, "sdt-DMRS-Ports-r17");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<12>& dmrs_type2_r17() const
     {
-      assert_choice_type(types::dmrs_type2_r17, type_, "sdt-DMRS-Ports-r17");
+      assert_choice_type(types::dmrs_type2_r17, c.type, "sdt-DMRS-Ports-r17");
       return c.get<fixed_bitstring<12>>();
     }
     fixed_bitstring<8>&  set_dmrs_type1_r17();
     fixed_bitstring<12>& set_dmrs_type2_r17();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<12>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<sdt_dmrs_ports_r17_c_, types, choice_buffer_t<fixed_bitstring<12>>> c;
   };
 
   // member variables
@@ -10855,10 +9516,7 @@ struct cg_sdt_cfg_r17_s {
   sdt_dmrs_ports_r17_c_       sdt_dmrs_ports_r17;
   uint8_t                     sdt_nrof_dmrs_seqs_r17 = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CG-RRC-Configuration-r18 ::= SEQUENCE
@@ -10867,49 +9525,42 @@ struct cg_rrc_cfg_r18_s {
     struct types_opts {
       enum options { short_bitmap_r18, medium_bitmap_r18, long_bitmap_r18, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    rrc_ssb_subset_r18_c_() = default;
-    rrc_ssb_subset_r18_c_(const rrc_ssb_subset_r18_c_& other);
-    rrc_ssb_subset_r18_c_& operator=(const rrc_ssb_subset_r18_c_& other);
-    ~rrc_ssb_subset_r18_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<4>& short_bitmap_r18()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<4>&                           short_bitmap_r18()
     {
-      assert_choice_type(types::short_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::short_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<4>>();
     }
     fixed_bitstring<8>& medium_bitmap_r18()
     {
-      assert_choice_type(types::medium_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::medium_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<64>& long_bitmap_r18()
     {
-      assert_choice_type(types::long_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::long_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<64>>();
     }
     const fixed_bitstring<4>& short_bitmap_r18() const
     {
-      assert_choice_type(types::short_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::short_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<4>>();
     }
     const fixed_bitstring<8>& medium_bitmap_r18() const
     {
-      assert_choice_type(types::medium_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::medium_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<64>& long_bitmap_r18() const
     {
-      assert_choice_type(types::long_bitmap_r18, type_, "rrc-SSB-Subset-r18");
+      assert_choice_type(types::long_bitmap_r18, c.type, "rrc-SSB-Subset-r18");
       return c.get<fixed_bitstring<64>>();
     }
     fixed_bitstring<4>&  set_short_bitmap_r18();
@@ -10917,82 +9568,65 @@ struct cg_rrc_cfg_r18_s {
     fixed_bitstring<64>& set_long_bitmap_r18();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<64>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<rrc_ssb_subset_r18_c_, types, choice_buffer_t<fixed_bitstring<64>>> c;
   };
   struct rrc_ssb_per_cg_pusch_r18_opts {
     enum options { one_eighth, one_fourth, half, one, two, four, eight, sixteen, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using rrc_ssb_per_cg_pusch_r18_e_ = enumerated<rrc_ssb_per_cg_pusch_r18_opts>;
   struct rrc_alpha_r18_opts {
     enum options { alpha0, alpha04, alpha05, alpha06, alpha07, alpha08, alpha09, alpha1, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using rrc_alpha_r18_e_ = enumerated<rrc_alpha_r18_opts>;
   struct rrc_dmrs_ports_r18_c_ {
     struct types_opts {
       enum options { dmrs_type1_r18, dmrs_type2_r18, nulltype } value;
-      typedef uint8_t number_type;
 
-      const char* to_string() const;
-      uint8_t     to_number() const;
+      static const asn1::table::enum_desc desc;
+      uint8_t                             to_number() const;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    rrc_dmrs_ports_r18_c_() = default;
-    rrc_dmrs_ports_r18_c_(const rrc_dmrs_ports_r18_c_& other);
-    rrc_dmrs_ports_r18_c_& operator=(const rrc_dmrs_ports_r18_c_& other);
-    ~rrc_dmrs_ports_r18_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    fixed_bitstring<8>& dmrs_type1_r18()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    fixed_bitstring<8>&                           dmrs_type1_r18()
     {
-      assert_choice_type(types::dmrs_type1_r18, type_, "rrc-DMRS-Ports-r18");
+      assert_choice_type(types::dmrs_type1_r18, c.type, "rrc-DMRS-Ports-r18");
       return c.get<fixed_bitstring<8>>();
     }
     fixed_bitstring<12>& dmrs_type2_r18()
     {
-      assert_choice_type(types::dmrs_type2_r18, type_, "rrc-DMRS-Ports-r18");
+      assert_choice_type(types::dmrs_type2_r18, c.type, "rrc-DMRS-Ports-r18");
       return c.get<fixed_bitstring<12>>();
     }
     const fixed_bitstring<8>& dmrs_type1_r18() const
     {
-      assert_choice_type(types::dmrs_type1_r18, type_, "rrc-DMRS-Ports-r18");
+      assert_choice_type(types::dmrs_type1_r18, c.type, "rrc-DMRS-Ports-r18");
       return c.get<fixed_bitstring<8>>();
     }
     const fixed_bitstring<12>& dmrs_type2_r18() const
     {
-      assert_choice_type(types::dmrs_type2_r18, type_, "rrc-DMRS-Ports-r18");
+      assert_choice_type(types::dmrs_type2_r18, c.type, "rrc-DMRS-Ports-r18");
       return c.get<fixed_bitstring<12>>();
     }
     fixed_bitstring<8>&  set_dmrs_type1_r18();
     fixed_bitstring<12>& set_dmrs_type2_r18();
 
   private:
-    types                                type_;
-    choice_buffer_t<fixed_bitstring<12>> c;
-
-    void destroy_();
+    asn1::table::choice_storage<rrc_dmrs_ports_r18_c_, types, choice_buffer_t<fixed_bitstring<12>>> c;
   };
 
   // member variables
-  bool                        ext                               = false;
   bool                        cg_rrc_retx_timer_r18_present     = false;
   bool                        cg_rrc_rsrp_thres_ssb_r18_present = false;
   bool                        rrc_ssb_subset_r18_present        = false;
@@ -11011,10 +9645,7 @@ struct cg_rrc_cfg_r18_s {
   uint8_t                     rrc_nrof_dmrs_seqs_r18 = 1;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CG-StartingOffsets-r16 ::= SEQUENCE
@@ -11030,10 +9661,7 @@ struct cg_start_offsets_r16_s {
   uint8_t                             cg_start_partial_bw_inside_cot_r16  = 0;
   uint8_t                             cg_start_partial_bw_outside_cot_r16 = 0;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // CG-COT-Sharing-r16 ::= CHOICE
@@ -11046,19 +9674,14 @@ struct cg_cot_sharing_r16_c {
   struct types_opts {
     enum options { no_cot_sharing_r16, cot_sharing_r16, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  cg_cot_sharing_r16_c() = default;
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  cot_sharing_r16_s_& cot_sharing_r16()
+  void                                  set(types::options e = types::nulltype);
+  types                                 type() const { return type_; }
+  static const asn1::table::choice_desc desc;
+  cot_sharing_r16_s_&                   cot_sharing_r16()
   {
     assert_choice_type(types::cot_sharing_r16, type_, "CG-COT-Sharing-r16");
     return c;
@@ -11082,49 +9705,42 @@ struct beta_offsets_cross_pri_sel_cg_r17_c {
   struct types_opts {
     enum options { dyn_r17, semi_static_r17, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  beta_offsets_cross_pri_sel_cg_r17_c() = default;
-  beta_offsets_cross_pri_sel_cg_r17_c(const beta_offsets_cross_pri_sel_cg_r17_c& other);
-  beta_offsets_cross_pri_sel_cg_r17_c& operator=(const beta_offsets_cross_pri_sel_cg_r17_c& other);
-  ~beta_offsets_cross_pri_sel_cg_r17_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  dyn_r17_l_& dyn_r17()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  dyn_r17_l_&                                   dyn_r17()
   {
-    assert_choice_type(types::dyn_r17, type_, "BetaOffsetsCrossPriSelCG-r17");
+    assert_choice_type(types::dyn_r17, c.type, "BetaOffsetsCrossPriSelCG-r17");
     return c.get<dyn_r17_l_>();
   }
   beta_offsets_cross_pri_r17_l& semi_static_r17()
   {
-    assert_choice_type(types::semi_static_r17, type_, "BetaOffsetsCrossPriSelCG-r17");
+    assert_choice_type(types::semi_static_r17, c.type, "BetaOffsetsCrossPriSelCG-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   const dyn_r17_l_& dyn_r17() const
   {
-    assert_choice_type(types::dyn_r17, type_, "BetaOffsetsCrossPriSelCG-r17");
+    assert_choice_type(types::dyn_r17, c.type, "BetaOffsetsCrossPriSelCG-r17");
     return c.get<dyn_r17_l_>();
   }
   const beta_offsets_cross_pri_r17_l& semi_static_r17() const
   {
-    assert_choice_type(types::semi_static_r17, type_, "BetaOffsetsCrossPriSelCG-r17");
+    assert_choice_type(types::semi_static_r17, c.type, "BetaOffsetsCrossPriSelCG-r17");
     return c.get<beta_offsets_cross_pri_r17_l>();
   }
   dyn_r17_l_&                   set_dyn_r17();
   beta_offsets_cross_pri_r17_l& set_semi_static_r17();
 
 private:
-  types                                                     type_;
-  choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_r17_l_> c;
-
-  void destroy_();
+  asn1::table::choice_storage<beta_offsets_cross_pri_sel_cg_r17_c,
+                              types,
+                              choice_buffer_t<beta_offsets_cross_pri_r17_l, dyn_r17_l_>>
+      c;
 };
 
 // CG-COT-Sharing-r17 ::= CHOICE
@@ -11136,19 +9752,14 @@ struct cg_cot_sharing_r17_c {
   struct types_opts {
     enum options { no_cot_sharing_r17, cot_sharing_r17, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  cg_cot_sharing_r17_c() = default;
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  cot_sharing_r17_s_& cot_sharing_r17()
+  void                                  set(types::options e = types::nulltype);
+  types                                 type() const { return type_; }
+  static const asn1::table::choice_desc desc;
+  cot_sharing_r17_s_&                   cot_sharing_r17()
   {
     assert_choice_type(types::cot_sharing_r17, type_, "CG-COT-Sharing-r17");
     return c;
@@ -11171,61 +9782,55 @@ struct cfg_grant_cfg_s {
   struct freq_hop_opts {
     enum options { intra_slot, inter_slot, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using freq_hop_e_ = enumerated<freq_hop_opts>;
   struct mcs_table_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_e_ = enumerated<mcs_table_opts>;
   struct mcs_table_transform_precoder_opts {
     enum options { qam256, qam64_low_se, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using mcs_table_transform_precoder_e_ = enumerated<mcs_table_transform_precoder_opts>;
   struct res_alloc_opts {
     enum options { res_alloc_type0, res_alloc_type1, dyn_switch, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using res_alloc_e_ = enumerated<res_alloc_opts>;
   struct pwr_ctrl_loop_to_use_opts {
     enum options { n0, n1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pwr_ctrl_loop_to_use_e_ = enumerated<pwr_ctrl_loop_to_use_opts>;
   struct transform_precoder_opts {
     enum options { enabled, disabled, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using transform_precoder_e_ = enumerated<transform_precoder_opts>;
   struct rep_k_opts {
     enum options { n1, n2, n4, n8, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rep_k_e_ = enumerated<rep_k_opts>;
   struct rep_k_rv_opts {
     enum options { s1_neg0231, s2_neg0303, s3_neg0000, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rep_k_rv_e_ = enumerated<rep_k_rv_opts>;
   struct periodicity_opts {
@@ -11278,20 +9883,20 @@ struct cfg_grant_cfg_s {
       nulltype
     } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using periodicity_e_ = enumerated<periodicity_opts>;
   struct rrc_cfg_ul_grant_s_ {
     struct pusch_rep_type_ind_r16_opts {
       enum options { pusch_rep_type_a, pusch_rep_type_b, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using pusch_rep_type_ind_r16_e_ = enumerated<pusch_rep_type_ind_r16_opts>;
     struct freq_hop_pusch_rep_type_b_r16_opts {
       enum options { inter_repeat, inter_slot, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using freq_hop_pusch_rep_type_b_r16_e_ = enumerated<freq_hop_pusch_rep_type_b_r16_opts>;
     struct cg_sdt_periodicity_ext_r18_opts {
@@ -11363,18 +9968,17 @@ struct cfg_grant_cfg_s {
         nulltype
       } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using cg_sdt_periodicity_ext_r18_e_ = enumerated<cg_sdt_periodicity_ext_r18_opts>;
     struct apply_indicated_tci_state_r18_opts {
       enum options { first, second, both, spare1, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using apply_indicated_tci_state_r18_e_ = enumerated<apply_indicated_tci_state_r18_opts>;
 
     // member variables
-    bool                ext                          = false;
     bool                dmrs_seq_initization_present = false;
     bool                srs_res_ind_present          = false;
     bool                freq_hop_offset_present      = false;
@@ -11419,10 +10023,7 @@ struct cfg_grant_cfg_s {
     copy_ptr<cg_rrc_cfg_r18_s>       cg_rrc_cfg_r18;
     apply_indicated_tci_state_r18_e_ apply_indicated_tci_state_r18;
 
-    // sequence methods
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
+    static const asn1::table::seq_desc desc;
   };
   struct cg_min_dfi_delay_r16_opts {
     enum options {
@@ -11446,56 +10047,51 @@ struct cfg_grant_cfg_s {
       nulltype
     } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using cg_min_dfi_delay_r16_e_    = enumerated<cg_min_dfi_delay_r16_opts>;
   using cg_cot_sharing_list_r16_l_ = dyn_array<cg_cot_sharing_r16_c>;
   struct start_from_rv0_r16_opts {
     enum options { on, off, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using start_from_rv0_r16_e_ = enumerated<start_from_rv0_r16_opts>;
   struct phy_prio_idx_r16_opts {
     enum options { p0, p1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using phy_prio_idx_r16_e_ = enumerated<phy_prio_idx_r16_opts>;
   struct map_pattern_r17_opts {
     enum options { cyclic_map, sequential_map, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using map_pattern_r17_e_ = enumerated<map_pattern_r17_opts>;
   struct pwr_ctrl_loop_to_use2_r17_opts {
     enum options { n0, n1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using pwr_ctrl_loop_to_use2_r17_e_ = enumerated<pwr_ctrl_loop_to_use2_r17_opts>;
   using cg_cot_sharing_list_r17_l_   = dyn_array<cg_cot_sharing_r17_c>;
   struct rep_k_v1710_opts {
     enum options { n12, n16, n24, n32, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using rep_k_v1710_e_ = enumerated<rep_k_v1710_opts>;
   struct uto_uci_cfg_r18_s_ {
-    bool    ext                      = false;
     uint8_t nrof_bits_in_uto_uci_r18 = 3;
     uint8_t beta_offset_uto_uci_r18  = 0;
     // ...
   };
 
   // member variables
-  bool                               ext                                  = false;
   bool                               freq_hop_present                     = false;
   bool                               mcs_table_present                    = false;
   bool                               mcs_table_transform_precoder_present = false;
@@ -11592,10 +10188,7 @@ struct cfg_grant_cfg_s {
   uint16_t precoding_and_nof_layers_v1850         = 64;
   uint16_t srs_res_ind_v1850                      = 16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PathlossReferenceRS-Config ::= CHOICE
@@ -11603,49 +10196,39 @@ struct pathloss_ref_rs_cfg_c {
   struct types_opts {
     enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  pathloss_ref_rs_cfg_c() = default;
-  pathloss_ref_rs_cfg_c(const pathloss_ref_rs_cfg_c& other);
-  pathloss_ref_rs_cfg_c& operator=(const pathloss_ref_rs_cfg_c& other);
-  ~pathloss_ref_rs_cfg_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  uint8_t& ssb_idx()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  uint8_t&                                      ssb_idx()
   {
-    assert_choice_type(types::ssb_idx, type_, "PathlossReferenceRS-Config");
+    assert_choice_type(types::ssb_idx, c.type, "PathlossReferenceRS-Config");
     return c.get<uint8_t>();
   }
   uint8_t& csi_rs_idx()
   {
-    assert_choice_type(types::csi_rs_idx, type_, "PathlossReferenceRS-Config");
+    assert_choice_type(types::csi_rs_idx, c.type, "PathlossReferenceRS-Config");
     return c.get<uint8_t>();
   }
   const uint8_t& ssb_idx() const
   {
-    assert_choice_type(types::ssb_idx, type_, "PathlossReferenceRS-Config");
+    assert_choice_type(types::ssb_idx, c.type, "PathlossReferenceRS-Config");
     return c.get<uint8_t>();
   }
   const uint8_t& csi_rs_idx() const
   {
-    assert_choice_type(types::csi_rs_idx, type_, "PathlossReferenceRS-Config");
+    assert_choice_type(types::csi_rs_idx, c.type, "PathlossReferenceRS-Config");
     return c.get<uint8_t>();
   }
   uint8_t& set_ssb_idx();
   uint8_t& set_csi_rs_idx();
 
 private:
-  types               type_;
-  pod_choice_buffer_t c;
-
-  void destroy_();
+  asn1::table::choice_storage<pathloss_ref_rs_cfg_c, types, choice_buffer_t<uint8_t>> c;
 };
 
 // PathlossReferenceRS-r16 ::= SEQUENCE
@@ -11653,10 +10236,7 @@ struct pathloss_ref_rs_r16_s {
   uint8_t               srs_pathloss_ref_rs_id_r16 = 0;
   pathloss_ref_rs_cfg_c pathloss_ref_rs_r16;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PathlossReferenceRSList-r16 ::= SEQUENCE (SIZE (1..64)) OF PathlossReferenceRS-r16
@@ -11670,7 +10250,6 @@ struct srs_res_set_s {
       using aperiodic_srs_res_trigger_list_l_ = bounded_array<uint8_t, 2>;
 
       // member variables
-      bool    ext                       = false;
       bool    csi_rs_present            = false;
       bool    slot_offset_present       = false;
       uint8_t aperiodic_srs_res_trigger = 1;
@@ -11680,19 +10259,14 @@ struct srs_res_set_s {
       // group 0
       copy_ptr<aperiodic_srs_res_trigger_list_l_> aperiodic_srs_res_trigger_list;
 
-      // sequence methods
-      OCUDUASN_CODE pack(bit_ref& bref) const;
-      OCUDUASN_CODE unpack(cbit_ref& bref);
-      void          to_json(json_writer& j) const;
+      static const asn1::table::seq_desc desc;
     };
     struct semi_persistent_s_ {
-      bool    ext                       = false;
       bool    associated_csi_rs_present = false;
       uint8_t associated_csi_rs         = 0;
       // ...
     };
     struct periodic_s_ {
-      bool    ext                       = false;
       bool    associated_csi_rs_present = false;
       uint8_t associated_csi_rs         = 0;
       // ...
@@ -11700,49 +10274,42 @@ struct srs_res_set_s {
     struct types_opts {
       enum options { aperiodic, semi_persistent, periodic, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    res_type_c_() = default;
-    res_type_c_(const res_type_c_& other);
-    res_type_c_& operator=(const res_type_c_& other);
-    ~res_type_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    aperiodic_s_& aperiodic()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    aperiodic_s_&                                 aperiodic()
     {
-      assert_choice_type(types::aperiodic, type_, "resourceType");
+      assert_choice_type(types::aperiodic, c.type, "resourceType");
       return c.get<aperiodic_s_>();
     }
     semi_persistent_s_& semi_persistent()
     {
-      assert_choice_type(types::semi_persistent, type_, "resourceType");
+      assert_choice_type(types::semi_persistent, c.type, "resourceType");
       return c.get<semi_persistent_s_>();
     }
     periodic_s_& periodic()
     {
-      assert_choice_type(types::periodic, type_, "resourceType");
+      assert_choice_type(types::periodic, c.type, "resourceType");
       return c.get<periodic_s_>();
     }
     const aperiodic_s_& aperiodic() const
     {
-      assert_choice_type(types::aperiodic, type_, "resourceType");
+      assert_choice_type(types::aperiodic, c.type, "resourceType");
       return c.get<aperiodic_s_>();
     }
     const semi_persistent_s_& semi_persistent() const
     {
-      assert_choice_type(types::semi_persistent, type_, "resourceType");
+      assert_choice_type(types::semi_persistent, c.type, "resourceType");
       return c.get<semi_persistent_s_>();
     }
     const periodic_s_& periodic() const
     {
-      assert_choice_type(types::periodic, type_, "resourceType");
+      assert_choice_type(types::periodic, c.type, "resourceType");
       return c.get<periodic_s_>();
     }
     aperiodic_s_&       set_aperiodic();
@@ -11750,35 +10317,30 @@ struct srs_res_set_s {
     periodic_s_&        set_periodic();
 
   private:
-    types                                                          type_;
-    choice_buffer_t<aperiodic_s_, periodic_s_, semi_persistent_s_> c;
-
-    void destroy_();
+    asn1::table::choice_storage<res_type_c_, types, choice_buffer_t<aperiodic_s_, periodic_s_, semi_persistent_s_>> c;
   };
   struct usage_opts {
     enum options { beam_management, codebook, non_codebook, ant_switching, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using usage_e_ = enumerated<usage_opts>;
   struct srs_pwr_ctrl_adjustment_states_opts {
     enum options { same_as_fci2, separate_closed_loop, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using srs_pwr_ctrl_adjustment_states_e_ = enumerated<srs_pwr_ctrl_adjustment_states_opts>;
   using available_slot_offset_list_r17_l_ = bounded_array<uint8_t, 4>;
   struct apply_indicated_tci_state_r18_opts {
     enum options { first, second, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using apply_indicated_tci_state_r18_e_ = enumerated<apply_indicated_tci_state_r18_opts>;
 
   // member variables
-  bool                              ext                                    = false;
   bool                              alpha_present                          = false;
   bool                              p0_present                             = false;
   bool                              pathloss_ref_rs_present                = false;
@@ -11802,10 +10364,7 @@ struct srs_res_set_s {
   bool                             apply_indicated_tci_state_r18_present = false;
   apply_indicated_tci_state_r18_e_ apply_indicated_tci_state_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // SRS-Config ::= SEQUENCE
@@ -11822,7 +10381,6 @@ struct srs_cfg_s {
   using srs_pos_res_to_add_mod_list_r16_l_         = dyn_array<srs_pos_res_r16_s>;
 
   // member variables
-  bool                           ext                      = false;
   bool                           tpc_accumulation_present = false;
   srs_res_set_to_release_list_l_ srs_res_set_to_release_list;
   srs_res_set_to_add_mod_list_l_ srs_res_set_to_add_mod_list;
@@ -11843,10 +10401,7 @@ struct srs_cfg_s {
   // group 1
   bool dci_trigger_pos_res_set_link_r18_present = false;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PRACH-ResourceDedicatedBFR ::= CHOICE
@@ -11854,49 +10409,39 @@ struct prach_res_ded_bfr_c {
   struct types_opts {
     enum options { ssb, csi_rs, nulltype } value;
 
-    const char* to_string() const;
+    static const asn1::table::enum_desc desc;
   };
   using types = enumerated<types_opts>;
 
-  // choice methods
-  prach_res_ded_bfr_c() = default;
-  prach_res_ded_bfr_c(const prach_res_ded_bfr_c& other);
-  prach_res_ded_bfr_c& operator=(const prach_res_ded_bfr_c& other);
-  ~prach_res_ded_bfr_c() { destroy_(); }
-  void          set(types::options e = types::nulltype);
-  types         type() const { return type_; }
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
-  // getters
-  bfr_ssb_res_s& ssb()
+  static const asn1::table::choice_storage_desc storage_desc;
+  void                                          set(types::options e = types::nulltype) { c.set(e); }
+  types                                         type() const { return c.type; }
+  static const asn1::table::choice_desc         desc;
+  bfr_ssb_res_s&                                ssb()
   {
-    assert_choice_type(types::ssb, type_, "PRACH-ResourceDedicatedBFR");
+    assert_choice_type(types::ssb, c.type, "PRACH-ResourceDedicatedBFR");
     return c.get<bfr_ssb_res_s>();
   }
   bfr_csi_rs_res_s& csi_rs()
   {
-    assert_choice_type(types::csi_rs, type_, "PRACH-ResourceDedicatedBFR");
+    assert_choice_type(types::csi_rs, c.type, "PRACH-ResourceDedicatedBFR");
     return c.get<bfr_csi_rs_res_s>();
   }
   const bfr_ssb_res_s& ssb() const
   {
-    assert_choice_type(types::ssb, type_, "PRACH-ResourceDedicatedBFR");
+    assert_choice_type(types::ssb, c.type, "PRACH-ResourceDedicatedBFR");
     return c.get<bfr_ssb_res_s>();
   }
   const bfr_csi_rs_res_s& csi_rs() const
   {
-    assert_choice_type(types::csi_rs, type_, "PRACH-ResourceDedicatedBFR");
+    assert_choice_type(types::csi_rs, c.type, "PRACH-ResourceDedicatedBFR");
     return c.get<bfr_csi_rs_res_s>();
   }
   bfr_ssb_res_s&    set_ssb();
   bfr_csi_rs_res_s& set_csi_rs();
 
 private:
-  types                                            type_;
-  choice_buffer_t<bfr_csi_rs_res_s, bfr_ssb_res_s> c;
-
-  void destroy_();
+  asn1::table::choice_storage<prach_res_ded_bfr_c, types, choice_buffer_t<bfr_csi_rs_res_s, bfr_ssb_res_s>> c;
 };
 
 // CandidateBeamRSListExt-r16 ::= SEQUENCE (SIZE (1..48)) OF PRACH-ResourceDedicatedBFR
@@ -11907,24 +10452,21 @@ struct beam_fail_recovery_cfg_s {
   using candidate_beam_rs_list_l_ = dyn_array<prach_res_ded_bfr_c>;
   struct ssb_per_rach_occasion_opts {
     enum options { one_eighth, one_fourth, one_half, one, two, four, eight, sixteen, nulltype } value;
-    typedef float number_type;
 
-    const char* to_string() const;
-    float       to_number() const;
-    const char* to_number_string() const;
+    static const asn1::table::enum_desc desc;
+    float                               to_number() const;
+    const char*                         to_number_string() const;
   };
   using ssb_per_rach_occasion_e_ = enumerated<ssb_per_rach_occasion_opts>;
   struct beam_fail_recovery_timer_opts {
     enum options { ms10, ms20, ms40, ms60, ms80, ms100, ms150, ms200, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using beam_fail_recovery_timer_e_ = enumerated<beam_fail_recovery_timer_opts>;
 
   // member variables
-  bool                        ext                              = false;
   bool                        root_seq_idx_bfr_present         = false;
   bool                        rach_cfg_bfr_present             = false;
   bool                        rsrp_thres_ssb_present           = false;
@@ -11952,10 +10494,7 @@ struct beam_fail_recovery_cfg_s {
   // group 2
   bool sp_cell_bfr_cbra_r16_present = false;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PUCCH-ConfigurationList-r16 ::= SEQUENCE (SIZE (1..2)) OF PUCCH-Config
@@ -11965,31 +10504,25 @@ using pucch_cfg_list_r16_l = dyn_array<pucch_cfg_s>;
 struct lbt_fail_recovery_cfg_r16_s {
   struct lbt_fail_instance_max_count_r16_opts {
     enum options { n4, n8, n16, n32, n64, n128, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using lbt_fail_instance_max_count_r16_e_ = enumerated<lbt_fail_instance_max_count_r16_opts>;
   struct lbt_fail_detection_timer_r16_opts {
     enum options { ms10, ms20, ms40, ms80, ms160, ms320, nulltype } value;
-    typedef uint16_t number_type;
 
-    const char* to_string() const;
-    uint16_t    to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint16_t                            to_number() const;
   };
   using lbt_fail_detection_timer_r16_e_ = enumerated<lbt_fail_detection_timer_r16_opts>;
 
   // member variables
-  bool                               ext = false;
   lbt_fail_instance_max_count_r16_e_ lbt_fail_instance_max_count_r16;
   lbt_fail_detection_timer_r16_e_    lbt_fail_detection_timer_r16;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // ConfiguredGrantConfigToAddModList-r16 ::= SEQUENCE (SIZE (1..12)) OF ConfiguredGrantConfig
@@ -12011,49 +10544,42 @@ struct tci_ul_state_r17_s {
     struct types_opts {
       enum options { ssb_idx_r17, csi_rs_idx_r17, srs_r17, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_r17_c_() = default;
-    ref_sig_r17_c_(const ref_sig_r17_c_& other);
-    ref_sig_r17_c_& operator=(const ref_sig_r17_c_& other);
-    ~ref_sig_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx_r17()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx_r17()
     {
-      assert_choice_type(types::ssb_idx_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::ssb_idx_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx_r17()
     {
-      assert_choice_type(types::csi_rs_idx_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::csi_rs_idx_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& srs_r17()
     {
-      assert_choice_type(types::srs_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::srs_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx_r17() const
     {
-      assert_choice_type(types::ssb_idx_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::ssb_idx_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx_r17() const
     {
-      assert_choice_type(types::csi_rs_idx_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::csi_rs_idx_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& srs_r17() const
     {
-      assert_choice_type(types::srs_r17, type_, "referenceSignal-r17");
+      assert_choice_type(types::srs_r17, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx_r17();
@@ -12061,22 +10587,17 @@ struct tci_ul_state_r17_s {
     uint8_t& set_srs_r17();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_r17_c_, types, choice_buffer_t<uint8_t>> c;
   };
   struct tag_id_ptr_r18_opts {
     enum options { n0, n1, nulltype } value;
-    typedef uint8_t number_type;
 
-    const char* to_string() const;
-    uint8_t     to_number() const;
+    static const asn1::table::enum_desc desc;
+    uint8_t                             to_number() const;
   };
   using tag_id_ptr_r18_e_ = enumerated<tag_id_ptr_r18_opts>;
 
   // member variables
-  bool           ext                            = false;
   bool           serving_cell_id_r17_present    = false;
   bool           bwp_id_r17_present             = false;
   bool           add_pci_r17_present            = false;
@@ -12094,10 +10615,7 @@ struct tci_ul_state_r17_s {
   bool              tag_id_ptr_r18_present = false;
   tag_id_ptr_r18_e_ tag_id_ptr_r18;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // PathlossReferenceRS-r17 ::= SEQUENCE
@@ -12106,49 +10624,39 @@ struct pathloss_ref_rs_r17_s {
     struct types_opts {
       enum options { ssb_idx, csi_rs_idx, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ref_sig_r17_c_() = default;
-    ref_sig_r17_c_(const ref_sig_r17_c_& other);
-    ref_sig_r17_c_& operator=(const ref_sig_r17_c_& other);
-    ~ref_sig_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    uint8_t& ssb_idx()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    uint8_t&                                      ssb_idx()
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal-r17");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& csi_rs_idx()
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal-r17");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& ssb_idx() const
     {
-      assert_choice_type(types::ssb_idx, type_, "referenceSignal-r17");
+      assert_choice_type(types::ssb_idx, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     const uint8_t& csi_rs_idx() const
     {
-      assert_choice_type(types::csi_rs_idx, type_, "referenceSignal-r17");
+      assert_choice_type(types::csi_rs_idx, c.type, "referenceSignal-r17");
       return c.get<uint8_t>();
     }
     uint8_t& set_ssb_idx();
     uint8_t& set_csi_rs_idx();
 
   private:
-    types               type_;
-    pod_choice_buffer_t c;
-
-    void destroy_();
+    asn1::table::choice_storage<ref_sig_r17_c_, types, choice_buffer_t<uint8_t>> c;
   };
 
   // member variables
@@ -12157,10 +10665,7 @@ struct pathloss_ref_rs_r17_s {
   ref_sig_r17_c_ ref_sig_r17;
   uint8_t        add_pci_r17 = 1;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-UplinkDedicated ::= SEQUENCE
@@ -12177,55 +10682,46 @@ struct bwp_ul_ded_s {
     struct types_opts {
       enum options { explicitlist, unified_tci_state_ref_r17, nulltype } value;
 
-      const char* to_string() const;
+      static const asn1::table::enum_desc desc;
     };
     using types = enumerated<types_opts>;
 
-    // choice methods
-    ul_tci_state_list_r17_c_() = default;
-    ul_tci_state_list_r17_c_(const ul_tci_state_list_r17_c_& other);
-    ul_tci_state_list_r17_c_& operator=(const ul_tci_state_list_r17_c_& other);
-    ~ul_tci_state_list_r17_c_() { destroy_(); }
-    void          set(types::options e = types::nulltype);
-    types         type() const { return type_; }
-    OCUDUASN_CODE pack(bit_ref& bref) const;
-    OCUDUASN_CODE unpack(cbit_ref& bref);
-    void          to_json(json_writer& j) const;
-    // getters
-    explicitlist_s_& explicitlist()
+    static const asn1::table::choice_storage_desc storage_desc;
+    void                                          set(types::options e = types::nulltype) { c.set(e); }
+    types                                         type() const { return c.type; }
+    static const asn1::table::choice_desc         desc;
+    explicitlist_s_&                              explicitlist()
     {
-      assert_choice_type(types::explicitlist, type_, "ul-TCI-StateList-r17");
+      assert_choice_type(types::explicitlist, c.type, "ul-TCI-StateList-r17");
       return c.get<explicitlist_s_>();
     }
     serving_cell_and_bwp_id_r17_s& unified_tci_state_ref_r17()
     {
-      assert_choice_type(types::unified_tci_state_ref_r17, type_, "ul-TCI-StateList-r17");
+      assert_choice_type(types::unified_tci_state_ref_r17, c.type, "ul-TCI-StateList-r17");
       return c.get<serving_cell_and_bwp_id_r17_s>();
     }
     const explicitlist_s_& explicitlist() const
     {
-      assert_choice_type(types::explicitlist, type_, "ul-TCI-StateList-r17");
+      assert_choice_type(types::explicitlist, c.type, "ul-TCI-StateList-r17");
       return c.get<explicitlist_s_>();
     }
     const serving_cell_and_bwp_id_r17_s& unified_tci_state_ref_r17() const
     {
-      assert_choice_type(types::unified_tci_state_ref_r17, type_, "ul-TCI-StateList-r17");
+      assert_choice_type(types::unified_tci_state_ref_r17, c.type, "ul-TCI-StateList-r17");
       return c.get<serving_cell_and_bwp_id_r17_s>();
     }
     explicitlist_s_&               set_explicitlist();
     serving_cell_and_bwp_id_r17_s& set_unified_tci_state_ref_r17();
 
   private:
-    types                                                           type_;
-    choice_buffer_t<explicitlist_s_, serving_cell_and_bwp_id_r17_s> c;
-
-    void destroy_();
+    asn1::table::
+        choice_storage<ul_tci_state_list_r17_c_, types, choice_buffer_t<explicitlist_s_, serving_cell_and_bwp_id_r17_s>>
+            c;
   };
   using pathloss_ref_rs_to_add_mod_list_r17_l_ = dyn_array<pathloss_ref_rs_r17_s>;
   using pathloss_ref_rs_to_release_list_r17_l_ = dyn_array<uint8_t>;
 
   // member variables
-  bool                                      ext                            = false;
   bool                                      pucch_cfg_present              = false;
   bool                                      pusch_cfg_present              = false;
   bool                                      cfg_grant_cfg_present          = false;
@@ -12262,15 +10758,11 @@ struct bwp_ul_ded_s {
   copy_ptr<pathloss_ref_rs_to_add_mod_list_r17_l_> pathloss_ref_rs_to_add_mod_list_r17;
   copy_ptr<pathloss_ref_rs_to_release_list_r17_l_> pathloss_ref_rs_to_release_list_r17;
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-Uplink ::= SEQUENCE
 struct bwp_ul_s {
-  bool            ext                = false;
   bool            bwp_common_present = false;
   bool            bwp_ded_present    = false;
   uint8_t         bwp_id             = 0;
@@ -12278,26 +10770,141 @@ struct bwp_ul_s {
   bwp_ul_ded_s    bwp_ded;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 // BWP-UplinkDedicatedSDT-r17 ::= SEQUENCE
 struct bwp_ul_ded_sdt_r17_s {
-  bool                                ext                   = false;
   bool                                pusch_cfg_r17_present = false;
   setup_release_c<pusch_cfg_s>        pusch_cfg_r17;
   cfg_grant_cfg_to_add_mod_list_r16_l cfg_grant_cfg_to_add_mod_list_r17;
   cfg_grant_cfg_to_release_list_r16_l cfg_grant_cfg_to_release_list_r17;
   // ...
 
-  // sequence methods
-  OCUDUASN_CODE pack(bit_ref& bref) const;
-  OCUDUASN_CODE unpack(cbit_ref& bref);
-  void          to_json(json_writer& j) const;
+  static const asn1::table::seq_desc desc;
 };
 
 } // namespace rrc_nr
 } // namespace asn1
+
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::tx_hop_cfg_r18_s::slot_offset_for_remaining_hops_list_r18_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::ra_prioritization_slice_info_list_r17_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::rach_cfg_common_s::feature_combination_preambs_list_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::add_rach_cfg_list_r17_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdsch_time_domain_res_alloc_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdcch_cfg_common_s::common_search_space_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdcch_cfg_common_s::common_search_space_list_ext_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdcch_cfg_common_s::common_search_space_list_ext2_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdcch_cfg_common_s::common_search_space_list_ext_r18_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdsch_time_domain_res_alloc_list_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_time_domain_res_alloc_list_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::bwp_ul_common_s::add_rach_per_pci_to_add_mod_list_r18_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdcch_cfg_s::coreset_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::dl_preemption_s::int_cfg_per_serving_cell_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::ul_cancellation_r16_s::ci_cfg_per_serving_cell_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdsch_cfg_s::tci_states_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::rate_match_pattern_group_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdsch_cfg_s::zp_csi_rs_res_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pdsch_cfg_s::aperiodic_zp_csi_rs_res_sets_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops asn1::dyn_array<asn1::rrc_nr::dummy_tdra_list_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::radio_link_monitoring_cfg_s::fail_detection_res_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::beam_fail_detection_set_r17_s::bfd_res_to_add_mod_list_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::sps_cfg_to_add_mod_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::beam_fail_recovery_rs_cfg_r16_s::candidate_beam_rs_list_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::dl_ppw_pre_cfg_to_add_mod_list_r17_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::res_set_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::res_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::sched_request_res_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::spatial_relation_info_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_pwr_ctrl_s::p0_set_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_pwr_ctrl_s::pathloss_ref_rss_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pathloss_ref_rss_v1610_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::res_to_add_mod_list_ext_v1610_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::spatial_relation_info_to_add_mod_list_ext_v1610_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::res_group_to_add_mod_list_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::sps_pucch_an_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::sched_request_res_to_add_mod_list_ext_v1610_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::pwr_ctrl_set_info_to_add_mod_list_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pucch_cfg_s::sched_request_res_to_add_mod_list_ext_v1700_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_pwr_ctrl_s::p0_alpha_sets_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_pwr_ctrl_s::pathloss_ref_rs_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_pwr_ctrl_s::sri_pusch_map_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::uci_on_pusch_list_dci_0_2_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_time_domain_res_alloc_r16_s::pusch_alloc_list_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_time_domain_res_alloc_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::uci_on_pusch_list_dci_0_1_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops asn1::dyn_array<
+    asn1::rrc_nr::pusch_pwr_ctrl_v1610_s::pathloss_ref_rs_to_add_mod_list_size_ext_v1610_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_pwr_ctrl_v1610_s::p0_pusch_set_list_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_pwr_ctrl_v1610_s::dummy_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pusch_cfg_s::mpe_res_pool_to_add_mod_list_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::cg_uci_on_pusch_c::dyn_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::cfg_grant_cfg_s::cg_cot_sharing_list_r16_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::cfg_grant_cfg_s::cg_cot_sharing_list_r17_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::pathloss_ref_rs_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::srs_cfg_s::srs_res_set_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::srs_cfg_s::srs_res_to_add_mod_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::beam_fail_recovery_cfg_s::candidate_beam_rs_list_l_::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops asn1::dyn_array<asn1::rrc_nr::pucch_cfg_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::cfg_grant_cfg_to_add_mod_list_r16_l::value_type>::ops;
+extern template const asn1::detail::dyn_array_ops asn1::dyn_array<
+    asn1::rrc_nr::bwp_ul_ded_s::ul_tci_state_list_r17_c_::explicitlist_s_::ul_tci_to_add_mod_list_r17_l_::value_type>::
+    ops;
+extern template const asn1::detail::dyn_array_ops
+    asn1::dyn_array<asn1::rrc_nr::bwp_ul_ded_s::pathloss_ref_rs_to_add_mod_list_r17_l_::value_type>::ops;

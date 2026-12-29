@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,6 +20,7 @@
 #include "ocudu/ran/ssb/ssb_properties.h"
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace ocudu {
 
@@ -134,7 +136,7 @@ arfcn_t get_ul_arfcn_from_dl_arfcn(arfcn_t dl_arfcn, std::optional<nr_band> band
 /// \return The frequency in Hz.
 double nr_arfcn_to_freq(arfcn_t nr_arfcn);
 
-/// \brief Calculates NR-ARFCN of a given frequency as per TS38.104 5.4.2.1.
+/// \brief Calculates NR-ARFCN of a given frequency as per TS 38.104 5.4.2.1.
 ///
 /// Even though the frequency-to-NR-ARFCN mapping is defined for "F_REF" as per TS 38.104 5.4.2.1, this mapping can be
 /// used also SSB frequency and Absolute Point A.
@@ -410,6 +412,13 @@ struct custom_band_config {
   uint8_t delta_gscn   = 1;
   bool    ntn          = false;
 };
+
+/// \brief Returns the GSCN raster of an FR2-NTN band for an SSB subcarrier spacing, as first GSCN and step.
+///
+/// FR2-NTN bands (n508 to n512) number their downlink synchronization raster on the 3-24.25 GHz global raster, but
+/// only every 12th (120 kHz SSB) or 24th (240 kHz SSB) entry is valid, as per Table 5.4.3.3-2, TS 38.101-5.
+/// \return The first GSCN and the step, or std::nullopt for any other band.
+std::optional<std::pair<unsigned, unsigned>> get_fr2_ntn_gscn_raster(nr_band band, subcarrier_spacing ssb_scs);
 
 /// Register user-defined bands. Must be called before any band_helper query.
 void register_custom_bands(span<const custom_band_config> bands);

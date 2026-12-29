@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "ocudu/adt/expected.h"
 #include "ocudu/support/cli11_utils.h"
 #include "ocudu/support/error_handling.h"
+#include <limits>
 
 using namespace ocudu;
 
@@ -15,7 +17,7 @@ static void configure_cli11_main_pool_threads_args(CLI::App& app, main_thread_po
 {
   add_option(app, "--nof_threads", config.nof_threads, "Number of threads for processing upper PHY and upper layers.")
       ->capture_default_str()
-      ->check(CLI::Number);
+      ->check(CLI::Range(1U, std::numeric_limits<unsigned>::max()));
   add_option(app, "--task_queue_size", config.task_queue_size, "Main thread pool task queue size.")
       ->capture_default_str()
       ->check(CLI::Number);
@@ -32,7 +34,13 @@ static void configure_cli11_cpu_affinities_args(CLI::App& app, cpu_affinities_ap
       [&config](const std::string& value) {
         parse_affinity_mask(config.main_pool_cpu_cfg.mask, value, "main_pool_cpus");
       },
-      "CPU cores assigned to main thread pool");
+      "CPU cores assigned to the main thread pool, as comma-separated CPU IDs or ranges (e.g. 0-3,5)");
+
+  add_option_function<std::string>(
+      app,
+      "--io_broker_cpus",
+      [&config](const std::string& value) { parse_affinity_mask(config.io_broker_cpus, value, "io_broker_cpus"); },
+      "CPU cores assigned to the IO broker thread, as comma-separated CPU IDs or ranges (e.g. 0-3,5)");
 
   add_option_function<std::string>(
       app,

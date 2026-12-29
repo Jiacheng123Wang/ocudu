@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,7 +28,7 @@ public:
                                 rrc_ue_control_message_handler&              srb_notifier_,
                                 rrc_ue_logger&                               logger_);
 
-  void operator()(coro_context<async_task<bool>>& ctx);
+  void operator()(coro_context<async_task<rrc_procedure_outcome>>& ctx);
 
   static const char* name() { return "RRC Reconfiguration Procedure"; }
 
@@ -47,7 +48,7 @@ private:
   rrc_transaction               transaction;
   eager_async_task<rrc_outcome> task;
 
-  bool procedure_result = false;
+  rrc_procedure_outcome procedure_result = rrc_procedure_outcome::failure;
 };
 
 } // namespace ocucp

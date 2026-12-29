@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "uci_cell_decoder.h"
 #include "ocudu/ran/csi_report/csi_report_on_pucch_helpers.h"
 #include "ocudu/ran/csi_report/csi_report_on_pusch_helpers.h"
+#include "ocudu/ran/ntn_cell_params.h"
 #include "ocudu/scheduler/resource_grid_util.h"
 #include "ocudu/scheduler/result/pucch_info.h"
 #include "ocudu/scheduler/result/pusch_info.h"
@@ -15,18 +17,15 @@ using namespace ocudu;
 /// should account for potential latencies in the PHY in forwarding the decoded UCI to the MAC.
 static size_t get_ring_size(const sched_cell_configuration_request_message& cell_cfg)
 {
-  const unsigned ntn_cs_koffset =
-      cell_cfg.ran.ntn_params.has_value() && cell_cfg.ran.ntn_params->ntn_cfg.cell_specific_koffset.has_value()
-          ? cell_cfg.ran.ntn_params->ntn_cfg.cell_specific_koffset->count() *
-                get_nof_slots_per_subframe(cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.scs)
-          : 0;
+  const unsigned ntn_ul_alloc_delay_slots =
+      get_ntn_ul_alloc_delay_slots(cell_cfg.ran.ntn_params, cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.scs);
 
   // Estimation of the time it takes the UL lower-layers to process and forward CRC/UCI indications.
   // Note: The size of this ring has to be larger than that of the test mode internal buffer.
   static constexpr unsigned MAX_UL_PHY_DELAY = 80;
   // Note: The history ring size has to be a multiple of the TDD frame size in slots.
   // Number of slots managed by this container.
-  return get_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(ntn_cs_koffset) + MAX_UL_PHY_DELAY);
+  return get_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(ntn_ul_alloc_delay_slots) + MAX_UL_PHY_DELAY);
 }
 
 uci_cell_decoder::uci_cell_decoder(const sched_cell_configuration_request_message& cell_cfg,
@@ -56,9 +55,29 @@ static auto convert_mac_harq_bits_to_sched_harq_values(bool harq_status,
   return harqs;
 }
 
-static std::optional<csi_report_data> decode_csi_bits(const mac_uci_pdu::pucch_f2_or_f3_or_f4_type& pucch,
-                                                      const csi_report_configuration&               csi_rep_cfg)
+/// Discards a CSI report whose payload contents, chosen by the UE, are not valid for its CSI report configuration.
+static csi_report_data discard_invalid_csi_payload(ocudulog::basic_logger&        logger,
+                                                   du_cell_index_t                cell_index,
+                                                   const uci_indication::uci_pdu& uci_pdu)
 {
+  logger.info("cell={} ue={} rnti={}: Discarding CSI report. Cause: CSI payload not valid for its CSI report config.",
+              cell_index,
+              uci_pdu.ue_index,
+              uci_pdu.crnti);
+  return csi_report_data{.valid = false};
+}
+
+static std::optional<csi_report_data> decode_csi_bits(const mac_uci_pdu::pucch_f2_or_f3_or_f4_type& pucch,
+                                                      const csi_report_configuration&               csi_rep_cfg,
+                                                      ocudulog::basic_logger&                       logger,
+                                                      du_cell_index_t                               cell_index,
+                                                      const uci_indication::uci_pdu&                uci_pdu)
+{
+  // The payload contents are chosen by the UE. Discard the report if they are not valid for the CSI report config.
+  if (not validate_pucch_csi_payload(pucch.csi_part1_info->payload, csi_rep_cfg)) {
+    return discard_invalid_csi_payload(logger, cell_index, uci_pdu);
+  }
+
   // TODO: Handle CSI part 2.
   return csi_report_unpack_pucch(pucch.csi_part1_info->payload, csi_rep_cfg);
 }
@@ -69,10 +88,19 @@ static bool is_csi_part2_expected(const csi_report_configuration& csi_rep_cfg)
   return get_csi_report_pusch_size(csi_rep_cfg).part2_max_size.value() != 0;
 }
 
-static std::optional<csi_report_data>
-decode_csi_bits(const mac_uci_pdu::pusch_type& pusch, const csi_report_configuration& csi_rep_cfg, bool is_aperiodic)
+static std::optional<csi_report_data> decode_csi_bits(const mac_uci_pdu::pusch_type&  pusch,
+                                                      const csi_report_configuration& csi_rep_cfg,
+                                                      bool                            is_aperiodic,
+                                                      ocudulog::basic_logger&         logger,
+                                                      du_cell_index_t                 cell_index,
+                                                      const uci_indication::uci_pdu&  uci_pdu)
 {
   if (not is_aperiodic) {
+    // The payload contents are chosen by the UE. Discard the report if they are not valid for the CSI report config.
+    if (not validate_pucch_csi_payload(pusch.csi_part1_info->payload, csi_rep_cfg)) {
+      return discard_invalid_csi_payload(logger, cell_index, uci_pdu);
+    }
+
     // TODO: Handle CSI part 2.
     return csi_report_unpack_pucch(pusch.csi_part1_info->payload, csi_rep_cfg);
   }
@@ -89,6 +117,11 @@ decode_csi_bits(const mac_uci_pdu::pusch_type& pusch, const csi_report_configura
   // CSI Part 2 is unpacked as an empty report if it is not present.
   const csi_report_packed  no_csi_part2;
   const csi_report_packed& csi2_bits = has_csi_part2 ? pusch.csi_part2_info->payload : no_csi_part2;
+
+  // The payload contents are chosen by the UE. Discard the report if they are not valid for the CSI report config.
+  if (not validate_pusch_csi_payload(pusch.csi_part1_info->payload, csi2_bits, csi_rep_cfg)) {
+    return discard_invalid_csi_payload(logger, cell_index, uci_pdu);
+  }
 
   return csi_report_unpack_pusch(pusch.csi_part1_info->payload, csi2_bits, csi_rep_cfg);
 }
@@ -201,7 +234,8 @@ uci_indication uci_cell_decoder::decode_uci(const mac_uci_indication_message& ms
           // Search for CSI report config with matching RNTI.
           for (const auto& expected_slot_uci : *slot_ucis_rd) {
             if (expected_slot_uci.rnti == uci_pdu.crnti) {
-              pdu.csi = decode_csi_bits(*pusch, expected_slot_uci.csi_rep_cfg, aperiodic_csi_report);
+              pdu.csi = decode_csi_bits(
+                  *pusch, expected_slot_uci.csi_rep_cfg, aperiodic_csi_report, logger, cell_index, uci_pdu);
               break;
             }
           }
@@ -248,7 +282,7 @@ uci_indication uci_cell_decoder::decode_uci(const mac_uci_indication_message& ms
           // Search for CSI report config with matching RNTI.
           for (const auto& expected_slot_uci : *slot_ucis_rd) {
             if (expected_slot_uci.rnti == uci_pdu.crnti) {
-              pdu.csi = decode_csi_bits(*pucch_f2f3f4, expected_slot_uci.csi_rep_cfg);
+              pdu.csi = decode_csi_bits(*pucch_f2f3f4, expected_slot_uci.csi_rep_cfg, logger, cell_index, uci_pdu);
               break;
             }
           }
@@ -271,7 +305,7 @@ uci_indication uci_cell_decoder::decode_uci(const mac_uci_indication_message& ms
   return ind;
 }
 
-static bool uci_storage_required(span<const pucch_info> scheduled_pucchs, span<const ul_sched_info> scheduled_puschs)
+static bool uci_storage_required(span<const pucch_info> scheduled_pucchs, pdu_span<ul_sched_info> scheduled_puschs)
 {
   return std::any_of(scheduled_pucchs.begin(),
                      scheduled_pucchs.end(),
@@ -281,9 +315,9 @@ static bool uci_storage_required(span<const pucch_info> scheduled_pucchs, span<c
          });
 }
 
-void uci_cell_decoder::store_uci(slot_point                uci_sl,
-                                 span<const pucch_info>    scheduled_pucchs,
-                                 span<const ul_sched_info> scheduled_puschs)
+void uci_cell_decoder::store_uci(slot_point              uci_sl,
+                                 span<const pucch_info>  scheduled_pucchs,
+                                 pdu_span<ul_sched_info> scheduled_puschs)
 {
   if (not uci_storage_required(scheduled_pucchs, scheduled_puschs)) {
     // Early exit.

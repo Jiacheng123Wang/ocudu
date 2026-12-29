@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -82,6 +83,15 @@ public:
         expected<e_cid_measurement_response_t, e_cid_measurement_failure_t>{e_cid_response.value()});
   }
 
+  void on_e_cid_measurement_termination_command(const e_cid_measurement_termination_command_t& command) override
+  {
+    e_cid_measurement_terminated = true;
+    last_termination_command     = command;
+  }
+
+  bool                                                   e_cid_measurement_terminated = false;
+  std::optional<e_cid_measurement_termination_command_t> last_termination_command;
+
   bool                                        positioning_information_requested = false;
   bool                                        positioning_activation_requested  = false;
   bool                                        e_cid_measurement_requested       = false;
@@ -120,7 +130,7 @@ static asn1::nrppa::nr_ppa_pdu_c unpack_nrppa_pdu(const byte_buffer& pdu)
 {
   asn1::nrppa::nr_ppa_pdu_c nrppa_pdu;
   asn1::cbit_ref            bref(pdu);
-  report_fatal_error_if_not(nrppa_pdu.unpack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to unpack NRPPa-PDU");
+  report_fatal_error_if_not(asn1::unpack(nrppa_pdu, bref) == asn1::OCUDUASN_SUCCESS, "Failed to unpack NRPPa-PDU");
   return nrppa_pdu;
 }
 
@@ -158,6 +168,30 @@ protected:
     result.measured_results.push_back(ul_angle_of_arrival_t{azimuth, std::nullopt, std::nullopt});
     resp.e_cid_meas_result = result;
     return resp;
+  }
+
+  /// Builds a gNB-DU E-CID measurement report carrying one UL Angle of Arrival.
+  e_cid_measurement_report_t make_du_report(uint16_t azimuth) const
+  {
+    e_cid_measurement_report_t report;
+    report.ue_index       = ue_index;
+    report.lmf_ue_meas_id = uint_to_lmf_ue_meas_id(1);
+    report.ran_ue_meas_id = uint_to_ran_ue_meas_id(1);
+    report.e_cid_meas_result.measured_results.push_back(ul_angle_of_arrival_t{azimuth, std::nullopt, std::nullopt});
+    return report;
+  }
+
+  /// Brings the UE into a state where the gNB-DU runs a periodic NR Angle of Arrival measurement.
+  void start_periodic_aoa_measurement()
+  {
+    cu_cp_notifier.ue_notifier   = &ue_notifier;
+    ue_notifier.serving_cell_id  = serving_cell_id;
+    f1ap_notifier.e_cid_response = e_cid_measurement_response_t{};
+    nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
+
+    nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+        generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(uint_to_lmf_ue_meas_id(1)),
+        std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
   }
 
   /// Azimuth Angle of Arrival in units of 0.1 degrees, as per TS 38.473, Section 9.3.1.157.
@@ -369,12 +403,91 @@ TEST_F(nrppa_impl_test, when_ue_has_no_rrc_measurements_then_aoa_result_carries_
   ASSERT_EQ(pdu.type().value, asn1::nrppa::nr_ppa_pdu_c::types_opts::successful_outcome);
 
   const auto& resp = pdu.successful_outcome().value.e_c_id_meas_initiation_resp();
-  ASSERT_EQ(resp->e_c_id_meas_result.serving_cell_id.ng_ra_ncell.nr_cell_id().to_number(), serving_cell_id.nci.value());
+  ASSERT_EQ(resp->e_c_id_meas_result.serving_cell_id.ng_ran_cell.nr_cell_id().to_number(), serving_cell_id.nci.value());
 }
 
-/// Periodic NR Angle of Arrival needs the E-CID Measurement Report procedure, which is not supported yet. The LMF
-/// requests no other quantity here, so the gNB-CU can report nothing and fails the procedure.
-TEST_F(nrppa_impl_test, when_only_periodic_aoa_is_requested_then_request_is_rejected)
+/// Periodic NR Angle of Arrival is paced by the gNB-DU, which reports through the E-CID Measurement Report procedure.
+TEST_F(nrppa_impl_test, when_periodic_aoa_is_requested_then_f1ap_request_carries_periodic_report_characteristics)
+{
+  cu_cp_notifier.ue_notifier  = &ue_notifier;
+  ue_notifier.serving_cell_id = serving_cell_id;
+  nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
+  f1ap_notifier.e_cid_response = e_cid_measurement_response_t{};
+
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(uint_to_lmf_ue_meas_id(1)),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_TRUE(f1ap_notifier.e_cid_measurement_requested);
+  ASSERT_EQ(f1ap_notifier.last_e_cid_request->report_characteristics, report_characteristics_t::periodic);
+}
+
+TEST_F(nrppa_impl_test, when_du_reports_aoa_then_nrppa_e_cid_measurement_report_is_sent)
+{
+  start_periodic_aoa_measurement();
+
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_report(make_du_report(azimuth_aoa));
+
+  asn1::nrppa::nr_ppa_pdu_c pdu = unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu);
+  ASSERT_EQ(pdu.type().value, asn1::nrppa::nr_ppa_pdu_c::types_opts::init_msg);
+  ASSERT_EQ(pdu.init_msg().value.type().value,
+            asn1::nrppa::nr_ppa_elem_procs_o::init_msg_c::types_opts::e_c_id_meas_report);
+
+  const auto& report       = pdu.init_msg().value.e_c_id_meas_report();
+  const auto& result_value = report->e_c_id_meas_result.measured_results[0];
+  ASSERT_EQ(result_value.choice_ext()->angle_of_arrival_nr().azimuth_ao_a, azimuth_aoa);
+}
+
+TEST_F(nrppa_impl_test, when_du_report_has_unknown_ran_ue_meas_id_then_it_is_dropped)
+{
+  start_periodic_aoa_measurement();
+  cu_cp_notifier.ul_pdu_sent = false;
+
+  e_cid_measurement_report_t report = make_du_report(azimuth_aoa);
+  report.ran_ue_meas_id             = uint_to_ran_ue_meas_id(99);
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_report(report);
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+TEST_F(nrppa_impl_test, when_failure_indication_is_received_then_nrppa_failure_indication_is_sent)
+{
+  start_periodic_aoa_measurement();
+
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_failure_indication(
+      e_cid_measurement_failure_indication_t{
+          ue_index, uint_to_lmf_ue_meas_id(1), uint_to_ran_ue_meas_id(1), f1ap_cause_t{cause_misc_t::unspecified}});
+
+  asn1::nrppa::nr_ppa_pdu_c pdu = unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu);
+  ASSERT_EQ(pdu.init_msg().value.type().value,
+            asn1::nrppa::nr_ppa_elem_procs_o::init_msg_c::types_opts::e_c_id_meas_fail_ind);
+}
+
+/// The gNB-DU has terminated the measurement itself, so the CU-CP must not send it a termination command.
+TEST_F(nrppa_impl_test, when_failure_indication_is_received_then_no_termination_command_is_sent)
+{
+  start_periodic_aoa_measurement();
+
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_failure_indication(
+      e_cid_measurement_failure_indication_t{
+          ue_index, uint_to_lmf_ue_meas_id(1), uint_to_ran_ue_meas_id(1), f1ap_cause_t{cause_misc_t::unspecified}});
+  nrppa.get_nrppa_ue_context_removal_handler().remove_ue_context(ue_index);
+
+  ASSERT_FALSE(f1ap_notifier.e_cid_measurement_terminated);
+}
+
+TEST_F(nrppa_impl_test, when_ue_is_removed_while_aoa_measurement_is_active_then_f1ap_termination_command_is_sent)
+{
+  start_periodic_aoa_measurement();
+
+  nrppa.get_nrppa_ue_context_removal_handler().remove_ue_context(ue_index);
+
+  ASSERT_TRUE(f1ap_notifier.e_cid_measurement_terminated);
+  ASSERT_EQ(f1ap_notifier.last_termination_command->ue_index, ue_index);
+}
+
+/// Only the RRC-sourced quantities were requested, so the gNB-DU runs no measurement to terminate.
+TEST_F(nrppa_impl_test, when_only_rrc_quantities_are_requested_then_no_f1ap_termination_command_is_sent)
 {
   OCUDU_TEST_REQUIREMENTS("MVP-FUNC-POS-16-1");
 
@@ -383,11 +496,12 @@ TEST_F(nrppa_impl_test, when_only_periodic_aoa_is_requested_then_request_is_reje
   nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
 
   nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
-      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(uint_to_lmf_ue_meas_id(1)),
+      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_reports(uint_to_lmf_ue_meas_id(1)),
       std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
 
-  ASSERT_FALSE(f1ap_notifier.e_cid_measurement_requested);
-  ASSERT_TRUE(test_helpers::is_valid_e_cid_meas_initiation_failure(unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu)));
+  nrppa.get_nrppa_ue_context_removal_handler().remove_ue_context(ue_index);
+
+  ASSERT_FALSE(f1ap_notifier.e_cid_measurement_terminated);
 }
 
 /// A UE that has not reported any measurement yet may report one later, so the LMF is told to retry rather than that
@@ -412,24 +526,171 @@ TEST_F(nrppa_impl_test, when_no_measurements_are_available_then_failure_cause_in
             asn1::nrppa::cause_radio_network_opts::requested_item_temporarily_not_available);
 }
 
-/// The LMF may request a quantity the gNB-CU cannot report periodically. The gNB-CU reports the other quantities
-/// instead of failing the whole procedure.
-TEST_F(nrppa_impl_test, when_periodic_aoa_is_requested_with_rrc_quantities_then_the_other_quantities_are_reported)
+/// The physCellId is optional in the RRC measurement result, but the NR PCI is mandatory in the NRPPa result items. A
+/// cell measurement without it cannot be reported.
+TEST_F(nrppa_impl_test, when_cell_measurement_has_no_pci_then_it_is_not_reported)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-POS-16-1");
+
+  cu_cp_notifier.ue_notifier  = &ue_notifier;
+  ue_notifier.serving_cell_id = serving_cell_id;
+
+  rrc_meas_result_nr meas_result;
+  meas_result.cell_results.results_ssb_cell    = rrc_meas_quant_results{110, 60, std::nullopt};
+  meas_result.cell_results.results_csi_rs_cell = rrc_meas_quant_results{110, 60, std::nullopt};
+  ASSERT_FALSE(meas_result.pci.has_value());
+  cell_measurement_positioning_info pos_info;
+  pos_info.serving_cell_id = serving_cell_id;
+  pos_info.cell_measurements.emplace(
+      serving_cell_id.nci,
+      cell_measurement_positioning_info::cell_measurement_item_t{serving_cell_id, arfcn_t{632628}, meas_result});
+  ue_notifier.meas_results = pos_info;
+
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request(
+          uint_to_lmf_ue_meas_id(1),
+          {{nrppa_meas_quantities_item{nrppa_meas_quantities_value::ss_rsrp},
+            nrppa_meas_quantities_item{nrppa_meas_quantities_value::ss_rsrq},
+            nrppa_meas_quantities_item{nrppa_meas_quantities_value::csi_rsrp},
+            nrppa_meas_quantities_item{nrppa_meas_quantities_value::csi_rsrq}}}),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_TRUE(test_helpers::is_valid_e_cid_meas_initiation_failure(unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu)));
+}
+
+/// A periodic request the gNB-DU rejects must leave no reporting behind, or the LMF keeps receiving reports for a
+/// measurement it was told had failed.
+TEST_F(nrppa_impl_test, when_du_rejects_periodic_aoa_then_no_measurement_is_left_running)
 {
   OCUDU_TEST_REQUIREMENTS("MVP-FUNC-POS-16-1");
 
   cu_cp_notifier.ue_notifier  = &ue_notifier;
   ue_notifier.serving_cell_id = serving_cell_id;
   nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
+  // Leave f1ap_notifier.e_cid_response unset, so the gNB-DU rejects the request.
+
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(uint_to_lmf_ue_meas_id(1)),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_TRUE(test_helpers::is_valid_e_cid_meas_initiation_failure(unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu)));
+
+  // No periodic measurement is configured, so a later request is accepted instead of being refused as a duplicate.
+  f1ap_notifier.e_cid_response = e_cid_measurement_response_t{};
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(uint_to_lmf_ue_meas_id(1)),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  asn1::nrppa::nr_ppa_pdu_c pdu = unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu);
+  ASSERT_EQ(pdu.type().value, asn1::nrppa::nr_ppa_pdu_c::types_opts::successful_outcome);
+}
+
+/// A gNB-DU that declines the NR Angle of Arrival must not stop the quantities that the gNB-CU reports itself.
+TEST_F(nrppa_impl_test, when_du_rejects_periodic_aoa_with_rrc_quantities_then_the_other_quantities_are_reported)
+{
+  cu_cp_notifier.ue_notifier  = &ue_notifier;
+  ue_notifier.serving_cell_id = serving_cell_id;
+  nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
+  // Leave f1ap_notifier.e_cid_response unset, so the gNB-DU rejects the request.
 
   nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
       generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(
           uint_to_lmf_ue_meas_id(1), {asn1::nrppa::meas_quantities_value_opts::ss_rsrp}),
       std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
 
-  // The gNB-DU paces the angle of arrival, so no F1AP request is sent for the periodic measurement.
-  ASSERT_FALSE(f1ap_notifier.e_cid_measurement_requested);
-
   asn1::nrppa::nr_ppa_pdu_c pdu = unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu);
   ASSERT_EQ(pdu.type().value, asn1::nrppa::nr_ppa_pdu_c::types_opts::successful_outcome);
+}
+
+/// The NRPPa PDU is opaque to NGAP, so the AMF can carry a non-UE-associated procedure in a UE-associated NRPPa
+/// transport, or vice versa. Such a PDU must be dropped rather than dispatched to a handler expecting the other index.
+TEST_F(nrppa_impl_test, when_trp_information_request_is_received_ue_associated_then_it_is_dropped)
+{
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(generate_valid_trp_information_request(),
+                                                         std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+TEST_F(nrppa_impl_test, when_measurement_request_is_received_ue_associated_then_it_is_dropped)
+{
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_measurement_request(uint_to_lmf_meas_id(1)),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+TEST_F(nrppa_impl_test, when_positioning_information_request_is_received_non_ue_associated_then_it_is_dropped)
+{
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_positioning_information_request(),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{cu_cp_amf_index_t::min});
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+TEST_F(nrppa_impl_test, when_e_cid_measurement_initiation_request_is_received_non_ue_associated_then_it_is_dropped)
+{
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request(uint_to_lmf_ue_meas_id(1)),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{cu_cp_amf_index_t::min});
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+/// The Measurement Periodicity NR-AoA IE is conditional-mandatory for a periodic NR Angle of Arrival request, as per
+/// TS 38.455 section 9.1.1.1.
+TEST_F(nrppa_impl_test, when_periodic_aoa_is_requested_without_its_periodicity_then_request_is_rejected)
+{
+  cu_cp_notifier.ue_notifier  = &ue_notifier;
+  ue_notifier.serving_cell_id = serving_cell_id;
+  nrppa.get_nrppa_du_context_handler().handle_du_addition(ue_notifier.get_du_index(), f1ap_notifier);
+
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_reports(uint_to_lmf_ue_meas_id(1), true),
+      std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{ue_index});
+
+  ASSERT_FALSE(f1ap_notifier.e_cid_measurement_requested);
+  ASSERT_TRUE(test_helpers::is_valid_e_cid_meas_initiation_failure(unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu)));
+}
+
+/// A report racing a termination must not reach the LMF, which has already been told the measurement ended.
+TEST_F(nrppa_impl_test, when_no_measurement_is_running_then_du_report_is_dropped)
+{
+  start_periodic_aoa_measurement();
+
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_failure_indication(
+      e_cid_measurement_failure_indication_t{
+          ue_index, uint_to_lmf_ue_meas_id(1), uint_to_ran_ue_meas_id(1), f1ap_cause_t{cause_misc_t::unspecified}});
+
+  cu_cp_notifier.ul_pdu_sent = false;
+  nrppa.get_nrppa_e_cid_report_handler().handle_e_cid_measurement_report(make_du_report(azimuth_aoa));
+
+  ASSERT_FALSE(cu_cp_notifier.ul_pdu_sent);
+}
+
+TEST_F(nrppa_impl_test, when_measurement_request_has_invalid_cell_id_then_failure_is_sent)
+{
+  // A TRP item of the Measurement Request carries an NR CGI whose PLMN is not valid BCD.
+  asn1::nrppa::nr_ppa_pdu_c pdu      = unpack_nrppa_pdu(generate_valid_nrppa_measurement_request(lmf_meas_id_t::min));
+  auto&                     trp_item = pdu.init_msg().value.meas_request()->trp_meas_request_list[0];
+  trp_item.ie_exts_present           = true;
+  trp_item.ie_exts.cell_id_present   = true;
+  trp_item.ie_exts.cell_id.plmn_id.from_number(0xffffff);
+  trp_item.ie_exts.cell_id.nr_cell_id.from_number(1);
+  byte_buffer   request;
+  asn1::bit_ref bref(request);
+  ASSERT_EQ(asn1::pack(bref, pdu), asn1::OCUDUASN_SUCCESS);
+
+  nrppa.get_nrppa_message_handler().handle_new_nrppa_pdu(
+      request, std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t>{cu_cp_amf_index_t::min});
+
+  ASSERT_TRUE(cu_cp_notifier.ul_pdu_sent);
+  asn1::nrppa::nr_ppa_pdu_c fail_pdu = unpack_nrppa_pdu(cu_cp_notifier.last_ul_nrppa_pdu);
+  ASSERT_TRUE(test_helpers::is_valid_nrppa_measurement_failure(fail_pdu));
+  // The request is rejected before the measurement procedure, whose failures carry other causes.
+  const asn1::nrppa::cause_c& cause = fail_pdu.unsuccessful_outcome().value.meas_fail()->cause;
+  ASSERT_EQ(cause.type().value, asn1::nrppa::cause_c::types_opts::protocol);
+  ASSERT_EQ(cause.protocol().value, asn1::nrppa::cause_protocol_opts::semantic_error);
 }

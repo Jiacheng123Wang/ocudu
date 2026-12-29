@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,6 +21,8 @@ public:
   void aggregate_failed_pdu_session_setup(s_nssai_t s_nssai, ngap_cause_t cause);
 
   void aggregate_cn_initiated_paging_request();
+
+  void aggregate_discarded_cn_initiated_paging_request();
 
   void aggregate_ue_associated_logical_ng_connection_establishment_attempt();
 

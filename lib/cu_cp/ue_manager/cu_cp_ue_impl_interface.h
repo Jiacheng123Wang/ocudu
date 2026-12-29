@@ -1,14 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
-
-#include "../ue_security_manager/ue_security_manager_impl.h"
-#include "ocudu/nrppa/nrppa.h"
-#include "ocudu/ran/aggregate_maximum_bit_rate.h"
-#include "ocudu/ran/cu_cp_types.h"
-#include "ocudu/ran/nr_cgi.h"
 
 namespace ocudu::ocucp {
 
@@ -38,6 +33,10 @@ public:
 
   /// \brief Get the Xn-C peer index of the UE.
   virtual xnc_peer_index_t get_xnc_peer_index() const = 0;
+
+  /// \brief Get the PLMN identity of the UE: the PLMN selected at RRC setup, or the one taken over from the source of
+  /// a handover, a reestablishment or a context retrieval.
+  virtual plmn_identity get_plmn() const = 0;
 
   /// \brief Get the UP resource manager of the UE.
   virtual up_resource_manager& get_up_resource_manager() = 0;

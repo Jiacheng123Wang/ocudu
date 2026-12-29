@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,6 +10,7 @@
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/ran/band_helper.h"
 #include "ocudu/support/ocudu_assert.h"
+#include <algorithm>
 
 using namespace ocudu;
 using namespace ocucp;
@@ -104,16 +106,23 @@ void rrc_ue_impl::cancel_handover_reconfiguration_transaction(uint8_t transactio
   }
 }
 
-void rrc_ue_impl::cancel_all_transactions()
+void rrc_ue_impl::cancel_all_transactions(protocol_transaction_failure cause)
 {
   logger.log_debug("Cancelling all ongoing RRC transactions");
-  event_mng->cancel_all();
+  event_mng->cancel_all(cause);
 }
 
 void rrc_ue_impl::update_c_rnti(rnti_t crnti)
 {
   context.c_rnti = crnti;
   logger.set_prefix(rrc_ue_log_prefix{context.ue_index, crnti});
+}
+
+bool rrc_ue_impl::is_eutra_band_supported(uint16_t band) const
+{
+  return std::find(context.capabilities.supported_eutra_bands.begin(),
+                   context.capabilities.supported_eutra_bands.end(),
+                   band) != context.capabilities.supported_eutra_bands.end();
 }
 
 void rrc_ue_impl::update_cell_group_config(byte_buffer cell_group_config)
@@ -165,6 +174,17 @@ static bool uses_coarse_ue_location(const rrc_cell_context& cell)
 void rrc_ue_impl::request_coarse_ue_location()
 {
   if (not uses_coarse_ue_location(context.cell)) {
+    return;
+  }
+
+  context.coarse_location_request_pending = true;
+  cu_cp_ue_notifier.schedule_async_task(launch_async<rrc_ue_information_procedure>(
+      context, *this, cu_cp_notifier, cu_cp_ue_notifier, *event_mng, logger));
+}
+
+void rrc_ue_impl::request_rlf_report()
+{
+  if (not context.rlf_report_request_pending) {
     return;
   }
 
@@ -277,7 +297,7 @@ static rrc_radio_bearer_config build_source_radio_bearer_config(const up_context
   return radio_bearer_config;
 }
 
-byte_buffer rrc_ue_impl::get_packed_handover_preparation_message()
+byte_buffer rrc_ue_impl::get_packed_handover_preparation_message(const byte_buffer& master_cell_group)
 {
   struct ho_prep_info_s ho_prep;
   ho_prep_info_ies_s&   ies = ho_prep.crit_exts.set_c1().set_ho_prep_info();
@@ -294,16 +314,41 @@ byte_buffer rrc_ue_impl::get_packed_handover_preparation_message()
   // signalling, so it is built from the UP context rather than from any previously sent RRCReconfiguration.
   rrc_radio_bearer_config source_radio_bearer_cfg =
       build_source_radio_bearer_config(cu_cp_notifier.on_up_context_required());
-  if (!source_radio_bearer_cfg.drb_to_add_mod_list.empty()) {
+  if (!source_radio_bearer_cfg.drb_to_add_mod_list.empty() or !master_cell_group.empty() or
+      context.meas_cfg.has_value()) {
     ies.source_cfg_present = true;
     rrc_reconfiguration_procedure_request source_cfg_request;
-    source_cfg_request.radio_bearer_cfg = source_radio_bearer_cfg;
+    if (!source_radio_bearer_cfg.drb_to_add_mod_list.empty()) {
+      source_cfg_request.radio_bearer_cfg = source_radio_bearer_cfg;
+    }
+    // The masterCellGroup is the radio resource configuration of the UE in the source cell (TS 38.331 section
+    // 11.2.2). The target DU generates its configuration as a delta to it.
+    if (!master_cell_group.empty()) {
+      source_cfg_request.non_crit_ext.emplace().master_cell_group = master_cell_group.copy();
+    }
+
+    if (context.meas_cfg.has_value()) {
+      // The AS-Config describes the complete current configuration of the UE (TS 38.331 section 11.2.2), the removal
+      // lists of the last measurement configuration are not included.
+      rrc_meas_cfg& meas_cfg = source_cfg_request.meas_cfg.emplace(context.meas_cfg.value());
+      meas_cfg.meas_obj_to_rem_list.clear();
+      meas_cfg.report_cfg_to_rem_list.clear();
+      meas_cfg.meas_id_to_rem_list.clear();
+      for (rrc_meas_obj_to_add_mod& meas_obj : meas_cfg.meas_obj_to_add_mod_list) {
+        if (meas_obj.meas_obj_nr.has_value()) {
+          meas_obj.meas_obj_nr->cells_to_rem_list.clear();
+          meas_obj.meas_obj_nr->excluded_cells_to_rem_list.clear();
+          meas_obj.meas_obj_nr->allowed_cells_to_rem_list.clear();
+        }
+      }
+    }
+
     rrc_recfg_s source_recfg;
     fill_asn1_rrc_reconfiguration_msg(source_recfg, 0, source_cfg_request);
     ies.source_cfg.rrc_recfg = pack_into_pdu(source_recfg, "AS-Config RRCReconfiguration");
   }
 
-  // TODO: Fill measurement configuration and MCG/SCG.
+  // TODO: Fill measurement configuration and SCG.
 
   return pack_into_pdu(ho_prep, "handover preparation info");
 }

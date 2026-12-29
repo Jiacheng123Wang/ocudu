@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "apps/cu/cu_appconfig_cli11_schema.h"
+#include "apps/helpers/config/config_file_cli11_utils.h"
 #include "apps/helpers/config/config_yaml_schema.h"
 #include "apps/helpers/e2/e2_config_translators.h"
 #include "apps/helpers/f1/f1_gateway_helpers.h"
@@ -10,14 +12,16 @@
 #include "apps/helpers/metrics/metrics_helpers.h"
 #include "apps/helpers/network/dtls_config_translators.h"
 #include "apps/helpers/network/sctp_config_translators.h"
+#include "apps/helpers/network/udp_gateway_metrics.h"
 #include "apps/services/app_execution_metrics/executor_metrics_manager.h"
 #include "apps/services/app_resource_usage/app_resource_usage.h"
+#include "apps/services/application_capabilities.h"
 #include "apps/services/application_message_banners.h"
 #include "apps/services/application_tracer.h"
 #include "apps/services/buffer_pool/buffer_pool_manager.h"
 #include "apps/services/cmdline/cmdline_command_dispatcher.h"
+#include "apps/services/metrics/metrics_channel.h"
 #include "apps/services/metrics/metrics_manager.h"
-#include "apps/services/metrics/metrics_notifier_proxy.h"
 #include "apps/services/remote_control/remote_server.h"
 #include "apps/services/worker_manager/worker_manager.h"
 #include "apps/services/worker_manager/worker_manager_config.h"
@@ -74,19 +78,15 @@ using namespace ocudu;
 ///
 /// The app serves as an example for an all-integrated CU.
 
-static std::string config_file;
-
 /// Flag that indicates if the application is running or being shutdown.
 static std::atomic<bool> is_app_running = {true};
-/// Maximum number of configuration files allowed to be concatenated in the command line.
-static constexpr unsigned MAX_CONFIG_FILES = 10;
 
 static void populate_cli11_generic_args(CLI::App& app)
 {
   fmt::memory_buffer buffer;
   format_to(std::back_inserter(buffer), "OCUDU 5G CU version {} ({})", get_version(), get_build_hash());
   app.set_version_flag("-v,--version", ocudu::to_c_str(buffer));
-  app.set_config("-c,", config_file, "Read config from file", false)->expected(1, MAX_CONFIG_FILES);
+  app_helpers::add_config_file_option(app);
 }
 
 /// Function to call when the application is interrupted.
@@ -201,6 +201,9 @@ static void autoderive_cu_up_parameters_after_parsing(cu_appconfig&            c
 
 int main(int argc, char** argv)
 {
+  // Threads inherit the capabilities of their creator, so this runs before any thread exists.
+  app_services::raise_permitted_capabilities();
+
   // Set the application error handler.
   set_error_handler(app_error_report_handler);
 
@@ -324,10 +327,9 @@ int main(int argc, char** argv)
   check_drm_kms_polling(cu_logger);
 
   // Create manager of timers for CU-CP and CU-UP, which will be driven by the system timer slot ticks.
-  timer_manager  app_timers{256};
-  timer_manager* cu_timers = &app_timers;
+  timer_manager app_timers{256};
 
-  app_services::metrics_notifier_proxy_impl    metrics_notifier_forwarder;
+  app_services::metrics_channel_collection     metrics_configs;
   std::unique_ptr<app_services::remote_server> remote_control_server =
       app_services::create_remote_server(cu_cfg.remote_control_config);
   app_services::remote_server_metrics_gateway* remote_server_gateway =
@@ -335,8 +337,7 @@ int main(int argc, char** argv)
 
   // Instantiate executor metrics service.
   app_services::executor_metrics_service_and_metrics exec_metrics_service = build_executor_metrics_service(
-      metrics_notifier_forwarder, app_timers, cu_cfg.metrics_cfg.executors_metrics_cfg, remote_server_gateway);
-  std::vector<app_services::metrics_config> metrics_configs = std::move(exec_metrics_service.metrics);
+      metrics_configs, app_timers, cu_cfg.metrics_cfg.executors_metrics_cfg, remote_server_gateway);
 
   // Create worker manager.
   worker_manager_config worker_manager_cfg;
@@ -348,8 +349,8 @@ int main(int argc, char** argv)
   worker_manager workers{worker_manager_cfg};
 
   // Create IO broker.
-  const auto&                main_pool_cpu_mask = cu_cfg.expert_execution_cfg.affinities.main_pool_cpu_cfg.mask;
-  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5, main_pool_cpu_mask);
+  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5,
+                                 cu_cfg.expert_execution_cfg.affinities.io_broker_cpus);
   std::unique_ptr<io_broker> epoll_broker = create_io_broker(io_broker_type::epoll, io_broker_cfg);
 
   // Create time source that ticks the timers.
@@ -363,30 +364,6 @@ int main(int argc, char** argv)
   o_cu_up_dlt_pcaps cu_up_dlt_pcaps = create_o_cu_up_dlt_pcaps(
       o_cu_up_app_unit->get_o_cu_up_unit_config(), workers.get_cu_up_pcap_executors(), cleanup_signal_dispatcher);
   auto on_pcap_close_init = make_scope_exit([&cu_logger]() { cu_logger.info("Closing PCAP files..."); });
-
-  // Create Xn-C GWs. (TODO cleanup port and PPID args with factory)
-  cu_cp_unit_config cp_unit_cfg = o_cu_cp_app_unit->get_o_cu_cp_unit_config().cucp_cfg;
-  std::vector<std::unique_ptr<ocucp::xnc_connection_gateway>> xnc_gws;
-  for (const auto& gw_cfg : cp_unit_cfg.xnap_config.gateways) {
-    sctp_network_gateway_config xnc_sctp_cfg = {};
-    xnc_sctp_cfg.if_name                     = "Xn-C";
-    xnc_sctp_cfg.non_blocking_mode           = true;
-    xnc_sctp_cfg.bind_addresses              = gw_cfg.bind_addrs;
-    fill_sctp_network_gateway_config_socket_params(xnc_sctp_cfg, gw_cfg.sctp);
-    if (gw_cfg.dtls.enabled) {
-      xnc_sctp_cfg.dtls_cfg.emplace();
-      fill_dtls_network_gateway_config_params(*xnc_sctp_cfg.dtls_cfg, gw_cfg.dtls);
-    }
-    xnc_sctp_cfg.bind_port = XNAP_PORT;
-    xnc_sctp_cfg.ppid      = XNAP_PPID;
-    xnc_sctp_gateway_config xnc_server_cfg({xnc_sctp_cfg,
-                                            *epoll_broker,
-                                            workers.get_cu_cp_executor_mapper().xnc_rx_executor(),
-                                            workers.get_cu_cp_executor_mapper().ctrl_executor(),
-                                            *cu_cp_dlt_pcaps.xnap});
-
-    xnc_gws.push_back(create_xnc_connection_gateway(xnc_server_cfg));
-  }
 
   std::unique_ptr<ocucp::f1c_connection_server> cu_f1c_gw = ocudu::create_f1c_gateway_server(
       ocudu::f1c_gateway_config{.bind_addrs = cu_cfg.f1ap_cfg.bind_addrs,
@@ -404,7 +381,7 @@ int main(int argc, char** argv)
   gtpu_allocator_creation_request cu_f1u_alloc_msg = {
       .max_nof_teids = o_cu_up_app_unit->get_o_cu_up_unit_config().cu_up_cfg.max_nof_ues * MAX_NOF_PDU_SESSIONS,
       .teid_release_linger_time = GTPU_DEFAULT_TEID_RELEASE_LINGER_TIME,
-      .timers                   = *cu_timers};
+      .timers                   = app_timers};
   std::unique_ptr<gtpu_teid_pool> cu_f1u_teid_allocator = create_gtpu_allocator(cu_f1u_alloc_msg);
 
   // > Create GTP-U Demux.
@@ -441,6 +418,18 @@ int main(int argc, char** argv)
                                             .peer_port = cu_cfg.f1u_cfg.peer_port},
       ocudu::f1u_cu_up_split_gateway_dependencies{});
 
+  if (const cu_up_unit_metrics_config& cu_up_metrics_cfg =
+          o_cu_up_app_unit->get_o_cu_up_unit_config().cu_up_cfg.metrics;
+      cu_up_metrics_cfg.layers_cfg.enable_udp_f1u) {
+    app_helpers::add_udp_gateway_metrics(
+        metrics_configs,
+        "F1-U",
+        [&f1u_conn = *cu_f1u_conn]() { return f1u_conn.get_socket_metrics(); },
+        app_timers,
+        cu_up_metrics_cfg.common_metrics_cfg,
+        remote_server_gateway);
+  }
+
   // Create E1AP local connector
   std::unique_ptr<e1_local_connector> e1_gw =
       create_e1_local_connector(e1_local_connector_config{*cu_up_dlt_pcaps.e1ap});
@@ -461,27 +450,19 @@ int main(int argc, char** argv)
 
   // Create app-level resource usage service and metrics.
   auto app_resource_usage_service = app_services::build_app_resource_usage_service(
-      metrics_notifier_forwarder, cu_cfg.metrics_cfg.rusage_config, cu_logger, remote_server_gateway);
-
-  for (auto& metric : app_resource_usage_service.metrics) {
-    metrics_configs.push_back(std::move(metric));
-  }
+      metrics_configs, cu_cfg.metrics_cfg.rusage_config, cu_logger, remote_server_gateway);
 
   buffer_pool_service.add_metrics_to_metrics_service(
-      metrics_configs, cu_cfg.buffer_pool_config.metrics_config, metrics_notifier_forwarder, remote_server_gateway);
+      metrics_configs, cu_cfg.buffer_pool_config.metrics_config, remote_server_gateway);
 
   // Create O-CU-CP dependencies.
-  o_cu_cp_unit_dependencies o_cucp_deps;
-  o_cucp_deps.executor_mapper = &workers.get_cu_cp_executor_mapper();
-  o_cucp_deps.timers          = cu_timers;
-  o_cucp_deps.ngap_pcap       = cu_cp_dlt_pcaps.ngap.get();
-  o_cucp_deps.broker          = epoll_broker.get();
-  for (auto& gw : xnc_gws) {
-    o_cucp_deps.xnc_gws.push_back(gw.get());
-  }
-  o_cucp_deps.e2_gw                  = e2_gw_cu_cp.get();
-  o_cucp_deps.metrics_notifier       = &metrics_notifier_forwarder;
-  o_cucp_deps.remote_metrics_gateway = remote_server_gateway;
+  o_cu_cp_unit_dependencies o_cucp_deps{.executor_mapper        = workers.get_cu_cp_executor_mapper(),
+                                        .timers                 = app_timers,
+                                        .ngap_pcap              = *cu_cp_dlt_pcaps.ngap,
+                                        .broker                 = *epoll_broker,
+                                        .e2_gw                  = e2_gw_cu_cp.get(),
+                                        .remote_metrics_gateway = remote_server_gateway,
+                                        .xnap_pcap              = *cu_cp_dlt_pcaps.xnap};
 
   // Create O-CU-CP.
   auto            o_cucp_unit = o_cu_cp_app_unit->create_o_cu_cp(o_cucp_deps);
@@ -494,13 +475,13 @@ int main(int argc, char** argv)
   std::vector<ocuup::e1_connection_client*> e1ap_conn_client({e1_gw.get()});
   o_cu_up_unit_dependencies                 o_cuup_unit_deps{.workers                = workers,
                                                              .e2_gw                  = *e2_gw_cu_up,
-                                                             .metrics_notifier       = metrics_notifier_forwarder,
                                                              .remote_metrics_gateway = remote_server_gateway,
                                                              .e1ap_conn_client       = std::move(e1ap_conn_client),
                                                              .f1u_teid_allocator     = *cu_f1u_teid_allocator,
                                                              .f1u_gateway            = *cu_f1u_conn,
-                                                             .gtpu_pcap              = *cu_up_dlt_pcaps.ngu,
-                                                             .timers                 = *cu_timers,
+                                                             .ngu_gtpu_pcap          = *cu_up_dlt_pcaps.ngu,
+                                                             .xnu_gtpu_pcap          = *cu_up_dlt_pcaps.xnu,
+                                                             .timers                 = app_timers,
                                                              .io_brk                 = *epoll_broker};
 
   // Create O-CU-UP.
@@ -514,12 +495,9 @@ int main(int argc, char** argv)
   app_services::metrics_manager metrics_mngr(
       ocudulog::fetch_basic_logger("CU"),
       workers.get_metrics_executor(),
-      metrics_configs,
+      std::move(metrics_configs),
       app_timers,
       std::chrono::milliseconds(cu_cfg.metrics_cfg.metrics_service_cfg.app_usage_report_period));
-
-  // Connect the forwarder to the metrics manager.
-  metrics_notifier_forwarder.connect(metrics_mngr);
 
   // Add the metrics STDOUT command.
   if (std::unique_ptr<app_services::cmdline_command> cmd = app_services::create_stdout_metrics_app_command(
@@ -538,11 +516,6 @@ int main(int argc, char** argv)
 
   // Connect E1AP to O-CU-CP.
   e1_gw->attach_cu_cp(o_cucp_obj.get_cu_cp().get_e1_handler());
-
-  // Connect each Xn-C gateway to O-CU-CP and start listening for new Xn-C connection requests.
-  for (auto& gw : xnc_gws) {
-    gw->attach_cu_cp(o_cucp_obj.get_cu_cp().get_xnc_handler());
-  }
 
   // Start O-CU-CP.
   cu_logger.info("Starting CU-CP...");
@@ -582,12 +555,9 @@ int main(int argc, char** argv)
     }
   }
 
-  // Stop metrics manager.
-  metrics_mngr.stop();
-
-  // Stop remote control server.
+  // Reject remote commands, but keep the metrics flowing until all the units have stopped.
   if (remote_control_server) {
-    remote_control_server->get_operation_controller().stop();
+    remote_control_server->get_operation_controller().reject_commands();
   }
 
   // Stop O-CU-UP activity.
@@ -595,6 +565,14 @@ int main(int argc, char** argv)
 
   // Stop O-CU-CP activity.
   o_cucp_obj.get_operation_controller().stop();
+
+  // Stop metrics manager.
+  metrics_mngr.stop();
+
+  // Stop remote control server.
+  if (remote_control_server) {
+    remote_control_server->get_operation_controller().stop();
+  }
 
   // Stop gateway SCTP servers.
   cu_f1c_gw->stop();

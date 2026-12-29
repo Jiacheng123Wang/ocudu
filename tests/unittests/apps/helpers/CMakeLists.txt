@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 add_executable(f1_gateway_helpers_test f1_gateway_helpers_test.cpp)
@@ -15,3 +16,5 @@ target_link_libraries(f1_gateway_helpers_test PRIVATE
 gtest_discover_tests(f1_gateway_helpers_test)
 
 add_subdirectory(config)
+add_subdirectory(metrics)
+add_subdirectory(ntn)

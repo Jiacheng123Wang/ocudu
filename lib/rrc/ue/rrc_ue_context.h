@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -35,8 +36,7 @@ public:
   rnti_t                         c_rnti;   // current C-RNTI
   rrc_cell_context               cell;     // current cell
   const rrc_ue_cfg_t             cfg;
-  plmn_identity                  plmn_id = plmn_identity::test_value(); // PLMN identity of the UE
-  rrc_state                      state   = rrc_state::idle;
+  rrc_state                      state = rrc_state::idle;
   std::optional<rrc_meas_cfg>    meas_cfg;
   std::optional<uint8_t>         serving_cell_mo;
   std::optional<five_g_s_tmsi_t> five_g_s_tmsi;
@@ -58,9 +58,14 @@ public:
   // retrieved from the peer NG-RAN node that allocated the I-RNTI.
   std::optional<rrc_resume_context_t> remote_resume_context;
   byte_buffer                         cell_group_config;
-  bool                                reestablishment_ongoing = false;
   /// Last coarse UE location reported by the UE.
   std::optional<coarse_ue_location> coarse_location;
+  /// Whether a coarse location request waits to be sent.
+  bool coarse_location_request_pending = false;
+  /// Whether a request for the RLF report the UE indicated waits to be sent.
+  bool rlf_report_request_pending = false;
+  /// Packed LocationMeasurementInfo of the ongoing location measurements of the UE (TS 38.331 section 5.5.6).
+  std::optional<byte_buffer> location_meas_info;
   // NAS messages received while UE is in RRC Inactive, to be sent after successful resume.
   std::vector<byte_buffer> pending_dl_nas_transport_messages;
   rrc_ue_logger&           logger;

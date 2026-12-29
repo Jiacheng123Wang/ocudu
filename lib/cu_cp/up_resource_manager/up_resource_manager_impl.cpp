@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -32,16 +33,29 @@ bool up_resource_manager::validate_request(const ngap_pdu_session_resource_relea
 
 up_config_update up_resource_manager::calculate_update(
     const slotted_id_vector<pdu_session_id_t, cu_cp_pdu_session_res_setup_item>& setup_items,
+    const rrc_ue_capabilities_t&                                                 capabilities,
     const up_old_drb_association&                                                old_drb_association)
 {
   ocudu_assert(is_valid(setup_items, context, cfg, logger), "Invalid PDU Session Resource Setup items.");
-  return ocudu::ocucp::calculate_update(setup_items, context, cfg, logger, old_drb_association);
+  if (not validate_context(context, capabilities)) {
+    return {};
+  }
+  return ocudu::ocucp::calculate_update(setup_items, context, cfg, capabilities, logger, old_drb_association);
 }
 
-up_config_update up_resource_manager::calculate_update(const ngap_pdu_session_resource_modify_request& pdu)
+up_config_update up_resource_manager::calculate_update(const ngap_pdu_session_resource_modify_request& pdu,
+                                                       const rrc_ue_capabilities_t&                    capabilities)
 {
   ocudu_assert(is_valid(pdu, context, cfg, logger), "Invalid PDU Session Resource Modify request.");
-  return ocudu::ocucp::calculate_update(pdu, context, cfg, logger);
+  if (not validate_context(context, capabilities)) {
+    up_config_update rejected;
+    rejected.initial_context_creation = false;
+    for (const auto& session : pdu.pdu_session_res_modify_items) {
+      rejected.pdu_sessions_failed_to_modify_list.push_back(session.pdu_session_id);
+    }
+    return rejected;
+  }
+  return ocudu::ocucp::calculate_update(pdu, context, cfg, capabilities, logger);
 }
 
 up_config_update up_resource_manager::calculate_update(const ngap_pdu_session_resource_release_command& pdu)
@@ -146,9 +160,34 @@ bool up_resource_manager::has_pdu_session(pdu_session_id_t pdu_session_id) const
   return context.pdu_sessions.find(pdu_session_id) != context.pdu_sessions.end();
 }
 
+bool up_resource_manager::has_qos_flow(pdu_session_id_t psi, qos_flow_id_t qfi) const
+{
+  auto pdu_session_it = context.pdu_sessions.find(psi);
+  if (pdu_session_it == context.pdu_sessions.end()) {
+    return false;
+  }
+  for (const auto& [drb_id, drb] : pdu_session_it->second.drbs) {
+    if (drb.qos_flows.find(qfi) != drb.qos_flows.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool up_resource_manager::has_drb(drb_id_t drb_id) const
 {
   return context.drb_map.find(drb_id) != context.drb_map.end();
+}
+
+void up_resource_manager::update_drb_ul_tnl_info(drb_id_t                                    drb_id,
+                                                 const std::vector<up_transport_layer_info>& ul_tnl_info)
+{
+  ocudu_assert(context.drb_map.find(drb_id) != context.drb_map.end(), "{} not allocated", drb_id);
+  const pdu_session_id_t psi = context.drb_map.at(drb_id);
+  ocudu_assert(context.pdu_sessions.find(psi) != context.pdu_sessions.end(), "Couldn't find {}", psi);
+  auto& drbs = context.pdu_sessions.at(psi).drbs;
+  ocudu_assert(drbs.find(drb_id) != drbs.end(), "Couldn't find {} in {}", drb_id, psi);
+  drbs.at(drb_id).ul_up_tnl_info_to_be_setup_list = ul_tnl_info;
 }
 
 const up_drb_context& up_resource_manager::get_drb_context(drb_id_t drb_id) const
@@ -291,7 +330,36 @@ up_context up_resource_manager::get_up_context() const
   return context;
 }
 
-void up_resource_manager::set_up_context(const up_context& ctx)
+bool up_resource_manager::validate_context(const up_context& ctx, const rrc_ue_capabilities_t& capabilities) const
 {
+  if (not capabilities.redcap.has_value()) {
+    return true;
+  }
+  size_t count = 0;
+  for (const auto& session : ctx.pdu_sessions) {
+    count += session.second.drbs.size();
+    for (const auto& drb : session.second.drbs) {
+      if (not capabilities.redcap->pdcp_long_sn_supported and
+          (drb.second.pdcp_cfg.tx.sn_size != pdcp_sn_size::size12bits or
+           drb.second.pdcp_cfg.rx.sn_size != pdcp_sn_size::size12bits)) {
+        logger.warning("RedCap context has an unsupported PDCP SN length");
+        return false;
+      }
+    }
+  }
+  const uint8_t max_nof_drbs = get_max_nof_drbs(cfg, capabilities);
+  if (count > max_nof_drbs) {
+    logger.warning("RedCap context contains {} DRBs, exceeding the effective limit ({})", count, max_nof_drbs);
+    return false;
+  }
+  return true;
+}
+
+bool up_resource_manager::set_up_context(const up_context& ctx, const rrc_ue_capabilities_t& capabilities)
+{
+  if (not validate_context(ctx, capabilities)) {
+    return false;
+  }
   context = ctx;
+  return true;
 }

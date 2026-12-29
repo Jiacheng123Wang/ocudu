@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_downlink_handler_impl.h"
@@ -30,17 +31,9 @@ static unsigned get_nof_required_eaxc(const resource_grid_reader& reader, bool i
     return nof_active_ports;
   }
 
-  // Category A maps each beam-port onto the eAxC with the same index, hence all data must be contained in the first K
-  // beam-ports, where K is the number of antenna ports of the configured topology. Returning the highest non-empty
-  // port detects a transmission mapped beyond them.
-  unsigned nof_required_eaxc = 0;
-  for (unsigned port = 0, e = reader.get_nof_ports(); port != e; ++port) {
-    if (!reader.is_empty(port)) {
-      nof_required_eaxc = port + 1;
-    }
-  }
-
-  return nof_required_eaxc;
+  // Category A maps each beam-port onto the eAxC with the same index. Its topology defines no beam grid, so the grid
+  // has exactly one beam-port per antenna port and eAxC.
+  return reader.get_nof_ports();
 }
 
 downlink_handler_impl::downlink_handler_impl(const downlink_handler_impl_config&  config,
@@ -51,11 +44,11 @@ downlink_handler_impl::downlink_handler_impl(const downlink_handler_impl_config&
   is_cat_b_enabled(config.is_cat_b_enabled),
   tdd_config(config.tdd_config),
   dl_eaxc(config.dl_eaxc),
-  window_checker(
-      dependencies.logger,
-      config.sector,
-      calculate_nof_symbols_before_ota(config.cp, config.scs, config.dl_processing_time, config.tx_timing_params),
-      get_nsymb_per_slot(config.cp)),
+  window_checker(dependencies.logger,
+                 config.sector,
+                 "downlink",
+                 get_biggest_min_tx_parameter(config.tx_timing_params),
+                 get_nsymb_per_slot(config.cp)),
   data_flow_cplane(std::move(dependencies.data_flow_cplane)),
   data_flow_uplane(std::move(dependencies.data_flow_uplane)),
   frame_pool_dl_cp(std::move(dependencies.frame_pool_dl_cp)),

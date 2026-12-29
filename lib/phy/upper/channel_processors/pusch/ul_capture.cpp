@@ -213,7 +213,8 @@ void report_capture_plan()
                capture_rv().has_value() ? std::to_string(*capture_rv()).c_str() : "any");
 }
 
-bool select(const pusch_processor::pdu_t& pdu)
+bool select(const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
   // The destination is checked ONCE, and before the budget is touched: a missing directory would otherwise
   // turn every selected reception into a file that is not written, silently and for the whole leg.
@@ -231,18 +232,18 @@ bool select(const pusch_processor::pdu_t& pdu)
   // so a leg whose traffic is mostly wide still records the narrow hops it is looking for, and a leg
   // looking for wide hops still records them when the scheduler interleaves small grants.
   const unsigned max_rb = capture_max_rb();
-  if ((max_rb != 0) && (pdu.freq_alloc.get_nof_rb() > max_rb)) {
+  if ((max_rb != 0) && (common.freq_alloc.get_nof_rb() > max_rb)) {
     return false;
   }
   const unsigned min_rb = capture_min_rb();
-  if ((min_rb != 0) && (pdu.freq_alloc.get_nof_rb() < min_rb)) {
+  if ((min_rb != 0) && (common.freq_alloc.get_nof_rb() < min_rb)) {
     return false;
   }
   // Same for the redundancy version, and it has to be read from the codeword rather than from the PDU's
   // absence: `codeword` is checked by the caller, and an rv the caller did not ask for is a reception the
   // offline comparison cannot use.
   if (const std::optional<unsigned> rv = capture_rv(); rv.has_value()) {
-    if (!pdu.codeword.has_value() || (pdu.codeword->rv != *rv)) {
+    if (!ue.codeword.has_value() || (ue.codeword->rv != *rv)) {
       return false;
     }
   }
@@ -265,7 +266,7 @@ bool select(const pusch_processor::pdu_t& pdu)
     }
     return false;
   }
-  selected().insert(make_key(pdu.slot, pdu.rnti));
+  selected().insert(make_key(common.slot, ue.context.rnti));
   return true;
 }
 
@@ -349,33 +350,34 @@ bool ocudu::ul_capture::llr_enabled()
   return on;
 }
 
-void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::pdu_t& pdu)
+void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
-  if (!enabled() || !pdu.codeword.has_value() || !select(pdu)) {
+  if (!enabled() || !ue.codeword.has_value() || !select(common, ue)) {
     return;
   }
-  const std::string name = make_key(pdu.slot, pdu.rnti);
+  const std::string name = make_key(common.slot, ue.context.rnti);
   report_first_capture(name);
 
   if (FILE* f = std::fopen((name + ".txt").c_str(), "w")) {
-    std::fprintf(f, "slot=%u\n", pdu.slot.count());
-    std::fprintf(f, "scs_khz=%u\n", scs_to_khz(pdu.slot.scs()));
-    std::fprintf(f, "cp=%s\n", pdu.cp.to_string().c_str());
-    std::fprintf(f, "rnti=%u\n", to_underlying(pdu.rnti));
-    std::fprintf(f, "harq_id=%u\n", static_cast<unsigned>(pdu.harq_id));
-    std::fprintf(f, "bwp_size_rb=%u\n", pdu.bwp_size_rb);
-    std::fprintf(f, "bwp_start_rb=%u\n", pdu.bwp_start_rb);
-    std::fprintf(f, "n_id=%u\n", pdu.n_id);
-    std::fprintf(f, "nof_tx_layers=%u\n", pdu.nof_tx_layers);
-    std::fprintf(f, "start_symbol_index=%u\n", pdu.start_symbol_index);
-    std::fprintf(f, "nof_symbols=%u\n", pdu.nof_symbols);
-    std::fprintf(f, "modulation=%s\n", to_string(pdu.mcs_descr.modulation).c_str());
-    std::fprintf(f, "target_code_rate=%u\n", static_cast<unsigned>(std::lround(pdu.mcs_descr.target_code_rate)));
-    std::fprintf(f, "rv=%u\n", static_cast<unsigned>(pdu.codeword->rv));
-    std::fprintf(f, "ldpc_base_graph=%u\n", static_cast<unsigned>(pdu.codeword->ldpc_base_graph));
-    std::fprintf(f, "new_data=%d\n", static_cast<int>(pdu.codeword->new_data));
-    std::fprintf(f, "tbs_lbrm=%u\n", pdu.tbs_lbrm.value());
-    std::fprintf(f, "nof_harq_ack=%u\n", pdu.uci.nof_harq_ack);
+    std::fprintf(f, "slot=%u\n", common.slot.count());
+    std::fprintf(f, "scs_khz=%u\n", scs_to_khz(common.slot.scs()));
+    std::fprintf(f, "cp=%s\n", common.cp.to_string().c_str());
+    std::fprintf(f, "rnti=%u\n", to_underlying(ue.context.rnti));
+    std::fprintf(f, "harq_id=%u\n", static_cast<unsigned>(ue.context.harq_id));
+    std::fprintf(f, "bwp_size_rb=%u\n", common.bwp_size_rb);
+    std::fprintf(f, "bwp_start_rb=%u\n", common.bwp_start_rb);
+    std::fprintf(f, "n_id=%u\n", ue.n_id);
+    std::fprintf(f, "nof_tx_layers=%u\n", static_cast<unsigned>(ue.dmrs_ports.count()));
+    std::fprintf(f, "start_symbol_index=%u\n", common.start_symbol_index);
+    std::fprintf(f, "nof_symbols=%u\n", common.nof_symbols);
+    std::fprintf(f, "modulation=%s\n", to_string(ue.mcs_descr.modulation).c_str());
+    std::fprintf(f, "target_code_rate=%u\n", static_cast<unsigned>(std::lround(ue.mcs_descr.target_code_rate)));
+    std::fprintf(f, "rv=%u\n", static_cast<unsigned>(ue.codeword->rv));
+    std::fprintf(f, "ldpc_base_graph=%u\n", static_cast<unsigned>(ue.codeword->ldpc_base_graph));
+    std::fprintf(f, "new_data=%d\n", static_cast<int>(ue.codeword->new_data));
+    std::fprintf(f, "tbs_lbrm=%u\n", ue.tbs_lbrm.value());
+    std::fprintf(f, "nof_harq_ack=%u\n", ue.uci.nof_harq_ack);
     // The REST of the UCI description, and it is not optional for a replay: the UL-SCH demultiplexer is a
     // BYPASS only while the reception carries no UCI. With CSI on the PUSCH it has to know how many resource
     // elements the report takes, which is `nof_csi_part1` scaled by `alpha_scaling` and
@@ -388,36 +390,36 @@ void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pus
     // the decoder's soft-bit count (`pusch_processor_impl` takes the Part 2 payload as zero bits); the only
     // thing it decides is whether `set_nof_softbits` is called before or after the first soft bits arrive, so
     // the count is recorded to keep that decision and the table itself is not.
-    std::fprintf(f, "nof_csi_part1=%u\n", pdu.uci.nof_csi_part1);
-    std::fprintf(f, "nof_csi_part2_entries=%zu\n", pdu.uci.csi_part2_size.entries.size());
-    std::fprintf(f, "alpha_scaling=%.9g\n", static_cast<double>(pdu.uci.alpha_scaling));
-    std::fprintf(f, "beta_offset_harq_ack=%.9g\n", static_cast<double>(pdu.uci.beta_offset_harq_ack));
-    std::fprintf(f, "beta_offset_csi_part1=%.9g\n", static_cast<double>(pdu.uci.beta_offset_csi_part1));
-    std::fprintf(f, "beta_offset_csi_part2=%.9g\n", static_cast<double>(pdu.uci.beta_offset_csi_part2));
-    std::fprintf(f, "dc_position=%d\n", pdu.dc_position.has_value() ? static_cast<int>(*pdu.dc_position) : -1);
-    if (std::holds_alternative<pusch_processor::dmrs_configuration>(pdu.dmrs)) {
-      const auto& dmrs = std::get<pusch_processor::dmrs_configuration>(pdu.dmrs);
+    std::fprintf(f, "nof_csi_part1=%u\n", ue.uci.nof_csi_part1);
+    std::fprintf(f, "nof_csi_part2_entries=%zu\n", ue.uci.csi_part2_size.entries.size());
+    std::fprintf(f, "alpha_scaling=%.9g\n", static_cast<double>(ue.uci.alpha_scaling));
+    std::fprintf(f, "beta_offset_harq_ack=%.9g\n", static_cast<double>(ue.uci.beta_offset_harq_ack));
+    std::fprintf(f, "beta_offset_csi_part1=%.9g\n", static_cast<double>(ue.uci.beta_offset_csi_part1));
+    std::fprintf(f, "beta_offset_csi_part2=%.9g\n", static_cast<double>(ue.uci.beta_offset_csi_part2));
+    std::fprintf(f, "dc_position=%d\n", common.dc_position.has_value() ? static_cast<int>(*common.dc_position) : -1);
+    if (std::holds_alternative<pusch_processor::dmrs_configuration>(common.dmrs)) {
+      const auto& dmrs = std::get<pusch_processor::dmrs_configuration>(common.dmrs);
       std::fprintf(f, "dmrs_type=%u\n", static_cast<unsigned>(dmrs.dmrs));
       std::fprintf(f, "dmrs_scrambling_id=%u\n", dmrs.scrambling_id);
       std::fprintf(f, "dmrs_n_scid=%d\n", static_cast<int>(dmrs.n_scid));
       std::fprintf(f, "dmrs_nof_cdm_groups_without_data=%u\n", dmrs.nof_cdm_groups_without_data);
     }
     std::fprintf(f, "rx_ports=");
-    for (unsigned i_port = 0; i_port != pdu.rx_ports.size(); ++i_port) {
-      std::fprintf(f, "%s%u", (i_port == 0) ? "" : ",", pdu.rx_ports[i_port]);
+    for (unsigned i_port = 0; i_port != common.rx_ports.size(); ++i_port) {
+      std::fprintf(f, "%s%u", (i_port == 0) ? "" : ",", common.rx_ports[i_port]);
     }
     std::fprintf(f, "\ndmrs_symbols=");
     bool first = true;
-    pdu.dmrs_symbol_mask.for_each(0, pdu.dmrs_symbol_mask.size(), [&](unsigned i_symbol) {
+    common.dmrs_symbol_mask.for_each(0, common.dmrs_symbol_mask.size(), [&](unsigned i_symbol) {
       std::fprintf(f, "%s%u", first ? "" : ",", i_symbol);
       first = false;
     });
-    std::fprintf(f, "\nalloc_nof_rb=%u\n", pdu.freq_alloc.get_nof_rb());
+    std::fprintf(f, "\nalloc_nof_rb=%u\n", common.freq_alloc.get_nof_rb());
     std::fprintf(f, "alloc_prb=");
-    const crb_bitmap mask = pdu.freq_alloc.get_crb_mask(pdu.bwp_start_rb, pdu.bwp_size_rb);
+    const crb_bitmap mask = common.freq_alloc.get_crb_mask(common.bwp_start_rb, common.bwp_size_rb);
     first                 = true;
-    mask.for_each(pdu.bwp_start_rb, pdu.bwp_start_rb + pdu.bwp_size_rb, [&](unsigned i_prb) {
-      std::fprintf(f, "%s%u", first ? "" : ",", i_prb - pdu.bwp_start_rb);
+    mask.for_each(common.bwp_start_rb, common.bwp_start_rb + common.bwp_size_rb, [&](unsigned i_prb) {
+      std::fprintf(f, "%s%u", first ? "" : ",", i_prb - common.bwp_start_rb);
       first = false;
     });
     std::fprintf(f, "\n");
@@ -430,13 +432,13 @@ void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pus
     report_capture_failure((name + ".txt").c_str(), std::strerror(errno));
   }
 
-  const unsigned    nof_subc  = pdu.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
-  const unsigned    nof_ports = pdu.rx_ports.size();
+  const unsigned    nof_subc  = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
+  const unsigned    nof_ports = common.rx_ports.size();
   if (FILE* f = std::fopen((name + ".bin").c_str(), "wb")) {
     std::vector<cf_t> symbol(nof_subc);
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
       for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
-        grid.get(symbol, pdu.rx_ports[i_port], i_symbol, pdu.bwp_start_rb * NOF_SUBCARRIERS_PER_RB);
+        grid.get(symbol, common.rx_ports[i_port], i_symbol, common.bwp_start_rb * NOF_SUBCARRIERS_PER_RB);
         std::fwrite(symbol.data(), sizeof(cf_t), symbol.size(), f);
       }
     }
@@ -445,17 +447,18 @@ void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pus
 }
 
 void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results& est_results,
-                                   const pusch_processor::pdu_t&       pdu)
+                                   const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
-  if (!enabled() || !pdu.codeword.has_value() || !is_selected(pdu.slot, pdu.rnti)) {
+  if (!enabled() || !ue.codeword.has_value() || !is_selected(common.slot, ue.context.rnti)) {
     return;
   }
-  FILE* f = std::fopen((make_key(pdu.slot, pdu.rnti) + "_ce.txt").c_str(), "w");
+  FILE* f = std::fopen((make_key(common.slot, ue.context.rnti) + "_ce.txt").c_str(), "w");
   if (f == nullptr) {
     return;
   }
-  for (unsigned i_port = 0; i_port != pdu.rx_ports.size(); ++i_port) {
-    const unsigned       port = pdu.rx_ports[i_port];
+  for (unsigned i_port = 0; i_port != common.rx_ports.size(); ++i_port) {
+    const unsigned       port = common.rx_ports[i_port];
     std::optional<float> cfo  = est_results.get_cfo_Hz(port);
     std::fprintf(f,
                  "port=%u noise_variance=%.9e snr=%.6f rsrp=%.9e epre=%.9e ta_us=%.6f cfo_hz=%s\n",
@@ -479,16 +482,17 @@ void ocudu::ul_capture::set_current(slot_point slot, rnti_t rnti)
 }
 
 void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results& est_results,
-                                  const pusch_processor::pdu_t&       pdu)
+                                  const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
-  if (!enabled() || !pdu.codeword.has_value() || !is_selected(pdu.slot, pdu.rnti)) {
+  if (!enabled() || !ue.codeword.has_value() || !is_selected(common.slot, ue.context.rnti)) {
     return;
   }
-  const unsigned nof_subc = pdu.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
-  const unsigned nof_layers = pdu.nof_tx_layers;
-  const unsigned nof_ports  = pdu.rx_ports.size();
+  const unsigned nof_subc = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
+  const unsigned nof_layers = static_cast<unsigned>(ue.dmrs_ports.count());
+  const unsigned nof_ports  = common.rx_ports.size();
 
-  FILE* f = std::fopen((make_key(pdu.slot, pdu.rnti) + "_h.bin").c_str(), "wb");
+  FILE* f = std::fopen((make_key(common.slot, ue.context.rnti) + "_h.bin").c_str(), "wb");
   if (f == nullptr) {
     return;
   }
@@ -499,7 +503,7 @@ void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results& est_result
   for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
       for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
-        est_results.get_symbol_ch_estimate(h, i_symbol, pdu.rx_ports[i_port], i_layer, mask);
+        est_results.get_symbol_ch_estimate(h, i_symbol, common.rx_ports[i_port], i_layer, mask);
         for (unsigned i = 0; i != nof_subc; ++i) {
           out[i] = to_cf(h[i]);
         }
@@ -549,17 +553,20 @@ bool ocudu::ul_capture::llr_enabled()
   return false;
 }
 
-void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::pdu_t& pdu) {}
+void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue) {}
 
 void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results& est_results,
-                                   const pusch_processor::pdu_t&      pdu)
+                                   const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
 }
 
 void ocudu::ul_capture::set_current(slot_point slot, rnti_t rnti) {}
 
 void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results& est_results,
-                                  const pusch_processor::pdu_t&      pdu)
+                                  const pusch_processor::common_parameters& common,
+                                   const pusch_processor::ue_grant& ue)
 {
 }
 

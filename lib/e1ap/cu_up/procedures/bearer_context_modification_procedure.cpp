@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -34,12 +35,17 @@ void bearer_context_modification_procedure::operator()(coro_context<async_task<v
 {
   CORO_BEGIN(ctx);
 
-  if (not validate_request()) {
+  if (!validate_request()) {
     pdu_notifier.on_new_message(e1ap_msg);
     CORO_EARLY_RETURN();
   }
 
-  if (!fill_e1ap_bearer_context_modification_request(bearer_context_mod, request, ue_ctxt.ue_ids.ue_index)) {
+  if (std::optional<e1ap_bearer_context_modification_request> mod_request =
+          make_e1ap_bearer_context_modification_request(
+              request, ue_ctxt.ue_ids.ue_index, ue_ctxt.logger.get_basic_logger());
+      mod_request.has_value()) {
+    bearer_context_mod = std::move(*mod_request);
+  } else {
     ue_ctxt.logger.log_error(
         "Sending BearerContextModificationFailure. Cause: Invalid BearerContextModificationRequest");
     pdu_notifier.on_new_message(e1ap_msg);
@@ -59,10 +65,10 @@ void bearer_context_modification_procedure::operator()(coro_context<async_task<v
   }
 
   // PDU sessions failed to setup.
-  if (not bearer_context_mod_response_msg.success) {
+  if (!bearer_context_mod_response_msg.success) {
     if (bearer_context_mod_response_msg.cause.has_value()) {
       e1ap_msg.pdu.unsuccessful_outcome().value.bearer_context_mod_fail()->cause =
-          cause_to_asn1(bearer_context_mod_response_msg.cause.value());
+          cause_to_asn1(*bearer_context_mod_response_msg.cause);
     } else {
       e1ap_msg.pdu.unsuccessful_outcome().value.bearer_context_mod_fail()->cause =
           cause_to_asn1(e1ap_cause_radio_network_t::unspecified);

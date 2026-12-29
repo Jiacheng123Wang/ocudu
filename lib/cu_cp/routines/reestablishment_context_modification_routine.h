@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,7 +31,7 @@ public:
                                                cu_cp_location_manager_handler&       loc_mng_handler_,
                                                ocudulog::basic_logger&               logger_);
 
-  void operator()(coro_context<async_task<bool>>& ctx);
+  void operator()(coro_context<async_task<rrc_procedure_outcome>>& ctx);
 
   static const char* name() { return "Reestablishment Context Modification Routine"; }
 
@@ -62,13 +63,15 @@ private:
   e1ap_bearer_context_modification_request bearer_context_modification_request;
   f1ap_ue_context_modification_request     ue_context_mod_request;
   rrc_reconfiguration_procedure_request    rrc_reconfig_args;
+  // Measurement configuration of the old UE, which the UE keeps across the reestablishment.
+  std::optional<rrc_meas_cfg> old_meas_cfg;
 
   // (sub-)routine results
   ngap_pdu_session_resource_modify_response response_msg;                     // Final routine result.
   f1ap_ue_context_modification_response     ue_context_modification_response; // to inform DU about the new DRBs
   e1ap_bearer_context_modification_response
-       bearer_context_modification_response; // to inform CU-UP about the new TEID for UL F1u traffic
-  bool rrc_reconfig_result = false;          // the final UE reconfiguration
+                        bearer_context_modification_response; // to inform CU-UP about the new TEID for UL F1u traffic
+  rrc_procedure_outcome rrc_reconfig_result = rrc_procedure_outcome::failure; // the final UE reconfiguration
 };
 
 } // namespace ocudu::ocucp

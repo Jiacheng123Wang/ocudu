@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
+#include "radio_zmq_connection_parser.h"
 #include "radio_zmq_tx_align_interface.h"
 #include "radio_zmq_tx_channel.h"
 #include "ocudu/gateways/baseband/baseband_gateway_timestamp.h"
@@ -25,14 +27,16 @@ class radio_zmq_tx_stream : public baseband_gateway_transmitter, public radio_zm
   /// Buffer to hold complex floating-point based samples.
   std::vector<cf_t> cf_buffer;
   /// Per-channel linear amplitude gains. Atomic for lock-free concurrent set/read.
-  std::array<std::atomic<float>, RADIO_MAX_NOF_CHANNELS> channel_gains;
+  std::array<std::atomic<float>, RADIO_MAX_NOF_CHANNELS> channel_gains{};
 
 public:
   /// Describes the necessary parameters to create a ZMQ Tx stream.
   struct stream_description {
     /// Indicates the socket type.
     int socket_type;
-    /// Indicates the addresses to bind. The number of elements indicate the number of channels.
+    /// Indicates whether the sockets bind or connect.
+    radio_zmq_connection_mode connection = radio_zmq_connection_mode::bind;
+    /// Indicates the addresses to bind or connect. The number of elements indicates the number of channels.
     std::vector<std::string> address;
     /// Stream identifier.
     unsigned stream_id;

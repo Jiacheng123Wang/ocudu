@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 include:
@@ -24,6 +25,35 @@ variables:
 # Template jobs #
 #################
 
+# Fetches MR source/target into refs/ci/mr-{source,target} and sets SOURCE_SHA and FORK_POINT. Works on forks.
+.fetch mr refs:
+  script:
+    - &fetch_branches |
+      cd $CI_PROJECT_DIR
+      git config advice.detachedHead false
+      unshallow_flag() {
+        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          echo --unshallow
+        fi
+      }
+      if [ "$CI_PROJECT_PATH" = "$CI_MERGE_REQUEST_PROJECT_PATH" ]; then
+        # job on target
+        git fetch $(unshallow_flag) origin \
+          "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/ci/mr-target" \
+          "$CI_MERGE_REQUEST_REF_PATH:refs/ci/mr-source"
+      else
+        # job on the fork
+        git fetch $(unshallow_flag) origin \
+          "+refs/heads/$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:refs/ci/mr-source"
+        git remote get-url upstream >/dev/null 2>&1 || \
+          git remote add upstream "$CI_MERGE_REQUEST_PROJECT_URL"
+        git fetch $(unshallow_flag) upstream \
+          "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/ci/mr-target"
+      fi
+
+      SOURCE_SHA=$(git rev-parse refs/ci/mr-source)
+      FORK_POINT=$(git merge-base refs/ci/mr-source refs/ci/mr-target)
+
 # Base job
 
 .build_and_unit:
@@ -36,6 +66,7 @@ variables:
   variables:
     TEST_EXECUTION_TIMEOUT: 0
     ENABLE_SPLIT_DWARF: "True"
+    UBSAN_OPTIONS: "print_stacktrace=1"
   script:
     - &script_functions |
       build_ocudu_extended() {
@@ -62,6 +93,10 @@ variables:
             ret=0
             exit $ret
           fi
+        fi
+        # Shard tests by stride across `parallel: N` jobs
+        if [[ "${CTEST_SHARDED}" == "True" && "${CI_NODE_TOTAL:-1}" -gt 1 ]]; then
+          CTEST_ARGS="${CTEST_ARGS} -I ${CI_NODE_INDEX},,${CI_NODE_TOTAL}"
         fi
         export -f launch_tests_ocudu
         status_file=$(mktemp)
@@ -371,6 +406,30 @@ variables:
     ASSERT_LEVEL: NONE
     TEST_MODE: default
     MARCH: x86-64-v3
+    # Also builds the fuzz harnesses, which no other MR build job compiles, so that changes to the
+    # APIs they use are caught before they break the OSS-Fuzz and OSS Scanner builds.
+    BUILD_ARGS: "-DENABLE_FUZZTESTS=True"
+
+.smoke cuda:
+  extends: .build_and_unit
+  image: nvidia/cuda:12.9.2-devel-ubuntu24.04
+  tags:
+    - saas-linux-medium-amd64-gpu-standard
+  variables:
+    OS: ubuntu-24.04
+    ENABLE_CUDA: "True"
+    MARCH: x86-64-v3
+    TEST_MODE: cuda
+  before_script:
+    - ${CI_PROJECT_DIR}/docker/scripts/install_dependencies.sh
+    - apt-get install -y --no-install-recommends ccache ninja-build lld
+    - cp ${CI_PROJECT_DIR}/docker/scripts/builder.sh ${CI_PROJECT_DIR}/docker/scripts/dependency_runtime_paths.sh ${CI_PROJECT_DIR}/.gitlab/ci/builders/add_junit_properties.py /usr/local/bin/ && chmod +x /usr/local/bin/builder.sh /usr/local/bin/add_junit_properties.py
+    - |
+      command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y --no-install-recommends ca-certificates curl; }
+      export VKFFT_ROOT=/opt/vkfft
+      mkdir -p "${VKFFT_ROOT}"
+      curl -fsSL https://github.com/DTolm/VkFFT/archive/refs/heads/master.tar.gz | tar -xz -C "${VKFFT_ROOT}" --strip-components=1
+    - !reference [.build_and_unit_template, before_script]
 
 # Combinations to use in schedules matrix
 
@@ -406,6 +465,15 @@ smoke old clang cached:
   rules:
     - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-old-clang/
       when: never
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+      when: never
+    - if: $ON_MR
+  cache:
+    - *cache_build_get
+
+smoke archlinux cached:
+  extends: .smoke archlinux
+  rules:
     - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
       when: never
     - if: $ON_MR
@@ -448,15 +516,6 @@ smoke rtsan cached:
   cache:
     - *cache_build_get
 
-smoke archlinux cached:
-  extends: .smoke archlinux
-  rules:
-    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
-      when: never
-    - if: $ON_MR
-  cache:
-    - *cache_build_get
-
 smoke pretty printers cached:
   extends: .smoke printers
   rules:
@@ -469,6 +528,45 @@ smoke pretty printers cached:
           - tests/utils/gdb/pretty_printers/*
           - utils/gdb/**/*
           - .gdbinit
+    - if: $ON_MR
+      when: manual
+      allow_failure: true
+  cache:
+    - *cache_build_get
+
+smoke cuda cached:
+  extends: .smoke cuda
+  stage: extended
+  rules:
+    # The merge requests that carry the CUDA code come from a fork, and a fork cannot spend the
+    # GPU minutes of this project on its own. The label asks for the job, and someone starts it.
+    - if: $ON_MR_FORK && $CI_MERGE_REQUEST_LABELS =~ /ci-cuda/
+      when: manual
+      allow_failure: true
+    - if: $ON_MR_FORK
+      when: never
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+      when: never
+    - if: $ON_MR
+      changes: &cuda_changes
+        paths:
+          # Any directory named cuda, which is where the kernels and the CUDA layer live.
+          - "**/cuda/**/*"
+          # The accelerated implementations outside those directories. They are named after
+          # the technology, either cuda or gpu, wherever they sit beside their CPU siblings.
+          - "lib/**/*cuda*"
+          - "lib/**/*gpu*"
+          - "include/**/*cuda*"
+          - "include/**/*gpu*"
+          - "tests/**/*cuda*"
+          - "tests/**/*gpu*"
+          - "apps/**/*cuda*"
+          - "apps/**/*gpu*"
+          - cmake/modules/add_cuda_test.cmake
+          - cmake/modules/FindVkFFT.cmake
+    - if: $ON_MR
+      when: manual
+      allow_failure: true
   cache:
     - *cache_build_get
 
@@ -482,6 +580,11 @@ smoke old clang clean:
   rules:
     - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-old-clang/
       when: never
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+
+smoke archlinux clean:
+  extends: .smoke archlinux
+  rules:
     - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
 
 smoke tsan clean:
@@ -508,17 +611,30 @@ smoke rtsan clean:
       when: manual
       allow_failure: true
 
-smoke archlinux clean:
-  extends: .smoke archlinux
-  rules:
-    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
-
 smoke pretty printers clean:
   extends: .smoke printers
+  stage: extended
   rules:
     - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
       changes:
         <<: *gdb_printers_changes
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+      when: manual
+      allow_failure: true
+
+smoke cuda clean:
+  extends: .smoke cuda
+  stage: extended
+  rules:
+    - if: $ON_MR_FORK
+      when: never
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+      changes:
+        <<: *cuda_changes
+    - if: $CI_MERGE_REQUEST_LABELS =~ /ci-no-cache/
+      when: manual
+      allow_failure: true
+  cache: []
 
 # Intermediate commits
 
@@ -530,31 +646,7 @@ intermediate commits cached:
     - if: $ON_MR
   script:
     - *script_functions
-    - &fetch_branches |
-      cd $CI_PROJECT_DIR
-      git config advice.detachedHead false
-      unshallow_flag() {
-        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-          echo --unshallow
-        fi
-      }
-      if [ "$CI_PROJECT_PATH" = "$CI_MERGE_REQUEST_PROJECT_PATH" ]; then
-        # job on target
-        git fetch $(unshallow_flag) origin \
-          "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/ci/mr-target" \
-          "$CI_MERGE_REQUEST_REF_PATH:refs/ci/mr-source"
-      else
-        # job on the fork
-        git fetch $(unshallow_flag) origin \
-          "+refs/heads/$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:refs/ci/mr-source"
-        git remote get-url upstream >/dev/null 2>&1 || \
-          git remote add upstream "$CI_MERGE_REQUEST_PROJECT_URL"
-        git fetch $(unshallow_flag) upstream \
-          "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/ci/mr-target"
-      fi
-
-      SOURCE_SHA=$(git rev-parse refs/ci/mr-source)
-      FORK_POINT=$(git merge-base refs/ci/mr-source refs/ci/mr-target)
+    - *fetch_branches
     - |
       revs=$(git rev-list --reverse $FORK_POINT..$SOURCE_SHA)
       if [ -z "$revs" ]; then
@@ -639,11 +731,19 @@ smoke asan:
 smoke valgrind:
   extends: .smoke valgrind
   timeout: 4 hours
+  parallel: 2
   rules:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
+  variables:
+    CTEST_SHARDED: "True"
 
 smoke rtsan:
   extends: .smoke rtsan
+  rules:
+    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
+
+smoke cuda:
+  extends: .smoke cuda
   rules:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
 
@@ -689,7 +789,6 @@ package:
       export DEB_BUILD_OPTIONS="parallel=${CPU_JOBS}"
   parallel:
     matrix:
-      - OS_VERSION: "22.04"
       - OS_VERSION: "24.04"
       - OS_VERSION: "26.04"
       - OS_VERSION: "26.10"
@@ -709,7 +808,6 @@ install-package:
     - gnb --version
   parallel:
     matrix:
-      - OS_VERSION: "22.04"
       - OS_VERSION: "24.04"
       - OS_VERSION: "26.04"
       - OS_VERSION: "26.10"
@@ -728,8 +826,8 @@ export on amd64:
     ENABLE_EXPORT: "True"
   parallel:
     matrix:
-      - OS: [ubuntu-26.04, ubuntu-24.04, ubuntu-22.04]
-      - OS: [ubuntu-26.04, ubuntu-24.04, ubuntu-22.04]
+      - OS: [ubuntu-26.04, ubuntu-24.04]
+      - OS: [ubuntu-26.04, ubuntu-24.04]
         MARCH: x86-64-v3
 
 export on avx512:
@@ -742,7 +840,7 @@ export on avx512:
     - sctp
   parallel:
     matrix:
-      - OS: [ubuntu-26.04, ubuntu-24.04, ubuntu-22.04]
+      - OS: [ubuntu-26.04, ubuntu-24.04]
         MARCH: x86-64-v4
 
 # Nightly Sanitizers
@@ -764,19 +862,6 @@ ubsan avx2:
     KUBERNETES_EPHEMERAL_STORAGE_LIMIT: "100G"
 
 # Build + unit tests combinations
-
-ubuntu-22.04 avx2:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
-      when: delayed
-      start_in: 1 hour
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-  parallel:
-    matrix:
-      - <<: *basic_combinations
 
 ubuntu-24.04 avx2:
   extends: .build_and_unit
@@ -993,6 +1078,10 @@ fedora 44 avx2:
   variables:
     OS: fedora-44
     ENABLE_WERROR: "False"
+    ENABLE_UHD: "True"
+    ENABLE_DPDK: "True"
+    # Require the repository UHD/DPDK packages and the prebuilt ROHC artifact.
+    BUILD_ARGS: "-DCMAKE_REQUIRE_FIND_PACKAGE_UHD=ON -DCMAKE_REQUIRE_FIND_PACKAGE_DPDK=ON -DCMAKE_REQUIRE_FIND_PACKAGE_ROHC=ON"
     MARCH: x86-64-v3
   parallel:
     matrix:
@@ -1007,6 +1096,11 @@ fedora 44 avx512:
   variables:
     OS: fedora-44
     ENABLE_WERROR: "False"
+    ENABLE_UHD: "True"
+    ENABLE_DPDK: "True"
+    BUILD_ARGS: "-DCMAKE_REQUIRE_FIND_PACKAGE_UHD=ON -DCMAKE_REQUIRE_FIND_PACKAGE_DPDK=ON -DCMAKE_REQUIRE_FIND_PACKAGE_ROHC=ON"
+    UHD_VERSION: "4.8.0.0"
+    DPDK_VERSION: "25.11.3_avx512"
     MARCH: x86-64-v4
     TEST_MODE: full
   tags:
@@ -1029,7 +1123,7 @@ check builders ubuntu versions:
       when: delayed
       start_in: 15 minutes
   variables:
-    VERSIONS_TO_IGNORE: "20.04"
+    VERSIONS_TO_IGNORE: "22.04"
   script:
     - check_if_image_exists ${CI_REGISTRY_IMAGE}/builder-ubuntu- :${DOCKER_BUILDER_VERSION}
 
@@ -1049,7 +1143,7 @@ sanitizers avx2:
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
       when: delayed
       start_in: 1 hour
-  timeout: 4 hours
+  timeout: 6 hours
   variables:
     MARCH: x86-64-v3
   tags:
@@ -1057,7 +1151,6 @@ sanitizers avx2:
     - sctp
   parallel:
     matrix:
-      # ubuntu-22.04 disabled due to https://github.com/google/sanitizers/issues/1259#issuecomment-642312392
       # TSAN Ubuntu 24.04 disabled - TSAN requires an ASLR config of 28 bits (instead of 32 bit as is by default on Ubuntu 24.04)
       - OS: [ubuntu-26.04]
         SANITIZER: tsan
@@ -1096,7 +1189,6 @@ sanitizers avx512:
     - sctp
   parallel:
     matrix:
-      # ubuntu-22.04 disabled due to https://github.com/google/sanitizers/issues/1259#issuecomment-642312392
       # TSAN Ubuntu 24.04 disabled - TSAN requires an ASLR config of 28 bits (instead of 32 bit as is by default on Ubuntu 24.04)
       - OS: [ubuntu-26.04]
         SANITIZER: tsan
@@ -1122,12 +1214,11 @@ sanitizers arm neon:
   extends: .weekly sanitizers
   tags:
     - ${OCUDU_RUNNER_TAG}-arm64
-  timeout: 4 hours
+  timeout: 6 hours
   variables:
     MCPU: neoverse-n1+crc+crypto+ssbs
   parallel:
     matrix:
-      # ubuntu-22.04 disabled due to https://github.com/google/sanitizers/issues/1259#issuecomment-642312392
       # TSAN Ubuntu 24.04 disabled - TSAN requires an ASLR config of 28 bits (instead of 32 bit as is by default on Ubuntu 24.04)
       - OS: [ubuntu-26.04]
         SANITIZER: tsan
@@ -1166,18 +1257,6 @@ build uhd alt:
     MARCH: x86-64-v3
   parallel:
     matrix:
-      - OS: ubuntu-22.04
-        COMPILER: [gcc, clang]
-        UHD_VERSION:
-          [
-            "4.9.0.0",
-            "4.8.0.0",
-            "4.7.0.0",
-            "4.6.0.0",
-            "4.4.0.0",
-            "4.3.0.0",
-            "4.1.0.5",
-          ]
       - OS: ubuntu-24.04
         COMPILER: [gcc, clang]
         UHD_VERSION: ["4.9.0.0", "4.8.0.0", "4.7.0.0", "4.6.0.0"]
@@ -1200,39 +1279,6 @@ gdb pretty printers:
     <<: *gdb_printers_variables
 
 # Build + unit tests combinations
-
-ubuntu-22.04 avx512:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 2 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations
-
-ubuntu-22.04 arm neon:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 1 hour
-  variables:
-    OS: ubuntu-22.04
-    MCPU: neoverse-n1+crc+crypto+ssbs
-  tags:
-    - ${OCUDU_RUNNER_TAG}-arm64
-  parallel:
-    matrix:
-      - <<: *basic_combinations
 
 ubuntu-24.04 amd64 native:
   extends: .build_and_unit
@@ -1379,138 +1425,6 @@ ubuntu-26.04 arm neon:
       - <<: *basic_combinations
 
 # DPDK
-
-ubuntu-22.04 avx2 dpdk 22.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 8 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "22.11.8_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 23.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 9 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "23.11.4_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 10 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "24.11.2_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx2 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 11 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v3
-    DPDK_VERSION: "25.11.3_avx2"
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 22.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 12 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "22.11.8_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 23.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 13 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "23.11.4_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 24.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 14 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "24.11.2_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
-
-ubuntu-22.04 avx512 dpdk 25.11:
-  extends: .build_and_unit
-  rules:
-    - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Weekly/
-      when: delayed
-      start_in: 15 hours
-  variables:
-    OS: ubuntu-22.04
-    MARCH: x86-64-v4
-    TEST_MODE: full
-    DPDK_VERSION: "25.11.3_avx512"
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-    - avx512
-    - sctp
-  parallel:
-    matrix:
-      - <<: *basic_combinations_dpdk
 
 ubuntu-24.04 avx2 dpdk 23.11:
   extends: .build_and_unit

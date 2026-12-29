@@ -4,6 +4,7 @@
 #include "dft_processor_metal.h"
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/ocudu_assert.h"
+#include "ocudu/ocuduvec/conversion.h"
 
 using namespace ocudu;
 
@@ -120,4 +121,13 @@ bool dft_processor_metal::submit_grid_write(unsigned slot, const dft_grid_write_
   write.time_window_start  = params.time_window_start;
   write.time_gain          = params.time_gain;
   return engine->submit_slot_grid_write(input.get(), output.get(), slot, write);
+}
+
+void dft_processor_metal::run(span<ci16_t> out)
+{
+  ocudu_assert(out.size() == get_size(),
+               "The DFT output size (i.e., {}) is not equal to the DFT size (i.e., {}).",
+               out.size(),
+               get_size());
+  ocuduvec::convert(out, run(), 1.0F);
 }

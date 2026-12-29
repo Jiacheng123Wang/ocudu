@@ -1,48 +1,25 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 # Shared helpers for docker/scripts/install_*dependencies.sh.
-
-# Return "name=version" if PKG_VERSIONS contains an entry for the given package name,
-# otherwise return the bare name. PKG_VERSIONS is a space-separated list of "name=version" pairs.
-_pkg_ver() {
-    local name="$1"
-    local pair
-    for pair in $PKG_VERSIONS; do
-        case "$pair" in
-            "${name}="*) echo "${pair}"; return ;;
-        esac
-    done
-    echo "$name"
-}
-
-# Return "name==version" if PKG_VERSIONS contains an entry for the given pip package name,
-# otherwise return the bare name. Uses pip's == version pin syntax.
-_pip_ver() {
-    local name="$1"
-    local pair
-    for pair in $PKG_VERSIONS; do
-        case "$pair" in
-            "${name}="*) echo "${name}==${pair#*=}"; return ;;
-        esac
-    done
-    echo "$name"
-}
 
 install_ubuntu_pkgs() {
     if ((${#@} == 0)); then
         return 0
     fi
 
-    local -a versioned_pkgs=()
-    local pkg
-    for pkg in "$@"; do
-        versioned_pkgs+=("$(_pkg_ver "$pkg")")
-    done
-
     apt-get update
-    apt-get install -y --no-install-recommends "${versioned_pkgs[@]}"
+    apt-get install -y --no-install-recommends "$@"
     apt-get autoremove -y && apt-get clean && rm -rf /var/lib/apt/lists/*
+}
+
+# Apply the distribution's pending updates to the packages the base image already holds.
+# The base image carries them as of its last rebuild, which can lag security fixes by weeks.
+update_ubuntu_pkgs() {
+    apt-get update
+    apt-get upgrade -y
+    apt-get clean && rm -rf /var/lib/apt/lists/*
 }
 
 install_arch_pkgs() {
@@ -50,13 +27,7 @@ install_arch_pkgs() {
         return 0
     fi
 
-    local -a versioned_pkgs=()
-    local pkg
-    for pkg in "$@"; do
-        versioned_pkgs+=("$(_pkg_ver "$pkg")")
-    done
-
-    pacman -Syu --noconfirm "${versioned_pkgs[@]}"
+    pacman -Syu --noconfirm "$@"
     pacman -Scc --noconfirm
 }
 
@@ -71,23 +42,6 @@ _set_dnf() {
 }
 _set_dnf
 
-install_rhel_pkgs() {
-    if ((${#@} == 0)); then
-        return 0
-    fi
-
-    local -a versioned_pkgs=()
-    local pkg
-    for pkg in "$@"; do
-        versioned_pkgs+=("$(_pkg_ver "$pkg")")
-    done
-
-    # shellcheck disable=SC2086
-    ${DNF} -y install "${versioned_pkgs[@]}"
-    # shellcheck disable=SC2086
-    ${DNF} clean all
-}
-
 _enable_centos_repos() {
     if ! rpm -q epel-release >/dev/null 2>&1; then
         # shellcheck disable=SC2086
@@ -100,7 +54,7 @@ _enable_centos_repos() {
 # True on RHEL/UBI 10 base images (registry.redhat.io/ubi10, ubi10-minimal, etc.).
 is_ubi10() {
     [[ "${PLATFORM_ID:-}" == "platform:el10" ]] \
-        || { [[ "${ID:-}" == "rhel" ]] && [[ "${VERSION_ID%%.*}" == "10" ]]; }
+        || { [[ "${ID:-}" == "rhel" ]] && [[ "${VERSION_ID%%.*}" == "10" ]]; } # UBI 10 / RHEL 10 (ID=rhel)
 }
 
 # Print all configured dnf/microdnf repository ids (one per line), including disabled.
@@ -140,6 +94,23 @@ _ubi10_pick_crb_repo() {
         fi
     done
     return 1
+}
+
+# Install RPMs on UBI 10 / RHEL 10 container images (ID=rhel, PLATFORM_ID=platform:el10).
+install_redhat_pkgs() {
+    if ! is_ubi10; then
+        echo >&2 "RHEL/UBI images are supported on UBI 10 / RHEL 10 only"
+        exit 1
+    fi
+    install_rpm_pkgs "$@"
+}
+
+# Copy catatonit to /usr/bin/catatonit (symlinks are rejected as "not found" by some runtimes).
+_install_catatonit_entrypoint() {
+    local src=/usr/libexec/catatonit/catatonit
+    if [[ -x "$src" ]]; then
+        install -m 0755 "$src" /usr/bin/catatonit
+    fi
 }
 
 # Enable CRB (and install EPEL when missing) for UBI10/RHEL 10 package installs.
@@ -199,18 +170,17 @@ install_rpm_pkgs() {
         return 0
     fi
 
-    local -a versioned_pkgs=()
-    local pkg
-    for pkg in "$@"; do
-        versioned_pkgs+=("$(_pkg_ver "$pkg")")
-    done
-
     if ((enable_repos)); then
         case "$ID" in
             centos)
                 _enable_centos_repos
                 ;;
+            # ID=rhel: UBI 10 / RHEL 10 container images (not Fedora or CentOS Stream).
             rhel)
+                if ! is_ubi10; then
+                    echo >&2 "RHEL/UBI images are supported on UBI 10 / RHEL 10 only"
+                    exit 1
+                fi
                 _enable_ubi10_repos
                 ;;
             fedora)
@@ -227,7 +197,7 @@ install_rpm_pkgs() {
     fi
 
     # shellcheck disable=SC2086
-    ${DNF} -y install "${versioned_pkgs[@]}"
+    ${DNF} -y install "$@"
     # shellcheck disable=SC2086
     ${DNF} clean all
 }
@@ -249,15 +219,9 @@ install_pip_pkgs() {
         return 0
     fi
 
-    local -a versioned_pip_pkgs=()
-    local pkg
-    for pkg in "${pkgs[@]}"; do
-        versioned_pip_pkgs+=("$(_pip_ver "$pkg")")
-    done
-
     if ((${#pip_extra_args[@]})); then
-        pip3 install "${pip_extra_args[@]}" "${versioned_pip_pkgs[@]}"
+        pip3 install "${pip_extra_args[@]}" "${pkgs[@]}"
     else
-        pip3 install "${versioned_pip_pkgs[@]}" || pip3 install --break-system-packages "${versioned_pip_pkgs[@]}"
+        pip3 install "${pkgs[@]}" || pip3 install --break-system-packages "${pkgs[@]}"
     fi
 }

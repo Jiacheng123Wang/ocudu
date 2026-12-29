@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "fbs/cell_event_generated.h"
 #include "lib/scheduler/logging/cell_event_tracer.h"
+#include "lib/scheduler/trace/trace_file_format.h"
 #include "tests/test_doubles/scheduler/trace/test_messages.h"
 #include "trace_test_utils.h"
 #include "ocudu/instrumentation/traces/scheduler_event_tracer.h"
@@ -14,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <thread>
 
 using namespace ocudu;
 using namespace schedtrace;
@@ -24,6 +27,16 @@ static std::vector<std::vector<uint8_t>> read_cell_events(const std::filesystem:
 {
   std::ifstream f(dir / fmt::format("schedtrace_cell{}.bin", cell_idx), std::ios::binary);
   EXPECT_TRUE(f.is_open());
+
+  std::array<uint8_t, trace_file_header_size> header;
+  f.read(reinterpret_cast<char*>(header.data()), header.size());
+  EXPECT_TRUE(f.good());
+  const std::optional<trace_file_version> version = parse_trace_file_header(header);
+  EXPECT_TRUE(version.has_value());
+  if (version.has_value()) {
+    EXPECT_EQ(version->major, trace_file_version_major);
+    EXPECT_EQ(version->minor, trace_file_version_minor);
+  }
 
   std::vector<std::vector<uint8_t>> events;
   while (true) {
@@ -61,6 +74,7 @@ protected:
   std::filesystem::path temp_dir; // set in SetUp to be unique per test
   timer_manager         timers{8};
   manual_task_worker    worker{32};
+  tracer_handle         tracer_backend;
 
   void SetUp() override
   {
@@ -68,26 +82,38 @@ protected:
     const auto  ts        = std::chrono::steady_clock::now().time_since_epoch().count();
     temp_dir = std::filesystem::temp_directory_path() / fmt::format("schedtrace_{}_{}", test_info->name(), ts);
     std::filesystem::create_directories(temp_dir);
-    init_tracer(temp_dir.string(), flush_period, timers, worker);
+    tracer_backend = schedtrace::init(temp_dir.string(), flush_period, timers, worker);
   }
 
   void TearDown() override
   {
     worker.run_pending_tasks();
-    schedtrace::close_tracer();
+    // The teardown blocks until the cell strands run, so it is done from another thread while this one runs the worker.
+    std::atomic<bool> closed{false};
+    std::thread       closer([this, &closed]() {
+      tracer_backend.reset();
+      closed = true;
+    });
+    while (not closed) {
+      worker.run_pending_tasks();
+      std::this_thread::yield();
+    }
+    closer.join();
     std::filesystem::remove_all(temp_dir);
   }
 
   void tick_until_flush()
   {
+    // Run the pending strand tasks, which may start the periodic flush of new tracers.
+    worker.run_pending_tasks();
     for (unsigned i = 0; i != flush_period.count(); ++i) {
       timers.tick();
     }
     worker.run_pending_tasks();
   }
 
-  /// Destroy the tracer (pushes STOP) and tick until the STOP is processed, flushed, and the
-  /// file is closed. After this call the .bin file is safe to read.
+  /// Destroy the tracer (pushes STOP) and tick until the STOP is processed and flushed to the file. After this call
+  /// the .bin file is safe to read.
   void destroy_and_flush(std::unique_ptr<cell_event_tracer>& tracer)
   {
     tracer.reset();
@@ -144,6 +170,27 @@ TEST_F(sched_event_tracer_file_test, when_multiple_slot_results_are_pushed_then_
   EXPECT_EQ(decode(events[4]).value_type(), fbs::CellEventValue::CellStopEvent);
 }
 
+TEST_F(sched_event_tracer_file_test, when_cell_is_restarted_then_file_contains_both_runs)
+{
+  const auto&  cell_cfg = make_test_cell_cfg(to_du_cell_index(0));
+  sched_result result;
+  result.success = true;
+
+  for (unsigned run = 0; run != 2; ++run) {
+    auto tracer = schedtrace::create_cell_tracer(cell_cfg);
+    tracer->on_scheduler_result(slot_point{0, run}, result, std::chrono::microseconds(0));
+    destroy_and_flush(tracer);
+  }
+
+  const auto events = read_cell_events(temp_dir, to_du_cell_index(0));
+  ASSERT_EQ(events.size(), 6U);
+  for (unsigned run = 0; run != 2; ++run) {
+    ASSERT_EQ(decode(events[run * 3]).value_type(), fbs::CellEventValue::CellStartEvent);
+    ASSERT_EQ(decode(events[run * 3 + 1]).value_as_CellSlotEvent()->slot_tx(), slot_point(0, run).count());
+    ASSERT_EQ(decode(events[run * 3 + 2]).value_type(), fbs::CellEventValue::CellStopEvent);
+  }
+}
+
 TEST_F(sched_event_tracer_file_test, when_multiple_cells_are_traced_then_separate_files_are_created)
 {
   const auto& cell_cfg0 = make_test_cell_cfg(to_du_cell_index(0));
@@ -163,7 +210,7 @@ TEST_F(sched_event_tracer_file_test, when_multiple_cells_are_traced_then_separat
   const auto events0 = read_cell_events(temp_dir, to_du_cell_index(0));
   ASSERT_GE(events0.size(), 3U);
   ASSERT_EQ(decode(events0[0]).value_type(), fbs::CellEventValue::CellStartEvent);
-  ASSERT_EQ(decode(events0[0]).value_as_CellStartEvent()->pci(), 0U);
+  ASSERT_EQ(decode(events0[0]).value_as_CellStartEvent()->pci(), cell_cfg0.params.pci);
   check_bwp_cfg(decode(events0[0]).value_as_CellStartEvent()->init_ul_bwp(), cell_cfg0.init_bwp.ul.cfg());
   check_bwp_cfg(decode(events0[0]).value_as_CellStartEvent()->init_dl_bwp(), cell_cfg0.init_bwp.dl.cfg());
   ASSERT_EQ(decode(events0[1]).value_type(), fbs::CellEventValue::CellSlotEvent);
@@ -173,7 +220,7 @@ TEST_F(sched_event_tracer_file_test, when_multiple_cells_are_traced_then_separat
   const auto events1 = read_cell_events(temp_dir, to_du_cell_index(1));
   ASSERT_GE(events1.size(), 3U);
   ASSERT_EQ(decode(events1[0]).value_type(), fbs::CellEventValue::CellStartEvent);
-  ASSERT_EQ(decode(events1[0]).value_as_CellStartEvent()->pci(), 1U);
+  ASSERT_EQ(decode(events1[0]).value_as_CellStartEvent()->pci(), cell_cfg1.params.pci);
   check_bwp_cfg(decode(events1[0]).value_as_CellStartEvent()->init_ul_bwp(), cell_cfg1.init_bwp.ul.cfg());
   check_bwp_cfg(decode(events1[0]).value_as_CellStartEvent()->init_dl_bwp(), cell_cfg1.init_bwp.dl.cfg());
   ASSERT_EQ(decode(events1[1]).value_type(), fbs::CellEventValue::CellSlotEvent);

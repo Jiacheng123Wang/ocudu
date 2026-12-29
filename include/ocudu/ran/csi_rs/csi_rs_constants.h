@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,7 @@ namespace ocudu {
 /// Maximum number of \f$k_i\f$ frequency allocation reference values, according to TS 38.211 Table 7.4.1.5.3-1.
 constexpr unsigned CSI_RS_MAX_NOF_K_INDEXES = 6;
 
-/// Maximum number of ports that can be simultaneously used for CSI-RS, detailed in the TS38.211 Table 7.4.1.5.3-1
+/// Maximum number of ports that can be simultaneously used for CSI-RS, detailed in the TS 38.211 Table 7.4.1.5.3-1
 /// Row 18.
 constexpr unsigned CSI_RS_MAX_NOF_PORTS = 32;
 

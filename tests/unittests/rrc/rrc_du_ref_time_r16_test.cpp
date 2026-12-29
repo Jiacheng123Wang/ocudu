@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,7 +25,7 @@ byte_buffer pack_raw_ref_time_r16(uint32_t days, uint32_t secs, uint16_t ms, uin
 
   byte_buffer   buf;
   asn1::bit_ref bref{buf};
-  EXPECT_EQ(rrc_ref_time.pack(bref), asn1::OCUDUASN_SUCCESS);
+  EXPECT_EQ(asn1::pack(bref, rrc_ref_time), asn1::OCUDUASN_SUCCESS);
   return buf;
 }
 

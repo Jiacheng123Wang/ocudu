@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,7 +15,8 @@ namespace ocudu {
 class f1ap_dummy : public pdcp_tx_lower_notifier,
                    public rlc_tx_upper_layer_data_notifier,
                    public rlc_tx_upper_layer_control_notifier,
-                   public rlc_rx_upper_layer_data_notifier
+                   public rlc_rx_upper_layer_data_notifier,
+                   public rlc_rx_upper_layer_control_notifier
 {
   rlc_bearer_logger logger;
 

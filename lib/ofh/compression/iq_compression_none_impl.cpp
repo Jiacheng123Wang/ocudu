@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "iq_compression_none_impl.h"
@@ -27,6 +28,9 @@ void iq_compression_none_impl::compress(span<uint8_t>                buffer,
   ocudu_assert(buffer.size() >= prb_size * nof_prbs, "Output buffer doesn't have enough space to decompress PRBs");
 
   span<const bf16_t> float_samples(reinterpret_cast<const bf16_t*>(iq_data.data()), iq_data.size() * 2);
+
+  // Scaling factor applied to IQ data prior to quantization.
+  float iq_scaling = scaling_table.get_compression_iq_scaling(params.data_width);
 
   unsigned in_sample_idx = 0;
   for (unsigned rb = 0; rb != nof_prbs; ++rb) {
@@ -58,6 +62,9 @@ bool iq_compression_none_impl::decompress(span<cbf16_t>                output,
   // Quantizer object.
   quantizer q(params.data_width);
 
+  // Scaling of the decompressed samples, including the quantizer gain.
+  float iq_scaling = q.to_float(1) * scaling_table.get_decompression_iq_scaling(params.data_width);
+
   // Number of output PRBs.
   unsigned nof_prbs = output.size() / NOF_SUBCARRIERS_PER_RB;
 
@@ -76,18 +83,33 @@ bool iq_compression_none_impl::decompress(span<cbf16_t>                output,
       int16_t re = q.sign_extend(unpack_bits(bits_reader, read_pos, params.data_width));
       int16_t im = q.sign_extend(unpack_bits(bits_reader, read_pos + params.data_width, params.data_width));
       read_pos += (params.data_width * 2);
-      output[out_idx++] = {q.to_float(re), q.to_float(im)};
+      output[out_idx++] = {re * iq_scaling, im * iq_scaling};
     }
   }
 
   return true;
 }
 
+void iq_compression_none_impl::log_quantized_input_rms(span<const bf16_t> in, unsigned data_width)
+{
+  if (OCUDU_LIKELY(!logger.debug.enabled())) {
+    return;
+  }
+
+  static constexpr size_t MAX_NOF_SAMPLES = 2 * NOF_SUBCARRIERS_PER_RB * MAX_NOF_PRBS;
+  ocudu_assert(in.size() <= MAX_NOF_SAMPLES, "Number of samples exceeds the maximum number of PRBs");
+
+  std::array<int16_t, MAX_NOF_SAMPLES> quantized;
+  span<int16_t>                        quantized_span(quantized.data(), in.size());
+  quantizer(data_width).to_fixed_point(quantized_span, in, scaling_table.get_compression_iq_scaling(data_width));
+  log_post_quantization_rms(quantized_span);
+}
+
 void iq_compression_none_impl::log_post_quantization_rms(span<const int16_t> samples)
 {
   if (OCUDU_UNLIKELY(logger.debug.enabled() && !samples.empty())) {
     // Calculate and print RMS of quantized samples.
-    float sum_squares = ocuduvec::dot_prod(samples, samples, 0);
+    float sum_squares = ocuduvec::dot_prod(samples, samples, 0.0F);
     float rms         = std::sqrt(sum_squares / samples.size());
     if (std::isnormal(rms)) {
       logger.debug("Quantized IQ samples RMS value of '{}'", rms);

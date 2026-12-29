@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,12 +19,12 @@ using namespace ocudu;
 static constexpr unsigned NOF_BITS_PER_BYTE = 8U;
 
 // Helper that generates the ulsch_configuration object necessary to compute the Effective Code Rate.
-static ulsch_configuration build_ulsch_info(const pusch_config_params& pusch_cfg,
-                                            const sched_bwp_config&    active_bwp_cfg,
-                                            unsigned                   tbs_bytes,
-                                            sch_mcs_description        mcs_info,
-                                            unsigned                   nof_prbs,
-                                            bool                       contains_dc)
+static ulsch_configuration build_ulsch_info(const pusch_config_params&   pusch_cfg,
+                                            const ue_cell_configuration& ue_cell_cfg,
+                                            unsigned                     tbs_bytes,
+                                            sch_mcs_description          mcs_info,
+                                            unsigned                     nof_prbs,
+                                            bool                         contains_dc)
 {
   ulsch_configuration ulsch_info{.tbs                = static_cast<units::bits>(tbs_bytes * NOF_BITS_PER_BYTE),
                                  .mcs_descr          = mcs_info,
@@ -37,28 +38,25 @@ static ulsch_configuration build_ulsch_info(const pusch_config_params& pusch_cfg
                                  .dmrs_symbol_mask   = pusch_cfg.dmrs.dmrs_symb_pos,
                                  .nof_cdm_groups_without_data =
                                      static_cast<unsigned>(pusch_cfg.dmrs.num_dmrs_cdm_grps_no_data),
-                                 .nof_layers  = pusch_cfg.nof_layers,
+                                 .nof_layers  = pusch_cfg.nof_layers(),
                                  .contains_dc = contains_dc};
 
-  const uci_on_pusch* uci_cfg =
-      active_bwp_cfg.ul.ded() != nullptr and active_bwp_cfg.ul.ded()->pusch_cfg->uci_cfg.has_value()
-          ? &active_bwp_cfg.ul.ded()->pusch_cfg->uci_cfg.value()
-          : nullptr;
-  ocudu_assert(uci_cfg != nullptr or (pusch_cfg.nof_harq_ack_bits == 0 and pusch_cfg.nof_csi_part1_bits == 0 and
-                                      pusch_cfg.max_nof_csi_part2_bits == 0),
+  const beta_offsets* uci_beta_offsets =
+      ue_cell_cfg.has_dedicated_cfg() ? &ue_cell_cfg.pusch_uci_beta_offsets() : nullptr;
+  ocudu_assert(uci_beta_offsets != nullptr or
+                   (pusch_cfg.nof_harq_ack_bits == 0 and pusch_cfg.nof_csi_part1_bits == 0 and
+                    pusch_cfg.max_nof_csi_part2_bits == 0),
                "No UCI bits should be present for fallback UEs.");
 
-  // For fallback UEs, no dedicated PUSCH config exists; in that case, we set this to a default value of
-  // alpha_scaling_opt::f1, as this is not used.
-  ulsch_info.alpha_scaling = alpha_scaling_to_float(uci_cfg != nullptr ? uci_cfg->scaling : alpha_scaling_opt::f1);
+  ulsch_info.alpha_scaling = alpha_scaling_to_float(ue_cell_configuration::pusch_uci_alpha_scaling);
 
-  // HARQ-ACK beta offset. Which of the beta_offset to be used among the indices 1, 2, 3 is determined as per TS38.213,
-  // Section 9.3 and TS38.331, \c BetaOffsets.
+  // HARQ-ACK beta offset. Which of the beta_offset to be used among the indices 1, 2, 3 is determined as per TS 38.213,
+  // Section 9.3 and TS 38.331, \c BetaOffsets.
   // If no HARQ-ACK reporting, this value won't be used.
   if (pusch_cfg.nof_harq_ack_bits == 0) {
     ulsch_info.beta_offset_harq_ack = 0;
   } else {
-    const auto& beta_offsets = std::get<uci_on_pusch::beta_offsets_semi_static>(uci_cfg->beta_offsets_cfg.value());
+    const beta_offsets& beta_offsets = *uci_beta_offsets;
 
     // Use \c betaOffsetACK-Index1 for up to 2 bits HARQ-ACK reporting.
     if (pusch_cfg.nof_harq_ack_bits < 3) {
@@ -74,13 +72,13 @@ static ulsch_configuration build_ulsch_info(const pusch_config_params& pusch_cfg
     }
   }
 
-  // CSI Part 1 beta offset. Which of the beta_offset to be used among the indices 1, 2 is determined as per TS38.213,
-  // Section 9.3 and TS38.331, \c BetaOffsets.
+  // CSI Part 1 beta offset. Which of the beta_offset to be used among the indices 1, 2 is determined as per TS 38.213,
+  // Section 9.3 and TS 38.331, \c BetaOffsets.
   // If no CSI Part 1 reporting, this value won't be used.
   if (pusch_cfg.nof_csi_part1_bits == 0) {
     ulsch_info.beta_offset_csi_part1 = 0;
   } else {
-    const auto& beta_offsets = std::get<uci_on_pusch::beta_offsets_semi_static>(uci_cfg->beta_offsets_cfg.value());
+    const beta_offsets& beta_offsets = *uci_beta_offsets;
 
     // Use \c betaOffsetCSI-Part1-Index1 for up to 11 bits CSI Part 1 reporting.
     if (pusch_cfg.nof_csi_part1_bits <= MAX_NOF_CSI_BITS_BETA_OFFSET_IDX_1) {
@@ -92,13 +90,13 @@ static ulsch_configuration build_ulsch_info(const pusch_config_params& pusch_cfg
     }
   }
 
-  // CSI Part 2 beta offset. The beta_offset to be used among the indices 1, 2 is determined as per TS38.213, Section
-  // 9.3 and TS38.331, \c BetaOffsets.
+  // CSI Part 2 beta offset. The beta_offset to be used among the indices 1, 2 is determined as per TS 38.213, Section
+  // 9.3 and TS 38.331, \c BetaOffsets.
   // If no CSI Part 2 reporting, this value won't be used.
   if (pusch_cfg.max_nof_csi_part2_bits == 0) {
     ulsch_info.beta_offset_csi_part2 = 0;
   } else {
-    const auto& beta_offsets = std::get<uci_on_pusch::beta_offsets_semi_static>(uci_cfg->beta_offsets_cfg.value());
+    const beta_offsets& beta_offsets = *uci_beta_offsets;
 
     // Use \c betaOffsetCSI-Part2-Index1 for up to 11 bits CSI Part 2 reporting.
     if (pusch_cfg.max_nof_csi_part2_bits <= MAX_NOF_CSI_BITS_BETA_OFFSET_IDX_1) {
@@ -152,13 +150,13 @@ static compute_ul_mcs_tbs_error is_pusch_effective_rate_valid(const pusch_config
   // but we consider the same value for UL.
   static constexpr double max_supported_code_rate = 0.95;
 
-  // Make sure the rate-matched bits for two HARQ-ACK feedback bits plus the DC overhead does not exceed the number of
-  // rate-matched bits for UL-SCH.
+  // Make sure the rate-matched bits for two HARQ-ACK feedback bits plus the DC overhead leave at least one rate-matched
+  // bit for UL-SCH. Otherwise, the effective code rate is not defined.
   units::bits nof_harq_dc_overhead = ulsch_info.nof_dc_overlap_bits;
   if (ulsch_info.nof_harq_ack_rvd != 0_bits) {
     nof_harq_dc_overhead += ulsch_info.nof_harq_ack_bits;
   }
-  if (nof_harq_dc_overhead > ulsch_info.nof_ul_sch_bits) {
+  if ((nof_harq_dc_overhead != 0_bits) && (nof_harq_dc_overhead >= ulsch_info.nof_ul_sch_bits)) {
     return compute_ul_mcs_tbs_error::two_bit_harq_ack_and_dc_overhead;
   }
 
@@ -179,7 +177,7 @@ static compute_ul_mcs_tbs_error is_pusch_effective_rate_valid(const pusch_config
                                                            ulsch_info.nof_harq_ack_re,
                                                            nof_prbs,
                                                            mcs_info.modulation,
-                                                           config.nof_layers);
+                                                           config.nof_layers());
     if (min_nof_encoded_bits > ulsch_info.nof_harq_ack_bits.value()) {
       return compute_ul_mcs_tbs_error::insufficient_nof_rm_harq_ack;
     }
@@ -192,7 +190,7 @@ static compute_ul_mcs_tbs_error is_pusch_effective_rate_valid(const pusch_config
                                                            ulsch_info.nof_csi_part1_re,
                                                            nof_prbs,
                                                            mcs_info.modulation,
-                                                           config.nof_layers);
+                                                           config.nof_layers());
     if (min_nof_encoded_bits > ulsch_info.nof_csi_part1_bits.value()) {
       return compute_ul_mcs_tbs_error::insufficient_nof_rm_csi1;
     }
@@ -204,9 +202,10 @@ static compute_ul_mcs_tbs_error is_pusch_effective_rate_valid(const pusch_config
 std::optional<sch_mcs_tbs> ocudu::compute_dl_mcs_tbs(const pdsch_config_params& pdsch_params,
                                                      sch_mcs_index              max_mcs,
                                                      unsigned                   nof_prbs,
-                                                     bool                       contains_dc)
+                                                     bool                       contains_dc,
+                                                     unsigned                   nof_csi_rs_re)
 {
-  // The maximum supported code rate is 0.95, as per TS38.214, Section 5.1.3. The maximum code rate is defined for DL,
+  // The maximum supported code rate is 0.95, as per TS 38.214, Section 5.1.3. The maximum code rate is defined for DL,
   // but we consider the same value for UL.
   static constexpr double max_supported_code_rate = 0.95;
   const unsigned          dmrs_prbs               = calculate_nof_dmrs_per_rb(pdsch_params.dmrs);
@@ -218,11 +217,12 @@ std::optional<sch_mcs_tbs> ocudu::compute_dl_mcs_tbs(const pdsch_config_params& 
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pdsch_params.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pdsch_params.nof_layers,
+                                                            .nof_layers       = pdsch_params.nof_layers(),
                                                             .tb_scaling_field = pdsch_params.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 
-  // > Compute the effective code rate.
+  // > Compute the effective code rate. The TBS does not account for the CSI-RS resource elements, as per TS 38.214,
+  // Section 5.1.3.2, but the PDSCH is not mapped to them, which raises the effective code rate.
   dlsch_configuration dlsch_info{.tbs                = tbs_bytes.to_bits(),
                                  .mcs_descr          = mcs_info,
                                  .nof_rb             = nof_prbs,
@@ -232,8 +232,9 @@ std::optional<sch_mcs_tbs> ocudu::compute_dl_mcs_tbs(const pdsch_config_params& 
                                  .dmrs_symbol_mask   = pdsch_params.dmrs.dmrs_symb_pos,
                                  .nof_cdm_groups_without_data =
                                      static_cast<unsigned>(pdsch_params.dmrs.num_dmrs_cdm_grps_no_data),
-                                 .nof_layers  = pdsch_params.nof_layers,
-                                 .contains_dc = contains_dc};
+                                 .nof_layers    = pdsch_params.nof_layers(),
+                                 .contains_dc   = contains_dc,
+                                 .nof_csi_rs_re = nof_csi_rs_re};
 
   float effective_code_rate = get_dlsch_information(dlsch_info).get_effective_code_rate();
 
@@ -246,7 +247,7 @@ std::optional<sch_mcs_tbs> ocudu::compute_dl_mcs_tbs(const pdsch_config_params& 
                                                                       .nof_dmrs_prb     = dmrs_prbs,
                                                                       .nof_oh_prb       = pdsch_params.nof_oh_prb,
                                                                       .mcs_descr        = mcs_info,
-                                                                      .nof_layers       = pdsch_params.nof_layers,
+                                                                      .nof_layers       = pdsch_params.nof_layers(),
                                                                       .tb_scaling_field = pdsch_params.tb_scaling_field,
                                                                       .n_prb            = nof_prbs});
 
@@ -264,11 +265,11 @@ std::optional<sch_mcs_tbs> ocudu::compute_dl_mcs_tbs(const pdsch_config_params& 
   return std::optional<sch_mcs_tbs>{sch_mcs_tbs{.mcs = mcs, .tbs = tbs_bytes}};
 }
 
-expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> ocudu::compute_ul_mcs_tbs(const pusch_config_params& pusch_cfg,
-                                                                          const sched_bwp_config&    active_bwp_cfg,
-                                                                          sch_mcs_index              max_mcs,
-                                                                          unsigned                   nof_prbs,
-                                                                          bool                       contains_dc)
+expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> ocudu::compute_ul_mcs_tbs(const pusch_config_params&   pusch_cfg,
+                                                                          const ue_cell_configuration& ue_cell_cfg,
+                                                                          sch_mcs_index                max_mcs,
+                                                                          unsigned                     nof_prbs,
+                                                                          bool                         contains_dc)
 {
   const unsigned      dmrs_prbs = calculate_nof_dmrs_per_rb(pusch_cfg.dmrs);
   sch_mcs_description mcs_info  = pusch_mcs_get_config(
@@ -280,13 +281,13 @@ expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> ocudu::compute_ul_mcs_tbs(const 
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pusch_cfg.nof_layers,
+                                                            .nof_layers       = pusch_cfg.nof_layers(),
                                                             .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 
   // > Compute the effective code rate.
   ulsch_configuration ulsch_cfg =
-      build_ulsch_info(pusch_cfg, active_bwp_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
+      build_ulsch_info(pusch_cfg, ue_cell_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
   ulsch_information info = get_ulsch_information(ulsch_cfg);
 
   // > Decrease the MCS and recompute TBS until the effective code rate is not above the 0.95 threshold.
@@ -301,7 +302,7 @@ expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> ocudu::compute_ul_mcs_tbs(const 
                                                                       .nof_dmrs_prb     = dmrs_prbs,
                                                                       .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                                       .mcs_descr        = mcs_info,
-                                                                      .nof_layers       = pusch_cfg.nof_layers,
+                                                                      .nof_layers       = pusch_cfg.nof_layers(),
                                                                       .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                                       .n_prb            = nof_prbs});
 
@@ -317,11 +318,11 @@ expected<sch_mcs_tbs, compute_ul_mcs_tbs_error> ocudu::compute_ul_mcs_tbs(const 
   return sch_mcs_tbs{.mcs = mcs, .tbs = tbs_bytes};
 }
 
-std::optional<units::bytes> ocudu::compute_ul_tbs(const pusch_config_params& pusch_cfg,
-                                                  const sched_bwp_config&    active_bwp_cfg,
-                                                  sch_mcs_index              mcs,
-                                                  unsigned                   nof_prbs,
-                                                  bool                       contains_dc)
+std::optional<units::bytes> ocudu::compute_ul_tbs(const pusch_config_params&   pusch_cfg,
+                                                  const ue_cell_configuration& ue_cell_cfg,
+                                                  sch_mcs_index                mcs,
+                                                  unsigned                     nof_prbs,
+                                                  bool                         contains_dc)
 {
   const unsigned            dmrs_prbs = calculate_nof_dmrs_per_rb(pusch_cfg.dmrs);
   const sch_mcs_description mcs_info =
@@ -333,13 +334,13 @@ std::optional<units::bytes> ocudu::compute_ul_tbs(const pusch_config_params& pus
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pusch_cfg.nof_layers,
+                                                            .nof_layers       = pusch_cfg.nof_layers(),
                                                             .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 
   // > Compute the effective code rate.
   const ulsch_configuration ulsch_cfg =
-      build_ulsch_info(pusch_cfg, active_bwp_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
+      build_ulsch_info(pusch_cfg, ue_cell_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
   const ulsch_information info = get_ulsch_information(ulsch_cfg);
 
   if (::is_pusch_effective_rate_valid(pusch_cfg, info, mcs_info, nof_prbs) == compute_ul_mcs_tbs_error::none) {
@@ -348,11 +349,11 @@ std::optional<units::bytes> ocudu::compute_ul_tbs(const pusch_config_params& pus
   return std::nullopt;
 }
 
-bool ocudu::is_pusch_effective_rate_valid(const pusch_config_params& pusch_cfg,
-                                          const sched_bwp_config&    active_bwp_cfg,
-                                          sch_mcs_index              mcs,
-                                          unsigned                   nof_prbs,
-                                          bool                       contains_dc)
+bool ocudu::is_pusch_effective_rate_valid(const pusch_config_params&   pusch_cfg,
+                                          const ue_cell_configuration& ue_cell_cfg,
+                                          sch_mcs_index                mcs,
+                                          unsigned                     nof_prbs,
+                                          bool                         contains_dc)
 {
   const unsigned            dmrs_prbs = calculate_nof_dmrs_per_rb(pusch_cfg.dmrs);
   const sch_mcs_description mcs_info =
@@ -362,12 +363,12 @@ bool ocudu::is_pusch_effective_rate_valid(const pusch_config_params& pusch_cfg,
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pusch_cfg.nof_layers,
+                                                            .nof_layers       = pusch_cfg.nof_layers(),
                                                             .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 
   const ulsch_configuration ulsch_cfg =
-      build_ulsch_info(pusch_cfg, active_bwp_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
+      build_ulsch_info(pusch_cfg, ue_cell_cfg, tbs_bytes.value(), mcs_info, nof_prbs, contains_dc);
   const ulsch_information info = get_ulsch_information(ulsch_cfg);
   return ::is_pusch_effective_rate_valid(pusch_cfg, info, mcs_info, nof_prbs) == compute_ul_mcs_tbs_error::none;
 }
@@ -383,7 +384,7 @@ units::bytes ocudu::compute_ul_tbs_unsafe(const pusch_config_params& pusch_cfg, 
                                                                .nof_dmrs_prb     = dmrs_prbs,
                                                                .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                                .mcs_descr        = mcs_info,
-                                                               .nof_layers       = pusch_cfg.nof_layers,
+                                                               .nof_layers       = pusch_cfg.nof_layers(),
                                                                .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                                .n_prb            = nof_prbs});
 }

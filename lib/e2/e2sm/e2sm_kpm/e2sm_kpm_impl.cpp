@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "e2sm_kpm_impl.h"
 #include "e2sm_kpm_report_service_impl.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 
 using namespace asn1::e2ap;
 using namespace asn1::e2sm;
@@ -15,6 +16,28 @@ e2sm_kpm_impl::e2sm_kpm_impl(ocudulog::basic_logger& logger_,
                              e2sm_kpm_meas_provider& du_meas_provider_) :
   logger(logger_), e2sm_packer(e2sm_packer_), du_meas_provider(du_meas_provider_)
 {
+}
+
+/// Whether the action definition holds the format of its REPORT style, as per O-RAN.WG3.TS.E2SM-KPM, Section 7.4. The
+/// style picks the format that is read, so a mismatch would read another alternative of the CHOICE.
+static bool holds_format_of_its_style(const e2sm_kpm_action_definition_s& action_def)
+{
+  using format_type = e2sm_kpm_action_definition_s::action_definition_formats_c_::types_opts;
+  const auto format = action_def.action_definition_formats.type().value;
+  switch (action_def.ric_style_type) {
+    case 1:
+      return format == format_type::action_definition_format1;
+    case 2:
+      return format == format_type::action_definition_format2;
+    case 3:
+      return format == format_type::action_definition_format3;
+    case 4:
+      return format == format_type::action_definition_format4;
+    case 5:
+      return format == format_type::action_definition_format5;
+    default:
+      return false;
+  }
 }
 
 bool e2sm_kpm_impl::action_supported(const asn1::e2ap::ric_action_to_be_setup_item_s& ric_action)
@@ -32,6 +55,13 @@ bool e2sm_kpm_impl::action_supported(const asn1::e2ap::ric_action_to_be_setup_it
       "Admitting action {} (type {})", ric_action.ric_action_id, fmt::underlying(ric_action.ric_action_type.value));
   e2sm_kpm_action_definition_s& e2sm_kpm_action_def =
       std::get<e2sm_kpm_action_definition_s>(action_def.action_definition);
+  if (not holds_format_of_its_style(e2sm_kpm_action_def)) {
+    logger.info("RIC style type {} does not match the action definition format {} -> do not admit action {}",
+                e2sm_kpm_action_def.ric_style_type,
+                e2sm_kpm_action_def.action_definition_formats.type().to_string(),
+                ric_action.ric_action_id);
+    return false;
+  }
 
   switch (e2sm_kpm_action_def.ric_style_type) {
     case 1:
@@ -61,19 +91,26 @@ bool e2sm_kpm_impl::process_action_def_meas_info_list(const meas_info_list_l&   
   std::map<std::string, e2sm_kpm_label_enum> admitted_value_type_labels;
 
   for (uint32_t i = 0; i < meas_info_list.size(); i++) {
-    meas_type_c meas_type = meas_info_list[i].meas_type;
-    std::string meas_name = meas_info_list[i].meas_type.meas_name().to_string();
-
+    const meas_type_c& meas_type = meas_info_list[i].meas_type;
+    if (meas_type.type() != meas_type_c::types::meas_name) {
+      logger.debug("Only measurement names are supported -> do not admit action");
+      return false;
+    }
+    std::string meas_identifier = meas_type.meas_name().to_string();
     for (uint32_t l = 0; l < meas_info_list[i].label_info_list.size(); l++) {
       const meas_label_s& meas_label = meas_info_list[i].label_info_list[l].meas_label;
+      // The provider reports a Slice ID label only when it is the only label of the measurement.
+      if (meas_label.slice_id_present and meas_info_list[i].label_info_list.size() > 1) {
+        logger.debug("The Slice ID label is only supported as the only label of a measurement -> do not admit action");
+        return false;
+      }
       if (du_meas_provider.is_metric_supported(meas_type, meas_label, level, cell_scope)) {
-        admitted_value_type_labels[meas_name] = NO_LABEL;
+        admitted_value_type_labels[meas_identifier] = NO_LABEL;
       } else {
         return false;
       }
     }
   }
-
   std::string admitted_action_str = "";
   for (const auto& it : admitted_value_type_labels) {
     admitted_action_str = admitted_action_str + it.first + " [" + e2sm_kpm_label_2_str(it.second) + "], ";
@@ -152,6 +189,10 @@ bool e2sm_kpm_impl::process_action_definition_format3(const e2sm_kpm_action_defi
 
   for (uint32_t i = 0; i < action_definition.meas_cond_list.size(); ++i) {
     const meas_type_c& meas_type = action_definition.meas_cond_list[i].meas_type;
+    if (meas_type.type() != meas_type_c::types::meas_name) {
+      logger.debug("Only measurement names are supported -> do not admit action");
+      return false;
+    }
     for (uint32_t m = 0; m < action_definition.meas_cond_list[i].matching_cond.size(); ++m) {
       const matching_cond_item_s&        matching_cond_item = action_definition.meas_cond_list[i].matching_cond[m];
       matching_cond_item_choice_c::types test_type          = matching_cond_item.matching_cond_choice.type();
@@ -221,6 +262,12 @@ std::unique_ptr<e2sm_report_service> e2sm_kpm_impl::get_e2sm_report_service(cons
   e2sm_kpm_action_definition_s& e2sm_kpm_action_def =
       std::get<e2sm_kpm_action_definition_s>(action_def.action_definition);
   uint32_t ric_style_type = e2sm_kpm_action_def.ric_style_type;
+  if (not holds_format_of_its_style(e2sm_kpm_action_def)) {
+    logger.info("RIC style type {} does not match the action definition format {}",
+                ric_style_type,
+                e2sm_kpm_action_def.action_definition_formats.type().to_string());
+    return nullptr;
+  }
   switch (ric_style_type) {
     case 1:
       return std::make_unique<e2sm_kpm_report_service_style1>(std::move(e2sm_kpm_action_def), du_meas_provider);

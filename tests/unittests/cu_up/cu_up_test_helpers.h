@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "lib/cu_up/ngu_session_manager.h"
+#include "lib/cu_up/xnu_session_manager.h"
 #include "ocudu/asn1/e1ap/common.h"
 #include "ocudu/asn1/e1ap/e1ap_pdu_contents.h"
 #include "ocudu/cu_up/cu_up_executor_mapper.h"
@@ -17,6 +19,7 @@
 #include "ocudu/gtpu/gtpu_gateway.h"
 #include "ocudu/gtpu/gtpu_teid_pool.h"
 #include "ocudu/gtpu/gtpu_tunnel_common_tx.h"
+#include "ocudu/support/async/async_no_op_task.h"
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -70,6 +73,26 @@ public:
 
 private:
   task_executor* test_executor;
+};
+
+/// UE executor mapper with separate UL and DL executors, to observe the tasks that a routine runs in them.
+class dummy_split_ue_executor_mapper : public ocuup::ue_executor_mapper
+{
+public:
+  dummy_split_ue_executor_mapper(task_executor& ctrl_exec_, task_executor& ul_exec_, task_executor& dl_exec_) :
+    ctrl_exec(ctrl_exec_), ul_exec(ul_exec_), dl_exec(dl_exec_)
+  {
+  }
+
+  task_executor& ctrl_executor() override { return ctrl_exec; }
+  task_executor& ul_pdu_executor() override { return ul_exec; }
+  task_executor& dl_pdu_executor() override { return dl_exec; }
+  task_executor& crypto_executor() override { return ctrl_exec; }
+
+private:
+  task_executor& ctrl_exec;
+  task_executor& ul_exec;
+  task_executor& dl_exec;
 };
 
 /// Dummy GTP-U Rx Demux
@@ -188,7 +211,7 @@ public:
     tx_sdu_cv.notify_one();
   }
 
-  nru_dl_message wait_tx_sdu()
+  std::optional<nru_dl_message> wait_tx_sdu()
   {
     std::unique_lock<std::mutex> lock(tx_sdu_mutex);
     if (tx_sdu_cv.wait_for(lock, default_wait_timeout, [&]() { return !tx_sdu_list.empty(); })) {
@@ -198,8 +221,7 @@ public:
       return sdu;
     }
     // timeout
-    nru_dl_message sdu = {};
-    return sdu;
+    return std::nullopt;
   }
 
   bool have_tx_sdu()
@@ -309,6 +331,8 @@ private:
   std::string ip_addr = "127.0.0.2";
 
   void stop() override {}
+
+  std::optional<udp_socket_metrics> get_metrics() const override { return std::nullopt; }
 };
 
 class dummy_ngu_session_manager final : public ocuup::ngu_session_manager
@@ -320,11 +344,31 @@ public:
     ngu_gws[1].set_bind_address("127.0.0.3");
   }
 
-  // Hands out the gateways in round-robin order, like ngu_session_manager_impl does.
-  gtpu_tnl_pdu_session& get_next_ngu_gateway() override { return ngu_gws[next_gw++ % ngu_gws.size()]; }
+  // Hands out the gateways in round-robin order, like ngu_session_manager_impl does with default gateways.
+  gtpu_tnl_pdu_session* get_next_ngu_gateway(const s_nssai_t& snssai) override
+  {
+    return &ngu_gws[next_gw++ % ngu_gws.size()];
+  }
 
 private:
   std::array<dummy_gtpu_gateway, 2> ngu_gws;
+  unsigned                          next_gw = 0;
+};
+
+class dummy_xnu_session_manager final : public ocuup::xnu_session_manager
+{
+public:
+  dummy_xnu_session_manager()
+  {
+    xnu_gws[0].set_bind_address("127.0.50.1");
+    xnu_gws[1].set_bind_address("127.0.50.2");
+  }
+
+  // Hands out the gateways in round-robin order, like xnu_session_manager_impl does.
+  gtpu_tnl_pdu_session& get_next_xnu_gateway() override { return xnu_gws[next_gw++ % xnu_gws.size()]; }
+
+private:
+  std::array<dummy_gtpu_gateway, 2> xnu_gws;
   unsigned                          next_gw = 0;
 };
 
@@ -348,9 +392,12 @@ public:
   void
   handle_bearer_context_inactivity_notification(const ocuup::e1ap_bearer_context_inactivity_notification& msg) override
   {
+    ++nof_inactivity_notifications;
   }
 
   bool connect_to_cu_cp() override { return true; }
+
+  async_task<void> disconnect_from_cu_cp() override { return launch_no_op_task(); }
 
   async_task<cu_up_e1_setup_response> handle_cu_up_e1_setup_request(const cu_up_e1_setup_request& request) override
   {
@@ -370,6 +417,7 @@ public:
   void handle_dl_data_notification_required(cu_up_ue_index_t ue_index) override {}
 
   cu_up_e1_index_t e1_index;
+  unsigned         nof_inactivity_notifications = 0;
 };
 
 inline e1ap_message generate_bearer_context_setup_request(unsigned cu_cp_ue_e1ap_id)
@@ -393,8 +441,7 @@ inline e1ap_message generate_bearer_context_setup_request(unsigned cu_cp_ue_e1ap
   auto& ng_ran_bearer_context_setup_req =
       bearer_context_setup_req->sys_bearer_context_setup_request.set_ng_ran_bearer_context_setup_request();
 
-  ng_ran_bearer_context_setup_req.resize(1);
-  auto& pdu_session_res_list = ng_ran_bearer_context_setup_req[0]->pdu_session_res_to_setup_list();
+  auto& pdu_session_res_list = ng_ran_bearer_context_setup_req.pdu_session_res_to_setup_list;
 
   asn1::e1ap::pdu_session_res_to_setup_item_s pdu_session_res_to_setup_item;
   pdu_session_res_to_setup_item.pdu_session_id   = 2;
@@ -436,11 +483,11 @@ inline e1ap_message generate_bearer_context_setup_request(unsigned cu_cp_ue_e1ap
   auto& qos_characteristics   = qos_flow_qos_param_item.qos_flow_level_qos_params.qos_characteristics.non_dyn_5qi();
   qos_characteristics.five_qi = 9;
 
-  qos_flow_qos_param_item.qos_flow_level_qos_params.ngra_nalloc_retention_prio.prio_level = 15;
-  qos_flow_qos_param_item.qos_flow_level_qos_params.ngra_nalloc_retention_prio.pre_emption_cap =
+  qos_flow_qos_param_item.qos_flow_level_qos_params.ngran_alloc_retention_prio.prio_level = 15;
+  qos_flow_qos_param_item.qos_flow_level_qos_params.ngran_alloc_retention_prio.pre_emption_cap =
       asn1::e1ap::pre_emption_cap_e::shall_not_trigger_pre_emption;
 
-  qos_flow_qos_param_item.qos_flow_level_qos_params.ngra_nalloc_retention_prio.pre_emption_vulnerability =
+  qos_flow_qos_param_item.qos_flow_level_qos_params.ngran_alloc_retention_prio.pre_emption_vulnerability =
       asn1::e1ap::pre_emption_vulnerability_e::pre_emptable;
 
   drb_to_setup_item_ng_ran.qos_flow_info_to_be_setup.push_back(qos_flow_qos_param_item);
@@ -450,6 +497,43 @@ inline e1ap_message generate_bearer_context_setup_request(unsigned cu_cp_ue_e1ap
   pdu_session_res_list.push_back(pdu_session_res_to_setup_item);
 
   return bearer_context_setup_request;
+}
+
+inline e1ap_message generate_bearer_context_modification_request(unsigned        cu_cp_ue_e1ap_id,
+                                                                 unsigned        cu_up_ue_e1ap_id,
+                                                                 pdcp_count_info count_info)
+{
+  e1ap_message bearer_context_mod_request = {};
+
+  bearer_context_mod_request.pdu.set_init_msg();
+  bearer_context_mod_request.pdu.init_msg().load_info_obj(ASN1_E1AP_ID_BEARER_CONTEXT_MOD);
+
+  auto& bearer_context_mod_req = bearer_context_mod_request.pdu.init_msg().value.bearer_context_mod_request();
+  bearer_context_mod_req->gnb_cu_cp_ue_e1ap_id = cu_cp_ue_e1ap_id;
+  bearer_context_mod_req->gnb_cu_up_ue_e1ap_id = cu_up_ue_e1ap_id;
+
+  auto& ng_ran_bearer_context_mod_req =
+      bearer_context_mod_req->sys_bearer_context_mod_request.set_ng_ran_bearer_context_mod_request();
+
+  ng_ran_bearer_context_mod_req.pdu_session_res_to_setup_mod_list_present = true;
+  auto& pdu_session_res_list = ng_ran_bearer_context_mod_req.pdu_session_res_to_setup_mod_list;
+
+  asn1::e1ap::pdu_session_res_to_setup_mod_item_s pdu_session_res_to_setup_mod_item;
+  pdu_session_res_to_setup_mod_item.pdu_session_id = 2;
+
+  asn1::e1ap::drb_to_setup_mod_item_ng_ran_s drb_to_setup_mod_item_ng_ran = {};
+  drb_to_setup_mod_item_ng_ran.drb_id                                     = 4;
+
+  drb_to_setup_mod_item_ng_ran.pdcp_sn_status_info_present                 = true;
+  drb_to_setup_mod_item_ng_ran.pdcp_sn_status_info.pdcp_status_transfer_ul = {};
+  drb_to_setup_mod_item_ng_ran.pdcp_sn_status_info.pdcp_status_transfer_dl = {
+      .pdcp_sn = count_info.sn,
+      .hfn     = count_info.hfn,
+  }; // TODO fill values.
+
+  pdu_session_res_to_setup_mod_item.drb_to_setup_mod_list_ng_ran.push_back(drb_to_setup_mod_item_ng_ran);
+  pdu_session_res_list.push_back(pdu_session_res_to_setup_mod_item);
+  return bearer_context_mod_request;
 }
 
 inline security::sec_as_config get_dummy_up_security_info()

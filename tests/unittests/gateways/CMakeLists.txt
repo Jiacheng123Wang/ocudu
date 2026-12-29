@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -64,6 +65,11 @@ gtest_discover_tests(udp_network_gateway_test PROPERTIES "LABELS;tsan")
 add_executable(udp_network_gateway_pool_depletion_test udp_network_gateway_pool_depletion_test.cpp)
 target_link_libraries(udp_network_gateway_pool_depletion_test ocudu_gateway ocudu_support ocudulog gtest gtest_main)
 gtest_discover_tests(udp_network_gateway_pool_depletion_test PROPERTIES "LABELS;tsan")
+
+add_executable(udp_network_gateway_benchmark_test udp_network_gateway_benchmark_test.cpp)
+target_link_libraries(udp_network_gateway_benchmark_test ocudu_gateway ocudu_support ocudulog gtest gtest_main)
+target_include_directories(udp_network_gateway_benchmark_test PRIVATE ${CMAKE_SOURCE_DIR})
+gtest_discover_tests(udp_network_gateway_benchmark_test PROPERTIES "LABELS;tsan")
 
 # Page-aligned baseband buffer (zero-copy GPU FFT prerequisite): interface + alignment tests.
 add_executable(baseband_gateway_buffer_dynamic_aligned_test baseband_gateway_buffer_dynamic_aligned_test.cpp)

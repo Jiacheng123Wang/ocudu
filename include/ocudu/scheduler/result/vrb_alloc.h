@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,7 +14,7 @@
 
 namespace ocudu {
 
-/// VRB Resource Allocation that can be of allocation type 0 (RBGs) or 1 (VRB range).
+/// VRB Resource Allocation that can be of allocation type 0 (VRB bitmap) or 1 (VRB range).
 struct vrb_alloc {
   /// Creates an empty interval.
   vrb_alloc() = default;
@@ -21,37 +22,37 @@ struct vrb_alloc {
   /// \brief Creates a RB grant of allocation type1, i.e. a contiguous range of RBs.
   vrb_alloc(const vrb_interval& other) noexcept : alloc(other) {}
 
-  /// \brief Creates a RB grant of allocation type0, i.e. a set of potentially non-contiguous RBGs.
-  vrb_alloc(const rbg_bitmap& other) noexcept : alloc(other) {}
+  /// \brief Creates a RB grant of allocation type0, i.e. a set of potentially non-contiguous VRBs of the BWP.
+  vrb_alloc(const vrb_bitmap& other) noexcept : alloc(other) {}
 
   vrb_alloc& operator=(const vrb_interval& vrbs)
   {
     alloc = vrbs;
     return *this;
   }
-  vrb_alloc& operator=(const rbg_bitmap& rbgs)
+  vrb_alloc& operator=(const vrb_bitmap& vrbs)
   {
-    alloc = rbgs;
+    alloc = vrbs;
     return *this;
   }
 
   /// Checks whether the grant is of type0.
-  bool is_type0() const { return std::holds_alternative<rbg_bitmap>(alloc); }
+  bool is_type0() const { return std::holds_alternative<vrb_bitmap>(alloc); }
 
   /// Checks whether the grant is of type1.
   bool is_type1() const { return not is_type0(); }
 
-  /// \brief Extracts the RBG bitmap of the allocation, in the case it is of type0. This function fails if allocation
+  /// \brief Extracts the VRB bitmap of the allocation, in the case it is of type0. This function fails if allocation
   /// is of type1.
-  const rbg_bitmap& type0() const
+  const vrb_bitmap& type0() const
   {
     ocudu_assert(is_type0(), "Access to type0() for prb_grant with allocation type 1 is invalid");
-    return std::get<rbg_bitmap>(alloc);
+    return std::get<vrb_bitmap>(alloc);
   }
-  rbg_bitmap& type0()
+  vrb_bitmap& type0()
   {
     ocudu_assert(is_type0(), "Access to type0() for prb_grant with allocation type 1 is invalid");
-    return std::get<rbg_bitmap>(alloc);
+    return std::get<vrb_bitmap>(alloc);
   }
 
   /// \brief Gets the VRB interval of the resource allocation, in case it is of type1. This function fails if
@@ -67,6 +68,9 @@ struct vrb_alloc {
     return std::get<vrb_interval>(alloc);
   }
 
+  /// Number of allocated VRBs.
+  unsigned nof_vrbs() const { return is_type0() ? type0().count() : type1().length(); }
+
   /// \brief Verifies if grant is not empty in terms of RBs.
   bool any() const { return is_type0() ? type0().any() : not type1().empty(); }
   bool empty() const { return is_type0() ? not type0().any() : type1().empty(); }
@@ -75,27 +79,41 @@ struct vrb_alloc {
   bool operator!=(const vrb_alloc& other) const { return not(*this == other); }
 
 private:
-  std::variant<vrb_interval, rbg_bitmap> alloc;
+  std::variant<vrb_interval, vrb_bitmap> alloc;
 };
 
-/// Converts RBG bitmap to PRB bitmap given a BWP PRB dimensions and the nominal RBG-size.
+/// Converts an RBG bitmap to the VRB bitmap of the BWP.
 /// \remark See TS 38.214, Sections 5.1.2.2.1 and 6.1.2.2.1.
-prb_bitmap convert_rbgs_to_prbs(const rbg_bitmap& rbgs, crb_interval bwp_rbs, nominal_rbg_size P);
+vrb_bitmap convert_rbgs_to_vrbs(const rbg_bitmap& rbgs, crb_interval bwp_rbs, nominal_rbg_size P);
+
+/// Converts a VRB bitmap of the BWP to an RBG bitmap, where an RBG is set if any of its VRBs is set.
+/// \remark Lossy: a partially set RBG maps back to a fully set one.
+/// \remark See TS 38.214, Sections 5.1.2.2.1 and 6.1.2.2.1.
+rbg_bitmap convert_vrbs_to_rbgs(const vrb_bitmap& vrbs, crb_interval bwp_rbs, nominal_rbg_size P);
+
+/// \brief Selects free RBGs of the BWP whose VRBs add up to exactly \c nof_vrbs.
+///
+/// \return The selected RBGs, or an empty bitmap if no selection of free RBGs has exactly \c nof_vrbs VRBs.
+rbg_bitmap
+find_free_rbgs_with_nof_vrbs(const rbg_bitmap& used_rbgs, crb_interval bwp_rbs, nominal_rbg_size P, unsigned nof_vrbs);
 
 } // namespace ocudu
 
 namespace fmt {
 
 template <>
-struct formatter<ocudu::vrb_alloc> : public formatter<ocudu::rbg_bitmap> {
+struct formatter<ocudu::vrb_alloc> {
+  template <typename ParseContext>
+  auto parse(ParseContext& ctx)
+  {
+    return ctx.begin();
+  }
+
   template <typename FormatContext>
   auto format(const ocudu::vrb_alloc& grant, FormatContext& ctx) const
   {
     if (grant.is_type0()) {
-      if (this->mode == hexadecimal) {
-        return format_to(ctx.out(), "{:x}", grant.type0());
-      }
-      return format_to(ctx.out(), "{}", grant.type0());
+      return format_to(ctx.out(), "{:i}", grant.type0());
     }
     return format_to(ctx.out(), "{}", grant.type1());
   }

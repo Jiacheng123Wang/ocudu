@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -132,6 +133,40 @@ TEST_F(f1ap_cu_test, when_f1_setup_request_valid_then_connect_du)
             f1ap_pdu_notifier.last_f1ap_msg.pdu.successful_outcome().value.type());
 }
 
+/// Test that the PLMNs after the 6th, signalled in the Extended Served PLMNs List, reach the DU processor.
+TEST_F(f1ap_cu_test, when_f1_setup_request_has_more_than_6_plmns_then_the_extended_served_plmns_are_kept)
+{
+  // A cell with 8 PLMNs: 6 in Served PLMNs, and 2 in the Extended Served PLMNs List.
+  test_helpers::served_cell_item_info cell;
+  for (const char* plmn : {"00102", "00103", "00104", "00105", "00106", "00107", "00108"}) {
+    cell.additional_plmns.push_back(plmn_identity::parse(plmn).value());
+  }
+  f1ap_message f1setup_msg    = test_helpers::generate_f1_setup_request(int_to_gnb_du_id(0x11U), {cell});
+  const auto&  asn1_cell_info = f1setup_msg.pdu.init_msg()
+                                   .value.f1_setup_request()
+                                   ->gnb_du_served_cells_list[0]
+                                   ->gnb_du_served_cells_item()
+                                   .served_cell_info;
+  ASSERT_EQ(asn1_cell_info.served_plmns.size(), 6);
+  ASSERT_EQ(asn1_cell_info.ie_exts.extended_served_plmns_list.size(), 2);
+  byte_buffer   packed;
+  asn1::bit_ref bref{packed};
+  ASSERT_EQ(asn1::pack(bref, f1setup_msg.pdu), asn1::OCUDUASN_SUCCESS);
+
+  du_processor_notifier.next_du_setup_resp = create_du_setup_result_accept(f1setup_msg);
+  f1ap->handle_message(f1setup_msg);
+
+  // The DU processor receives all 8 PLMNs of the cell, in order.
+  ASSERT_EQ(du_processor_notifier.last_f1_setup_request_msg.gnb_du_served_cells_list.size(), 1);
+  const std::vector<plmn_identity>& served_plmns =
+      du_processor_notifier.last_f1_setup_request_msg.gnb_du_served_cells_list[0].served_cell_info.served_plmns;
+  std::vector<plmn_identity> expected_plmns = {cell.plmn_id};
+  expected_plmns.insert(expected_plmns.end(), cell.additional_plmns.begin(), cell.additional_plmns.end());
+  ASSERT_EQ(served_plmns, expected_plmns);
+  ASSERT_EQ(asn1::f1ap::f1ap_elem_procs_o::successful_outcome_c::types_opts::options::f1_setup_resp,
+            f1ap_pdu_notifier.last_f1ap_msg.pdu.successful_outcome().value.type());
+}
+
 /// Test the f1 setup failure.
 TEST_F(f1ap_cu_test, when_f1_setup_request_invalid_then_reject_du)
 {
@@ -152,6 +187,56 @@ TEST_F(f1ap_cu_test, when_f1_setup_request_invalid_then_reject_du)
             f1ap_pdu_notifier.last_f1ap_msg.pdu.type());
   ASSERT_EQ(asn1::f1ap::f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::f1_setup_fail,
             f1ap_pdu_notifier.last_f1ap_msg.pdu.unsuccessful_outcome().value.type());
+}
+
+/// Test that a cell with an NR mode other than FDD or TDD, e.g. an NR-U cell, makes the F1 Setup fail.
+TEST_F(f1ap_cu_test, when_f1_setup_request_has_unsupported_nr_mode_then_reject_du)
+{
+  f1ap_message f1setup_msg = test_helpers::generate_f1_setup_request();
+  f1setup_msg.pdu.init_msg()
+      .value.f1_setup_request()
+      ->gnb_du_served_cells_list[0]
+      ->gnb_du_served_cells_item()
+      .served_cell_info.nr_mode_info.set_choice_ext();
+
+  f1ap->handle_message(f1setup_msg);
+
+  // The request does not reach the DU processor, and the DU is rejected.
+  ASSERT_TRUE(du_processor_notifier.last_f1_setup_request_msg.gnb_du_served_cells_list.empty());
+  ASSERT_EQ(asn1::f1ap::f1ap_pdu_c::types_opts::options::unsuccessful_outcome,
+            f1ap_pdu_notifier.last_f1ap_msg.pdu.type());
+  ASSERT_EQ(asn1::f1ap::f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::f1_setup_fail,
+            f1ap_pdu_notifier.last_f1ap_msg.pdu.unsuccessful_outcome().value.type());
+}
+
+/// Test that a cell with an NR mode other than FDD or TDD is left out of a gNB-DU Configuration Update.
+TEST_F(f1ap_cu_test, when_du_config_update_adds_cell_with_unsupported_nr_mode_then_cell_is_left_out)
+{
+  f1ap_message f1setup_msg                 = test_helpers::generate_f1_setup_request();
+  du_processor_notifier.next_du_setup_resp = create_du_setup_result_accept(f1setup_msg);
+  f1ap->handle_message(f1setup_msg);
+
+  test_helpers::served_cell_item_info supported_cell;
+  supported_cell.nci = nr_cell_identity::create(gnb_id_t{411, 22}, 1U).value();
+  supported_cell.pci = 1;
+  test_helpers::served_cell_item_info unsupported_cell;
+  unsupported_cell.nci = nr_cell_identity::create(gnb_id_t{411, 22}, 2U).value();
+  unsupported_cell.pci = 2;
+  f1ap_message cfg_upd_msg =
+      test_helpers::generate_gnb_du_configuration_update(int_to_gnb_du_id(0x11), {supported_cell, unsupported_cell});
+  cfg_upd_msg.pdu.init_msg()
+      .value.gnb_du_cfg_upd()
+      ->served_cells_to_add_list[1]
+      ->served_cells_to_add_item()
+      .served_cell_info.nr_mode_info.set_choice_ext();
+
+  f1ap->handle_message(cfg_upd_msg);
+
+  // Only the supported cell reaches the DU processor.
+  ASSERT_TRUE(du_processor_notifier.last_du_config_update_msg.has_value());
+  ASSERT_EQ(du_processor_notifier.last_du_config_update_msg->served_cells_to_add.size(), 1);
+  ASSERT_EQ(du_processor_notifier.last_du_config_update_msg->served_cells_to_add[0].served_cell_info.nr_cgi.nci,
+            supported_cell.nci);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////
@@ -277,8 +362,7 @@ TEST_F(f1ap_cu_test, when_f1_removal_request_received_then_f1_removal_response_i
   f1ap_message removal_request = {};
   removal_request.pdu.set_init_msg();
   removal_request.pdu.init_msg().load_info_obj(ASN1_F1AP_ID_F1_REMOVAL);
-  removal_request.pdu.init_msg().value.f1_removal_request()->resize(1);
-  (*removal_request.pdu.init_msg().value.f1_removal_request())[0]->transaction_id() = 0;
+  removal_request.pdu.init_msg().value.f1_removal_request()->transaction_id = 5;
 
   // Pass message to F1AP.
   f1ap->handle_message(removal_request);
@@ -286,4 +370,35 @@ TEST_F(f1ap_cu_test, when_f1_removal_request_received_then_f1_removal_response_i
   ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.type().value, asn1::f1ap::f1ap_pdu_c::types::successful_outcome);
   ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.successful_outcome().value.type().value,
             asn1::f1ap::f1ap_elem_procs_o::successful_outcome_c::types::f1_removal_resp);
+  ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.successful_outcome().value.f1_removal_resp()->transaction_id, 5);
+}
+
+TEST_F(f1ap_cu_test, when_f1_removal_request_without_transaction_id_received_then_decoding_fails)
+{
+  // F1 Removal Request with an empty IE container.
+  const uint8_t rx_msg[] = {0x00, 0x1a, 0x00, 0x03, 0x00, 0x00, 0x00};
+  byte_buffer   buffer   = byte_buffer::create(rx_msg).value();
+
+  f1ap_message   rx_removal_request = {};
+  asn1::cbit_ref bref(buffer);
+  ASSERT_NE(asn1::unpack(rx_removal_request.pdu, bref), asn1::OCUDUASN_SUCCESS);
+}
+
+TEST_F(f1ap_cu_test, redcap_initial_ul_rrc_identity_reaches_ue_creation)
+{
+  auto  msg     = test_helpers::generate_init_ul_rrc_message_transfer(int_to_gnb_du_ue_f1ap_id(41255));
+  auto& initial = msg.pdu.init_msg().value.init_ul_rrc_msg_transfer();
+  initial->nr_red_cap_ue_ind_present = true;
+  initial->nr_red_cap_ue_ind         = nr_red_cap_ue_ind_opts::true_value;
+  f1ap->handle_message(msg);
+  ASSERT_EQ(f1ap->get_nof_ues(), 1);
+  EXPECT_TRUE(du_processor_notifier.last_ue_creation_msg.is_redcap);
+}
+
+TEST_F(f1ap_cu_test, absent_redcap_indication_keeps_ordinary_ue_creation)
+{
+  auto msg = test_helpers::generate_init_ul_rrc_message_transfer(int_to_gnb_du_ue_f1ap_id(41255));
+  f1ap->handle_message(msg);
+  ASSERT_EQ(f1ap->get_nof_ues(), 1);
+  EXPECT_FALSE(du_processor_notifier.last_ue_creation_msg.is_redcap);
 }

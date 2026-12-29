@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -51,8 +52,8 @@ public:
   void rem_ue(du_ue_index_t ue_index);
 
   /// Called to save DL and UL newTx grants allocated to UEs in the given slot.
-  void save_dl_newtx_grants(span<const dl_msg_alloc> dl_grants);
-  void save_ul_newtx_grants(span<const ul_sched_info> ul_grants);
+  void save_dl_newtx_grants(pdu_span<dl_msg_alloc> dl_grants);
+  void save_ul_newtx_grants(pdu_span<ul_sched_info> ul_grants);
 
   ue_history operator[](du_ue_index_t ue_index) const { return {*this, ue_row_ids[ue_index]}; }
 
@@ -94,15 +95,24 @@ public:
   unsigned estimate_max_ul_tbs(const ue_cell& ue_cc) const;
 
 private:
-  static constexpr size_t MAX_NOF_LAYERS = 4;
+  static constexpr size_t MAX_NOF_LAYERS  = 4;
+  static constexpr size_t NOF_MCS_INDEXES = sch_mcs_index::max() + 1;
 
-  /// Cached reference to TBS calculator configuration.
-  const tbs_calculator_configuration dl_tbs_cfg_ref;
-  const tbs_calculator_configuration ul_tbs_cfg_ref;
+  static constexpr size_t NOF_DL_MCS_TABLES = 4;
+  static constexpr size_t NOF_UL_MCS_TABLES = 3;
 
-  /// Number of DMRS resource blocks per number of layers.
-  static_vector<uint8_t, MAX_NOF_LAYERS> dl_dmrs_rbs_per_nof_layers;
-  static_vector<uint8_t, MAX_NOF_LAYERS> ul_dmrs_rbs_per_nof_layers;
+  /// Maximum TBS in bytes, indexed by number of layers minus one and MCS index.
+  using max_tbs_table = std::array<std::array<unsigned, NOF_MCS_INDEXES>, MAX_NOF_LAYERS>;
+
+  /// Fills the maximum DL TBS of every PDSCH MCS table.
+  void build_dl_max_tbs(const cell_configuration& cell_cfg);
+  /// Fills the maximum UL TBS of every PUSCH MCS table and transform precoding mode.
+  void build_ul_max_tbs(const cell_configuration& cell_cfg);
+
+  /// Maximum DL TBS per PDSCH MCS table.
+  std::array<max_tbs_table, NOF_DL_MCS_TABLES> dl_max_tbs{};
+  /// Maximum UL TBS per PUSCH MCS table and use of transform precoding.
+  std::array<std::array<max_tbs_table, 2>, NOF_UL_MCS_TABLES> ul_max_tbs{};
 };
 
 /// Time-domain QoS-aware scheduler policy.
@@ -123,9 +133,9 @@ public:
                                 slot_point               pusch_slot,
                                 span<ue_newtx_candidate> ue_candidates) override;
 
-  void save_dl_newtx_grants(span<const dl_msg_alloc> dl_grants) override;
+  void save_dl_newtx_grants(pdu_span<dl_msg_alloc> dl_grants) override;
 
-  void save_ul_newtx_grants(span<const ul_sched_info> ul_grants) override;
+  void save_ul_newtx_grants(pdu_span<ul_sched_info> ul_grants) override;
 
 private:
   // Value used to flag that the UE cannot be allocated in a given slot.

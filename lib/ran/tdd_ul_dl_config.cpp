@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/ran/tdd/tdd_ul_dl_config.h"
+#include "ocudu/ran/time/radio_frame_constants.h"
 
 using namespace ocudu;
 
@@ -137,4 +139,22 @@ std::optional<unsigned> ocudu::find_next_tdd_full_ul_slot(const tdd_ul_dl_config
     }
   }
   return ret;
+}
+
+std::vector<unsigned> ocudu::get_ul_slot_offsets(const std::optional<tdd_ul_dl_config_common>& cfg,
+                                                 unsigned                                      period_slots,
+                                                 ofdm_symbol_range                             syms,
+                                                 cyclic_prefix                                 cp)
+{
+  std::vector<unsigned> offsets;
+  offsets.reserve(period_slots);
+  for (unsigned offset = 0; offset != period_slots; ++offset) {
+    if (cfg.has_value()) {
+      if (not get_active_tdd_ul_symbols(*cfg, offset, cp).contains(syms)) {
+        continue;
+      }
+    }
+    offsets.push_back(offset);
+  }
+  return offsets;
 }

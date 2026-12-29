@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,8 +20,8 @@ struct bwp_downlink_dedicated;
 
 /// \brief Determines the default PDSCH time-domain resource allocation A.
 ///
-/// The time domain allocation configuration is described in TS38.214 Table 5.1.2.1.1-2 for normal cyclic prefix and
-/// TS38.214 Table 5.1.2.1.1-3 for extended cyclic prefix.
+/// The time domain allocation configuration is described in TS 38.214 Table 5.1.2.1.1-2 for normal cyclic prefix and
+/// TS 38.214 Table 5.1.2.1.1-3 for extended cyclic prefix.
 ///
 /// \param[in] cp        Cyclic prefix.
 /// \param[in] row_index Row index.
@@ -37,18 +38,6 @@ pdsch_default_time_allocation_default_A_get(cyclic_prefix cp, unsigned row_index
 /// \return A list of valid PDSCH time-domain allocation configurations to choose from.
 span<const pdsch_time_domain_resource_allocation>
 pdsch_default_time_allocations_default_A_table(cyclic_prefix cp, dmrs_typeA_position dmrs_pos);
-
-/// \brief Determines the time domain resource allocation table to be used for PDSCH as per TS 38.214, clause 5.1.2.1.1.
-///
-/// \param[in] ss_cfg Search Space configuration.
-/// \param[in] active_bwp_dl_common Active DL BWP common configuration.
-/// \param[in] active_bwp_dl_ded Active DL BWP UE-dedicated configuration.
-/// \param[in] dmrs_typeA_pos DM-RS for mapping Type A position.
-/// \return A list of valid PDSCH time-domain allocation configurations to choose from.
-span<const pdsch_time_domain_resource_allocation>
-get_c_rnti_pdsch_time_domain_list(const search_space_configuration& ss_cfg,
-                                  const sched_bwp_config&           active_bwp,
-                                  dmrs_typeA_position               dmrs_typeA_pos);
 
 /// \brief Determines the time domain resource allocation table to be used for PDSCH scheduled with SI-RNTI Type0 common
 /// as per TS 38.214, clause 5.1.2.1.1-1.

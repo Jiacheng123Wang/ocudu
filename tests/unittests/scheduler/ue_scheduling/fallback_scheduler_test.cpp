@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -166,7 +167,7 @@ protected:
 
     bench->fallback_sched.run_slot(bench->res_grid);
 
-    result_logger.on_scheduler_result(bench->res_grid[0].result);
+    result_logger.on_scheduler_result(bench->res_grid[0].result_reader());
 
     // Check sched result consistency.
     test_scheduler_result_consistency(bench->cell_cfg, bench->res_grid);
@@ -206,45 +207,49 @@ protected:
 
   bool ue_is_allocated_pdcch(const ue& u)
   {
-    return std::any_of(bench->res_grid[0].result.dl.dl_pdcchs.begin(),
-                       bench->res_grid[0].result.dl.dl_pdcchs.end(),
-                       [&u](const pdcch_dl_information& pdcch) { return pdcch.ctx.rnti == u.crnti; });
+    const auto dl_pdcchs = bench->res_grid[0].result_reader().dl().dl_pdcchs();
+    return std::any_of(dl_pdcchs.begin(), dl_pdcchs.end(), [&u](const pdcch_dl_information& pdcch) {
+      return pdcch.ctx.rnti == u.crnti;
+    });
   }
 
   const pdcch_dl_information* get_ue_allocated_pdcch(const ue& u)
   {
-    const auto* it = std::find_if(bench->res_grid[0].result.dl.dl_pdcchs.begin(),
-                                  bench->res_grid[0].result.dl.dl_pdcchs.end(),
-                                  [&u](const pdcch_dl_information& pdcch) { return pdcch.ctx.rnti == u.crnti; });
-    return it == bench->res_grid[0].result.dl.dl_pdcchs.end() ? nullptr : it;
+    const auto dl_pdcchs = bench->res_grid[0].result_reader().dl().dl_pdcchs();
+    const auto it        = std::find_if(dl_pdcchs.begin(), dl_pdcchs.end(), [&u](const pdcch_dl_information& pdcch) {
+      return pdcch.ctx.rnti == u.crnti;
+    });
+    return it == dl_pdcchs.end() ? nullptr : &*it;
   }
 
   bool ue_is_allocated_pdsch(const ue& u)
   {
-    return std::any_of(bench->res_grid[0].result.dl.ue_grants.begin(),
-                       bench->res_grid[0].result.dl.ue_grants.end(),
-                       [&u](const dl_msg_alloc& grant) { return grant.pdsch_cfg.rnti == u.crnti; });
+    const auto ue_grants = bench->res_grid[0].result_reader().dl().ue_grants();
+    return std::any_of(ue_grants.begin(), ue_grants.end(), [&u](const dl_msg_alloc& grant) {
+      return grant.pdsch_cfg.rnti == u.crnti;
+    });
   }
 
   bool ue_is_allocated_pusch(const ue& u)
   {
-    return std::any_of(bench->res_grid[0].result.ul.puschs.begin(),
-                       bench->res_grid[0].result.ul.puschs.end(),
-                       [&u](const ul_sched_info& grant) { return grant.pusch_cfg.rnti == u.crnti; });
+    const auto puschs = bench->res_grid[0].result_reader().ul().puschs();
+    return std::any_of(
+        puschs.begin(), puschs.end(), [&u](const ul_sched_info& grant) { return grant.pusch_cfg.rnti == u.crnti; });
   }
 
   const dl_msg_alloc* get_ue_allocated_pdsch(const ue& u)
   {
-    const auto* it = std::find_if(bench->res_grid[0].result.dl.ue_grants.begin(),
-                                  bench->res_grid[0].result.dl.ue_grants.end(),
-                                  [&u](const dl_msg_alloc& grant) { return grant.pdsch_cfg.rnti == u.crnti; });
+    const auto ue_grants = bench->res_grid[0].result_reader().dl().ue_grants();
+    const auto it        = std::find_if(ue_grants.begin(), ue_grants.end(), [&u](const dl_msg_alloc& grant) {
+      return grant.pdsch_cfg.rnti == u.crnti;
+    });
 
-    return it == bench->res_grid[0].result.dl.ue_grants.end() ? nullptr : it;
+    return it == ue_grants.end() ? nullptr : &*it;
   }
 
   bool ue_is_allocated_pucch(const ue& u)
   {
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     return std::any_of(pucchs.begin(), pucchs.end(), [&u](const auto& pucch) { return pucch.crnti == u.crnti; });
   }
 
@@ -255,7 +260,7 @@ protected:
     // Fetch PDSCH resource grid allocators.
     const cell_slot_resource_allocator& pdsch_alloc = bench->res_grid[0];
     // Search for PDSCH UE grant.
-    for (const auto& grant : pdsch_alloc.result.dl.ue_grants) {
+    for (const auto& grant : pdsch_alloc.result_reader().dl().ue_grants()) {
       if (grant.pdsch_cfg.rnti != u.crnti) {
         continue;
       }
@@ -276,10 +281,6 @@ protected:
     ue_create_req.crnti              = tc_rnti;
     ue_create_req.ue_index           = ue_index;
     ue_create_req.starts_in_fallback = true;
-    if (enable_pusch_transform_precoding) {
-      ue_create_req.cfg.cells.value()[0].serv_cell_cfg.ul_config.value().init_ul_bwp.pusch_cfg.value().trans_precoder =
-          pusch_config::transform_precoder::enabled;
-    }
     if (msg3_rx_slot.valid()) {
       ue_create_req.ul_ccch_slot_rx = msg3_rx_slot;
     }
@@ -298,9 +299,6 @@ protected:
       bench->ue_db[ue_idx].handle_dl_mac_ce_indication(dl_mac_ce_indication{ue_idx, lcid_dl_sch_t::UE_CON_RES_ID});
       bench->fallback_sched.handle_conres_indication(ue_idx);
     }
-
-    // Notify scheduler of DL buffer state.
-    bench->fallback_sched.handle_dl_buffer_state_indication(ue_idx);
   }
 
   void push_buffer_state_to_ul_ue(du_ue_index_t ue_idx, slot_point sl, unsigned buffer_size)
@@ -314,18 +312,12 @@ protected:
     msg.reported_lcgs.emplace_back(ul_bsr_lcg_report{.lcg_id = uint_to_lcg_id(0U), .nof_bytes = buffer_size});
 
     bench->ue_db[ue_idx].handle_bsr_indication(msg);
-
-    // Notify scheduler of UL buffer status report.
-    bench->fallback_sched.handle_ul_bsr_indication(ue_idx, msg);
   }
 
   void generate_sr_for_ue(du_ue_index_t ue_idx, slot_point sl)
   {
     // Notification from upper layers of UL .
     bench->ue_db[ue_idx].handle_sr_indication(current_slot);
-
-    // Notify scheduler of SR.
-    bench->fallback_sched.handle_sr_indication(ue_idx);
   }
 
   unsigned get_srb0_pending_bytes(du_ue_index_t ue_idx)
@@ -436,7 +428,7 @@ TEST_P(fallback_scheduler_tester, successfully_allocated_resources_for_srb1_pdu_
   for (unsigned sl_idx = 0; sl_idx < bench->max_test_run_slots_per_ue * (1U << current_slot.numerology()); sl_idx++) {
     run_slot();
     // If the UE is allocated a PUCCH, then assume it has acked the ConRes.
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     if (std::any_of(pucchs.begin(), pucchs.end(), [&test_ue](const pucch_info& pucch) {
           return pucch.crnti == test_ue.crnti and pucch.uci_bits.harq_ack_nof_bits != 0 and
                  pucch.format() == ocudu::pucch_format::FORMAT_1;
@@ -565,7 +557,7 @@ TEST_P(fallback_scheduler_tester, conres_and_msg4_scheduled_scheduled_over_diffe
     run_slot();
 
     // If PUCCH is allocated, set the Contention Resolution complete for the UE.
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     bool con_res_pucch_allocated  = std::any_of(pucchs.begin(), pucchs.end(), [&test_ue](const pucch_info& pucch) {
       return pucch.crnti == test_ue.crnti and pucch.uci_bits.harq_ack_nof_bits == 1U;
     });
@@ -1453,7 +1445,7 @@ TEST_P(fallback_scheduler_srb1_segmentation, test_scheduling_srb1_segmentation)
 
   for (auto& tester : ues_testers) {
     ASSERT_EQ(0, tester.missing_retx);
-    ASSERT_FALSE(tester.test_ue.logical_channels().has_dl_pending_bytes())
+    ASSERT_FALSE(tester.test_ue.logical_channels().has_fallback_dl_pending_bytes())
         << fmt::format("UE {} has still pending DL bytes", tester.test_ue.ue_index);
   }
 }
@@ -1485,6 +1477,8 @@ protected:
   {
     auto msg = sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
     msg.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common->msg3_transform_precoder = enable_pusch_transform_precoding;
+    // The UEs with dedicated configuration use the transform precoding of the cell.
+    msg.rrm.pusch.transform_precoding_enabled = enable_pusch_transform_precoding;
     setup_sched(config_helpers::make_default_scheduler_expert_config(), msg);
   }
 
@@ -1600,6 +1594,8 @@ protected:
   {
     auto msg = sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
     msg.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common->msg3_transform_precoder = enable_pusch_transform_precoding;
+    // The UEs with dedicated configuration use the transform precoding of the cell.
+    msg.rrm.pusch.transform_precoding_enabled = enable_pusch_transform_precoding;
     setup_sched(config_helpers::make_default_scheduler_expert_config(), msg);
     slot_generate_srb_traffic =
         slot_point{to_numerology_value(bench->cell_cfg.params.dl_cfg_common.init_dl_bwp.generic_params.scs),
@@ -1625,8 +1621,8 @@ TEST_P(ul_fallback_sched_tester_sr_indication, when_gnb_receives_sr_ind_ue_gets_
   for (unsigned sl = 1; sl < MAX_TEST_RUN_SLOTS; ++sl) {
     run_slot();
 
-    auto& puschs   = bench->res_grid[0].result.ul.puschs;
-    auto* pusch_it = std::find_if(puschs.begin(), puschs.end(), [rnti = ue.crnti](const ul_sched_info& pusch) {
+    const auto puschs   = bench->res_grid[0].result_reader().ul().puschs();
+    auto       pusch_it = std::find_if(puschs.begin(), puschs.end(), [rnti = ue.crnti](const ul_sched_info& pusch) {
       return pusch.pusch_cfg.rnti == rnti;
     });
     if (pusch_it != puschs.end()) {
@@ -1665,6 +1661,31 @@ protected:
   const unsigned MAX_TEST_RUN_SLOTS = 50;
 };
 
+TEST_F(fallback_sched_ue_w_out_pucch_cfg, oldest_conres_ce_is_scheduled_first)
+{
+  // UE 1 sent its Msg3 before UE 0, so its ConRes CE is older.
+  const du_ue_index_t newer_ue_idx = to_du_ue_index(0);
+  const du_ue_index_t older_ue_idx = to_du_ue_index(1);
+  ASSERT_TRUE(add_ue(to_rnti(0x4601), newer_ue_idx, false, current_slot));
+  ASSERT_TRUE(add_ue(to_rnti(0x4602), older_ue_idx, false, current_slot - 2));
+  for (du_ue_index_t ue_idx : {newer_ue_idx, older_ue_idx}) {
+    bench->ue_db[ue_idx].handle_dl_mac_ce_indication(dl_mac_ce_indication{ue_idx, lcid_dl_sch_t::UE_CON_RES_ID});
+    bench->fallback_sched.handle_conres_indication(ue_idx);
+  }
+
+  // Order in which the UEs got their first PDSCH.
+  std::vector<du_ue_index_t> pdsch_order;
+  for (unsigned i = 0; i != MAX_TEST_RUN_SLOTS and pdsch_order.size() < 2; ++i) {
+    run_slot();
+    for (const dl_msg_alloc& grant : bench->res_grid[0].result_reader().dl().ue_grants()) {
+      if (std::find(pdsch_order.begin(), pdsch_order.end(), grant.context.ue_index) == pdsch_order.end()) {
+        pdsch_order.push_back(grant.context.ue_index);
+      }
+    }
+  }
+  ASSERT_EQ(pdsch_order, (std::vector<du_ue_index_t>{older_ue_idx, newer_ue_idx}));
+}
+
 TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_srb0_is_retx_ed_only_pucch_common_is_scheduled)
 {
   add_ue(to_rnti(0x4601), to_du_ue_index(0), true);
@@ -1685,7 +1706,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_srb0_is_retx_ed_only_pucch_common
     }
 
     // If PUCCH is detected, then it must be 1 grant only (PUCCH common).
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     if (not pucchs.empty()) {
       srb_transmitted              = true;
       const auto* const pucch_srb0 = std::find_if(
@@ -1725,7 +1746,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_reconf_is_after_reest_both_common
   bench->fallback_sched.handle_conres_indication(u.ue_index);
   for (unsigned i = 0; i != MAX_TEST_RUN_SLOTS; ++i) {
     run_slot();
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     const auto pucch_common = std::find_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
       return pucch.crnti == rnti and pucch.uci_bits.harq_ack_nof_bits > 0;
     });
@@ -1755,7 +1776,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_reconf_is_after_reest_both_common
     }
 
     // If PUCCH is detected, then it must be 1 grant only (PUCCH common).
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     if (not pucchs.empty()) {
       srb_transmitted = true;
       ASSERT_EQ(2, std::count_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
@@ -1809,7 +1830,7 @@ TEST_F(fallback_sched_ue_w_out_pucch_cfg, when_srb1_is_scheduled_with_crnti_both
     }
 
     // If PUCCH is detected, then it must be 1 grant only (PUCCH common).
-    span<const pucch_info> pucchs = bench->res_grid[0].result.ul.pucchs.unsorted();
+    span<const pucch_info> pucchs = bench->res_grid[0].result_reader().ul().pucchs().unsorted();
     if (not pucchs.empty()) {
       srb_transmitted = true;
       ASSERT_EQ(2, std::count_if(pucchs.begin(), pucchs.end(), [rnti = u.crnti](const pucch_info& pucch) {
@@ -1927,4 +1948,80 @@ TEST_F(fallback_sched_beam_test, ue_not_tracked_by_the_ra_scheduler_uses_the_def
   const pdcch_dl_information* pdcch = get_ue_allocated_pdcch(test_ue);
   ASSERT_NE(pdcch, nullptr) << "No PDCCH scheduling the ConRes CE was found";
   ASSERT_FALSE(std::holds_alternative<beam_identifier>(pdcch->ctx.precoding_and_beamforming));
+}
+
+/// Fixture with a single fallback DCI per slot, which makes the scheduling priority observable.
+class fallback_sched_conres_priority_test : public base_fallback_tester, public ::testing::Test
+{
+protected:
+  fallback_sched_conres_priority_test() : base_fallback_tester(duplex_mode::FDD, false)
+  {
+    auto cell_req = create_custom_cell_config_request(0);
+    cell_req.ran.dl_cfg_common.init_dl_bwp.pdcch_common.search_spaces[1].set_non_ss0_nof_candidates({0, 0, 1, 0, 0});
+    setup_sched(create_expert_config(max_msg4_mcs_index), cell_req);
+  }
+
+  void add_conres_ue(du_ue_index_t ue_index)
+  {
+    ASSERT_TRUE(add_ue(to_rnti(0x4601 + static_cast<uint16_t>(ue_index)), ue_index, false, current_slot));
+  }
+
+  static constexpr sch_mcs_index max_msg4_mcs_index = 8;
+  static constexpr unsigned      MAC_SRB_SDU_SIZE   = 101;
+  static constexpr unsigned      MAX_TEST_RUN_SLOTS = 200;
+};
+
+TEST_F(fallback_sched_conres_priority_test, when_conres_ce_retx_and_new_conres_ce_compete_then_new_conres_ce_goes_first)
+{
+  const du_ue_index_t retx_ue_index   = to_du_ue_index(0);
+  const du_ue_index_t new_tx_ue_index = to_du_ue_index(1);
+  add_conres_ue(retx_ue_index);
+  add_conres_ue(new_tx_ue_index);
+  push_buffer_state_to_dl_ue(retx_ue_index, current_slot, MAC_SRB_SDU_SIZE, true);
+
+  // NACK the first ConRes CE tx, leaving it pending for retx, and make a new ConRes CE pending at the same time.
+  ue&  retx_ue   = get_ue(retx_ue_index);
+  bool nack_sent = false;
+  for (unsigned i = 0; i != MAX_TEST_RUN_SLOTS and not nack_sent; ++i) {
+    run_slot();
+    std::optional<dl_harq_process_handle> h_dl = retx_ue.get_pcell().harqs.find_dl_harq_waiting_ack(current_slot, 0);
+    if (h_dl.has_value()) {
+      ASSERT_TRUE(h_dl->dl_ack_info(mac_harq_ack_report_status::nack, std::nullopt));
+      nack_sent = true;
+    }
+  }
+  ASSERT_TRUE(nack_sent);
+  push_buffer_state_to_dl_ue(new_tx_ue_index, current_slot, MAC_SRB_SDU_SIZE, true);
+
+  run_slot();
+  ASSERT_TRUE(ue_is_allocated_pdcch(get_ue(new_tx_ue_index))) << "The new ConRes CE must take the only DCI";
+  ASSERT_FALSE(ue_is_allocated_pdcch(retx_ue));
+}
+
+TEST_F(fallback_sched_conres_priority_test, srb1_newtxs_are_scheduled_in_order_of_arrival)
+{
+  const std::vector<du_ue_index_t> ue_indexes = {
+      to_du_ue_index(0), to_du_ue_index(1), to_du_ue_index(2), to_du_ue_index(3)};
+  for (du_ue_index_t ue_idx : ue_indexes) {
+    add_conres_ue(ue_idx);
+    bench->handle_conres_completed(ue_idx);
+  }
+
+  // The SRB1 data arrives in decreasing order of UE index.
+  const std::vector<du_ue_index_t> arrival_order(ue_indexes.rbegin(), ue_indexes.rend());
+  for (du_ue_index_t ue_idx : arrival_order) {
+    push_buffer_state_to_dl_ue(ue_idx, current_slot, MAC_SRB_SDU_SIZE, false, false);
+  }
+
+  // Order in which the UEs got their first PDSCH.
+  std::vector<du_ue_index_t> pdsch_order;
+  for (unsigned i = 0; i != MAX_TEST_RUN_SLOTS and pdsch_order.size() < ue_indexes.size(); ++i) {
+    run_slot();
+    for (const dl_msg_alloc& grant : bench->res_grid[0].result_reader().dl().ue_grants()) {
+      if (std::find(pdsch_order.begin(), pdsch_order.end(), grant.context.ue_index) == pdsch_order.end()) {
+        pdsch_order.push_back(grant.context.ue_index);
+      }
+    }
+  }
+  ASSERT_EQ(pdsch_order, arrival_order);
 }

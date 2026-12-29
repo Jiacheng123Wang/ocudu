@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -33,6 +34,8 @@ public:
   void stop() override {}
 
   void attach_cu_cp(cu_cp_xnc_handler& xnc_handler_) override { xnc_handler = &xnc_handler_; }
+
+  bool listen() override { return true; }
 
   std::optional<uint16_t> get_listen_port() const override { return std::nullopt; }
 

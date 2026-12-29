@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ocudu/adt/circular_array.h"
+#include "ocudu/adt/static_vector.h"
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/ran/pucch/pucch_uci_bits.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/scheduler/config/pucch_resource_builder_params.h"
-#include "ocudu/scheduler/config/ue_bwp_config.h"
 #include "ocudu/scheduler/resource_grid_util.h"
 #include "ocudu/support/math/exponential_averager.h"
 #include <optional>
@@ -18,6 +19,7 @@
 namespace ocudu {
 
 class ue_cell_configuration;
+struct pucch_info;
 
 /// \brief Closed-loop PUCCH power controller for a given UE.
 ///
@@ -42,6 +44,9 @@ public:
                                   bool            intraslot_freq_hopping,
                                   bool            pi_2_bpsk       = false,
                                   bool            additional_dmrs = false);
+
+  /// Save the PUCCH power control parameters of a scheduled PUCCH grant.
+  void update_pucch_pw_ctrl_state(slot_point slot, const pucch_info& pucch);
 
   /// Compute the TPC command for the PUCCH with the objective set to reach the target SINR for Format 0/2/3. This
   /// function doesn't consider FOrmat 1 and 4 for closed-loop power control based on target SINR.
@@ -69,7 +74,6 @@ private:
   const bool                           enable_cl_pw_control;
   const rnti_t                         rnti;
   const pucch_resource_builder_params& res_params;
-  const ue_pucch_config&               ue_pucch_cfg;
   const float                          target_sinr_dB_01;
   const float                          target_sinr_dB_234;
 

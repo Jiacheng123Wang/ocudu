@@ -1,17 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "ocudu/adt/byte_buffer.h"
 #include "ocudu/ran/cu_cp_cell_configuration.h"
 #include "ocudu/ran/du_cell_index.h"
 #include "ocudu/ran/nr_band.h"
-#include "ocudu/ran/nr_cgi.h"
 #include "ocudu/ran/ntn_location_mapping.h"
-#include "ocudu/ran/pci.h"
-#include "ocudu/ran/tac.h"
 
 namespace ocudu::ocucp {
 

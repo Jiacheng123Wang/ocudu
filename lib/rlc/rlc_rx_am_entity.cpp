@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,28 +9,29 @@
 
 using namespace ocudu;
 
-rlc_rx_am_entity::rlc_rx_am_entity(gnb_du_id_t                       gnb_du_id,
-                                   du_ue_index_t                     ue_index,
-                                   rb_id_t                           rb_id,
-                                   const rlc_rx_am_config&           config,
-                                   rlc_rx_upper_layer_data_notifier& upper_dn_,
-                                   rlc_bearer_metrics_collector&     metrics_coll_,
-                                   rlc_pcap&                         pcap_,
-                                   task_executor&                    ue_executor_,
-                                   timer_manager&                    timers,
-                                   rlc_drb_am_rx_window_seg_pool&    window_seg_pool) :
-  rlc_rx_entity(gnb_du_id, ue_index, rb_id, upper_dn_, metrics_coll_, pcap_, ue_executor_, timers),
+rlc_rx_am_entity::rlc_rx_am_entity(gnb_du_id_t                          gnb_du_id,
+                                   du_ue_index_t                        ue_index,
+                                   rb_id_t                              rb_id_,
+                                   const rlc_rx_am_config&              config,
+                                   rlc_rx_upper_layer_data_notifier&    upper_dn_,
+                                   rlc_rx_upper_layer_control_notifier& upper_cn_,
+                                   rlc_bearer_metrics_collector&        metrics_coll_,
+                                   rlc_pcap&                            pcap_,
+                                   task_executor&                       ue_executor_,
+                                   timer_manager&                       timers,
+                                   rlc_drb_am_rx_window_seg_pool&       window_seg_pool) :
+  rlc_rx_entity(gnb_du_id, ue_index, rb_id_, upper_dn_, metrics_coll_, pcap_, ue_executor_, timers),
   cfg(config),
   mod(cardinality(to_number(cfg.sn_field_length))),
   am_window_size(window_size(to_number(cfg.sn_field_length))),
   rx_window(logger, window_size(to_number(cfg.sn_field_length)), window_seg_pool),
-  status_buf({rlc_am_status_pdu(cfg.sn_field_length),
-              rlc_am_status_pdu(cfg.sn_field_length),
-              rlc_am_status_pdu(cfg.sn_field_length)}),
+  status_storage(rlc_am_status_pdu(cfg.sn_field_length)),
   status_prohibit_timer(ue_timer_factory.create_timer()),
   reassembly_timer(ue_timer_factory.create_timer()),
   ue_executor(ue_executor_),
-  pcap_context(ue_index, rb_id, config)
+  upper_cn(upper_cn_),
+  rb_id(rb_id_),
+  pcap_context(ue_index, rb_id_, config)
 {
   metrics.metrics_set_mode(rlc_mode::am);
 
@@ -50,24 +52,14 @@ rlc_rx_am_entity::rlc_rx_am_entity(gnb_du_id_t                       gnb_du_id,
   }
 
   // configure status report limits
-  if (cfg.max_sn_per_status.has_value()) {
-    uint32_t max_sn_per_status = cfg.max_sn_per_status.value();
-    ocudu_assert(max_sn_per_status <= window_size(to_number(cfg.sn_field_length)),
-                 "Cannot create RLC RX AM, max_sn_per_status exceeds window_size. {}",
-                 cfg);
-    ocudu_assert(max_sn_per_status > 0, "Cannot create RLC RX AM, max_sn_per_status must not be zero. {}", cfg);
-    max_nof_sn_per_status_report = max_sn_per_status;
-  } else {
-    max_nof_sn_per_status_report = window_size(to_number(cfg.sn_field_length));
-  }
+  ocudu_assert(cfg.max_sn_per_status > 0, "Cannot create RLC RX AM, max_sn_per_status must not be zero. {}", cfg);
+  ocudu_assert(cfg.max_sn_per_status <= window_size(to_number(cfg.sn_field_length)),
+               "Cannot create RLC RX AM, max_sn_per_status exceeds window_size. {}",
+               cfg);
+  max_nof_sn_per_status_report = cfg.max_sn_per_status;
 
-  // initialize cached status report
-  if (!std::atomic<rlc_am_status_pdu*>::is_always_lock_free) {
-    logger.log_error("The status PDU exchange is not lock free. TX real-time performance can be impaired.");
-  }
-  rlc_am_status_pdu& init_status_for_exchange = *status_for_exchange.load(std::memory_order_relaxed);
-  init_status_for_exchange.ack_sn             = st.rx_next_highest;
-  status_report_size.store(init_status_for_exchange.get_packed_size(), std::memory_order_relaxed);
+  ocudu_assert(
+      cfg.max_nof_stored_segments > 0, "Cannot create RLC RX AM, max_nof_stored_segments must not be zero. {}", cfg);
 
   logger.log_info("RLC AM configured. {}", cfg);
 }
@@ -111,14 +103,11 @@ void rlc_rx_am_entity::handle_data_pdu(byte_buffer_slice buf)
   bool status_requested = false;
   auto on_function_exit = make_scope_exit([&]() {
     logger.log_debug("Post-processing for AMD PDU: stored={} status_requested={}", stored, status_requested);
-    if (stored || status_requested) {
-      refresh_status_report();
-    }
     if (status_requested) {
-      do_status.store(true, std::memory_order_relaxed);
+      status_request_id++;
     }
     if (stored || status_requested) {
-      notify_status_report_changed();
+      handle_changed_status_report();
     }
   });
 
@@ -138,6 +127,9 @@ void rlc_rx_am_entity::handle_data_pdu(byte_buffer_slice buf)
   }
   // strip header, extract payload
   byte_buffer_slice payload = buf.make_slice(header_len, buf.length() - header_len);
+  if (not validate_segment_bounds(header.si, header.so, payload.length())) {
+    return;
+  }
 
   // Store the poll bit for later evaluation on_function_exit.
   // We do this before checking if the PDU is inside the RX window,
@@ -216,7 +208,7 @@ void rlc_rx_am_entity::handle_data_pdu(byte_buffer_slice buf)
       upper_dn.on_new_sdu(std::move(sdu.value()));
     }
     // Release all buffers of sdu_data; keep "fully_received == true" for correct construction of status report
-    sdu_info.sdu_data = {};
+    release_sdu_data(sdu_info);
 
     /*
      * - if x = RX_Highest_Status,
@@ -347,7 +339,8 @@ bool rlc_rx_am_entity::handle_full_data_sdu(const rlc_am_pdu_header& header, byt
     rx_sdu.time_of_arrival = std::chrono::steady_clock::now();
   }
 
-  // Store the full SDU and flag it as complete.
+  // Store the full SDU and flag it as complete. The full SDU supersedes any segments of this SDU received before.
+  release_sdu_data(rx_sdu);
   rx_sdu.sdu_data       = std::move(payload);
   rx_sdu.fully_received = true;
   rx_sdu.has_gap        = false;
@@ -363,6 +356,26 @@ bool rlc_rx_am_entity::handle_segment_data_sdu(const rlc_am_pdu_header& header, 
 
   // Log SDU segment reception
   logger.log_debug("RX SDU segment. payload_len={} {}", payload.length(), header);
+
+  // Limit the number of buffered segments to avoid depletion of byte_buffer pool.
+  if (nof_stored_segments >= cfg.max_nof_stored_segments) {
+    metrics.metrics_add_lost_pdus(1);
+    logger.log_warning("Maximum number of stored segments exceeded, triggering RLF. nof_stored_segments={} "
+                       "max_nof_stored_segments={} {}",
+                       nof_stored_segments,
+                       cfg.max_nof_stored_segments,
+                       header);
+    upper_cn.on_protocol_failure(rb_id);
+    return false;
+  }
+
+  // Store a copy of the segment to allow release of memory segments occupied by underlying transport block.
+  byte_buffer payload_copy;
+  if (not payload_copy.append(payload.view())) {
+    logger.log_warning("Dropped SDU segment, failed to copy payload. payload_len={} {}", payload.length(), header);
+    metrics.metrics_add_lost_pdus(1);
+    return false;
+  }
 
   // Add new SN to RX window if no segments have been received yet
   bool new_sdu_added = false;
@@ -383,7 +396,7 @@ bool rlc_rx_am_entity::handle_segment_data_sdu(const rlc_am_pdu_header& header, 
   rlc_rx_am_sdu_segment segment = {};
   segment.si                    = header.si;
   segment.so                    = header.so;
-  segment.payload               = std::move(payload);
+  segment.payload               = byte_buffer_slice{std::move(payload_copy)};
 
   // Store SDU segment. Sort by SO and check for duplicate bytes.
   bool stored = store_segment(rx_sdu, std::move(segment));
@@ -403,6 +416,8 @@ bool rlc_rx_am_entity::store_segment(rlc_rx_am_sdu_info& sdu_info, rlc_rx_am_sdu
   }
   rlc_rx_am_sdu_info::segment_set_t& segments    = std::get<rlc_rx_am_sdu_info::segment_set_t>(sdu_info.sdu_data);
   auto                               cur_segment = segments.begin();
+  // Remember the number of segments to update the count of stored segments when the new segment is inserted.
+  const size_t nof_segments_before = segments.size();
   while (cur_segment != segments.end()) {
     uint32_t cur_last_byte = cur_segment->so + cur_segment->payload.length() - 1;
     uint32_t new_last_byte = new_segment.so + new_segment.payload.length() - 1;
@@ -472,7 +487,17 @@ bool rlc_rx_am_entity::store_segment(rlc_rx_am_sdu_info& sdu_info, rlc_rx_am_sdu
   }
   // insert new segment as close as possible before current segment - this is faster than plain insert
   segments.insert(cur_segment, std::move(new_segment));
+  // account for the inserted segment and for segments that were removed because the new one covers them
+  nof_stored_segments = nof_stored_segments - nof_segments_before + segments.size();
   return true;
+}
+
+void rlc_rx_am_entity::release_sdu_data(rlc_rx_am_sdu_info& sdu_info)
+{
+  if (std::holds_alternative<rlc_rx_am_sdu_info::segment_set_t>(sdu_info.sdu_data)) {
+    nof_stored_segments -= std::get<rlc_rx_am_sdu_info::segment_set_t>(sdu_info.sdu_data).size();
+  }
+  sdu_info.sdu_data = {};
 }
 
 void rlc_rx_am_entity::update_segment_inventory(rlc_rx_am_sdu_info& rx_sdu) const
@@ -523,17 +548,19 @@ expected<byte_buffer_chain> rlc_rx_am_entity::reassemble_sdu(rlc_rx_am_sdu_info&
   }
 
   if (std::holds_alternative<byte_buffer_slice>(sdu_info.sdu_data)) {
-    // Handling for full SDU
+    // Handling for full SDU.
     byte_buffer_slice& payload = std::get<byte_buffer_slice>(sdu_info.sdu_data);
     if (!sdu.value().append(std::move(payload))) {
       logger.log_error("Failed to append segment in SDU buffer. sn={} {}", sn, sdu_info);
       return make_unexpected(default_error_t{});
     }
   } else if (std::holds_alternative<rlc_rx_am_sdu_info::segment_set_t>(sdu_info.sdu_data)) {
+    // Handling for segment set.
     rlc_rx_am_sdu_info::segment_set_t& segments = std::get<rlc_rx_am_sdu_info::segment_set_t>(sdu_info.sdu_data);
+    byte_buffer                        sdu_buf;
     for (const rlc_rx_am_sdu_segment& segm : segments) {
-      logger.log_debug("Chaining segment. sn={} so={} len={}", sn, segm.so, segm.payload.length());
-      if (!sdu.value().append(segm.payload.copy())) {
+      logger.log_debug("Appending segment. sn={} so={} len={}", sn, segm.so, segm.payload.length());
+      if (!sdu_buf.append(segm.payload)) {
         logger.log_error("Failed to append segment in SDU buffer. sn={} so={} len={} {}",
                          sn,
                          segm.so,
@@ -542,6 +569,11 @@ expected<byte_buffer_chain> rlc_rx_am_entity::reassemble_sdu(rlc_rx_am_sdu_info&
         return make_unexpected(default_error_t{});
       }
     }
+    if (!sdu.value().append(std::move(sdu_buf))) {
+      logger.log_error("Failed to store reassembled SDU in SDU buffer. sn={} {}", sn, sdu_info);
+      return make_unexpected(default_error_t{});
+    }
+
     logger.log_debug("Assembled SDU from segments. sn={} sdu_len={}", sn, sdu.value().length());
   } else {
     logger.log_error("Unhandled variant of sdu_data. sn={} {}", sn, sdu_info);
@@ -550,9 +582,35 @@ expected<byte_buffer_chain> rlc_rx_am_entity::reassemble_sdu(rlc_rx_am_sdu_info&
   return sdu;
 }
 
+void rlc_rx_am_entity::handle_changed_status_report()
+{
+  if (not pending_status_report_update) {
+    logger.log_debug("Triggering update of status report");
+    // Defer the update so that the RX window is visited only once for all PDUs that are handled in the same batch
+    pending_status_report_update = true;
+    if (not ue_executor.defer([this]() { update_status_report(); })) {
+      logger.log_warning("Failed to enqueue update of status report. Updating the status report synchronously.");
+      update_status_report();
+    }
+  } else {
+    logger.log_debug("Avoiding redundant update of status report");
+  }
+}
+
+void rlc_rx_am_entity::update_status_report()
+{
+  pending_status_report_update = false;
+  if (stopped) {
+    return;
+  }
+  refresh_status_report();
+  notify_status_report_changed();
+}
+
 void rlc_rx_am_entity::refresh_status_report()
 {
-  status_owned_by_writer->reset();
+  rlc_am_status_pdu& status_report = status_storage.write();
+  status_report.reset();
   /*
    * - for the RLC SDUs with SN such that RX_Next <= SN < RX_Highest_Status that has not been completely
    *   received yet, in increasing SN order of RLC SDUs and increasing byte segment order within RLC SDUs,
@@ -576,7 +634,7 @@ void rlc_rx_am_entity::refresh_status_report()
         nack.nack_sn = i;
         nack.has_so  = false;
         logger.log_debug("Adding nack={}.", nack);
-        status_owned_by_writer->push_nack(nack);
+        status_report.push_nack(nack);
       } else if (not rx_window[i].fully_received) {
         ocudu_assert(std::holds_alternative<rlc_rx_am_sdu_info::segment_set_t>(rx_window[i].sdu_data),
                      "Invalid sdu_data variant of incomplete SDU in rx_window. sn={}",
@@ -596,7 +654,7 @@ void rlc_rx_am_entity::refresh_status_report()
             nack.so_start = last_so;
             nack.so_end   = segm->so - 1; // set to last missing byte
             logger.log_debug("Adding nack={}.", nack);
-            status_owned_by_writer->push_nack(nack);
+            status_report.push_nack(nack);
 
             // Sanity check
             if (nack.so_start > nack.so_end) {
@@ -625,7 +683,7 @@ void rlc_rx_am_entity::refresh_status_report()
           nack.so_start = last_so;
           nack.so_end   = rlc_am_status_nack::so_end_of_sdu;
           logger.log_debug("Adding nack={}.", nack);
-          status_owned_by_writer->push_nack(nack);
+          status_report.push_nack(nack);
           // Sanity check
           ocudu_assert(nack.so_start <= nack.so_end, "Invalid segment offsets in nack={}.", nack);
         }
@@ -637,46 +695,50 @@ void rlc_rx_am_entity::refresh_status_report()
    * - set the ACK_SN to the SN of the next not received RLC SDU which is not
    * indicated as missing in the resulting STATUS PDU.
    */
-  status_owned_by_writer->ack_sn = stop_sn;
-  logger.log_debug("Refreshed status_report. {}", *status_owned_by_writer);
-  store_status_report();
-}
+  status_report.ack_sn = stop_sn;
+  status_report.id     = status_request_id;
 
-void rlc_rx_am_entity::store_status_report()
-{
-  // Minor inacurracy between status_report_size and status_for_exchange is tolerated here
-  uint32_t latest_status_report_size = status_owned_by_writer->get_packed_size();
-  status_owned_by_writer             = status_for_exchange.exchange(status_owned_by_writer, std::memory_order_release);
-  status_report_size.store(latest_status_report_size, std::memory_order_release);
+  if (logger.get_basic_logger().debug.enabled()) {
+    logger.log_debug("Refreshed status_report. {}", status_report);
+  }
+  status_storage.commit();
 }
 
 rlc_am_status_pdu& rlc_rx_am_entity::get_status_pdu()
 {
-  do_status.store(false, std::memory_order_relaxed);
+  rlc_am_status_pdu& status_report = status_storage.read();
   if (status_prohibit_timer.is_valid() && cfg.t_status_prohibit > 0) {
     if (not ue_executor.defer([&]() { status_prohibit_timer.run(); })) {
-      logger.log_error("Unable to start prohibit timer");
+      logger.log_warning("Unable to start prohibit timer");
     }
     status_prohibit_timer_is_running.store(true, std::memory_order_relaxed);
   }
-  status_owned_by_reader = status_for_exchange.exchange(status_owned_by_reader, std::memory_order_acquire);
-  return *status_owned_by_reader;
+  status_report_id.store(status_report.id, std::memory_order_relaxed);
+  return status_report;
 }
 
 uint32_t rlc_rx_am_entity::get_status_pdu_length()
 {
-  return status_report_size.load(std::memory_order_acquire);
+  const rlc_am_status_pdu& status_report = status_storage.read();
+  if (status_report.is_valid()) {
+    return status_report.get_packed_size();
+  }
+  return 0;
 }
 
 bool rlc_rx_am_entity::status_report_required()
 {
-  return do_status.load(std::memory_order_relaxed) &&
-         not status_prohibit_timer_is_running.load(std::memory_order_relaxed);
+  if (status_prohibit_timer_is_running.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  const rlc_am_status_pdu& status_report = status_storage.read();
+  return status_report.is_valid() && status_report.id != status_report_id.load(std::memory_order_relaxed);
 }
 
 void rlc_rx_am_entity::notify_status_report_changed()
 {
-  if (status_report_required()) {
+  if (!status_prohibit_timer_is_running.load(std::memory_order_relaxed) &&
+      status_request_id != status_report_id.load(std::memory_order_relaxed)) {
     logger.log_debug("Notifying TX that status report has changed.");
     status_notifier->on_status_report_changed();
   }
@@ -749,8 +811,8 @@ void rlc_rx_am_entity::on_expired_reassembly_timer()
    *   NOTE 2: The expiry of t-Reassembly triggers both RX_Highest_Status to be updated and a STATUS report to be
    *   triggered, but the STATUS report shall be triggered after RX_Highest_Status is updated.
    */
+  status_request_id++;
   refresh_status_report();
-  do_status.store(true, std::memory_order_relaxed);
   notify_status_report_changed();
 
   log_state(ocudulog::basic_levels::debug);

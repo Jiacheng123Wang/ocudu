@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,8 +8,8 @@
 #include "ocudu/du/du_cell_config_helpers.h"
 #include "ocudu/du/du_high/du_manager/du_manager_factory.h"
 #include "ocudu/support/async/eager_async_task.h"
+#include "ocudu/support/async/manual_event.h"
 #include "ocudu/support/enum_utils.h"
-#include "ocudu/support/executors/task_worker.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -34,26 +35,14 @@ public:
     dependencies.mac.mac_cell.wait_start.ready_ev.set();
     dependencies.mac.mac_cell.wait_stop.ready_ev.set();
 
-    du_mng->get_controller().start();
+    dependencies.start(*du_mng);
 
     // Clear any reconfigure request captured during setup so the test observes only the
     // events triggered by the lock/unlock under test.
     dependencies.mac.mac_cell.last_cell_recfg_req.reset();
   }
 
-  ~du_cell_lock_tester()
-  {
-    std::atomic<bool> done{false};
-    worker.push_task_blocking([this, &done]() {
-      du_mng->get_controller().stop();
-      done = true;
-    });
-    while (not done) {
-      dependencies.worker.run_pending_tasks();
-      std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    worker.wait_pending_tasks();
-  }
+  ~du_cell_lock_tester() { dependencies.stop(*du_mng); }
 
   /// Tick timers and run pending tasks for at least `nof_ticks` iterations or until `pred` returns true.
   template <typename Pred>
@@ -76,13 +65,15 @@ public:
     }
   }
 
-  task_worker                 worker{"worker", 16};
   std::vector<du_cell_config> cell_cfgs;
   du_manager_test_bench       dependencies;
   std::unique_ptr<du_manager> du_mng;
 };
 
 class du_cell_lock_test : public du_cell_lock_tester, public ::testing::Test
+{};
+
+class du_manager_stop_test : public du_cell_lock_tester, public ::testing::Test
 {};
 
 } // namespace
@@ -190,7 +181,7 @@ TEST_F(du_cell_lock_test, when_cell_restarted_without_bar_then_cellbarred_restor
   // restarts with the live MIB cellBarred already matching the configured value. start() must then skip the
   // restore: the extra awaited reconfigure hop to the cell executor would only delay the cell going active.
   du_cell_manager cell_mng(dependencies.params);
-  cell_mng.add_cell(cell_cfgs[0]);
+  cell_mng.add_cell(cell_cfgs[0], make_cell_rrm_config(cell_cfgs[0].ran));
   dependencies.mac.mac_cell.last_cell_recfg_req.reset();
 
   {
@@ -375,3 +366,48 @@ TEST_F(du_cell_lock_test, when_f1c_connection_is_lost_then_cell_stop_skips_barri
 // du_cell_stop_procedure for unknown CGIs, which trips an assertion in du_cell_manager::is_cell_active.
 // Our coverage of unknown CGIs lives in the CU-CP test where the validation happens before any F1AP
 // message is emitted toward the DU.
+
+TEST_F(du_cell_lock_test, when_cu_activates_a_cell_that_is_already_active_then_the_activation_succeeds)
+{
+  // The CU-CP lists an active cell in Cells to be Activated to make more of its PLMNs available again (e.g. after the
+  // AMF of one PLMN of a MOCN cell reconnects). The cell keeps running and is not reported as failed to activate.
+  const unsigned              nof_starts = dependencies.mac.mac_cell.start_count;
+  gnbcu_config_update_request act_req;
+  f1ap_cell_to_activate       cell_act{};
+  cell_act.cgi = cell_cfgs[0].nr_cgi;
+  act_req.cells_to_activate.push_back(cell_act);
+
+  async_task<gnbcu_config_update_response> act_task =
+      du_mng->get_f1ap_event_handler().handle_cu_context_update_request(act_req);
+  lazy_task_launcher<gnbcu_config_update_response> act_launcher(act_task);
+  pump_until(200, [&]() { return act_launcher.ready(); });
+
+  ASSERT_TRUE(act_launcher.ready()) << "Activation did not complete in time";
+  ASSERT_TRUE(act_launcher.result.value().cells_failed_to_activate.empty())
+      << "an active cell must not fail to activate";
+  ASSERT_EQ(dependencies.mac.mac_cell.start_count, nof_starts) << "the active cell must not be restarted";
+}
+
+TEST_F(du_manager_stop_test, when_main_loop_is_full_then_stop_waits_for_room_and_stops_the_cells)
+{
+  // Fill the DU manager main loop: one running task and a full queue behind it, all blocked on the same event.
+  manual_event_flag blocker;
+  for (unsigned i = 0; i != 200; ++i) {
+    du_mng->get_f1ap_event_handler().schedule_async_task(launch_async([&blocker](coro_context<async_task<void>>& ctx) {
+      CORO_BEGIN(ctx);
+      CORO_AWAIT(blocker);
+      CORO_RETURN();
+    }));
+  }
+  const unsigned stop_count_before = dependencies.mac.mac_cell.stop_count;
+
+  async_task<void>         stop_task = du_mng->get_controller().stop(dependencies.worker);
+  lazy_task_launcher<void> launcher(stop_task);
+  pump(100);
+  ASSERT_FALSE(launcher.ready()) << "The stop completed without running the DU stop procedure";
+
+  blocker.set();
+  pump_until(1000, [&]() { return launcher.ready(); });
+  ASSERT_TRUE(launcher.ready()) << "The stop did not complete once the main loop had room";
+  ASSERT_GT(dependencies.mac.mac_cell.stop_count, stop_count_before) << "The DU stop procedure did not stop the cells";
+}

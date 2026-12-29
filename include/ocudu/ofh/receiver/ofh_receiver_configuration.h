@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -11,6 +12,7 @@
 #include "ocudu/ofh/serdes/ofh_uplane_message_decoder.h"
 #include "ocudu/ran/bs_channel_bandwidth.h"
 #include "ocudu/ran/cyclic_prefix.h"
+#include <optional>
 
 namespace ocudu {
 namespace ofh {
@@ -33,6 +35,8 @@ struct receiver_config {
   ether::mac_address mac_src_address;
   /// Reception window timing parameters.
   rx_window_timing_parameters rx_timing_params;
+  /// PRACH reception window timing parameters.
+  rx_window_timing_parameters prach_rx_timing_params;
   /// \brief RU operating bandwidth.
   ///
   /// Set this option when the operating bandwidth of the RU is larger than the configured bandwidth of the cell.
@@ -43,6 +47,8 @@ struct receiver_config {
   ru_compression_params prach_compression_params;
   /// Uplink static compression header flag.
   bool is_uplink_static_compr_hdr_enabled = true;
+  /// O-RAN FS_Offset of the uplink and PRACH IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  std::optional<unsigned> ul_fs_offset;
   /// Enables the Control-Plane PRACH message signalling.
   bool is_prach_control_plane_enabled = false;
   /// Ignore the start symbol value received in the PRACH U-Plane packets.

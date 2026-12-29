@@ -3,6 +3,7 @@
 // Portions of this file may implement 3GPP specifications, which are subject to additional licensing requirements.
 
 #include "dft_processor_vdsp.h"
+#include "ocudu/ocuduvec/conversion.h"
 
 #if defined(OCUDU_VDSP_DFT)
 
@@ -66,6 +67,16 @@ span<const cf_t> dft_processor_vdsp::run()
 
   // Return the view of the output data.
   return output;
+}
+
+
+void dft_processor_vdsp::run(span<ci16_t> out)
+{
+  ocudu_assert(out.size() == get_size(),
+               "The DFT output size (i.e., {}) is not equal to the DFT size (i.e., {}).",
+               out.size(),
+               get_size());
+  ocuduvec::convert(out, run(), 1.0F);
 }
 
 #endif // OCUDU_VDSP_DFT

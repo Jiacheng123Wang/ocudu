@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -108,8 +109,18 @@ target_link_libraries(e2_conn_upd_procedure_test ocudulog ocudu_e2 e2ap_asn1 ocu
 target_include_directories(e2_conn_upd_procedure_test PRIVATE ${CMAKE_SOURCE_DIR})
 gtest_discover_tests(e2_conn_upd_procedure_test)
 
+add_executable(e2sm_ccc_schema_conformance_test e2sm_ccc_schema_conformance_test.cpp)
+target_link_libraries(e2sm_ccc_schema_conformance_test e2sm_ccc_asn1 ocudulog ocudu_support GTest::gtest GTest::gtest_main)
+gtest_discover_tests(e2sm_ccc_schema_conformance_test)
+
 add_executable(asn1_e2sm_ccc_test asn1_e2sm_ccc_test.cpp)
 target_link_libraries(asn1_e2sm_ccc_test ocudulog ocudu_e2 e2ap_asn1 ocudu_pcap ocudu_support e2_test_helpers GTest::gtest GTest::gtest_main
 )
 target_include_directories(asn1_e2sm_ccc_test PRIVATE ${CMAKE_SOURCE_DIR})
 gtest_discover_tests(asn1_e2sm_ccc_test)
+
+add_executable(e2sm_ccc_control_executor_test e2sm_ccc_control_executor_test.cpp)
+target_link_libraries(e2sm_ccc_control_executor_test ocudulog ocudu_e2 e2ap_asn1 ocudu_pcap ocudu_support e2_test_helpers GTest::gtest GTest::gtest_main
+)
+target_include_directories(e2sm_ccc_control_executor_test PRIVATE ${CMAKE_SOURCE_DIR})
+gtest_discover_tests(e2sm_ccc_control_executor_test)

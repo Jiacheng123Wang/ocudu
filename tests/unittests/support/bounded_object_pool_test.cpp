@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "tests/test_doubles/utils/test_rng.h"
@@ -47,6 +48,25 @@ TYPED_TEST(common_bounded_object_pool_test, one_allocation_works)
   ASSERT_NE(obj, nullptr);
   ASSERT_EQ(this->pool.size_approx(), this->pool.capacity() - 1);
   obj.reset();
+}
+
+TYPED_TEST(common_bounded_object_pool_test, allocation_works_when_running_in_cpu_zero)
+{
+  ::cpu_set_t original_cpuset;
+  ASSERT_EQ(::sched_getaffinity(0, sizeof(original_cpuset), &original_cpuset), 0);
+  if (not CPU_ISSET(0, &original_cpuset)) {
+    GTEST_SKIP() << "CPU 0 is not available";
+  }
+  ::cpu_set_t cpu_zero_set;
+  CPU_ZERO(&cpu_zero_set);
+  CPU_SET(0, &cpu_zero_set);
+  ASSERT_EQ(::sched_setaffinity(0, sizeof(cpu_zero_set), &cpu_zero_set), 0);
+
+  auto obj = this->pool.get();
+  ASSERT_NE(obj, nullptr);
+  obj.reset();
+
+  ASSERT_EQ(::sched_setaffinity(0, sizeof(original_cpuset), &original_cpuset), 0);
 }
 
 TYPED_TEST(common_bounded_object_pool_test, depleted_pool_returns_null)

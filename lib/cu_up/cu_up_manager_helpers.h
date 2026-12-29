@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,7 +27,8 @@ inline void process_successful_pdu_resource_modification_outcome(
       logger.debug("Adding DRB setup result item. {}, success={}", drb_setup_item.drb_id, drb_setup_item.success);
       if (drb_setup_item.success) {
         e1ap_drb_setup_item_ng_ran res_drb_setup_item;
-        res_drb_setup_item.drb_id = drb_setup_item.drb_id;
+        res_drb_setup_item.drb_id                        = drb_setup_item.drb_id;
+        res_drb_setup_item.drb_data_forwarding_info_resp = drb_setup_item.data_forwarding_info;
 
         e1ap_up_params_item up_param_item;
         up_param_item.up_tnl_info = drb_setup_item.gtp_tunnel;
@@ -100,7 +102,8 @@ inline void process_successful_pdu_resource_setup_mod_outcome(
     for (const auto& drb_setup_item : result.drb_setup_results) {
       if (drb_setup_item.success) {
         e1ap_drb_setup_item_ng_ran res_drb_setup_item;
-        res_drb_setup_item.drb_id = drb_setup_item.drb_id;
+        res_drb_setup_item.drb_id                        = drb_setup_item.drb_id;
+        res_drb_setup_item.drb_data_forwarding_info_resp = drb_setup_item.data_forwarding_info;
 
         e1ap_up_params_item up_param_item;
         up_param_item.up_tnl_info = drb_setup_item.gtp_tunnel;
@@ -136,13 +139,13 @@ inline void fill_sec_as_config(security::sec_as_config& sec_as_config, const e1a
   sec_as_config.domain = security::sec_domain::up;
   if (!sec_info.up_security_key.integrity_protection_key.empty()) {
     sec_as_config.k_int = security::sec_key{};
-    std::copy(sec_info.up_security_key.integrity_protection_key.begin(),
-              sec_info.up_security_key.integrity_protection_key.end(),
-              sec_as_config.k_int.value().begin());
+    copy(sec_info.up_security_key.integrity_protection_key.begin(),
+         sec_info.up_security_key.integrity_protection_key.end(),
+         sec_as_config.k_int.value().begin());
   }
-  std::copy(sec_info.up_security_key.encryption_key.begin(),
-            sec_info.up_security_key.encryption_key.end(),
-            sec_as_config.k_enc.begin());
+  copy(sec_info.up_security_key.encryption_key.begin(),
+       sec_info.up_security_key.encryption_key.end(),
+       sec_as_config.k_enc.begin());
   sec_as_config.integ_algo  = sec_info.security_algorithm.integrity_protection_algorithm;
   sec_as_config.cipher_algo = sec_info.security_algorithm.ciphering_algo;
 }

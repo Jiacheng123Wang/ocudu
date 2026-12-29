@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,7 +17,7 @@ inline bool is_f1ap_pdu_packable(const asn1::f1ap::f1ap_pdu_c& pdu)
 {
   byte_buffer   buffer;
   asn1::bit_ref bref(buffer);
-  return pdu.pack(bref) == asn1::OCUDUASN_SUCCESS;
+  return asn1::pack(bref, pdu) == asn1::OCUDUASN_SUCCESS;
 }
 
 /// Reusable notifier class that a) stores the received PDU for test inspection and b)

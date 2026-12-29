@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 /// \file
@@ -18,7 +19,7 @@
 namespace ocudu {
 
 /// Thread safe baseband buffer pool.
-using baseband_gateway_buffer_pool = bounded_unique_object_pool<baseband_gateway_buffer_dynamic>;
+using baseband_gateway_buffer_pool = bounded_rc_object_pool<baseband_gateway_buffer_dynamic>;
 
 /// Smart pointer for managing baseband buffers.
 using baseband_gateway_buffer_ptr = baseband_gateway_buffer_pool::ptr;

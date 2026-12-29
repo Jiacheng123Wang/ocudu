@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "rlc_am_pdu.h"
 #include "rlc_rx_entity.h"
 #include "ocudu/adt/expected.h"
+#include "ocudu/adt/lockfree_triple_buffer.h"
 #include "ocudu/rlc/rlc_window_seg_pools.h"
 #include "ocudu/support/executors/task_executor.h"
 #include "ocudu/support/segmented_sdu_window.h"
@@ -84,8 +86,6 @@ private:
   rlc_tx_am_status_handler* status_handler = nullptr;
   /// Status notifier
   rlc_tx_am_status_notifier* status_notifier = nullptr;
-  /// Indicates whether a status report is required
-  std::atomic<bool> do_status = {false};
 
   /// Rx counter modulus
   const uint32_t mod;
@@ -94,24 +94,28 @@ private:
 
   /// Rx window
   segmented_sdu_window<rlc_rx_am_sdu_info, rlc_bearer_logger> rx_window;
+  /// Number of SDU segments currently buffered in the RX window, summed over all incomplete SDUs.
+  size_t nof_stored_segments = 0;
   /// Indicates the rx_window has not been changed, i.e. no need to rebuild status report.
   static constexpr bool rx_window_not_changed = false;
   /// Indicates the rx_window has been changed, i.e. need to rebuild status report.
   static constexpr bool rx_window_changed = true;
 
-  /// Pre-allocated status reports for (re)-building, caching, and sharing with TX entity
-  std::array<rlc_am_status_pdu, 3> status_buf;
+  /// Status report storage for lock-free passing of latest status reports to the TX entity
+  lockfree_triple_buffer<rlc_am_status_pdu> status_storage;
 
-  /// Status report owned by writer for (re)-building
-  rlc_am_status_pdu* status_owned_by_writer = &status_buf[0];
-  /// Status report for exchange that is accessed by writer and reader
-  std::atomic<rlc_am_status_pdu*> status_for_exchange = &status_buf[1];
-  /// Status report owned by reader for transmission
-  rlc_am_status_pdu* status_owned_by_reader = &status_buf[2];
+  /// Counts status report requests from the peer; incremented on each received PDU with P=1.
+  /// The value is added to each status report that is commited to the status storage.
+  uint32_t status_request_id = 0;
 
-  /// Size of the cached status report
-  std::atomic<uint32_t> status_report_size;
-  std::atomic<bool>     status_prohibit_timer_is_running{false};
+  /// Stores the ID of the last status report that was read for transmission by the TX entity via
+  /// get_status_pdu().
+  std::atomic<uint32_t> status_report_id{0};
+
+  /// Indicates that \c update_status_report is already queued for execution. Access from ue_executor.
+  bool pending_status_report_update = false;
+
+  std::atomic<bool> status_prohibit_timer_is_running{false};
 
   /// \brief t-StatusProhibit
   /// This timer is used by the receiving side of an AM RLC entity in order to prohibit transmission of a STATUS PDU
@@ -126,23 +130,26 @@ private:
   /// Ref: TS 38.322 Sec. 7.3
   unique_timer reassembly_timer;
 
-  task_executor& ue_executor;
+  task_executor&                       ue_executor;
+  rlc_rx_upper_layer_control_notifier& upper_cn;
+  const rb_id_t                        rb_id;
 
   pcap_rlc_pdu_context pcap_context;
 
   bool stopped = false;
 
 public:
-  rlc_rx_am_entity(gnb_du_id_t                       gnb_du_id,
-                   du_ue_index_t                     ue_index,
-                   rb_id_t                           rb_id,
-                   const rlc_rx_am_config&           config,
-                   rlc_rx_upper_layer_data_notifier& upper_dn_,
-                   rlc_bearer_metrics_collector&     metrics_coll_,
-                   rlc_pcap&                         pcap_,
-                   task_executor&                    ue_executor_,
-                   timer_manager&                    timers,
-                   rlc_drb_am_rx_window_seg_pool&    window_seg_pool);
+  rlc_rx_am_entity(gnb_du_id_t                          gnb_du_id,
+                   du_ue_index_t                        ue_index,
+                   rb_id_t                              rb_id_,
+                   const rlc_rx_am_config&              config,
+                   rlc_rx_upper_layer_data_notifier&    upper_dn_,
+                   rlc_rx_upper_layer_control_notifier& upper_cn_,
+                   rlc_bearer_metrics_collector&        metrics_coll_,
+                   rlc_pcap&                            pcap_,
+                   task_executor&                       ue_executor_,
+                   timer_manager&                       timers,
+                   rlc_drb_am_rx_window_seg_pool&       window_seg_pool);
 
   void stop() final
   {
@@ -268,6 +275,11 @@ private:
   /// \return True if segment was added and repository was changed. False otherwise (i.e. new segment was dropped).
   bool store_segment(rlc_rx_am_sdu_info& sdu_info, rlc_rx_am_sdu_segment new_segment);
 
+  /// Releases the buffered SDU or SDU segments of an SDU info object and updates the count of stored segments.
+  ///
+  /// \param sdu_info Container/Info object of the associated SDU
+  void release_sdu_data(rlc_rx_am_sdu_info& sdu_info);
+
   /// Iterates the received SDU segments to check whether it is fully received and whether the received segments are
   /// contiguous or have gaps.
   ///
@@ -280,6 +292,16 @@ private:
   /// \param sn Sequence number (for logging).
   /// \return The reassembled SDU in case of success, default_error_t{} otherwise.
   expected<byte_buffer_chain> reassemble_sdu(rlc_rx_am_sdu_info& sdu_info, uint32_t sn);
+
+  /// Called whenever a received PDU has changed the rx_window or has requested a status report so that the cached
+  /// status_report is outdated. This function defers the actual update \c update_status_report to ue_executor. The
+  /// request is discarded if another update is already queued for execution. In this way the status_report is rebuilt
+  /// once per batch of received PDUs (e.g. all PDUs of a transport block) rather than once per PDU.
+  void handle_changed_status_report();
+
+  /// Immediately rebuilds the cached status_report and informs the Tx entity. This function must be called from
+  /// ue_executor.
+  void update_status_report();
 
   /// Rebuilds the cached status_report according to missing SDUs and SDU segments in rx_window
   /// and resets the rx_window_changed flag

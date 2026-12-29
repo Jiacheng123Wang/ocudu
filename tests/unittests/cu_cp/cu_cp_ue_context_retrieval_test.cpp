@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,12 +20,6 @@ class cu_cp_ue_context_retrieval_test : public ::testing::Test
 {
 protected:
   cu_cp_ue_context_retrieval_test() :
-    cu_cp_cfg([this]() {
-      cu_cp_configuration cucfg     = config_helpers::make_default_cu_cp_config();
-      cucfg.services.timers         = &timers;
-      cucfg.services.cu_cp_executor = &cu_worker;
-      return cucfg;
-    }()),
     ue_cfg([this]() {
       return ue_manager_config{.gnb_id              = cu_cp_cfg.node.gnb_id,
                                .max_nof_ues         = cu_cp_cfg.admission.max_nof_ues,
@@ -60,7 +55,7 @@ protected:
         ue->get_security_manager().init_security_context(generate_security_context(ue->get_security_manager())),
         "Failed to init security context");
 
-    ue->get_up_resource_manager().set_up_context(make_up_context());
+    ue->get_up_resource_manager().set_up_context(make_up_context(), {});
 
     return ue;
   }
@@ -235,7 +230,7 @@ TEST_F(cu_cp_ue_context_retrieval_test, when_ue_has_no_pdu_sessions_then_retriev
   cu_cp_ue* ue = create_attached_ue();
 
   // A UE that is not fully attached has no context worth transferring.
-  ue->get_up_resource_manager().set_up_context(up_context{});
+  ue->get_up_resource_manager().set_up_context(up_context{}, {});
 
   const xnap_retrieve_ue_context_response response = collect_ue_context_for_retrieval(
       make_request(ue->get_ue_index()), *ue, guami, amf_ue_id_t::min, amf_addr, target_ssb_arfcn, logger);

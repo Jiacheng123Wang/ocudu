@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -47,7 +48,7 @@ struct pdcp_tx_state {
   /// This state variable indicates the lower edge of the TX window, i.e. the COUNT value of the oldest PDCP SDU in the
   /// TX window for which the discard timer is expected to expire soonest. If TX_NEXT_ACK == TX_NEXT, it means we are
   /// not currently having any discard timers running.
-  /// For UM bearers this value is the same as TX_TRANS.
+  /// For UM bearers this value is the same as TX_TRANS. For SRBs this value is the same as TX_TRANS_CRYPTO.
   /// NOTE: This is a custom state variable, not specified by the standard.
   uint32_t tx_next_ack = 0;
 
@@ -70,6 +71,30 @@ struct pdcp_tx_state {
            tx_trans_crypto == other.tx_trans_crypto && tx_next_ack == other.tx_next_ack;
   }
 };
+
+enum class target_forwarding_st : uint8_t {
+  none          = 0,
+  pdcp_state_rx = 1u << 0,
+  end_marker_rx = 1u << 1,
+  desired_bs_rx = 1u << 2,
+};
+
+constexpr target_forwarding_st operator|(target_forwarding_st lhs, target_forwarding_st rhs)
+{
+  return static_cast<target_forwarding_st>(static_cast<unsigned>(lhs) | static_cast<unsigned>(rhs));
+}
+
+constexpr target_forwarding_st& operator|=(target_forwarding_st& lhs, target_forwarding_st rhs)
+{
+  lhs = lhs | rhs;
+  return lhs;
+}
+
+constexpr bool has_all(target_forwarding_st flags, target_forwarding_st required)
+{
+  const auto mask = static_cast<unsigned>(required);
+  return (static_cast<unsigned>(flags) & mask) == mask;
+}
 
 /// Helper struct to pass buffer to security functions.
 struct pdcp_tx_buffer_info {
@@ -140,35 +165,42 @@ public:
   /// \returns Returns false if already active or other failure. True otherwise.
   bool resume() override;
 
+  void start_source_dl_forwarding(pdcp_tx_forward_notifier* tx_forward_) override;
+
+  void stop_source_dl_forwarding() override;
+
+  void start_target_dl_forwarding() override;
+  void stop_target_dl_forwarding() override;
+
+  /// Get the TX SN size.
+  pdcp_rlc_mode get_rlc_mode() const override { return cfg.rlc_mode; }
+
+  /// Get the TX SN size.
+  pdcp_sn_size get_sn_size() const override { return cfg.sn_size; }
+
   /// \brief Get the TX count for status transfer.
-  pdcp_count_info get_count() const override
-  {
-    pdcp_count_info count_info;
-    uint32_t        count = st.tx_next;
-    count_info.sn         = SN(count);
-    count_info.hfn        = HFN(count);
-    return count_info;
-  }
+  pdcp_count_info get_count() const override;
 
   /// \brief Set the TX count for status transfer
-  void set_count(pdcp_count_info count_info) override
-  {
-    uint32_t count = COUNT(count_info.hfn, count_info.sn);
-    if (st.tx_next != 0 || st.tx_trans_crypto != 0 || st.tx_reord_crypto != 0 || st.tx_trans != 0 ||
-        st.tx_next_ack != 0) {
-      logger.log_warning("Status transfer applied to bearer with non-zero state. st={} count={}", st, count);
-    }
-    st = {count, count, count, count, count};
-    logger.log_info("Setted PDCP TX state. {}", st);
-  }
+  void set_count(pdcp_count_info count_info) override;
+
+  void reset_count() override;
 
   // Tx/Rx interconnect
   void set_status_provider(pdcp_rx_status_provider* status_provider_) { status_provider = status_provider_; }
 
-  /*
-   * SDU/PDU handlers
-   */
+  //
+  // SDU/PDU handlers
+  //
+
+  /// \brief Receive an SDU from the upper layers, apply encryption
+  /// and integrity protection and pass the resulting PDU
+  /// to the lower layers.
+  ///
+  /// \param sdu Buffer that hold the SDU from higher layers.
+  /// \ref TS 38.323 section 5.2.1: Transmit operation
   void handle_sdu(byte_buffer buf) override;
+  void handle_forwarded_sdu(byte_buffer buf, std::optional<uint32_t> sn = std::nullopt) override;
 
   void handle_transmit_notification(uint32_t notif_sn) override;
   void handle_delivery_notification(uint32_t notif_sn) override;
@@ -221,6 +253,13 @@ public:
   /// \param[in] cpt Control PDU type.
   [[nodiscard]] bool prepend_control_pdu_header(byte_buffer& buf, pdcp_control_pdu_type cpt) const;
 
+  //
+  // Buffering helpers.
+  //
+  void buffer_regular_sdu(byte_buffer buf);
+  void buffer_forwarded_sdu(byte_buffer buf, std::optional<uint32_t> sn);
+  void buffer_regular_sdu_while_forwarding(byte_buffer buf);
+
   /*
    * Testing helpers
    */
@@ -233,6 +272,8 @@ public:
   const pdcp_tx_state& get_state() const { return st; }
 
   uint32_t nof_pdus_in_window() const { return st.tx_next - st.tx_next_ack; }
+
+  uint32_t nof_sdus_in_window() const { return tx_window.get_nof_sdus(); }
 
   /*
    * Security configuration
@@ -265,9 +306,11 @@ private:
   pdcp_rx_status_provider*        status_provider = nullptr;
   pdcp_tx_lower_notifier&         lower_dn;
   pdcp_tx_upper_control_notifier& upper_cn;
+  pdcp_tx_forward_notifier*       forward_dn = nullptr;
   timer_factory                   ue_ctrl_timer_factory;
   unique_timer                    discard_timer;
   unique_timer                    crypto_reordering_timer;
+  unique_timer                    data_forwarding_timer;
   unique_timer                    metrics_timer;
 
   task_executor& ue_dl_executor;
@@ -298,10 +341,34 @@ private:
   /// when destroying DRB.
   pdcp_crypto_token_manager token_mngr;
 
-  bool                     buffering        = false;
-  bool                     suspended        = false;
-  bool                     resume_requested = false;
+  bool buffering        = false;
+  bool suspended        = false;
+  bool resume_requested = false;
+
+  bool                 target_forwarding = false;
+  target_forwarding_st target_fwd_st     = target_forwarding_st::none;
+
   ring_buffer<byte_buffer> sdu_buffer{2048};
+
+  struct forward_sdu_info {
+    byte_buffer             buf;
+    std::optional<uint32_t> sn;
+  };
+  ring_buffer<forward_sdu_info> forward_buffer{2048};
+
+  ring_buffer<byte_buffer> sdu_while_forwarding_buffer{2048};
+
+  bool fwd_state_updated = false;
+
+  /// Implementation of the handle_sdu() function. Avoids metrics being counted twice when flushing buffers.
+  void handle_sdu_impl(byte_buffer buf);
+  /// Implementation of the handle_forwareded_sdu() function. Avoids metrics being counted twice when flushing buffers.
+  void handle_forwarded_sdu_impl(byte_buffer buf, std::optional<uint32_t> sn = std::nullopt);
+  /// Flushes the forwarded SDUs once the PDCP state and desired buffer size are known, and the NG-U SDUs once the end
+  /// marker also arrived. Does nothing while the entity is buffering.
+  void flush_target_forwarding_buffers();
+  /// Common code for both forwarded SDUs and regular SDUs.
+  void handle_sdu_common(byte_buffer sdu, std::optional<uint32_t> pdu_count);
 
   /// Apply ciphering and integrity protection to SDU+header buffer.
   /// It will pass this buffer to the crypto engine for parallization.
@@ -339,7 +406,10 @@ private:
   /// \param count The COUNT value of the PDU to be discarded.
   void discard_pdu(uint32_t count);
 
-  /// \brief Discard timer information and, only for AM, a copy of the SDU for data recovery procedure.
+  /// Removes the SDUs of an SRB from the tx_window once their PDUs are submitted to lower layers.
+  void remove_submitted_srb_sdus();
+
+  /// \brief Discard timer information and, only for AM DRBs, a copy of the SDU for data recovery procedure.
   pdcp_tx_window tx_window;
 
   /// \brief Get estimated size of a PDU from an SDU
@@ -354,6 +424,10 @@ private:
   /// discarded.
   void crypto_reordering_timeout();
 
+  /// \brief Callback ran upon t-DataForwarding timer expiration. Triggers stop_target_dl_forwarding() if the external
+  /// stop signal never arrived after the first NG-U SDU was buffered during forwarding mode.
+  void data_forwarding_timeout();
+
   /// \brief handle_transmit_notification_impl Common implementation for transmit and retransmit notifications
   ///
   /// \param notif_sn Notified (re)transmitted PDCP PDU sequence number.
@@ -366,6 +440,19 @@ private:
   void handle_delivery_notification_impl(uint32_t notif_sn, bool is_retx);
 
   void handle_reordering_timeout();
+
+  /// \brief Estimate the PDCP COUNT from the received SN that was forwarded along the SDU.
+  expected<uint32_t> estimate_forwarded_sdu_count(uint32_t sn);
+
+  /// \breif Wether the SDU should be dropped because the entity is stopped.
+  /// \return true if SDU should be dropped.
+  bool drop_sdu_if_stopped();
+
+  /// \breif Drop SDUs above the maximum PDCP SDU size (TS 38.323 Sec. 4.3.1). The security engines size their buffers
+  /// for PDUs built from SDUs within this limit.
+  /// \param sdu SDU to check wether it is oversize.
+  /// \return true if SDU should be dropped.
+  bool drop_oversized_sdu(const byte_buffer& buf);
 
   pdcp_tx_metrics          metrics;
   pdcp_metrics_aggregator& metrics_agg;

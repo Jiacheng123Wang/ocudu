@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -47,6 +48,12 @@ public:
     cu_cp_handler->handle_du_cells_removed(cells);
   }
 
+  bool on_ue_resume_admission_request(cu_cp_ue_index_t ue_index, resume_cause_t resume_cause) override
+  {
+    ocudu_assert(cu_cp_handler != nullptr, "CU-CP handler must not be nullptr");
+    return cu_cp_handler->handle_ue_resume_admission_request(ue_index, resume_cause);
+  }
+
   void on_rrc_ue_created(cu_cp_ue_index_t ue_index, rrc_ue_interface& rrc_ue) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP handler must not be nullptr");
@@ -65,10 +72,28 @@ public:
     return ue_removal_handler->handle_ue_removal_request(ue_index);
   }
 
+  void on_e_cid_measurement_report(const e_cid_measurement_report_t& report) override
+  {
+    ocudu_assert(cu_cp_handler != nullptr, "CU-CP handler must not be nullptr");
+    cu_cp_handler->handle_e_cid_measurement_report(report);
+  }
+
+  void on_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind) override
+  {
+    ocudu_assert(cu_cp_handler != nullptr, "CU-CP handler must not be nullptr");
+    cu_cp_handler->handle_e_cid_measurement_failure_indication(ind);
+  }
+
   async_task<void> on_ue_release_required(const cu_cp_ue_context_release_request& request) override
   {
     ocudu_assert(ue_context_handler != nullptr, "UE context handler must not be nullptr");
     return ue_context_handler->handle_ue_context_release(request);
+  }
+
+  bool on_cho_source_radio_link_failure(const cu_cp_ue_context_release_request& request) override
+  {
+    ocudu_assert(ue_context_handler != nullptr, "UE context handler must not be nullptr");
+    return ue_context_handler->handle_cho_source_radio_link_failure(request);
   }
 
   async_task<void> on_access_success(const cu_cp_access_success_indication& msg) override

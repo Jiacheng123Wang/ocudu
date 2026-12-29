@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,7 +25,8 @@ TEST_F(pdu_session_manager_test, when_valid_pdu_session_setup_item_session_can_b
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -54,36 +56,124 @@ TEST_F(pdu_session_manager_test, when_dl_data_forwarding_is_requested_then_tunne
   drb_id_t         drb_id = uint_to_drb_id(1);
   qos_flow_id_t    qfi    = uint_to_qos_flow_id(8);
 
+  direct_forwarding_path = true;
+
   e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
-  // Request DL data forwarding for the PDU session.
+  // Request DL data forwarding at both the PDU session and the DRB level.
   e1ap_data_forwarding_info_request forwarding_request;
   forwarding_request.data_forwarding_request                      = e1ap_data_forwarding_request::dl;
   pdu_session_setup_item.pdu_session_data_forwarding_info_request = forwarding_request;
+  pdu_session_setup_item.drb_to_setup_list_ng_ran[drb_id].drb_data_forwarding_info_request = forwarding_request;
 
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   ASSERT_TRUE(setup_result.success);
 
-  // The PDU session got a DL forwarding endpoint and reports no UL endpoint.
+  // Both levels got their own DL forwarding endpoint, and neither reports an UL endpoint.
   ASSERT_TRUE(setup_result.data_forwarding_info.has_value());
   ASSERT_TRUE(setup_result.data_forwarding_info->dl_data_forwarding.has_value());
   ASSERT_FALSE(setup_result.data_forwarding_info->ul_data_forwarding.has_value());
 
-  // The forwarding endpoint shares the NG-U bind address of the PDU session, so that the forwarded and the freshly
-  // arriving DL packets reach the same gateway, and differs from it only in the TEID.
-  const up_transport_layer_info session_fwd = setup_result.data_forwarding_info->dl_data_forwarding.value();
-  ASSERT_EQ(session_fwd.tp_address, setup_result.gtp_tunnel.tp_address);
-  ASSERT_NE(session_fwd.gtp_teid, setup_result.gtp_tunnel.gtp_teid);
+  ASSERT_EQ(setup_result.drb_setup_results.size(), 1);
+  ASSERT_TRUE(setup_result.drb_setup_results[0].data_forwarding_info.has_value());
+  ASSERT_TRUE(setup_result.drb_setup_results[0].data_forwarding_info->dl_data_forwarding.has_value());
+  ASSERT_FALSE(setup_result.drb_setup_results[0].data_forwarding_info->ul_data_forwarding.has_value());
 
-  // Removing the session releases the forwarding TEID back to the NG-U pool.
-  ASSERT_FALSE(ngu_allocator->was_teid_released(session_fwd.gtp_teid));
+  // The source forwards over a direct path, so both endpoints are on the Xn-U bind address, which only the source
+  // reaches, and both TEIDs come from the Xn-U pool.
+  const up_transport_layer_info session_fwd = setup_result.data_forwarding_info->dl_data_forwarding.value();
+  const up_transport_layer_info drb_fwd =
+      setup_result.drb_setup_results[0].data_forwarding_info->dl_data_forwarding.value();
+  // One Xn-U socket serves the whole PDU session, so both endpoints share its address and differ from NG-U.
+  ASSERT_EQ(session_fwd.tp_address, transport_layer_address::create_from_string("127.0.50.1"));
+  ASSERT_EQ(drb_fwd.tp_address, session_fwd.tp_address);
+  ASSERT_NE(session_fwd.tp_address, setup_result.gtp_tunnel.tp_address);
+  ASSERT_NE(session_fwd.gtp_teid, drb_fwd.gtp_teid);
+  ASSERT_EQ(xnu_gtpu_rx_demux->created_teid_list.size(), 1);
+  ASSERT_EQ(xnu_gtpu_rx_demux->created_teid_list.front(), drb_fwd.gtp_teid);
+
+  // Removing the session releases both forwarding TEIDs back to the Xn-U pool.
+  ASSERT_FALSE(xnu_allocator->was_teid_released(session_fwd.gtp_teid));
+  ASSERT_FALSE(xnu_allocator->was_teid_released(drb_fwd.gtp_teid));
 
   pdu_session_mng->remove_pdu_session(psi);
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 0);
 
+  ASSERT_TRUE(xnu_allocator->was_teid_released(session_fwd.gtp_teid));
+  ASSERT_TRUE(xnu_allocator->was_teid_released(drb_fwd.gtp_teid));
+}
+
+// Without a direct path a UPF relays the forwarded data, so the endpoints must be on NG-U, where the UPF reaches this
+// node (TS 37.483 section 8.3.1.2).
+TEST_F(pdu_session_manager_test, when_no_direct_forwarding_path_is_signalled_then_the_endpoints_are_on_ngu)
+{
+  pdu_session_id_t psi    = uint_to_pdu_session_id(1);
+  drb_id_t         drb_id = uint_to_drb_id(1);
+  qos_flow_id_t    qfi    = uint_to_qos_flow_id(8);
+
+  e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
+      generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
+
+  e1ap_data_forwarding_info_request forwarding_request;
+  forwarding_request.data_forwarding_request                      = e1ap_data_forwarding_request::dl;
+  pdu_session_setup_item.pdu_session_data_forwarding_info_request = forwarding_request;
+  pdu_session_setup_item.drb_to_setup_list_ng_ran[drb_id].drb_data_forwarding_info_request = forwarding_request;
+
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
+
+  ASSERT_TRUE(setup_result.success);
+  ASSERT_TRUE(setup_result.data_forwarding_info.has_value());
+  ASSERT_EQ(setup_result.drb_setup_results.size(), 1);
+  ASSERT_TRUE(setup_result.drb_setup_results[0].data_forwarding_info.has_value());
+
+  const up_transport_layer_info session_fwd = setup_result.data_forwarding_info->dl_data_forwarding.value();
+  const up_transport_layer_info drb_fwd =
+      setup_result.drb_setup_results[0].data_forwarding_info->dl_data_forwarding.value();
+  ASSERT_EQ(session_fwd.tp_address, setup_result.gtp_tunnel.tp_address);
+  ASSERT_EQ(drb_fwd.tp_address, setup_result.gtp_tunnel.tp_address);
+  ASSERT_TRUE(xnu_gtpu_rx_demux->created_teid_list.empty());
+  ASSERT_EQ(ngu_gtpu_rx_demux->created_teid_list.size(), 2);
+  ASSERT_EQ(ngu_gtpu_rx_demux->created_teid_list.back(), drb_fwd.gtp_teid);
+
+  pdu_session_mng->remove_pdu_session(psi);
   ASSERT_TRUE(ngu_allocator->was_teid_released(session_fwd.gtp_teid));
+  ASSERT_TRUE(ngu_allocator->was_teid_released(drb_fwd.gtp_teid));
+}
+
+// A direct path needs an Xn-U socket. Without one no endpoint can be offered, since an NG-U endpoint would not be
+// reachable by the source.
+TEST_F(pdu_session_manager_test, when_no_xnu_socket_is_configured_then_no_tunnel_is_reported)
+{
+  pdu_session_id_t psi    = uint_to_pdu_session_id(1);
+  drb_id_t         drb_id = uint_to_drb_id(1);
+  qos_flow_id_t    qfi    = uint_to_qos_flow_id(8);
+
+  // Rebuild the manager without an Xn-U socket, although the source forwards over a direct path.
+  direct_forwarding_path = true;
+  with_xnu_socket        = false;
+  init();
+
+  e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
+      generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
+
+  e1ap_data_forwarding_info_request forwarding_request;
+  forwarding_request.data_forwarding_request                      = e1ap_data_forwarding_request::dl;
+  pdu_session_setup_item.pdu_session_data_forwarding_info_request = forwarding_request;
+  pdu_session_setup_item.drb_to_setup_list_ng_ran[drb_id].drb_data_forwarding_info_request = forwarding_request;
+
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
+
+  ASSERT_TRUE(setup_result.success);
+
+  // Neither level can offer an endpoint.
+  ASSERT_FALSE(setup_result.data_forwarding_info.has_value());
+  ASSERT_EQ(setup_result.drb_setup_results.size(), 1);
+  ASSERT_FALSE(setup_result.drb_setup_results[0].data_forwarding_info.has_value());
 }
 
 TEST_F(pdu_session_manager_test, when_dl_data_forwarding_is_not_requested_then_no_tunnel_endpoints_are_reported)
@@ -95,10 +185,13 @@ TEST_F(pdu_session_manager_test, when_dl_data_forwarding_is_not_requested_then_n
   e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   ASSERT_TRUE(setup_result.success);
   ASSERT_FALSE(setup_result.data_forwarding_info.has_value());
+  ASSERT_EQ(setup_result.drb_setup_results.size(), 1);
+  ASSERT_FALSE(setup_result.drb_setup_results[0].data_forwarding_info.has_value());
 }
 
 TEST_F(pdu_session_manager_test, when_pdu_session_with_same_id_is_setup_session_cant_be_added)
@@ -115,14 +208,15 @@ TEST_F(pdu_session_manager_test, when_pdu_session_with_same_id_is_setup_session_
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
 
   // attempt to add the same session again
-  setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check unsuccessful outcome
   ASSERT_FALSE(setup_result.success);
@@ -160,7 +254,8 @@ TEST_F(pdu_session_manager_test, drb_create_modify_remove)
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -171,9 +266,9 @@ TEST_F(pdu_session_manager_test, drb_create_modify_remove)
   ASSERT_EQ(setup_result.drb_setup_results.begin()->qos_flow_results.begin()->qos_flow_id, qfi);
 
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  ASSERT_FALSE(gtpu_rx_demux->created_teid_list.empty());
-  gtpu_rx_demux->created_teid_list.pop_front();
-  ASSERT_TRUE(gtpu_rx_demux->created_teid_list.empty());
+  ASSERT_FALSE(ngu_gtpu_rx_demux->created_teid_list.empty());
+  ngu_gtpu_rx_demux->created_teid_list.pop_front();
+  ASSERT_TRUE(ngu_gtpu_rx_demux->created_teid_list.empty());
 
   ASSERT_FALSE(f1u_gw->created_ul_teid_list.empty());
   gtpu_teid_t ul_teid = f1u_gw->created_ul_teid_list.front();
@@ -197,7 +292,7 @@ TEST_F(pdu_session_manager_test, drb_create_modify_remove)
 
   // validate pdu session is not disconnected from GTP-U gateway
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  ASSERT_TRUE(gtpu_rx_demux->removed_teid_list.empty());
+  ASSERT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
 
   // validate bearer is disconnected from F1-U gateway
   ASSERT_FALSE(f1u_gw->removed_ul_teid_list.empty());
@@ -222,7 +317,8 @@ TEST_F(pdu_session_manager_test, drb_create_with_one_qfi_which_is_already_mapped
       generate_pdu_session_res_to_setup_item(psi, drb_id1, qfi, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -233,9 +329,9 @@ TEST_F(pdu_session_manager_test, drb_create_with_one_qfi_which_is_already_mapped
   ASSERT_EQ(setup_result.drb_setup_results.begin()->qos_flow_results.begin()->qos_flow_id, qfi);
 
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  ASSERT_FALSE(gtpu_rx_demux->created_teid_list.empty());
-  gtpu_rx_demux->created_teid_list.pop_front();
-  ASSERT_TRUE(gtpu_rx_demux->created_teid_list.empty());
+  ASSERT_FALSE(ngu_gtpu_rx_demux->created_teid_list.empty());
+  ngu_gtpu_rx_demux->created_teid_list.pop_front();
+  ASSERT_TRUE(ngu_gtpu_rx_demux->created_teid_list.empty());
 
   ASSERT_FALSE(f1u_gw->created_ul_teid_list.empty());
   f1u_gw->created_ul_teid_list.pop_front();
@@ -260,10 +356,82 @@ TEST_F(pdu_session_manager_test, drb_create_with_one_qfi_which_is_already_mapped
 
   // validate pdu session is not disconnected from GTP-U gateway
   EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  EXPECT_TRUE(gtpu_rx_demux->removed_teid_list.empty());
+  EXPECT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
 
   // validate the dangling bearer was not created and removed from F1-U gateway
   EXPECT_EQ(f1u_gw->removed_ul_teid_list.size(), 0);
+}
+
+/// Attempt to set up a DRB whose ID already exists in the PDU session via a modification request.
+TEST_F(pdu_session_manager_test, when_duplicate_drb_id_in_modify_request_then_drb_is_rejected)
+{
+  pdu_session_id_t psi    = uint_to_pdu_session_id(1);
+  drb_id_t         drb_id = uint_to_drb_id(1);
+  qos_flow_id_t    qfi    = uint_to_qos_flow_id(8);
+
+  // Set up PDU session with DRB 1.
+  e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
+      generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
+  ASSERT_TRUE(setup_result.success);
+  ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
+  ngu_gtpu_rx_demux->created_teid_list.pop_front();
+  f1u_gw->created_ul_teid_list.pop_front();
+
+  // Attempt to set up the same DRB ID again via a modification request.
+  e1ap_pdu_session_res_to_modify_item pdu_session_modify_item =
+      generate_pdu_session_res_to_modify_item_to_setup_drb(psi, drb_id, {qfi}, uint_to_five_qi(9));
+  pdu_session_modification_result mod_result = pdu_session_mng->modify_pdu_session(pdu_session_modify_item, false);
+
+  // Modification overall succeeds, but the duplicate DRB is rejected.
+  EXPECT_TRUE(mod_result.success);
+  ASSERT_EQ(mod_result.drb_setup_results.size(), 1);
+  EXPECT_FALSE(mod_result.drb_setup_results[0].success);
+  EXPECT_EQ(mod_result.drb_setup_results[0].drb_id, drb_id);
+  EXPECT_EQ(mod_result.drb_setup_results[0].cause, e1ap_cause_t{e1ap_cause_radio_network_t::multiple_drb_id_instances});
+
+  // The live DRB must not have been torn down.
+  EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
+  EXPECT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
+  EXPECT_TRUE(f1u_gw->removed_ul_teid_list.empty());
+  EXPECT_TRUE(f1u_gw->created_ul_teid_list.empty());
+}
+
+/// Attempt to set up a DRB whose ID is already in use in a different PDU session of the same UE.
+TEST_F(pdu_session_manager_test, when_drb_id_already_used_in_another_session_then_drb_is_rejected)
+{
+  pdu_session_id_t psi1   = uint_to_pdu_session_id(1);
+  pdu_session_id_t psi2   = uint_to_pdu_session_id(2);
+  drb_id_t         drb_id = uint_to_drb_id(1);
+  qos_flow_id_t    qfi1   = uint_to_qos_flow_id(8);
+  qos_flow_id_t    qfi2   = uint_to_qos_flow_id(9);
+
+  // Set up first PDU session with DRB 1.
+  e1ap_pdu_session_res_to_setup_item session1_item =
+      generate_pdu_session_res_to_setup_item(psi1, drb_id, qfi1, uint_to_five_qi(9));
+  pdu_session_setup_result result1 = pdu_session_mng->setup_pdu_session(session1_item, direct_forwarding_path);
+  ASSERT_TRUE(result1.success);
+  ASSERT_TRUE(result1.drb_setup_results[0].success);
+  ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
+
+  // Set up second PDU session, re-using the same DRB ID with a different QFI.
+  e1ap_pdu_session_res_to_setup_item session2_item =
+      generate_pdu_session_res_to_setup_item(psi2, drb_id, qfi2, uint_to_five_qi(9));
+  pdu_session_setup_result result2 = pdu_session_mng->setup_pdu_session(session2_item, direct_forwarding_path);
+
+  // The PDU session itself is created, but the duplicate DRB is rejected.
+  EXPECT_TRUE(result2.success);
+  ASSERT_EQ(result2.drb_setup_results.size(), 1);
+  EXPECT_FALSE(result2.drb_setup_results[0].success);
+  EXPECT_EQ(result2.drb_setup_results[0].drb_id, drb_id);
+  EXPECT_EQ(result2.drb_setup_results[0].cause, e1ap_cause_t{e1ap_cause_radio_network_t::multiple_drb_id_instances});
+  EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 2);
+
+  // Session 1's DRB must not have been torn down and no spurious F1-U bearer was created.
+  EXPECT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
+  EXPECT_TRUE(f1u_gw->removed_ul_teid_list.empty());
+  EXPECT_EQ(f1u_gw->created_ul_teid_list.size(), 1);
 }
 
 /// Create a DRB with only one QFI, but the QFI is already mapped
@@ -281,7 +449,8 @@ TEST_F(pdu_session_manager_test, drb_create_with_unknown_five_qi)
       generate_pdu_session_res_to_setup_item(psi, drb_id1, qfi, uint_to_five_qi(8));
 
   // attempt to add session adding a new DRB and map it to a 5QI that is unknown
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -310,7 +479,8 @@ TEST_F(pdu_session_manager_test, drb_create_with_two_qfi_of_which_one_is_already
       generate_pdu_session_res_to_setup_item(psi, drb_id1, qfi1, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -321,9 +491,9 @@ TEST_F(pdu_session_manager_test, drb_create_with_two_qfi_of_which_one_is_already
   ASSERT_EQ(setup_result.drb_setup_results.begin()->qos_flow_results.begin()->qos_flow_id, qfi1);
 
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  ASSERT_FALSE(gtpu_rx_demux->created_teid_list.empty());
-  gtpu_rx_demux->created_teid_list.pop_front();
-  ASSERT_TRUE(gtpu_rx_demux->created_teid_list.empty());
+  ASSERT_FALSE(ngu_gtpu_rx_demux->created_teid_list.empty());
+  ngu_gtpu_rx_demux->created_teid_list.pop_front();
+  ASSERT_TRUE(ngu_gtpu_rx_demux->created_teid_list.empty());
 
   ASSERT_FALSE(f1u_gw->created_ul_teid_list.empty());
   f1u_gw->created_ul_teid_list.pop_front();
@@ -351,10 +521,52 @@ TEST_F(pdu_session_manager_test, drb_create_with_two_qfi_of_which_one_is_already
 
   // validate pdu session is not disconnected from GTP-U gateway
   EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  EXPECT_TRUE(gtpu_rx_demux->removed_teid_list.empty());
+  EXPECT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
 
   // validate the dangling bearer was not removed from F1-U gateway
   EXPECT_TRUE(f1u_gw->removed_ul_teid_list.empty());
+}
+
+TEST_F(pdu_session_manager_drb_limit_test, when_cu_up_holds_max_nof_drbs_then_new_drb_is_rejected_until_one_is_removed)
+{
+  auto setup_session = [this](unsigned id) {
+    return pdu_session_mng->setup_pdu_session(
+        generate_pdu_session_res_to_setup_item(
+            uint_to_pdu_session_id(id), uint_to_drb_id(id), uint_to_qos_flow_id(id), uint_to_five_qi(9)),
+        direct_forwarding_path);
+  };
+
+  // The first two DRBs fill the limit.
+  for (unsigned id = 1; id <= 2; ++id) {
+    pdu_session_setup_result result = setup_session(id);
+    ASSERT_TRUE(result.success);
+    ASSERT_EQ(result.drb_setup_results.size(), 1);
+    ASSERT_TRUE(result.drb_setup_results[0].success);
+  }
+  ASSERT_EQ(drb_limit->get_nof_drbs(), 2);
+
+  // A third DRB is rejected.
+  pdu_session_setup_result result = setup_session(3);
+  ASSERT_EQ(result.drb_setup_results.size(), 1);
+  ASSERT_FALSE(result.drb_setup_results[0].success);
+  ASSERT_EQ(result.drb_setup_results[0].cause, e1ap_cause_t{cause_misc_t::not_enough_user_plane_processing_res});
+  ASSERT_EQ(drb_limit->get_nof_drbs(), 2);
+  if (result.success) {
+    pdu_session_mng->remove_pdu_session(uint_to_pdu_session_id(3));
+  }
+
+  // The removal of a PDU session frees the slot of its DRB.
+  pdu_session_mng->remove_pdu_session(uint_to_pdu_session_id(1));
+  ASSERT_EQ(drb_limit->get_nof_drbs(), 1);
+  result = setup_session(3);
+  ASSERT_TRUE(result.success);
+  ASSERT_EQ(result.drb_setup_results.size(), 1);
+  ASSERT_TRUE(result.drb_setup_results[0].success);
+  ASSERT_EQ(drb_limit->get_nof_drbs(), 2);
+
+  // The removal of the UE frees all slots.
+  pdu_session_mng.reset();
+  ASSERT_EQ(drb_limit->get_nof_drbs(), 0);
 }
 
 TEST_F(pdu_session_manager_test, dtor_rm_all_sessions_and_bearers)
@@ -371,7 +583,8 @@ TEST_F(pdu_session_manager_test, dtor_rm_all_sessions_and_bearers)
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
   // attempt to add session
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
 
   // check successful outcome
   ASSERT_TRUE(setup_result.success);
@@ -382,10 +595,10 @@ TEST_F(pdu_session_manager_test, dtor_rm_all_sessions_and_bearers)
   ASSERT_EQ(setup_result.drb_setup_results.begin()->qos_flow_results.begin()->qos_flow_id, qfi);
 
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
-  ASSERT_FALSE(gtpu_rx_demux->created_teid_list.empty());
-  gtpu_teid_t teid = gtpu_rx_demux->created_teid_list.front();
-  gtpu_rx_demux->created_teid_list.pop_front();
-  ASSERT_TRUE(gtpu_rx_demux->created_teid_list.empty());
+  ASSERT_FALSE(ngu_gtpu_rx_demux->created_teid_list.empty());
+  gtpu_teid_t teid = ngu_gtpu_rx_demux->created_teid_list.front();
+  ngu_gtpu_rx_demux->created_teid_list.pop_front();
+  ASSERT_TRUE(ngu_gtpu_rx_demux->created_teid_list.empty());
 
   ASSERT_FALSE(f1u_gw->created_ul_teid_list.empty());
   gtpu_teid_t ul_teid = f1u_gw->created_ul_teid_list.front();
@@ -396,10 +609,10 @@ TEST_F(pdu_session_manager_test, dtor_rm_all_sessions_and_bearers)
   pdu_session_mng.reset();
 
   // validate pdu session is disconnected from GTP-U gateway
-  ASSERT_FALSE(gtpu_rx_demux->removed_teid_list.empty());
-  ASSERT_EQ(gtpu_rx_demux->removed_teid_list.front(), teid);
-  gtpu_rx_demux->removed_teid_list.pop_front();
-  ASSERT_TRUE(gtpu_rx_demux->removed_teid_list.empty());
+  ASSERT_FALSE(ngu_gtpu_rx_demux->removed_teid_list.empty());
+  ASSERT_EQ(ngu_gtpu_rx_demux->removed_teid_list.front(), teid);
+  ngu_gtpu_rx_demux->removed_teid_list.pop_front();
+  ASSERT_TRUE(ngu_gtpu_rx_demux->removed_teid_list.empty());
 
   // validate bearer is disconnected from F1-U gateway
   ASSERT_FALSE(f1u_gw->removed_ul_teid_list.empty());
@@ -421,7 +634,8 @@ TEST_F(pdu_session_manager_test, when_new_ul_info_is_requested_f1u_is_disconnect
   e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
 
-  pdu_session_setup_result set_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result set_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
   drb_setup_result drb_setup_res = set_result.drb_setup_results[0];
   ASSERT_EQ(drb_setup_res.gtp_tunnel.gtp_teid, 0x1);
@@ -449,7 +663,8 @@ TEST_F(pdu_session_manager_test, when_ng_ul_up_tnl_info_is_set_in_modify_item_th
   // Set up the PDU session first.
   e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
   ASSERT_TRUE(setup_result.success);
   ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
 
@@ -476,7 +691,8 @@ TEST_F(pdu_session_manager_test, when_ng_ul_up_tnl_info_absent_in_modify_item_th
 
   e1ap_pdu_session_res_to_setup_item pdu_session_setup_item =
       generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9));
-  pdu_session_setup_result setup_result = pdu_session_mng->setup_pdu_session(pdu_session_setup_item);
+  pdu_session_setup_result setup_result =
+      pdu_session_mng->setup_pdu_session(pdu_session_setup_item, direct_forwarding_path);
   ASSERT_TRUE(setup_result.success);
 
   // Modification without ng_ul_up_tnl_info — must succeed and leave the session intact.
@@ -490,8 +706,108 @@ TEST_F(pdu_session_manager_test, when_ng_ul_up_tnl_info_absent_in_modify_item_th
   EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
 }
 
+/// NG-U socket selection by S-NSSAI.
+
+TEST_F(pdu_session_manager_slice_socket_test, when_slice_has_dedicated_sockets_then_sessions_take_turns_on_them)
+{
+  const s_nssai_t                  slice{slice_service_type{1}, slice_differentiator::create(1).value()};
+  const std::array<std::string, 3> expected_addrs = {"127.0.1.1", "127.0.1.2", "127.0.1.1"};
+
+  for (unsigned i = 0; i != expected_addrs.size(); ++i) {
+    e1ap_pdu_session_res_to_setup_item item = generate_pdu_session_res_to_setup_item(
+        uint_to_pdu_session_id(i + 1), uint_to_drb_id(i + 1), uint_to_qos_flow_id(8), uint_to_five_qi(9));
+    item.snssai = slice;
+
+    pdu_session_setup_result result = pdu_session_mng->setup_pdu_session(item, direct_forwarding_path);
+
+    ASSERT_TRUE(result.success);
+    EXPECT_EQ(result.gtp_tunnel.tp_address.to_string(), expected_addrs[i]);
+  }
+  EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 3);
+}
+
+TEST_F(pdu_session_manager_slice_socket_test, when_slice_without_sd_has_a_dedicated_socket_then_session_uses_it)
+{
+  e1ap_pdu_session_res_to_setup_item item = generate_pdu_session_res_to_setup_item(
+      uint_to_pdu_session_id(1), uint_to_drb_id(1), uint_to_qos_flow_id(8), uint_to_five_qi(9));
+  item.snssai = s_nssai_t{slice_service_type{2}};
+
+  pdu_session_setup_result result = pdu_session_mng->setup_pdu_session(item, direct_forwarding_path);
+
+  ASSERT_TRUE(result.success);
+  EXPECT_EQ(result.gtp_tunnel.tp_address.to_string(), "127.0.1.3");
+}
+
+TEST_F(pdu_session_manager_slice_socket_test, when_no_socket_serves_the_slice_then_session_setup_fails)
+{
+  e1ap_pdu_session_res_to_setup_item item = generate_pdu_session_res_to_setup_item(
+      uint_to_pdu_session_id(1), uint_to_drb_id(1), uint_to_qos_flow_id(8), uint_to_five_qi(9));
+  item.snssai = s_nssai_t{slice_service_type{3}};
+
+  pdu_session_setup_result result = pdu_session_mng->setup_pdu_session(item, direct_forwarding_path);
+
+  EXPECT_FALSE(result.success);
+  EXPECT_EQ(result.cause, e1ap_cause_t{e1ap_cause_radio_network_t::res_not_available_for_the_slice});
+  EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 0);
+}
+
+TEST_F(pdu_session_manager_slice_socket_test, when_only_the_sst_matches_a_dedicated_socket_then_session_setup_fails)
+{
+  // SST 1 without SD is a different S-NSSAI than SST 1 with SD 0x1.
+  e1ap_pdu_session_res_to_setup_item item = generate_pdu_session_res_to_setup_item(
+      uint_to_pdu_session_id(1), uint_to_drb_id(1), uint_to_qos_flow_id(8), uint_to_five_qi(9));
+  item.snssai = s_nssai_t{slice_service_type{1}};
+
+  pdu_session_setup_result result = pdu_session_mng->setup_pdu_session(item, direct_forwarding_path);
+
+  EXPECT_FALSE(result.success);
+  EXPECT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 0);
+}
+
 int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST_F(pdu_session_manager_test, when_pdcp_count_reset_is_requested_then_pdcp_count_restarts_from_zero)
+{
+  // Setup PDU session with one DRB.
+  pdu_session_id_t psi    = uint_to_pdu_session_id(1);
+  drb_id_t         drb_id = uint_to_drb_id(1);
+  qos_flow_id_t    qfi    = uint_to_qos_flow_id(8);
+  pdu_session_mng->setup_pdu_session(generate_pdu_session_res_to_setup_item(psi, drb_id, qfi, uint_to_five_qi(9)),
+                                     direct_forwarding_path);
+  ASSERT_EQ(pdu_session_mng->get_nof_pdu_sessions(), 1);
+
+  // Move the PDCP COUNT of the DRB away from 0.
+  {
+    e1ap_pdu_session_res_to_modify_item modify_item =
+        generate_pdu_session_res_to_modify_item_to_modify_drb(psi, drb_id);
+    auto& status = modify_item.drb_to_modify_list_ng_ran[drb_id].pdcp_sn_status_info.emplace();
+    status.pdcp_status_transfer_ul.count_value.hfn     = 1;
+    status.pdcp_status_transfer_ul.count_value.pdcp_sn = 5;
+    status.pdcp_status_transfer_dl.hfn                 = 2;
+    status.pdcp_status_transfer_dl.pdcp_sn             = 7;
+    ASSERT_TRUE(pdu_session_mng->modify_pdu_session(modify_item, false).success);
+  }
+
+  // Reset the PDCP COUNT, then query it.
+  {
+    e1ap_pdu_session_res_to_modify_item modify_item =
+        generate_pdu_session_res_to_modify_item_to_modify_drb(psi, drb_id);
+    modify_item.drb_to_modify_list_ng_ran[drb_id].pdcp_count_reset = true;
+    ASSERT_TRUE(pdu_session_mng->modify_pdu_session(modify_item, false).success);
+  }
+  e1ap_pdu_session_res_to_modify_item modify_item = generate_pdu_session_res_to_modify_item_to_modify_drb(psi, drb_id);
+  modify_item.drb_to_modify_list_ng_ran[drb_id].pdcp_sn_status_request = true;
+  pdu_session_modification_result mod_result = pdu_session_mng->modify_pdu_session(modify_item, false);
+  ASSERT_TRUE(mod_result.success);
+  ASSERT_EQ(mod_result.drb_modification_results.size(), 1);
+  const auto& sn_status = mod_result.drb_modification_results[0].pdcp_sn_status;
+  ASSERT_TRUE(sn_status.has_value());
+  EXPECT_EQ(sn_status->ul_count.hfn, 0);
+  EXPECT_EQ(sn_status->ul_count.sn, 0);
+  EXPECT_EQ(sn_status->dl_count.hfn, 0);
+  EXPECT_EQ(sn_status->dl_count.sn, 0);
 }

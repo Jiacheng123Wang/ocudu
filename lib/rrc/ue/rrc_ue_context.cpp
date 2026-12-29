@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -34,7 +35,7 @@ rrc_ue_context_t::rrc_ue_context_t(const cu_cp_ue_index_t                 ue_ind
       asn1::cbit_ref               bref({transfer_context.value().handover_preparation_info.begin(),
                                          transfer_context.value().handover_preparation_info.end()});
 
-      if (ho_prep.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+      if (asn1::unpack(ho_prep, bref) != asn1::OCUDUASN_SUCCESS) {
         logger.log_error("Couldn't unpack Handover Preparation Info");
         return;
       }
@@ -51,6 +52,11 @@ rrc_ue_context_t::rrc_ue_context_t(const cu_cp_ue_index_t                 ue_ind
 
       // Measurement config (will be updated during Reconfiguration).
       meas_cfg = transfer_context.value().meas_cfg;
+
+      // Ongoing location measurements of the UE.
+      if (transfer_context.value().location_meas_info.has_value()) {
+        location_meas_info = transfer_context.value().location_meas_info->copy();
+      }
     }
   }
 }

@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: Copyright (C) 2021-2026 DeepSig Inc
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -31,17 +31,13 @@ class resource_grid_cuda_visible_test : public ::testing::Test
 protected:
   void SetUp() override
   {
-    if (!has_cuda_device()) {
-      GTEST_SKIP() << "No CUDA device available";
-    }
+    ASSERT_TRUE(has_cuda_device()) << "No CUDA device available";
 
     host_factory = create_resource_grid_factory();
     ASSERT_NE(host_factory, nullptr);
 
     factory = create_resource_grid_factory_cuda_visible(host_factory, {});
-    if (factory == nullptr) {
-      GTEST_SKIP() << "No CUDA device is available for a shared resource grid";
-    }
+    ASSERT_NE(factory, nullptr) << "No CUDA device is available for a shared resource grid";
 
     grid = factory->create(nof_ports, nof_symbols, nof_subc);
     ASSERT_NE(grid, nullptr);

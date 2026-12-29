@@ -1,19 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ngap_test_messages.h"
 #include "lib/ngap/ngap_asn1_converters.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/ngap/common.h"
 #include "ocudu/asn1/ngap/ngap_ies.h"
 #include "ocudu/asn1/ngap/ngap_pdu_contents.h"
+#include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/ngap/ngap_handover.h"
 #include "ocudu/ngap/ngap_message.h"
 #include "ocudu/ngap/ngap_types.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/ran/cu_types.h"
 #include "ocudu/ran/plmn_identity.h"
+#include "ocudu/ran/qos/five_qi_qos_mapping.h"
 #include <vector>
 
 using namespace ocudu;
@@ -55,7 +58,10 @@ bool ocudu::ocucp::is_pdu_type(const ngap_message&                              
   return pdu.pdu.successful_outcome().value.type().value == type;
 }
 
-ngap_message ocudu::ocucp::generate_ng_setup_response(plmn_identity plmn)
+ngap_message ocudu::ocucp::generate_ng_setup_response(plmn_identity plmn,
+                                                      uint8_t       amf_pointer,
+                                                      uint16_t      relative_amf_capacity,
+                                                      uint16_t      amf_set_id)
 {
   ngap_message ng_setup_response = {};
 
@@ -68,11 +74,11 @@ ngap_message ocudu::ocucp::generate_ng_setup_response(plmn_identity plmn)
   served_guami_item_s served_guami_item;
   served_guami_item.guami.plmn_id = plmn.to_bytes();
   served_guami_item.guami.amf_region_id.from_number(2);
-  served_guami_item.guami.amf_set_id.from_number(1);
-  served_guami_item.guami.amf_pointer.from_number(0);
+  served_guami_item.guami.amf_set_id.from_number(amf_set_id);
+  served_guami_item.guami.amf_pointer.from_number(amf_pointer);
   setup_res->served_guami_list.push_back(served_guami_item);
 
-  setup_res->relative_amf_capacity = 255;
+  setup_res->relative_amf_capacity = relative_amf_capacity;
 
   plmn_support_item_s plmn_support_item = {};
   plmn_support_item.plmn_id             = plmn.to_bytes();
@@ -84,6 +90,76 @@ ngap_message ocudu::ocucp::generate_ng_setup_response(plmn_identity plmn)
   setup_res->plmn_support_list.push_back(plmn_support_item);
 
   return ng_setup_response;
+}
+
+ngap_message ocudu::ocucp::generate_amf_configuration_update()
+{
+  ngap_message msg;
+  msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_AMF_CFG_UPD);
+  return msg;
+}
+
+ngap_message ocudu::ocucp::generate_amf_status_indication(const guami_t&                    guami,
+                                                          const std::optional<std::string>& backup_amf_name)
+{
+  ngap_message msg;
+  msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_AMF_STATUS_IND);
+
+  unavailable_guami_item_s item;
+  item.guami.plmn_id = guami.plmn.to_bytes();
+  item.guami.amf_region_id.from_number(guami.amf_region_id);
+  item.guami.amf_set_id.from_number(guami.amf_set_id);
+  item.guami.amf_pointer.from_number(guami.amf_pointer);
+  if (backup_amf_name.has_value()) {
+    item.backup_amf_name_present = true;
+    item.backup_amf_name.from_string(*backup_amf_name);
+  }
+
+  msg.pdu.init_msg().value.amf_status_ind()->unavailable_guami_list.push_back(item);
+  return msg;
+}
+
+ngap_message
+ocudu::ocucp::generate_overload_start(std::optional<asn1::ngap::overload_action_opts::options> overload_action,
+                                      std::optional<uint8_t>                                   traffic_load_reduction)
+{
+  ngap_message msg;
+  msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_OVERLOAD_START);
+  auto& overload_start = msg.pdu.init_msg().value.overload_start();
+  if (overload_action.has_value()) {
+    overload_start->amf_overload_resp_present                     = true;
+    overload_start->amf_overload_resp.set_overload_action().value = *overload_action;
+  }
+  if (traffic_load_reduction.has_value()) {
+    overload_start->amf_traffic_load_reduction_ind_present = true;
+    overload_start->amf_traffic_load_reduction_ind         = *traffic_load_reduction;
+  }
+  return msg;
+}
+
+ngap_message ocudu::ocucp::generate_overload_stop()
+{
+  ngap_message msg;
+  msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_OVERLOAD_STOP);
+  return msg;
+}
+
+ngap_message ocudu::ocucp::generate_reroute_nas_request(ran_ue_id_t         ran_ue_id,
+                                                        const ngap_message& initial_ue_message,
+                                                        uint16_t            amf_set_id)
+{
+  ngap_message msg;
+  msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_REROUTE_NAS_REQUEST);
+  auto& reroute           = msg.pdu.init_msg().value.reroute_nas_request();
+  reroute->ran_ue_ngap_id = to_underlying(ran_ue_id);
+  reroute->amf_set_id.from_number(amf_set_id);
+
+  byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
+  asn1::bit_ref bref(packed);
+  report_fatal_error_if_not(asn1::pack(bref, initial_ue_message.pdu) == asn1::OCUDUASN_SUCCESS,
+                            "Failed to pack the InitialUEMessage");
+  reroute->ngap_msg = std::move(packed);
+  return msg;
 }
 
 ngap_message ocudu::ocucp::generate_ng_setup_failure()
@@ -424,7 +500,9 @@ ngap_message ocudu::ocucp::generate_invalid_ue_context_modification_request_mess
   return ngap_msg;
 }
 
-ngap_message ocudu::ocucp::generate_valid_ue_context_release_command_with_amf_ue_ngap_id(amf_ue_id_t amf_ue_id)
+ngap_message
+ocudu::ocucp::generate_valid_ue_context_release_command_with_amf_ue_ngap_id(amf_ue_id_t                       amf_ue_id,
+                                                                            asn1::ngap::cause_radio_network_e cause)
 {
   ngap_message ngap_msg = {};
 
@@ -433,8 +511,7 @@ ngap_message ocudu::ocucp::generate_valid_ue_context_release_command_with_amf_ue
 
   auto& ue_context_release_cmd                             = ngap_msg.pdu.init_msg().value.ue_context_release_cmd();
   ue_context_release_cmd->ue_ngap_ids.set_amf_ue_ngap_id() = to_underlying(amf_ue_id);
-  auto& cause                                              = ue_context_release_cmd->cause.set_radio_network();
-  cause = asn1::ngap::cause_radio_network_opts::options::radio_conn_with_ue_lost;
+  ue_context_release_cmd->cause.set_radio_network()        = cause;
 
   return ngap_msg;
 }
@@ -751,7 +828,8 @@ ngap_message ocudu::ocucp::generate_valid_pdu_session_resource_modify_request_me
     ran_ue_id_t                       ran_ue_id,
     pdu_session_id_t                  pdu_session_id,
     const std::vector<qos_flow_id_t>& qos_flow_add_or_modify_list,
-    const std::vector<qos_flow_id_t>& qos_flow_to_release_list)
+    const std::vector<qos_flow_id_t>& qos_flow_to_release_list,
+    uint16_t                          five_qi)
 {
   ngap_message ngap_msg = generate_pdu_session_resource_modify_request_base(amf_ue_id, ran_ue_id);
 
@@ -778,7 +856,14 @@ ngap_message ocudu::ocucp::generate_valid_pdu_session_resource_modify_request_me
       // Fill QoS characteristics.
       qos_flow_add_item.qos_flow_level_qos_params_present = true;
       qos_flow_add_item.qos_flow_level_qos_params.qos_characteristics.set_non_dyn5qi();
-      qos_flow_add_item.qos_flow_level_qos_params.qos_characteristics.non_dyn5qi().five_qi = 9;
+      qos_flow_add_item.qos_flow_level_qos_params.qos_characteristics.non_dyn5qi().five_qi = five_qi;
+      if (is_gbr_five_qi(uint_to_five_qi(five_qi))) {
+        qos_flow_add_item.qos_flow_level_qos_params.gbr_qos_info_present                     = true;
+        qos_flow_add_item.qos_flow_level_qos_params.gbr_qos_info.max_flow_bit_rate_dl        = 1000000000U;
+        qos_flow_add_item.qos_flow_level_qos_params.gbr_qos_info.max_flow_bit_rate_ul        = 1000000000U;
+        qos_flow_add_item.qos_flow_level_qos_params.gbr_qos_info.guaranteed_flow_bit_rate_dl = 1000000000U;
+        qos_flow_add_item.qos_flow_level_qos_params.gbr_qos_info.guaranteed_flow_bit_rate_ul = 1000000000U;
+      }
 
       // Fill allocation and retention priority.
       qos_flow_add_item.qos_flow_level_qos_params.alloc_and_retention_prio.prio_level_arp = 8;
@@ -1039,11 +1124,14 @@ ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id
     // so set it explicitly rather than inheriting whatever the transfer above happens to carry.
     asn1::ngap::pdu_session_res_setup_request_transfer_s transfer;
     asn1::cbit_ref transfer_bref({setup_item.ho_request_transfer.begin(), setup_item.ho_request_transfer.end()});
-    report_error_if_not(transfer.unpack(transfer_bref) == asn1::OCUDUASN_SUCCESS,
+    report_error_if_not(asn1::unpack(transfer, transfer_bref) == asn1::OCUDUASN_SUCCESS,
                         "Failed to unpack Handover Request Transfer");
     transfer->data_forwarding_not_possible_present = params.data_forwarding_not_possible;
     transfer->data_forwarding_not_possible =
         asn1::ngap::data_forwarding_not_possible_opts::data_forwarding_not_possible;
+    transfer->direct_forwarding_path_availability_present = params.direct_forwarding_path_available;
+    transfer->direct_forwarding_path_availability =
+        asn1::ngap::direct_forwarding_path_availability_opts::direct_path_available;
     setup_item.ho_request_transfer = pack_into_pdu(transfer);
   }
   ho_request->pdu_session_res_setup_list_ho_req.push_back(setup_item);
@@ -1062,6 +1150,38 @@ ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id
                        "439f0000240400e03"
                        "00000000100186c0000700809df0000000000000103a0002000012cb2800281c50f0007000f00000004008010240a0")
           .value();
+  if (not params.master_cell_group.empty()) {
+    // Add the masterCellGroup to the AS-Config of the HandoverPreparationInformation.
+    asn1::rrc_nr::ho_prep_info_s ho_prep_info;
+    {
+      asn1::cbit_ref bref{transparent_container.rrc_container};
+      report_fatal_error_if_not(asn1::unpack(ho_prep_info, bref) == asn1::OCUDUASN_SUCCESS,
+                                "Failed to unpack HandoverPreparationInformation");
+    }
+    auto&                     ies = ho_prep_info.crit_exts.c1().ho_prep_info();
+    asn1::rrc_nr::rrc_recfg_s source_recfg;
+    if (ies.source_cfg_present) {
+      asn1::cbit_ref bref{ies.source_cfg.rrc_recfg};
+      report_fatal_error_if_not(asn1::unpack(source_recfg, bref) == asn1::OCUDUASN_SUCCESS,
+                                "Failed to unpack the RRCReconfiguration of the AS-Config");
+    } else {
+      source_recfg.crit_exts.set_rrc_recfg();
+    }
+    auto& recfg_ies                          = source_recfg.crit_exts.rrc_recfg();
+    recfg_ies.non_crit_ext_present           = true;
+    recfg_ies.non_crit_ext.master_cell_group = params.master_cell_group.copy();
+    ies.source_cfg_present                   = true;
+    ies.source_cfg.rrc_recfg.clear();
+    {
+      asn1::bit_ref bref{ies.source_cfg.rrc_recfg};
+      report_fatal_error_if_not(asn1::pack(bref, source_recfg) == asn1::OCUDUASN_SUCCESS,
+                                "Failed to pack the RRCReconfiguration of the AS-Config");
+    }
+    transparent_container.rrc_container.clear();
+    asn1::bit_ref bref{transparent_container.rrc_container};
+    report_fatal_error_if_not(asn1::pack(bref, ho_prep_info) == asn1::OCUDUASN_SUCCESS,
+                              "Failed to pack HandoverPreparationInformation");
+  }
   // Fill PDU session resource info list.
   asn1::ngap::pdu_session_res_info_item_s session_item;
   session_item.pdu_session_id = 1;
@@ -1084,7 +1204,7 @@ ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id
   transparent_container.pdu_session_res_info_list.push_back(session_item);
   // Fill NR CGI.
   auto& cgi = transparent_container.target_cell_id.set_nr_cgi();
-  cgi.plmn_id.from_string("00f110");
+  cgi.plmn_id.from_string(params.invalid_target_cell_plmn_id ? "ffffff" : "00f110");
   nr_cell_identity nci = nr_cell_identity::create(gnb_id_t{411, 22}, 0).value();
   cgi.nr_cell_id.from_number(nci.value());
   // Fill UE history info.
@@ -1099,7 +1219,7 @@ ngap_message ocudu::ocucp::generate_valid_handover_request(amf_ue_id_t amf_ue_id
 
   byte_buffer   pdu{};
   asn1::bit_ref bref{pdu};
-  if (transparent_container.pack(bref) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
+  if (asn1::pack(bref, transparent_container) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
     ocudulog::fetch_basic_logger("NGAP").error("Failed to pack source to target container.");
   }
   ho_request->source_to_target_transparent_container = pdu.copy();
@@ -1168,6 +1288,17 @@ ngap_message ocudu::ocucp::generate_valid_handover_command(amf_ue_id_t amf_ue_id
     asn1::ngap::qos_flow_to_be_forwarded_item_s flow_to_be_forwarded;
     flow_to_be_forwarded.qos_flow_id = 1;
     ho_cmd_transfer.qos_flow_to_be_forwarded_list.push_back(flow_to_be_forwarded);
+
+    if (with_forwarding_tunnel) {
+      // Report a DRB level tunnel alongside it, as a 5GC that relays the target's per DRB endpoints does.
+      asn1::ngap::data_forwarding_resp_drb_item_s drb_item;
+      drb_item.drb_id                            = 1;
+      drb_item.dl_forwarding_up_tnl_info_present = true;
+      auto& drb_tunnel                           = drb_item.dl_forwarding_up_tnl_info.set_gtp_tunnel();
+      drb_tunnel.transport_layer_address.from_number(2887058953);
+      drb_tunnel.gtp_teid.from_string("40000283");
+      ho_cmd_transfer.data_forwarding_resp_drb_list.push_back(drb_item);
+    }
 
     ho_item.ho_cmd_transfer = pack_into_pdu(ho_cmd_transfer);
   }

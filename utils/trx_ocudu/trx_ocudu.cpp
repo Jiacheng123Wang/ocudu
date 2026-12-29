@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/gateways/baseband/baseband_gateway_receiver.h"
 #include "ocudu/gateways/baseband/baseband_gateway_transmitter.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_dynamic.h"
 #include "ocudu/ocuduvec/conversion.h"
+#include "ocudu/radio/capabilities/radio_rx_gain_control.h"
+#include "ocudu/radio/capabilities/radio_tx_gain_control.h"
 #include "ocudu/radio/radio_factory.h"
 #include "ocudu/support/executors/task_worker.h"
 #include "ocudu/support/math/complex_normal_random.h"
@@ -13,6 +16,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <random>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -152,7 +156,11 @@ struct trx_ocudu_session_context {
   std::array<std::string, RADIO_MAX_NOF_PORTS> tx_port_args;
   std::array<std::string, RADIO_MAX_NOF_PORTS> rx_port_args;
   std::string                                  factory_str;
-  ocudulog::basic_levels                       log_level;
+  /// ZMQ transmit socket connection from the optional "tx_connection" parameter. Empty selects the driver default.
+  std::string tx_connection;
+  /// ZMQ receive socket connection from the optional "rx_connection" parameter. Empty selects the driver default.
+  std::string            rx_connection;
+  ocudulog::basic_levels log_level;
   /// Radio factory.
   std::unique_ptr<radio_factory> factory;
   /// Radio session.
@@ -199,7 +207,7 @@ static void trx_ocudu_write2(TRXState*         s1,
     CPU_ZERO(&cpuset);
     CPU_SET(0, &cpuset);
     if (::pthread_setaffinity_np(tself, sizeof(cpu_set_t), &cpuset) != 0) {
-      ::perror("pthread_setaffinity_np trx_ocudu_read2");
+      ::perror("pthread_setaffinity_np trx_ocudu_write2");
     }
 
     sched_param param{};
@@ -227,7 +235,7 @@ static void trx_ocudu_write2(TRXState*         s1,
   bool ta_present       = md->flags & TRX_WRITE_MD_FLAG_TA_PRESENT;
   bool request_ts       = md->flags & TRX_WRITE_MD_FLAG_CUR_TIMESTAMP_REQ;
 
-  // Ignore transmission if it is padding or an end of burst with zero samples to transmit.
+  // Ignore transmission if it is an end of burst with zero samples to transmit.
   if (end_of_burst && (count == 0)) {
     return;
   }
@@ -352,9 +360,12 @@ static void trx_ocudu_set_tx_gain(TRXState* s1, double gain, int chain)
   // Extract context and receiver interface.
   trx_ocudu_session_context& context = *static_cast<trx_ocudu_session_context*>(s1->opaque);
   ocudu_assert(context.session, "Invalid session.");
-  radio_management_plane& control = context.session->get_management_plane();
+  radio_tx_gain_control* control = context.session->get_capabilities_registry().get<radio_tx_gain_control>();
 
-  control.set_tx_gain(chain, gain);
+  // Keep the reported gain unchanged if the gain could not be applied.
+  if (control == nullptr || !control->set_tx_gain(chain, gain)) {
+    return;
+  }
 
   context.tx_port_channel_gain[chain] = gain;
 }
@@ -366,9 +377,12 @@ static void trx_ocudu_set_rx_gain(TRXState* s1, double gain, int chain)
   // Extract context and receiver interface.
   trx_ocudu_session_context& context = *static_cast<trx_ocudu_session_context*>(s1->opaque);
   ocudu_assert(context.session, "Invalid session.");
-  radio_management_plane& control = context.session->get_management_plane();
+  radio_rx_gain_control* control = context.session->get_capabilities_registry().get<radio_rx_gain_control>();
 
-  control.set_rx_gain(chain, gain);
+  // Keep the reported gain unchanged if the gain could not be applied.
+  if (control == nullptr || !control->set_rx_gain(chain, gain)) {
+    return;
+  }
 
   context.rx_port_channel_gain[chain] = gain;
 }
@@ -407,8 +421,7 @@ static int trx_ocudu_start(TRXState* s1, const TRXDriverParams* p)
   }
 
   // Check that all sampling rates for all channels are the same.
-  span<const TRXFraction> sampling_rates_frac =
-      span<const TRXFraction>(p->sample_rate, context.rf_port_count).last(context.rf_port_count - 1);
+  span<const TRXFraction> sampling_rates_frac(p->sample_rate, context.rf_port_count);
   ocudu_assert(std::all_of(sampling_rates_frac.begin(),
                            sampling_rates_frac.end(),
                            [&](const TRXFraction& x) {
@@ -429,6 +442,15 @@ static int trx_ocudu_start(TRXState* s1, const TRXDriverParams* p)
   configuration.sampling_rate_Hz           = sampling_rate_Hz;
   configuration.log_level                  = context.log_level;
   configuration.otw_format                 = context.otw_format;
+  if (!context.tx_connection.empty()) {
+    configuration.args = "tx_connection=" + context.tx_connection;
+  }
+  if (!context.rx_connection.empty()) {
+    if (!configuration.args.empty()) {
+      configuration.args += ",";
+    }
+    configuration.args += "rx_connection=" + context.rx_connection;
+  }
 
   // Map TRX ports into streams.
   for (int stream = 0, tx_port_count = 0, rx_port_count = 0; stream < context.rf_port_count; stream++) {
@@ -448,7 +470,7 @@ static int trx_ocudu_start(TRXState* s1, const TRXDriverParams* p)
       tx_channel_config.freq.center_frequency_Hz  = static_cast<double>(p->tx_freq[tx_port_count]);
       tx_channel_config.gain_dB                   = static_cast<double>(p->tx_gain[tx_port_count]);
       tx_channel_config.args                      = context.tx_port_args[tx_port_count];
-      context.tx_port_channel_gain[rx_port_count] = p->tx_gain[tx_port_count];
+      context.tx_port_channel_gain[tx_port_count] = p->tx_gain[tx_port_count];
       ++tx_port_count;
     }
 
@@ -458,7 +480,7 @@ static int trx_ocudu_start(TRXState* s1, const TRXDriverParams* p)
 
     // Iterate all receive channels of the stream.
     for (int channel = 0; channel != p->rx_port_channel_count[stream]; ++channel) {
-      // Prepare transmit channel configuration.
+      // Prepare receive channel configuration.
       rx_stream_config.channels.emplace_back();
       radio_configuration::channel& rx_channel_config = rx_stream_config.channels.back();
 
@@ -639,6 +661,20 @@ int trx_driver_init(TRXState* s1)
     if (rx_port_char != nullptr) {
       context.rx_port_args[port] = std::string(rx_port_char);
       free(rx_port_char);
+    }
+  }
+
+  // Parse whether the ZMQ sockets bind or connect. The ZMQ driver checks the values when it creates the session.
+  for (const auto& [name, value] : {std::pair<const char*, std::string*>{"tx_connection", &context.tx_connection},
+                                    std::pair<const char*, std::string*>{"rx_connection", &context.rx_connection}}) {
+    char* value_char = trx_get_param_string(s1, name);
+    if (value_char == nullptr) {
+      continue;
+    }
+    *value = std::string(value_char);
+    free(value_char);
+    if (context.factory_str != "zmq") {
+      ocudu_terminate("The {} parameter is only supported by the zmq factory, not by {}.", name, context.factory_str);
     }
   }
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,7 +26,7 @@ static byte_buffer pack_f1ap_pdu(const f1ap_message& msg)
 {
   byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
   asn1::bit_ref bref(packed);
-  report_error_if_not(msg.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to pack F1AP PDU");
+  report_error_if_not(asn1::pack(bref, msg.pdu) == asn1::OCUDUASN_SUCCESS, "Failed to pack F1AP PDU");
   return packed;
 }
 
@@ -205,7 +206,7 @@ TEST(e2sm_kpm_report_service_style2_test, readiness_and_record_order_are_indepen
       byte_buffer        ind_msg_bytes = report_service.get_indication_message();
       e2sm_kpm_ind_msg_s ric_ind_msg;
       asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-      ASSERT_EQ(ric_ind_msg.unpack(ric_ind_bref), asn1::OCUDUASN_SUCCESS);
+      ASSERT_EQ(asn1::unpack(ric_ind_msg, ric_ind_bref), asn1::OCUDUASN_SUCCESS);
 
       const auto& meas_records = ric_ind_msg.ind_msg_formats.ind_msg_format1().meas_data[0].meas_record;
       ASSERT_EQ(meas_records.size(), metric_names.size());
@@ -269,6 +270,45 @@ std::vector<uint32_t> get_reported_ues(const std::vector<std::vector<uint32_t>>&
   return reported_ues;
 }
 
+TEST(e2sm_kpm_event_trigger_test, only_a_decodable_format1_trigger_has_a_report_service_type)
+{
+  dummy_e2sm_kpm_du_meas_provider meas_provider;
+  e2sm_kpm_asn1_packer            packer(meas_provider);
+
+  byte_buffer                         bytes;
+  asn1::bit_ref                       bref(bytes);
+  e2sm_kpm_event_trigger_definition_s trigger;
+  trigger.event_definition_formats.set_event_definition_format1().report_period = 500;
+  ASSERT_EQ(asn1::pack(bref, trigger), asn1::OCUDUASN_SUCCESS);
+  e2sm_event_trigger_definition decoded = packer.handle_packed_event_trigger_definition(bytes);
+  EXPECT_EQ(decoded.ric_service_type, e2sm_event_trigger_definition::REPORT);
+  EXPECT_EQ(decoded.report_period, 500U);
+
+  // Format 2 has no report period
+  byte_buffer   bytes_format2;
+  asn1::bit_ref bref_format2(bytes_format2);
+  auto&         format2 = trigger.event_definition_formats.set_event_definition_format2();
+  format2.event_trigger_list.resize(1);
+  auto& condition    = format2.event_trigger_list[0].event_cond;
+  condition.logic_op = event_lc_operator_opts::equal;
+  for (event_expression_s* expression : {&condition.left_expr, &condition.right_expr}) {
+    expression->param_list.resize(1);
+    expression->param_list[0].param_type.set_value();
+  }
+  ASSERT_EQ(asn1::pack(bref_format2, trigger), asn1::OCUDUASN_SUCCESS);
+  asn1::cbit_ref                      bref_decode(bytes_format2);
+  e2sm_kpm_event_trigger_definition_s decoded_format2;
+  ASSERT_EQ(asn1::unpack(decoded_format2, bref_decode), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(decoded_format2.event_definition_formats.type(),
+            e2sm_kpm_event_trigger_definition_s::event_definition_formats_c_::types::event_definition_format2);
+  EXPECT_EQ(packer.handle_packed_event_trigger_definition(bytes_format2).ric_service_type,
+            e2sm_event_trigger_definition::UNKNOWN);
+
+  // An empty buffer cannot be decoded
+  EXPECT_EQ(packer.handle_packed_event_trigger_definition(byte_buffer{}).ric_service_type,
+            e2sm_event_trigger_definition::UNKNOWN);
+}
+
 // E2 Setup Request is needed for Wireshark to correctly decode the subsequent Subscription Requests
 TEST_P(e2_entity_test_with_pcap, e2sm_kpm_generates_ran_func_desc)
 {
@@ -289,6 +329,108 @@ TEST_P(e2_entity_test_with_pcap, e2sm_kpm_generates_ran_func_desc)
       .ran_function_id = e2sm_kpm_asn1_packer::ran_func_id;
   test_logger.info("Injecting E2SetupResponse");
   e2agent->get_e2_interface().handle_message(e2_setup_response);
+}
+
+TEST_P(e2sm_kpm_indication, measurement_name_action_is_admitted)
+{
+  e2sm_kpm_action_definition_s definition;
+  definition.ric_style_type = 1;
+  auto& format              = definition.action_definition_formats.set_action_definition_format1();
+  format.granul_period      = 10;
+  format.meas_info_list.resize(1);
+  auto& measurement = format.meas_info_list[0];
+  measurement.meas_type.set_meas_name().from_string("DRB.UEThpUl");
+  measurement.label_info_list.resize(1);
+  measurement.label_info_list[0].meas_label.no_label_present = true;
+  measurement.label_info_list[0].meas_label.no_label         = meas_label_s::no_label_opts::true_value;
+  EXPECT_TRUE(e2sm_kpm_iface->action_supported(generate_e2sm_kpm_ric_action(definition)));
+}
+
+// The provider reports one Slice ID label per measurement, so a second label next to it is not admitted.
+TEST_P(e2sm_kpm_indication, slice_id_label_is_admitted_only_alone_in_its_measurement)
+{
+  e2sm_kpm_action_definition_s definition;
+  definition.ric_style_type = 1;
+  auto& format              = definition.action_definition_formats.set_action_definition_format1();
+  format.granul_period      = 10;
+  format.meas_info_list.resize(1);
+  auto& measurement = format.meas_info_list[0];
+  measurement.meas_type.set_meas_name().from_string("DRB.UEThpUl");
+  measurement.label_info_list.resize(1);
+  measurement.label_info_list[0].meas_label.slice_id_present = true;
+  measurement.label_info_list[0].meas_label.slice_id.sst.from_number(1);
+  EXPECT_TRUE(e2sm_kpm_iface->action_supported(generate_e2sm_kpm_ric_action(definition)));
+
+  measurement.label_info_list.resize(2);
+  measurement.label_info_list[1].meas_label.slice_id_present = true;
+  measurement.label_info_list[1].meas_label.slice_id.sst.from_number(2);
+  EXPECT_FALSE(e2sm_kpm_iface->action_supported(generate_e2sm_kpm_ric_action(definition)));
+}
+
+TEST_P(e2sm_kpm_indication, measurement_id_action_is_not_admitted)
+{
+  e2sm_kpm_action_definition_s definition;
+  definition.ric_style_type = 1;
+  auto& format              = definition.action_definition_formats.set_action_definition_format1();
+  format.granul_period      = 10;
+  format.meas_info_list.resize(1);
+  auto& measurement                   = format.meas_info_list[0];
+  measurement.meas_type.set_meas_id() = 1;
+  measurement.label_info_list.resize(1);
+  measurement.label_info_list[0].meas_label.no_label_present = true;
+  measurement.label_info_list[0].meas_label.no_label         = meas_label_s::no_label_opts::true_value;
+  EXPECT_FALSE(e2sm_kpm_iface->action_supported(generate_e2sm_kpm_ric_action(definition)));
+}
+
+TEST_P(e2sm_kpm_indication, measurement_id_action_with_test_condition_is_not_admitted)
+{
+  e2sm_kpm_action_definition_s definition;
+  definition.ric_style_type = 3;
+  auto& format              = definition.action_definition_formats.set_action_definition_format3();
+  format.granul_period      = 10;
+  format.meas_cond_list.resize(1);
+  auto& measurement                   = format.meas_cond_list[0];
+  measurement.meas_type.set_meas_id() = 1;
+  measurement.matching_cond.resize(1);
+  measurement.matching_cond[0].matching_cond_choice.set_test_cond_info().test_type.set_ul_r_srp() =
+      test_cond_type_c::ul_r_srp_opts::true_value;
+  EXPECT_FALSE(e2sm_kpm_iface->action_supported(generate_e2sm_kpm_ric_action(definition)));
+}
+
+// Each REPORT style uses the Action Definition Format of its own number, as per O-RAN.WG3.TS.E2SM-KPM, Section 7.4.
+TEST_P(e2sm_kpm_indication, action_whose_format_is_not_the_one_of_its_style_is_not_admitted)
+{
+  e2sm_kpm_action_definition_s format1_definition;
+  auto&                        format1 = format1_definition.action_definition_formats.set_action_definition_format1();
+  format1.granul_period                = 10;
+  format1.meas_info_list.resize(1);
+  format1.meas_info_list[0].meas_type.set_meas_name().from_string("DRB.UEThpUl");
+  format1.meas_info_list[0].label_info_list.resize(1);
+  format1.meas_info_list[0].label_info_list[0].meas_label.no_label_present = true;
+  format1.meas_info_list[0].label_info_list[0].meas_label.no_label         = meas_label_s::no_label_opts::true_value;
+
+  e2sm_kpm_action_definition_s format3_definition;
+  auto&                        format3 = format3_definition.action_definition_formats.set_action_definition_format3();
+  format3.granul_period                = 10;
+  format3.meas_cond_list.resize(1);
+  format3.meas_cond_list[0].meas_type.set_meas_name().from_string("DRB.UEThpUl");
+  format3.meas_cond_list[0].matching_cond.resize(1);
+  format3.meas_cond_list[0].matching_cond[0].matching_cond_choice.set_test_cond_info().test_type.set_ul_r_srp() =
+      test_cond_type_c::ul_r_srp_opts::true_value;
+
+  const std::vector<std::pair<int64_t, const e2sm_kpm_action_definition_s*>> mismatches = {{1, &format3_definition},
+                                                                                           {2, &format1_definition},
+                                                                                           {3, &format1_definition},
+                                                                                           {4, &format1_definition},
+                                                                                           {5, &format1_definition}};
+  for (const auto& [style, base] : mismatches) {
+    e2sm_kpm_action_definition_s definition = *base;
+    definition.ric_style_type               = style;
+    auto ric_action                         = generate_e2sm_kpm_ric_action(definition);
+
+    EXPECT_FALSE(e2sm_kpm_iface->action_supported(ric_action)) << "style " << style;
+    EXPECT_EQ(e2sm_kpm_iface->get_e2sm_report_service(ric_action.ric_action_definition), nullptr) << "style " << style;
+  }
 }
 
 TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style1)
@@ -354,7 +496,7 @@ TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style1)
   // Decode RIC Indication and check the content.
   e2sm_kpm_ind_msg_s ric_ind_msg;
   asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-  if (ric_ind_msg.unpack(ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ric_ind_msg, ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
     test_logger.debug("e2sm_kpm: RIC indication msg could not be unpacked");
     return;
   }
@@ -450,7 +592,7 @@ TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style2)
   // Decode RIC Indication and check the content.
   e2sm_kpm_ind_msg_s ric_ind_msg;
   asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-  if (ric_ind_msg.unpack(ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ric_ind_msg, ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
     test_logger.debug("e2sm_kpm: RIC indication msg could not be unpacked");
     return;
   }
@@ -596,7 +738,7 @@ TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style3)
   // Decode RIC Indication and check the content.
   e2sm_kpm_ind_msg_s ric_ind_msg;
   asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-  if (ric_ind_msg.unpack(ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ric_ind_msg, ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
     test_logger.debug("e2sm_kpm: RIC indication msg could not be unpacked");
     return;
   }
@@ -740,7 +882,7 @@ TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style4)
   // Decode RIC Indication and check the content.
   e2sm_kpm_ind_msg_s ric_ind_msg;
   asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-  if (ric_ind_msg.unpack(ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ric_ind_msg, ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
     test_logger.debug("e2sm_kpm: RIC indication msg could not be unpacked");
     return;
   }
@@ -866,7 +1008,7 @@ TEST_P(e2sm_kpm_indication, e2sm_kpm_generates_ric_indication_style5)
   // Decode RIC Indication and check the content.
   e2sm_kpm_ind_msg_s ric_ind_msg;
   asn1::cbit_ref     ric_ind_bref(ind_msg_bytes);
-  if (ric_ind_msg.unpack(ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(ric_ind_msg, ric_ind_bref) != asn1::OCUDUASN_SUCCESS) {
     test_logger.debug("e2sm_kpm: RIC indication msg could not be unpacked");
     return;
   }

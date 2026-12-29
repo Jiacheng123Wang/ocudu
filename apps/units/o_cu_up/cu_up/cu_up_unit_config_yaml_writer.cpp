@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,6 +28,12 @@ static void fill_cu_up_ngu_socket_entry(YAML::Node& node, const cu_up_unit_ngu_s
   node["bind_addr"]      = config.bind_addr;
   node["bind_interface"] = config.bind_interface;
   node["ext_addr"]       = config.ext_addr;
+  if (config.sst.has_value()) {
+    node["sst"] = static_cast<unsigned>(*config.sst);
+  }
+  if (config.sd.has_value()) {
+    node["sd"] = *config.sd;
+  }
   fill_udp_config_in_yaml_schema(node["udp"], config.udp_config);
 }
 
@@ -68,6 +75,8 @@ static void fill_cu_up_metrics_layers_section(YAML::Node node, const cu_up_unit_
   node["enable_e1ap"]         = config.enable_e1ap;
   node["enable_pdcp"]         = config.enable_pdcp;
   node["enable_nrup_cu"]      = config.enable_nrup;
+  node["enable_udp_ngu"]      = config.enable_udp_ngu;
+  node["enable_udp_f1u"]      = config.enable_udp_f1u;
   node["skip_cu_up_executor"] = config.skip_cu_up_executor;
 }
 
@@ -92,6 +101,8 @@ static void fill_cu_up_pcap_section(YAML::Node node, const cu_up_unit_pcap_confi
   node["n3_enable"]     = config.ngu.enabled;
   node["f1u_filename"]  = config.f1u.filename;
   node["f1u_enable"]    = config.f1u.enabled;
+  node["xnu_filename"]  = config.xnu.filename;
+  node["xnu_enable"]    = config.xnu.enabled;
   node["e1ap_filename"] = config.e1ap.filename;
   node["e1ap_enable"]   = config.e1ap.enabled;
 }
@@ -110,6 +121,8 @@ static void fill_cu_up_log_section(YAML::Node node, const cu_up_unit_logger_conf
 
 static void fill_cu_up_section(YAML::Node node, const cu_up_unit_config& config)
 {
+  node["max_nof_ues"]  = config.max_nof_ues;
+  node["max_nof_drbs"] = config.max_nof_drbs;
   node["warn_on_drop"] = config.warn_on_drop;
   if (!config.plmn_list.empty()) {
     node["plmn_list"] = config.plmn_list;

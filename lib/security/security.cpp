@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -79,7 +80,8 @@ void security_context::horizontal_key_derivation(pci_t target_pci, unsigned targ
   logger.info("Old K_gNB: {}", k);
 
   // Generate K_NG-RAN*
-  sec_key k_ng_ran_star;
+  sec_key k_ng_ran_star = {};
+
   generate_k_ng_ran_star(k_ng_ran_star, k, target_pci, target_ssb_arfcn);
 
   // K_NG-RAN* becomes K_gNB

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "apps/cu_up/cu_up_appconfig.h"
@@ -66,7 +67,9 @@ TEST_P(cu_up_example_config_test, roundtrip)
   assert_roundtrip(read_file(CONFIGS + "/" + name), &load_and_emit, name);
 }
 
-INSTANTIATE_TEST_SUITE_P(, cu_up_example_config_test, ::testing::Values("cu_up.yml", "cu_up_f1u_multiple_sockets.yml"));
+INSTANTIATE_TEST_SUITE_P(,
+                         cu_up_example_config_test,
+                         ::testing::Values("cu_up.yml", "cu_up_f1u_multiple_sockets.yml", "ngu_multiple_sockets.yml"));
 
 TEST(cu_up_default_config_test, roundtrip)
 {

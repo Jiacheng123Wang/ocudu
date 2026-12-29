@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -37,5 +38,5 @@ void ocudu::configure_cli11_f1u_sockets_args(CLI::App& app, f1u_sockets_appconfi
                                                "--socket",
                                                f1u_params.f1u_socket_cfg,
                                                configure_cli11_f1u_socket_args,
-                                               "Configures UDP/IP socket parameters of the F1-U interface");
+                                               "UDP/IP socket parameters of the F1-U interface");
 }

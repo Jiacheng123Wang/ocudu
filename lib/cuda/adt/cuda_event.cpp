@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: Copyright (C) 2021-2026 DeepSig Inc
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/cuda/adt/cuda_event.h"
-#include "cuda_wait.h"
 #include "ocudu/cuda/adt/cuda_stream.h"
+#include "ocudu/cuda/adt/cuda_wait.h"
 #include <cuda_runtime.h>
 #include <utility>
 
@@ -69,6 +69,17 @@ cuda_result cuda_event::synchronize() const
   ::cudaEvent_t event = static_cast<::cudaEvent_t>(handle);
   return check_cuda_error(ocudu::cuda::detail::wait_yielding([event]() { return ::cudaEventQuery(event); }),
                           "event synchronization");
+}
+
+cuda_result cuda_event::wait_for(std::chrono::microseconds timeout) const
+{
+  if (handle == nullptr) {
+    return make_unexpected(std::string("CUDA event wait failed: the event is not valid"));
+  }
+
+  ::cudaEvent_t event = static_cast<::cudaEvent_t>(handle);
+  return check_cuda_error(ocudu::cuda::detail::wait_bounded([event]() { return ::cudaEventQuery(event); }, timeout),
+                          "event wait");
 }
 
 bool cuda_event::is_completed() const

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -40,7 +41,7 @@ TEST_F(cell_meas_manager_test, when_valid_cell_config_is_used_validation_succeed
 TEST_F(cell_meas_manager_test, when_empty_config_is_used_validation_succeeds)
 {
   cell_meas_manager_config cfg = {};
-  ASSERT_TRUE(is_valid_configuration(cfg));
+  ASSERT_TRUE(is_valid_configuration(cfg, cu_cp_logger));
 }
 
 TEST_F(cell_meas_manager_test, when_periodic_report_cfg_id_is_unknown_validation_fails)
@@ -54,7 +55,7 @@ TEST_F(cell_meas_manager_test, when_periodic_report_cfg_id_is_unknown_validation
   cfg.cells.emplace(cell_cfg.serving_cell_cfg.nci, cell_cfg);
 
   // Note: cfg.report_config_ids does not contain report_cfg_id 1.
-  ASSERT_FALSE(is_valid_configuration(cfg));
+  ASSERT_FALSE(is_valid_configuration(cfg, cu_cp_logger));
 }
 
 TEST_F(cell_meas_manager_test, when_neighbor_report_cfg_id_is_unknown_validation_fails)
@@ -76,7 +77,7 @@ TEST_F(cell_meas_manager_test, when_neighbor_report_cfg_id_is_unknown_validation
   cfg.cells.emplace(nci1, cell_cfg);
 
   // Note: cfg.report_config_ids does not contain report_cfg_id 2.
-  ASSERT_FALSE(is_valid_configuration(cfg));
+  ASSERT_FALSE(is_valid_configuration(cfg, cu_cp_logger));
 }
 
 TEST_F(cell_meas_manager_test, when_empty_config_is_used_then_no_neighbor_cells_are_available)
@@ -632,6 +633,411 @@ TEST_F(cell_meas_manager_test, cho_a5_inter_frequency_includes_serving_cell_meas
   ASSERT_EQ(cho_result->nci_to_meas_ids.find(nci_serving), cho_result->nci_to_meas_ids.end());
 }
 
+namespace {
+
+/// Returns the id of the measurement object of \c cfg on the given SSB frequency, or invalid if there is none.
+meas_obj_id_t find_meas_obj_id(const rrc_meas_cfg& cfg, uint32_t ssb_arfcn)
+{
+  for (const auto& meas_obj : cfg.meas_obj_to_add_mod_list) {
+    if (meas_obj.meas_obj_nr.has_value() && meas_obj.meas_obj_nr->ssb_freq == ssb_arfcn) {
+      return meas_obj.meas_obj_id;
+    }
+  }
+  return meas_obj_id_t::invalid;
+}
+
+/// Builds a measurement object to add/mod on the given SSB frequency.
+rrc_meas_obj_to_add_mod make_meas_obj(meas_obj_id_t meas_obj_id, uint32_t ssb_arfcn)
+{
+  rrc_meas_obj_to_add_mod meas_obj;
+  meas_obj.meas_obj_id                    = meas_obj_id;
+  meas_obj.meas_obj_nr.emplace().ssb_freq = ssb_arfcn;
+  return meas_obj;
+}
+
+/// Checks that \c ctx holds the same measurement object ids and measurement ids as \c expected.
+void expect_same_meas_ids(const cell_meas_manager_ue_context& ctx, const cell_meas_manager_ue_context& expected)
+{
+  EXPECT_EQ(ctx.meas_obj_ids.size(), expected.meas_obj_ids.size());
+  EXPECT_EQ(ctx.nci_to_meas_obj_id, expected.nci_to_meas_obj_id);
+  ASSERT_EQ(ctx.meas_id_to_meas_context.size(), expected.meas_id_to_meas_context.size());
+  for (const auto& [meas_id, meas_ctx] : expected.meas_id_to_meas_context) {
+    auto it = ctx.meas_id_to_meas_context.find(meas_id);
+    ASSERT_NE(it, ctx.meas_id_to_meas_context.end());
+    EXPECT_EQ(it->second.nci, meas_ctx.nci);
+    EXPECT_EQ(it->second.meas_obj_id, meas_ctx.meas_obj_id);
+    EXPECT_EQ(it->second.report_cfg_id, meas_ctx.report_cfg_id);
+  }
+}
+
+} // namespace
+
+TEST_F(cell_meas_manager_test, when_cho_meas_config_is_generated_then_serving_frequency_is_first_meas_object)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_multi_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+
+  std::vector<pci_t> candidate_pcis = {2, 3};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, std::nullopt, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+
+  // The serving frequency comes first and the candidate frequencies follow in neighbour list order, so the ids are
+  // deterministic and the servingCellMO of the UE (the first measurement object) stays valid.
+  ASSERT_EQ(cho_result->meas_obj_to_add_mod_list.size(), 3);
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 632628), uint_to_meas_obj_id(1));
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 633000), uint_to_meas_obj_id(2));
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 634000), uint_to_meas_obj_id(3));
+}
+
+TEST_F(cell_meas_manager_test, when_cho_follows_regular_config_then_serving_meas_object_id_is_kept)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_a5_inter_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+
+  // The regular config sets the measurement object the servingCellMO of the UE points to.
+  std::optional<rrc_meas_cfg> regular_cfg = manager->get_measurement_config(ue_index, nci_serving);
+  ASSERT_TRUE(regular_cfg.has_value());
+  const meas_obj_id_t serving_mo_id = find_meas_obj_id(regular_cfg.value(), 632628);
+  ASSERT_NE(serving_mo_id, meas_obj_id_t::invalid);
+
+  // The CHO config carries no CellGroupConfig: the serving frequency must stay on the same measurement object.
+  std::vector<pci_t> candidate_pcis = {2};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, regular_cfg, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 632628), serving_mo_id);
+  EXPECT_NE(find_meas_obj_id(cho_result.value(), 633000), serving_mo_id);
+
+  // The serving measurement object is modified in place, never removed.
+  const auto& rem_list = cho_result->meas_obj_to_rem_list;
+  EXPECT_EQ(std::find(rem_list.begin(), rem_list.end(), serving_mo_id), rem_list.end());
+}
+
+TEST_F(cell_meas_manager_test, when_cho_replaces_regular_config_with_reports_then_only_cho_config_remains)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_with_regular_reports();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving       = nr_cell_identity::create(gnb_id, 0).value();
+  const auto       regular_report_id = uint_to_report_cfg_id(2);
+  const auto       cond_report_id    = uint_to_report_cfg_id(1);
+
+  // Regular config: serving frequency, then the neighbour frequencies in neighbour list order.
+  std::optional<rrc_meas_cfg> regular_cfg = manager->get_measurement_config(ue_index, nci_serving);
+  ASSERT_TRUE(regular_cfg.has_value());
+  ASSERT_EQ(regular_cfg->meas_obj_to_add_mod_list.size(), 3);
+  ASSERT_EQ(find_meas_obj_id(regular_cfg.value(), 632628), uint_to_meas_obj_id(1));
+  ASSERT_EQ(find_meas_obj_id(regular_cfg.value(), 633000), uint_to_meas_obj_id(2));
+  ASSERT_EQ(find_meas_obj_id(regular_cfg.value(), 634000), uint_to_meas_obj_id(3));
+  ASSERT_FALSE(regular_cfg->meas_id_to_add_mod_list.empty());
+  ASSERT_EQ(regular_cfg->report_cfg_to_add_mod_list.size(), 1);
+  ASSERT_EQ(regular_cfg->report_cfg_to_add_mod_list[0].report_cfg_id, regular_report_id);
+  const cell_meas_manager_ue_context regular_ctx = ue_mng.get_measurement_context(ue_index);
+
+  // CHO towards the inter-frequency (PCI 3) and intra-frequency (PCI 4) candidates.
+  std::vector<pci_t> candidate_pcis = {3, 4};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, regular_cfg, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+
+  // Only the serving and candidate frequencies remain. The serving frequency keeps id 1, the candidate frequency reuses
+  // id 2, and the measurement object of the frequency without a candidate is removed.
+  ASSERT_EQ(cho_result->meas_obj_to_add_mod_list.size(), 2);
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 632628), uint_to_meas_obj_id(1));
+  EXPECT_EQ(find_meas_obj_id(cho_result.value(), 634000), uint_to_meas_obj_id(2));
+  EXPECT_EQ(cho_result->meas_obj_to_rem_list, std::vector<meas_obj_id_t>{uint_to_meas_obj_id(3)});
+
+  for (const auto& meas_obj : cho_result->meas_obj_to_add_mod_list) {
+    ASSERT_TRUE(meas_obj.meas_obj_nr.has_value());
+    const auto& cells_to_add = meas_obj.meas_obj_nr->cells_to_add_mod_list;
+    const auto& cells_to_rem = meas_obj.meas_obj_nr->cells_to_rem_list;
+    if (meas_obj.meas_obj_id == uint_to_meas_obj_id(1)) {
+      // Serving frequency: the intra-frequency candidate is added, and the serving cell is never listed.
+      ASSERT_EQ(cells_to_add.size(), 1);
+      EXPECT_EQ(cells_to_add[0].pci, 4);
+      EXPECT_TRUE(cells_to_rem.empty());
+    } else {
+      // Id 2 moves from 633000 to 634000. The cell list is a delta (TS 38.331, Section 5.5.2.5), so the cell of the old
+      // frequency is removed explicitly and only the candidate of the new frequency remains.
+      ASSERT_EQ(cells_to_add.size(), 1);
+      EXPECT_EQ(cells_to_add[0].pci, 3);
+      EXPECT_EQ(cells_to_rem, std::vector<pci_t>{2});
+    }
+  }
+
+  // The regular report config is removed and only the conditional trigger is configured.
+  ASSERT_EQ(cho_result->report_cfg_to_add_mod_list.size(), 1);
+  EXPECT_EQ(cho_result->report_cfg_to_add_mod_list[0].report_cfg_id, cond_report_id);
+  EXPECT_EQ(cho_result->report_cfg_to_rem_list, std::vector<report_cfg_id_t>{regular_report_id});
+
+  // Each candidate gets measurement ids for its condExecutionCond, which link the measurement object of its frequency
+  // to the conditional trigger.
+  const std::vector<std::pair<nr_cell_identity, meas_obj_id_t>> candidates = {
+      {nr_cell_identity::create(gnb_id, 2).value(), uint_to_meas_obj_id(2)},
+      {nr_cell_identity::create(gnb_id, 3).value(), uint_to_meas_obj_id(1)}};
+  ASSERT_EQ(cho_result->nci_to_meas_ids.size(), candidates.size());
+  for (const auto& [nci, meas_obj_id] : candidates) {
+    auto cand_it = cho_result->nci_to_meas_ids.find(nci);
+    ASSERT_NE(cand_it, cho_result->nci_to_meas_ids.end()) << fmt::format("nci={:#x}", nci.value());
+    ASSERT_FALSE(cand_it->second.empty()) << fmt::format("nci={:#x}", nci.value());
+    for (meas_id_t meas_id : cand_it->second) {
+      auto meas_id_it = std::find_if(cho_result->meas_id_to_add_mod_list.begin(),
+                                     cho_result->meas_id_to_add_mod_list.end(),
+                                     [meas_id](const rrc_meas_id_to_add_mod& m) { return m.meas_id == meas_id; });
+      ASSERT_NE(meas_id_it, cho_result->meas_id_to_add_mod_list.end()) << "meas_id=" << static_cast<unsigned>(meas_id);
+      EXPECT_EQ(meas_id_it->meas_obj_id, meas_obj_id);
+      EXPECT_EQ(meas_id_it->report_cfg_id, cond_report_id);
+    }
+  }
+
+  // Every measurement id of the CHO config uses the conditional trigger, and every regular measurement id is either
+  // removed or reused (modified) by the CHO config.
+  for (const auto& meas_id : cho_result->meas_id_to_add_mod_list) {
+    EXPECT_EQ(meas_id.report_cfg_id, cond_report_id);
+  }
+  for (const auto& old_meas_id : regular_cfg->meas_id_to_add_mod_list) {
+    const auto& rem_list = cho_result->meas_id_to_rem_list;
+    const bool  removed  = std::find(rem_list.begin(), rem_list.end(), old_meas_id.meas_id) != rem_list.end();
+    const bool  reused =
+        std::any_of(cho_result->meas_id_to_add_mod_list.begin(),
+                    cho_result->meas_id_to_add_mod_list.end(),
+                    [&old_meas_id](const rrc_meas_id_to_add_mod& m) { return m.meas_id == old_meas_id.meas_id; });
+    EXPECT_NE(removed, reused) << "meas_id=" << static_cast<unsigned>(old_meas_id.meas_id);
+  }
+
+  // The UE reports only on the measIds of the regular config, so these ids stay in the UE context.
+  expect_same_meas_ids(ue_mng.get_measurement_context(ue_index), regular_ctx);
+}
+
+TEST_F(cell_meas_manager_test,
+       when_current_config_has_serving_frequency_on_other_meas_object_then_cho_meas_config_is_rejected)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_a5_inter_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+
+  // Fill the measurement context of the UE with a regular config.
+  ASSERT_TRUE(manager->get_measurement_config(ue_index, nci_serving).has_value());
+  const cell_meas_manager_ue_context regular_ctx = ue_mng.get_measurement_context(ue_index);
+  ASSERT_GT(regular_ctx.meas_obj_ids.size(), 1U);
+
+  // Current config with the target frequency on the first measurement object and the serving frequency on the third.
+  rrc_meas_cfg current_cfg;
+  current_cfg.meas_obj_to_add_mod_list.push_back(make_meas_obj(uint_to_meas_obj_id(1), 633000));
+  current_cfg.meas_obj_to_add_mod_list.push_back(make_meas_obj(uint_to_meas_obj_id(3), 632628));
+
+  // The CHO config would put the serving frequency on the first measurement object while the servingCellMO of the UE
+  // stays on the third one, so no CHO config is generated.
+  std::vector<pci_t> candidate_pcis = {2};
+  EXPECT_FALSE(manager->get_measurement_config(ue_index, nci_serving, current_cfg, true, candidate_pcis).has_value());
+
+  // The measurement context of the UE is untouched, so that the reports of its current config are still handled.
+  expect_same_meas_ids(ue_mng.get_measurement_context(ue_index), regular_ctx);
+}
+
+TEST_F(cell_meas_manager_test, when_cho_meas_config_is_regenerated_then_layout_is_unchanged)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_multi_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+
+  // A second CHO (e.g. after a cancel) starts from the first CHO config.
+  std::vector<pci_t> candidate_pcis = {2, 3};
+  auto first_cho = manager->get_measurement_config(ue_index, nci_serving, std::nullopt, true, candidate_pcis);
+  ASSERT_TRUE(first_cho.has_value());
+  auto second_cho = manager->get_measurement_config(ue_index, nci_serving, first_cho, true, candidate_pcis);
+  ASSERT_TRUE(second_cho.has_value());
+
+  // Same frequency on the same measurement object, so nothing is removed.
+  ASSERT_EQ(second_cho->meas_obj_to_add_mod_list.size(), first_cho->meas_obj_to_add_mod_list.size());
+  for (uint32_t ssb_arfcn : {632628U, 633000U, 634000U}) {
+    EXPECT_EQ(find_meas_obj_id(second_cho.value(), ssb_arfcn), find_meas_obj_id(first_cho.value(), ssb_arfcn));
+  }
+  EXPECT_EQ(find_meas_obj_id(second_cho.value(), 632628), uint_to_meas_obj_id(1));
+  EXPECT_TRUE(second_cho->meas_obj_to_rem_list.empty());
+  EXPECT_TRUE(second_cho->meas_id_to_rem_list.empty());
+  EXPECT_TRUE(second_cho->report_cfg_to_rem_list.empty());
+}
+
+/// Returns whether any measId of the given configuration is linked to the given measurement object.
+static bool has_meas_id_on_meas_obj(const rrc_meas_cfg& meas_cfg, meas_obj_id_t meas_obj_id)
+{
+  return std::any_of(
+      meas_cfg.meas_id_to_add_mod_list.begin(),
+      meas_cfg.meas_id_to_add_mod_list.end(),
+      [meas_obj_id](const rrc_meas_id_to_add_mod& meas_id) { return meas_id.meas_obj_id == meas_obj_id; });
+}
+
+TEST_F(cell_meas_manager_test, when_cho_is_inter_frequency_then_serving_meas_object_has_no_meas_id)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_a5_inter_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+  nr_cell_identity nci_target  = nr_cell_identity::create(gnb_id, 1).value();
+
+  std::vector<pci_t> candidate_pcis = {2};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, std::nullopt, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+
+  // The serving frequency keeps its measurement object, but no candidate is on it, so it gets no measId.
+  const meas_obj_id_t serving_meas_obj_id = find_meas_obj_id(cho_result.value(), 632628);
+  const meas_obj_id_t target_meas_obj_id  = find_meas_obj_id(cho_result.value(), 633000);
+  ASSERT_NE(serving_meas_obj_id, meas_obj_id_t::invalid);
+  ASSERT_NE(target_meas_obj_id, meas_obj_id_t::invalid);
+  EXPECT_FALSE(has_meas_id_on_meas_obj(cho_result.value(), serving_meas_obj_id));
+  EXPECT_TRUE(has_meas_id_on_meas_obj(cho_result.value(), target_meas_obj_id));
+
+  // Every measId is referred to by the candidate.
+  ASSERT_EQ(cho_result->nci_to_meas_ids.size(), 1);
+  ASSERT_NE(cho_result->nci_to_meas_ids.find(nci_target), cho_result->nci_to_meas_ids.end());
+  EXPECT_EQ(cho_result->nci_to_meas_ids.at(nci_target).size(), cho_result->meas_id_to_add_mod_list.size());
+}
+
+TEST_F(cell_meas_manager_test, when_cho_is_intra_frequency_then_serving_meas_object_keeps_meas_id)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  create_cho_manager_single_frequency();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+  nr_cell_identity nci_target1 = nr_cell_identity::create(gnb_id, 1).value();
+  nr_cell_identity nci_target2 = nr_cell_identity::create(gnb_id, 2).value();
+
+  std::vector<pci_t> candidate_pcis = {2, 3};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, std::nullopt, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+
+  // The candidates are on the serving frequency, so its measurement object needs the measId.
+  const meas_obj_id_t serving_meas_obj_id = find_meas_obj_id(cho_result.value(), 632628);
+  ASSERT_NE(serving_meas_obj_id, meas_obj_id_t::invalid);
+  ASSERT_TRUE(has_meas_id_on_meas_obj(cho_result.value(), serving_meas_obj_id));
+  for (const nr_cell_identity nci : {nci_target1, nci_target2}) {
+    ASSERT_NE(cho_result->nci_to_meas_ids.find(nci), cho_result->nci_to_meas_ids.end());
+    EXPECT_FALSE(cho_result->nci_to_meas_ids.at(nci).empty());
+  }
+}
+
+TEST_F(cell_meas_manager_test, when_non_candidate_cell_is_on_serving_frequency_then_serving_meas_object_has_no_meas_id)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  // The neighbor with PCI 4 is on the serving frequency, PCI 3 is on 634000.
+  create_cho_manager_with_regular_reports();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving    = nr_cell_identity::create(gnb_id, 0).value();
+  nr_cell_identity nci_inter_freq = nr_cell_identity::create(gnb_id, 2).value();
+
+  // Only the inter-frequency neighbor is a candidate.
+  std::vector<pci_t> candidate_pcis = {3};
+  auto cho_result = manager->get_measurement_config(ue_index, nci_serving, std::nullopt, true, candidate_pcis);
+  ASSERT_TRUE(cho_result.has_value());
+
+  const meas_obj_id_t serving_meas_obj_id = find_meas_obj_id(cho_result.value(), 632628);
+  const meas_obj_id_t target_meas_obj_id  = find_meas_obj_id(cho_result.value(), 634000);
+  ASSERT_NE(serving_meas_obj_id, meas_obj_id_t::invalid);
+  ASSERT_NE(target_meas_obj_id, meas_obj_id_t::invalid);
+
+  // The non-candidate on the serving frequency is neither in the cell list nor gets a measId.
+  for (const auto& meas_obj : cho_result->meas_obj_to_add_mod_list) {
+    if (meas_obj.meas_obj_id == serving_meas_obj_id) {
+      ASSERT_TRUE(meas_obj.meas_obj_nr.has_value());
+      EXPECT_TRUE(meas_obj.meas_obj_nr->cells_to_add_mod_list.empty());
+    }
+  }
+  EXPECT_FALSE(has_meas_id_on_meas_obj(cho_result.value(), serving_meas_obj_id));
+  EXPECT_TRUE(has_meas_id_on_meas_obj(cho_result.value(), target_meas_obj_id));
+
+  // Only the candidate gets measIds.
+  ASSERT_EQ(cho_result->nci_to_meas_ids.size(), 1);
+  ASSERT_NE(cho_result->nci_to_meas_ids.find(nci_inter_freq), cho_result->nci_to_meas_ids.end());
+  EXPECT_EQ(cho_result->nci_to_meas_ids.at(nci_inter_freq).size(), cho_result->meas_id_to_add_mod_list.size());
+}
+
+TEST_F(cell_meas_manager_test, when_cho_meas_config_fails_then_ue_meas_context_keeps_regular_ids)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-15");
+
+  // The default config has no conditional trigger report config, so the CHO config fails.
+  create_default_manager();
+
+  cu_cp_ue_index_t ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+  ASSERT_NE(ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+  attach_rrc_ue(ue_index);
+
+  gnb_id_t         gnb_id{0x19b, 32};
+  nr_cell_identity nci_serving = nr_cell_identity::create(gnb_id, 0).value();
+
+  std::optional<rrc_meas_cfg> regular_cfg = manager->get_measurement_config(ue_index, nci_serving);
+  ASSERT_TRUE(regular_cfg.has_value());
+  const cell_meas_manager_ue_context regular_ctx = ue_mng.get_measurement_context(ue_index);
+  ASSERT_FALSE(regular_ctx.meas_id_to_meas_context.empty());
+
+  std::vector<pci_t> candidate_pcis = {1};
+  ASSERT_FALSE(manager->get_measurement_config(ue_index, nci_serving, regular_cfg, true, candidate_pcis).has_value());
+
+  expect_same_meas_ids(ue_mng.get_measurement_context(ue_index), regular_ctx);
+}
+
 // ===================== NTN Neighbour Cell Info Tests =====================
 
 static rrc_ntn_neighbour_cell_info make_test_ntn_neighbour_info()
@@ -797,9 +1203,9 @@ TEST_F(cell_meas_manager_test, when_reused_meas_object_drops_a_cell_then_the_cel
   new_obj.meas_obj_id = uint_to_meas_obj_id(1);
   new_obj.meas_obj_nr.emplace();
   new_cfg.meas_obj_to_add_mod_list.push_back(new_obj);
-  add_old_meas_config_to_rem_list(old_cfg, new_cfg);
+  add_old_meas_config_to_rem_list(new_cfg, old_cfg);
 
-  prune_redundant_rem_list_entries(old_cfg, new_cfg);
+  prune_redundant_rem_list_entries(new_cfg, old_cfg);
 
   ASSERT_TRUE(new_cfg.meas_obj_to_rem_list.empty());
   const auto& cells_to_rem = new_cfg.meas_obj_to_add_mod_list.at(0).meas_obj_nr.value().cells_to_rem_list;
@@ -829,9 +1235,9 @@ TEST_F(cell_meas_manager_test, when_new_meas_config_is_smaller_then_the_dropped_
   new_cfg.meas_obj_to_add_mod_list.push_back(meas_obj);
   new_cfg.report_cfg_to_add_mod_list.push_back({uint_to_report_cfg_id(1), {}});
   new_cfg.meas_id_to_add_mod_list.push_back({uint_to_meas_id(1), uint_to_meas_obj_id(1), uint_to_report_cfg_id(1)});
-  add_old_meas_config_to_rem_list(old_cfg, new_cfg);
+  add_old_meas_config_to_rem_list(new_cfg, old_cfg);
 
-  prune_redundant_rem_list_entries(old_cfg, new_cfg);
+  prune_redundant_rem_list_entries(new_cfg, old_cfg);
 
   // The ids that are gone must still be removed, the reused ones must not.
   ASSERT_EQ(new_cfg.meas_obj_to_rem_list, std::vector<meas_obj_id_t>{uint_to_meas_obj_id(2)});
@@ -1305,4 +1711,120 @@ TEST_F(cell_meas_manager_test, when_serving_cell_is_removed_then_removal_only_co
   ASSERT_TRUE(rem_cfg.has_value());
   EXPECT_TRUE(rem_cfg.value().meas_obj_to_add_mod_list.empty());
   EXPECT_FALSE(rem_cfg.value().meas_obj_to_rem_list.empty());
+}
+
+/// Fixture for A3 reports on a frequency shared by the serving cell and neighbors of two other gNBs.
+class cell_meas_manager_a3_target_test : public cell_meas_manager_test
+{
+protected:
+  cell_meas_manager_a3_target_test()
+  {
+    create_manager_with_foreign_neighbors_on_serving_frequency();
+    ue_index = ue_mng.add_ue(uint_to_cu_cp_du_index(0));
+    EXPECT_NE(ue_index, cu_cp_ue_index_t::invalid);
+    EXPECT_TRUE(ue_mng.set_plmn(ue_index, plmn_identity::test_value()));
+    EXPECT_TRUE(manager->get_measurement_config(ue_index, nci_serving).has_value());
+  }
+
+  /// Returns the measId the measurement config created for the A3 report of the given neighbor.
+  meas_id_t find_meas_id(nr_cell_identity nci)
+  {
+    for (const auto& [meas_id, ctxt] : ue_mng.get_measurement_context(ue_index).meas_id_to_meas_context) {
+      if (ctxt.nci == nci) {
+        return meas_id;
+      }
+    }
+    return meas_id_t::invalid;
+  }
+
+  /// Builds a report of the given measId in which the given PCI is stronger than the serving cell.
+  static rrc_meas_results make_report(meas_id_t meas_id, pci_t reported_pci)
+  {
+    rrc_meas_results results;
+    results.meas_id = meas_id;
+    rrc_meas_result_serv_mo serv_mo;
+    serv_mo.serv_cell_id                                                          = 0;
+    serv_mo.meas_result_serving_cell.pci                                          = 1;
+    serv_mo.meas_result_serving_cell.cell_results.results_ssb_cell.emplace().rsrp = 40;
+    results.meas_result_serving_mo_list.emplace(serv_mo.serv_cell_id, serv_mo);
+    rrc_meas_result_nr neighbor_result;
+    neighbor_result.pci                                          = reported_pci;
+    neighbor_result.cell_results.results_ssb_cell.emplace().rsrp = 60;
+    results.meas_result_neigh_cells.emplace().meas_result_list_nr.push_back(neighbor_result);
+    return results;
+  }
+
+  const gnb_id_t         neighbor_gnb_id_1{0x19c, 32};
+  const gnb_id_t         neighbor_gnb_id_2{0x19d, 32};
+  const nr_cell_identity nci_serving    = nr_cell_identity::create(gnb_id_t{0x19b, 32}, 0).value();
+  const nr_cell_identity nci_neighbor_1 = nr_cell_identity::create(neighbor_gnb_id_1, 0).value();
+  const nr_cell_identity nci_neighbor_2 = nr_cell_identity::create(neighbor_gnb_id_2, 0).value();
+  cu_cp_ue_index_t       ue_index       = cu_cp_ue_index_t::invalid;
+};
+
+TEST_F(cell_meas_manager_a3_target_test, when_a3_report_names_another_neighbor_of_the_frequency_then_it_is_the_target)
+{
+  // Every measId of the frequency triggers on any of its cells, so the report of one neighbor's measId may name the
+  // other neighbor.
+  meas_id_t meas_id = find_meas_id(nci_neighbor_1);
+  ASSERT_NE(meas_id, meas_id_t::invalid);
+
+  manager->report_measurement(ue_index, make_report(meas_id, 3));
+
+  ASSERT_EQ(mobility_manager.nof_notifications, 1U);
+  EXPECT_EQ(mobility_manager.last_pci, 3U);
+  EXPECT_EQ(mobility_manager.last_nci, nci_neighbor_2);
+  EXPECT_EQ(mobility_manager.last_gnb_id, neighbor_gnb_id_2);
+
+  meas_id = find_meas_id(nci_neighbor_2);
+  ASSERT_NE(meas_id, meas_id_t::invalid);
+
+  manager->report_measurement(ue_index, make_report(meas_id, 2));
+
+  ASSERT_EQ(mobility_manager.nof_notifications, 2U);
+  EXPECT_EQ(mobility_manager.last_pci, 2U);
+  EXPECT_EQ(mobility_manager.last_nci, nci_neighbor_1);
+  EXPECT_EQ(mobility_manager.last_gnb_id, neighbor_gnb_id_1);
+}
+
+TEST_F(cell_meas_manager_a3_target_test,
+       when_a3_report_names_a_reused_pci_then_the_neighbor_of_the_serving_cell_is_the_target)
+{
+  // The neighbor of the other cell of the serving gNB has PCI 2 as well, but is no neighbor of the serving cell.
+  meas_id_t meas_id = find_meas_id(nci_neighbor_1);
+  ASSERT_NE(meas_id, meas_id_t::invalid);
+
+  manager->report_measurement(ue_index, make_report(meas_id, 2));
+
+  ASSERT_EQ(mobility_manager.nof_notifications, 1U);
+  EXPECT_EQ(mobility_manager.last_nci, nci_neighbor_1);
+  EXPECT_EQ(mobility_manager.last_gnb_id, neighbor_gnb_id_1);
+}
+
+TEST_F(cell_meas_manager_a3_target_test, when_a3_report_names_no_neighbor_of_the_serving_cell_then_it_is_ignored)
+{
+  meas_id_t meas_id = find_meas_id(nci_neighbor_1);
+  ASSERT_NE(meas_id, meas_id_t::invalid);
+
+  // PCI 5 is no cell of the frequency.
+  manager->report_measurement(ue_index, make_report(meas_id, 5));
+
+  EXPECT_EQ(mobility_manager.nof_notifications, 0U);
+}
+
+TEST_F(cell_meas_manager_a3_target_test, when_a3_report_has_only_a_best_neighbor_on_the_serving_mo_then_it_is_ignored)
+{
+  meas_id_t meas_id = find_meas_id(nci_neighbor_1);
+  ASSERT_NE(meas_id, meas_id_t::invalid);
+
+  // measResultBestNeighCell only reports on the serving cells of other measurement objects, so it does not name the
+  // target of an A3 report.
+  rrc_meas_results report = make_report(meas_id, 3);
+  report.meas_result_serving_mo_list[0].meas_result_best_neigh_cell =
+      report.meas_result_neigh_cells->meas_result_list_nr[0];
+  report.meas_result_neigh_cells.reset();
+
+  manager->report_measurement(ue_index, report);
+
+  EXPECT_EQ(mobility_manager.nof_notifications, 0U);
 }

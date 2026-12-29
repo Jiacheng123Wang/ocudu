@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -14,6 +15,9 @@
 /// and track number of present elements.
 
 namespace ocudu {
+
+template <typename T, size_t N, bool EmbeddedStorage>
+class slotted_array;
 
 namespace detail {
 
@@ -85,6 +89,8 @@ private:
   friend class base_slotted_array_view;
   template <typename U>
   friend class slotted_array_iter_impl;
+  template <typename T, size_t N, bool EmbeddedStorage>
+  friend class ocudu::slotted_array;
 
   ArrayOfOpts* vec = nullptr;
   size_t       idx = std::numeric_limits<size_t>::max();

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,8 +27,10 @@ protected:
     ocudulog::init();
 
     // create required objects
-    gtpu_rx_demux      = std::make_unique<dummy_gtpu_demux_ctrl>();
+    ngu_gtpu_rx_demux  = std::make_unique<dummy_gtpu_demux_ctrl>();
+    xnu_gtpu_rx_demux  = std::make_unique<dummy_gtpu_demux_ctrl>();
     gtpu_ngu_allocator = std::make_unique<dummy_gtpu_teid_pool>();
+    gtpu_xnu_allocator = std::make_unique<dummy_gtpu_teid_pool>();
     gtpu_f1u_allocator = std::make_unique<dummy_gtpu_teid_pool>();
     gtpu_tx_notifier   = std::make_unique<dummy_gtpu_network_gateway_adapter>();
     f1u_gw             = std::make_unique<dummy_f1u_gateway>(f1u_bearer);
@@ -42,19 +45,33 @@ protected:
     ue_cfg = {security::sec_as_config{}, activity_notification_level_t::ue, std::chrono::seconds(0), {}, 1000000000};
 
     // create DUT object
-    ue_mng = std::make_unique<ue_manager>(ue_manager_config{max_nof_ues, ngu_config, test_mode_config},
+    ue_mng = std::make_unique<ue_manager>(ue_manager_config{max_nof_ues, max_nof_drbs, ngu_config, test_mode_config},
                                           ue_manager_dependencies{{*e1ap1, *e1ap2},
                                                                   timers,
                                                                   *f1u_gw,
                                                                   *ngu_session_mngr,
                                                                   *pdcp_ctrl_handler,
-                                                                  *gtpu_rx_demux,
+                                                                  *ngu_gtpu_rx_demux,
+                                                                  *xnu_gtpu_rx_demux,
                                                                   *gtpu_ngu_allocator,
+                                                                  *gtpu_xnu_allocator,
+                                                                  &xnu_session_mngr,
                                                                   *gtpu_f1u_allocator,
                                                                   *cu_up_exec_mapper,
-                                                                  gtpu_pcap,
+                                                                  ngu_gtpu_pcap,
+                                                                  xnu_gtpu_pcap,
                                                                   test_logger});
   }
+
+  void tick(std::chrono::milliseconds duration)
+  {
+    for (unsigned i = 0, e = duration.count(); i != e; ++i) {
+      timers.tick();
+      worker.run_pending_tasks();
+    }
+  }
+
+  void tick_inactivity_timeout() { tick(inactivity_timeout); }
 
   void TearDown() override
   {
@@ -62,16 +79,20 @@ protected:
     ocudulog::flush();
   }
 
-  std::unique_ptr<gtpu_demux_ctrl>                            gtpu_rx_demux;
+  std::unique_ptr<gtpu_demux_ctrl>                            ngu_gtpu_rx_demux;
+  std::unique_ptr<gtpu_demux_ctrl>                            xnu_gtpu_rx_demux;
   std::unique_ptr<gtpu_teid_pool>                             gtpu_ngu_allocator;
+  std::unique_ptr<gtpu_teid_pool>                             gtpu_xnu_allocator;
+  dummy_xnu_session_manager                                   xnu_session_mngr;
   std::unique_ptr<gtpu_teid_pool>                             gtpu_f1u_allocator;
   std::unique_ptr<gtpu_tunnel_common_tx_upper_layer_notifier> gtpu_tx_notifier;
-  std::unique_ptr<e1ap_interface>                             e1ap1;
-  std::unique_ptr<e1ap_interface>                             e1ap2;
+  std::unique_ptr<dummy_e1ap>                                 e1ap1;
+  std::unique_ptr<dummy_e1ap>                                 e1ap2;
   std::unique_ptr<cu_up_manager_pdcp_interface>               pdcp_ctrl_handler;
   std::unique_ptr<cu_up_executor_mapper>                      cu_up_exec_mapper;
   dummy_inner_f1u_bearer                                      f1u_bearer;
-  null_dlt_pcap                                               gtpu_pcap;
+  null_dlt_pcap                                               ngu_gtpu_pcap;
+  null_dlt_pcap                                               xnu_gtpu_pcap;
   std::unique_ptr<f1u_cu_up_gateway>                          f1u_gw;
   std::unique_ptr<ngu_session_manager>                        ngu_session_mngr;
   timer_manager                                               timers;
@@ -82,7 +103,9 @@ protected:
   ocudulog::basic_logger&                                     test_logger = ocudulog::fetch_basic_logger("TEST", false);
   manual_task_worker                                          worker;
 
-  const uint32_t                          max_nof_ues = 16384;
+  const uint32_t                          max_nof_ues  = 16384;
+  const uint32_t                          max_nof_drbs = 1024;
+  const std::chrono::seconds              inactivity_timeout{1};
   async_task<void>                        t;
   std::optional<lazy_task_launcher<void>> t_launcher;
 };
@@ -125,6 +148,40 @@ TEST_F(ue_manager_test, when_ue_are_deleted_ue_db_is_empty)
     t_launcher.emplace(t);
   }
   ASSERT_EQ(ue_mng->get_nof_ues(), 0);
+}
+
+TEST_F(ue_manager_test, when_ue_stays_inactive_inactivity_notification_is_repeated)
+{
+  ue_cfg.ue_inactivity_timeout = inactivity_timeout;
+  ue_context* ue               = ue_mng->add_ue(e1ap1->get_e1_index(), ue_cfg);
+  ASSERT_NE(ue, nullptr);
+
+  tick_inactivity_timeout();
+  ASSERT_EQ(e1ap1->nof_inactivity_notifications, 1);
+
+  // The UE context is not released, so the CU-UP sends the notification again after the next timeout.
+  tick_inactivity_timeout();
+  ASSERT_EQ(e1ap1->nof_inactivity_notifications, 2);
+}
+
+TEST_F(ue_manager_test, when_bearer_context_is_resumed_inactivity_notification_is_sent_one_timeout_later)
+{
+  ue_cfg.ue_inactivity_timeout = inactivity_timeout;
+  ue_context* ue               = ue_mng->add_ue(e1ap1->get_e1_index(), ue_cfg);
+  ASSERT_NE(ue, nullptr);
+
+  const std::chrono::milliseconds half_timeout = std::chrono::milliseconds{inactivity_timeout} / 2;
+
+  ue->suspend();
+  tick(inactivity_timeout + half_timeout);
+  ASSERT_EQ(e1ap1->nof_inactivity_notifications, 0);
+
+  // The resume starts a full inactivity timeout.
+  ue->resume();
+  tick(inactivity_timeout - std::chrono::milliseconds{1});
+  ASSERT_EQ(e1ap1->nof_inactivity_notifications, 0);
+  tick(std::chrono::milliseconds{1});
+  ASSERT_EQ(e1ap1->nof_inactivity_notifications, 1);
 }
 
 TEST_F(ue_manager_test, when_ues_come_from_different_cps_different_e1_indexes_are_used)

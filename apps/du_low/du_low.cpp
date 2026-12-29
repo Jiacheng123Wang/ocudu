@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
+#include "apps/helpers/config/config_file_cli11_utils.h"
 #include "apps/helpers/metrics/metrics_helpers.h"
 #include "apps/services/app_execution_metrics/executor_metrics_manager.h"
 #include "apps/services/app_resource_usage/app_resource_usage.h"
 #include "apps/services/application_message_banners.h"
 #include "apps/services/application_tracer.h"
 #include "apps/services/cmdline/cmdline_command_dispatcher.h"
+#include "apps/services/metrics/metrics_channel.h"
 #include "apps/services/metrics/metrics_manager.h"
-#include "apps/services/metrics/metrics_notifier_proxy.h"
 #include "apps/services/remote_control/remote_server.h"
 #include "apps/services/worker_manager/worker_manager.h"
 #include "apps/units/application_unit.h"
@@ -44,19 +46,15 @@ using namespace ocudu;
 /// \file
 /// \brief Application of a distributed unit (DU) that runs the low part (PHY) of the split 6.
 
-static std::string config_file;
-
 /// Flag that indicates if the application is running or being shutdown.
 static std::atomic<bool> is_app_running = {true};
-/// Maximum number of configuration files allowed to be concatenated in the command line.
-static constexpr unsigned MAX_CONFIG_FILES = 10;
 
 static void populate_cli11_generic_args(CLI::App& app)
 {
   fmt::memory_buffer buffer;
   format_to(std::back_inserter(buffer), "OCUDU 5G DU low version {} ({})", get_version(), get_build_hash());
   app.set_version_flag("-v,--version", ocudu::to_c_str(buffer));
-  app.set_config("-c,", config_file, "Read config from file", false)->expected(1, MAX_CONFIG_FILES);
+  app_helpers::add_config_file_option(app);
 }
 
 /// Function to call when the application is interrupted.
@@ -235,12 +233,11 @@ int main(int argc, char** argv)
   // Create manager of timers for DU, which will be driven by the PHY slot ticks.
   timer_manager app_timers{256};
 
-  app_services::metrics_notifier_proxy_impl metrics_notifier_forwarder;
+  app_services::metrics_channel_collection app_metrics;
 
   // Instantiate executor metrics service.
-  app_services::executor_metrics_service_and_metrics exec_metrics_service = build_executor_metrics_service(
-      metrics_notifier_forwarder, app_timers, du_low_cfg.metrics_cfg.executors_metrics_cfg, nullptr);
-  std::vector<app_services::metrics_config> app_metrics = std::move(exec_metrics_service.metrics);
+  app_services::executor_metrics_service_and_metrics exec_metrics_service =
+      build_executor_metrics_service(app_metrics, app_timers, du_low_cfg.metrics_cfg.executors_metrics_cfg, nullptr);
 
   // Instantiate worker manager.
   worker_manager_config worker_manager_cfg;
@@ -251,11 +248,9 @@ int main(int argc, char** argv)
 
   worker_manager workers{worker_manager_cfg};
 
-  // Set layer-specific pcap options.
-  const auto& main_pool_cpu_mask = du_low_cfg.expert_execution_cfg.affinities.main_pool_cpu_cfg.mask;
-
   // Create IO broker.
-  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5, main_pool_cpu_mask);
+  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5,
+                                 du_low_cfg.expert_execution_cfg.affinities.io_broker_cpus);
   std::unique_ptr<io_broker> epoll_broker = create_io_broker(io_broker_type::epoll, io_broker_cfg);
 
   // Create time source that ticks the timers.
@@ -267,29 +262,18 @@ int main(int argc, char** argv)
 
   // Create app-level resource usage service and metrics.
   auto app_resource_usage_service = app_services::build_app_resource_usage_service(
-      metrics_notifier_forwarder, du_low_cfg.metrics_cfg.rusage_config, ocudulog::fetch_basic_logger("APP"), nullptr);
-
-  for (auto& metric : app_resource_usage_service.metrics) {
-    app_metrics.push_back(std::move(metric));
-  }
+      app_metrics, du_low_cfg.metrics_cfg.rusage_config, ocudulog::fetch_basic_logger("APP"), nullptr);
 
   auto du = o_du_app_unit->create_flexible_o_du_low(
-      workers, metrics_notifier_forwarder, nullptr, app_timers, ocudulog::fetch_basic_logger("APP"));
-
-  for (auto& metric : du.metrics) {
-    app_metrics.push_back(std::move(metric));
-  }
+      workers, app_metrics, nullptr, app_timers, ocudulog::fetch_basic_logger("APP"));
 
   // Only DU has metrics now.
   app_services::metrics_manager metrics_mngr(
       ocudulog::fetch_basic_logger("APP"),
       workers.get_metrics_executor(),
-      app_metrics,
+      std::move(app_metrics),
       app_timers,
       std::chrono::milliseconds(du_low_cfg.metrics_cfg.metrics_service_cfg.app_usage_report_period));
-
-  // Connect the forwarder to the metrics manager.
-  metrics_notifier_forwarder.connect(metrics_mngr);
 
   // :TODO: how to manage cmdline and remote commands??
 

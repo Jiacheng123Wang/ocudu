@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -94,7 +95,7 @@ public:
 private:
   std::shared_ptr<rx_symbol_reorderer> symbol_reorderer;
   closed_rx_window_handler             closed_window_handler;
-  rx_window_checker                    window_checker;
+  uplink_rx_window_checkers            window_checkers;
   ota_symbol_boundary_dispatcher       symbol_boundary_dispatcher;
   message_receiver_impl                msg_receiver;
   receiver_metrics_collector_impl      metrics_collector;

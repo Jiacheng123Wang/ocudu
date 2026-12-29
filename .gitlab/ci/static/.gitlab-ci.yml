@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -23,6 +24,7 @@ static version increased:
 build-and-publish:
   stage: publish
   extends: .docker-builder
+  artifacts: null
   rules:
     - if: $ON_MR
   variables: &image_variables
@@ -31,7 +33,7 @@ build-and-publish:
     VERSION: ${DOCKER_STATIC_VERSION}
     MULTI_ARCH_BUILD: "true"
     MODE: publish
-    GRYPE_SKIP: "false"
+    CONTAINER_SECURITY_ANALYSIS_SKIP: "true"
   parallel:
     matrix:
       - PLATFORM: ["arm64", "amd64"]

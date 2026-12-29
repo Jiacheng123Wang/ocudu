@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_difi_udp_socket.h"
+#include "tests/ocudu_test_requirements.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include <arpa/inet.h>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -10,9 +14,11 @@
 #if defined(__APPLE__)
 #include <libproc.h>
 #include <sys/proc_info.h>
-#include <unistd.h>
 #endif
+#include <optional>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using namespace ocudu;
@@ -21,6 +27,18 @@ using namespace ocudu;
 static ocudulog::basic_logger& test_socket_logger()
 {
   return ocudulog::fetch_basic_logger("difi:test", false);
+}
+
+/// How long a test waits for a datagram it expects to arrive.
+static constexpr std::chrono::milliseconds RECV_TIMEOUT{100};
+
+/// Waits up to \ref RECV_TIMEOUT for a datagram on \p sock and receives it into \p buf.
+static expected<span<uint8_t>, difi_recv_error> recv_within(radio_difi_udp_socket& sock, span<uint8_t> buf)
+{
+  if (!sock.wait_readable(RECV_TIMEOUT)) {
+    return make_unexpected(difi_recv_error::timeout);
+  }
+  return sock.try_recv(buf);
 }
 
 namespace {
@@ -53,6 +71,8 @@ int count_open_fds()
 
 TEST(RadioDifiUdpSocketTest, OpenTxAndRxSucceeds)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket rx(test_socket_logger());
   radio_difi_udp_socket tx(test_socket_logger());
 
@@ -63,8 +83,21 @@ TEST(RadioDifiUdpSocketTest, OpenTxAndRxSucceeds)
   EXPECT_TRUE(tx.is_open());
 }
 
+TEST(RadioDifiUdpSocketTest, OversizedReceiveBufferIsCappedNotRejected)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
+  radio_difi_udp_socket rx(test_socket_logger());
+
+  // Far above any default net.core.rmem_max. The kernel caps the request, so opening must still succeed.
+  ASSERT_TRUE(rx.open_rx("127.0.0.1", TEST_PORT + 12, units::bytes(1024 * 1024 * 1024)));
+  EXPECT_TRUE(rx.is_open());
+}
+
 TEST(RadioDifiUdpSocketTest, CloseIsIdempotent)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket sock(test_socket_logger());
   ASSERT_TRUE(sock.open_rx("127.0.0.1", TEST_PORT + 1));
   sock.close();
@@ -75,6 +108,8 @@ TEST(RadioDifiUdpSocketTest, CloseIsIdempotent)
 
 TEST(RadioDifiUdpSocketTest, SendAndReceiveLoopback)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket rx(test_socket_logger());
   radio_difi_udp_socket tx(test_socket_logger());
 
@@ -85,28 +120,56 @@ TEST(RadioDifiUdpSocketTest, SendAndReceiveLoopback)
   ASSERT_TRUE(tx.send(tx_buf));
 
   uint8_t    rx_buf[64] = {};
-  const auto received   = rx.recv(rx_buf);
+  const auto received   = recv_within(rx, rx_buf);
 
   ASSERT_TRUE(received.has_value());
   ASSERT_EQ(received.value().size(), sizeof(tx_buf));
   EXPECT_EQ(std::memcmp(received.value().data(), tx_buf, sizeof(tx_buf)), 0);
 }
 
-TEST(RadioDifiUdpSocketTest, RecvReportsTimeoutWhenNoSender)
+TEST(RadioDifiUdpSocketTest, TryRecvReturnsImmediatelyWhenNothingIsQueued)
 {
-  radio_difi_udp_socket rx(test_socket_logger());
-  ASSERT_TRUE(rx.open_rx("127.0.0.1", TEST_PORT + 3));
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
 
-  // No sender — recv should report a timeout after the 100 ms socket timeout.
+  radio_difi_udp_socket rx(test_socket_logger());
+  ASSERT_TRUE(rx.open_rx("127.0.0.1", TEST_PORT + 10));
+
+  // An empty queue must not wait out the 100 ms socket timeout.
   uint8_t    buf[64]  = {};
-  const auto received = rx.recv(buf);
+  const auto t0       = std::chrono::steady_clock::now();
+  const auto received = rx.try_recv(buf);
+  const auto elapsed  = std::chrono::steady_clock::now() - t0;
 
   ASSERT_FALSE(received.has_value());
   EXPECT_EQ(received.error(), difi_recv_error::timeout);
+  EXPECT_LT(elapsed, std::chrono::milliseconds(50));
+}
+
+TEST(RadioDifiUdpSocketTest, TryRecvTakesAQueuedDatagram)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
+  radio_difi_udp_socket rx(test_socket_logger());
+  radio_difi_udp_socket tx(test_socket_logger());
+
+  ASSERT_TRUE(rx.open_rx("127.0.0.1", TEST_PORT + 11));
+  ASSERT_TRUE(tx.open_tx("127.0.0.1", TEST_PORT + 11));
+
+  const uint8_t tx_buf[] = {0xca, 0xfe};
+  ASSERT_TRUE(tx.send(tx_buf));
+
+  uint8_t    rx_buf[64] = {};
+  const auto received   = recv_within(rx, rx_buf);
+
+  ASSERT_TRUE(received.has_value());
+  ASSERT_EQ(received.value().size(), sizeof(tx_buf));
+  EXPECT_EQ(std::memcmp(received.value().data(), tx_buf, sizeof(tx_buf)), 0);
 }
 
 TEST(RadioDifiUdpSocketTest, ZeroLengthDatagramIsNotATimeout)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket rx(test_socket_logger());
   radio_difi_udp_socket tx(test_socket_logger());
 
@@ -118,7 +181,7 @@ TEST(RadioDifiUdpSocketTest, ZeroLengthDatagramIsNotATimeout)
   ASSERT_TRUE(tx.send({}));
 
   uint8_t    buf[64]  = {};
-  const auto received = rx.recv(buf);
+  const auto received = recv_within(rx, buf);
 
   ASSERT_TRUE(received.has_value());
   EXPECT_TRUE(received.value().empty());
@@ -126,13 +189,15 @@ TEST(RadioDifiUdpSocketTest, ZeroLengthDatagramIsNotATimeout)
 
 TEST(RadioDifiUdpSocketTest, SendAndRecvOnClosedSocketFail)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket sock(test_socket_logger());
 
   // Never opened.
   uint8_t       buf[8] = {};
   const uint8_t payload[4]{};
   EXPECT_FALSE(sock.send(payload));
-  auto received = sock.recv(buf);
+  auto received = sock.try_recv(buf);
   ASSERT_FALSE(received.has_value());
   EXPECT_EQ(received.error(), difi_recv_error::failure);
 
@@ -140,13 +205,15 @@ TEST(RadioDifiUdpSocketTest, SendAndRecvOnClosedSocketFail)
   ASSERT_TRUE(sock.open_tx("127.0.0.1", TEST_PORT + 6));
   sock.close();
   EXPECT_FALSE(sock.send(payload));
-  received = sock.recv(buf);
+  received = sock.try_recv(buf);
   ASSERT_FALSE(received.has_value());
   EXPECT_EQ(received.error(), difi_recv_error::failure);
 }
 
 TEST(RadioDifiUdpSocketTest, ReopeningDoesNotLeakDescriptors)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket sock(test_socket_logger());
 
   ASSERT_TRUE(sock.open_rx("127.0.0.1", TEST_PORT + 7));
@@ -162,6 +229,8 @@ TEST(RadioDifiUdpSocketTest, ReopeningDoesNotLeakDescriptors)
 
 TEST(RadioDifiUdpSocketTest, MultiplePacketsArrivedInOrder)
 {
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
   radio_difi_udp_socket rx(test_socket_logger());
   radio_difi_udp_socket tx(test_socket_logger());
 
@@ -174,7 +243,7 @@ TEST(RadioDifiUdpSocketTest, MultiplePacketsArrivedInOrder)
 
   for (uint8_t i = 0; i < 4; ++i) {
     uint8_t    val      = 0xff;
-    const auto received = rx.recv(span<uint8_t>(&val, 1));
+    const auto received = recv_within(rx, span<uint8_t>(&val, 1));
     ASSERT_TRUE(received.has_value());
     ASSERT_EQ(received.value().size(), 1U);
     EXPECT_EQ(val, i);
@@ -182,3 +251,109 @@ TEST(RadioDifiUdpSocketTest, MultiplePacketsArrivedInOrder)
 }
 
 } // namespace
+
+// The kernel stamps each datagram on arrival, so a receiver can tell how early it came in rather than when it read it.
+/// \brief Tells whether this platform's kernel stamps a datagram when it arrives rather than when it is read.
+///
+/// Some sandboxed runners stamp at the read, which no socket code can correct. A raw socket with no DIFI code in the
+/// way tells the two cases apart, so the test below still catches a regression in this code where the kernel is right.
+#if defined(SO_TIMESTAMPNS) && defined(SCM_TIMESTAMPNS)
+static bool kernel_stamps_on_arrival(uint16_t port)
+{
+  static constexpr std::chrono::milliseconds PROBE_HOLD{100};
+
+  const int rx_fd      = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  const int tx_fd      = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  bool      on_arrival = false;
+
+  sockaddr_in addr = {};
+  addr.sin_family  = AF_INET;
+  addr.sin_port    = htons(port);
+  ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+
+  const int timestamp_on = 1;
+  if ((rx_fd >= 0) && (tx_fd >= 0) &&
+      (::setsockopt(rx_fd, SOL_SOCKET, SO_TIMESTAMPNS, &timestamp_on, sizeof(timestamp_on)) == 0) &&
+      (::bind(rx_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0)) {
+    const uint8_t payload = 0;
+    const auto    sent    = std::chrono::system_clock::now();
+    ::sendto(tx_fd, &payload, sizeof(payload), 0, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    std::this_thread::sleep_for(PROBE_HOLD);
+
+    uint8_t                  data                                  = 0;
+    iovec                    iov                                   = {&data, sizeof(data)};
+    alignas(cmsghdr) uint8_t control[CMSG_SPACE(sizeof(timespec))] = {};
+    msghdr                   msg                                   = {};
+    msg.msg_iov                                                    = &iov;
+    msg.msg_iovlen                                                 = 1;
+    msg.msg_control                                                = control;
+    msg.msg_controllen                                             = sizeof(control);
+    if (::recvmsg(rx_fd, &msg, MSG_DONTWAIT) >= 0) {
+      for (cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+        if ((cmsg->cmsg_level != SOL_SOCKET) || (cmsg->cmsg_type != SCM_TIMESTAMPNS)) {
+          continue;
+        }
+        timespec ts = {};
+        std::memcpy(&ts, CMSG_DATA(cmsg), sizeof(ts));
+        const std::chrono::system_clock::time_point stamp(
+            std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::seconds(ts.tv_sec) +
+                                                                            std::chrono::nanoseconds(ts.tv_nsec)));
+        on_arrival = (stamp - sent) < (PROBE_HOLD / 2);
+      }
+    }
+  }
+
+  if (rx_fd >= 0) {
+    ::close(rx_fd);
+  }
+  if (tx_fd >= 0) {
+    ::close(tx_fd);
+  }
+  return on_arrival;
+}
+#else
+static bool kernel_stamps_on_arrival(uint16_t)
+{
+  return false;
+}
+#endif
+
+TEST(RadioDifiUdpSocketTest, TimestampedReceiveReportsArrival)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-DIFI-7-a");
+
+  if (!kernel_stamps_on_arrival(TEST_PORT + 14)) {
+    GTEST_SKIP() << "This platform stamps datagrams at the read rather than on arrival.";
+  }
+
+  // Long enough that a stamp taken at the read, rather than the arrival, cannot pass even under a slow tool.
+  static constexpr std::chrono::milliseconds HOLD{200};
+  // Slack below the send time, for a kernel clock read a little before ours.
+  static constexpr std::chrono::milliseconds CLOCK_SLACK{1};
+
+  radio_difi_udp_socket rx(test_socket_logger());
+  radio_difi_udp_socket tx(test_socket_logger());
+  ASSERT_TRUE(rx.open_rx("127.0.0.1", TEST_PORT + 13));
+  ASSERT_TRUE(tx.open_tx("127.0.0.1", TEST_PORT + 13));
+
+  const std::array<uint8_t, 4> tx_buf = {0x01, 0x02, 0x03, 0x04};
+  const auto                   sent   = std::chrono::system_clock::now();
+  ASSERT_TRUE(tx.send(tx_buf));
+
+  // Read it well after it arrived: the stamp must still say when it came in.
+  std::this_thread::sleep_for(HOLD);
+  std::optional<std::chrono::system_clock::time_point> arrival;
+  std::array<uint8_t, 64>                              rx_buf   = {};
+  const auto                                           received = rx.try_recv(arrival, rx_buf);
+  ASSERT_TRUE(received.has_value());
+  ASSERT_EQ(received->size(), tx_buf.size());
+  ASSERT_TRUE(arrival.has_value());
+  EXPECT_GE(*arrival, sent - CLOCK_SLACK);
+  EXPECT_LT(*arrival - sent, HOLD / 2) << "The stamp must be the arrival, not the read";
+
+  // An empty queue reports nothing, and no stamp.
+  const auto empty = rx.try_recv(arrival, rx_buf);
+  ASSERT_FALSE(empty.has_value());
+  EXPECT_EQ(empty.error(), difi_recv_error::timeout);
+  EXPECT_FALSE(arrival.has_value());
+}

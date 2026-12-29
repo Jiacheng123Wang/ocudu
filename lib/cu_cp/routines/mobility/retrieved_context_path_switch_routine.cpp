@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -33,7 +34,8 @@ void retrieved_context_path_switch_routine::operator()(coro_context<async_task<b
 
   // Ask the AMF to move the DL path to this node (TS 38.413 section 8.4.4).
   CORO_AWAIT_VALUE(path_switch_response,
-                   ngap.get_ngap_control_message_handler().handle_path_switch_request_required(path_switch_request));
+                   ngap.get_ngap_control_message_handler().handle_path_switch_request_required(
+                       path_switch_request, ue.get_context_retrieval_context()->guami));
 
   if (std::holds_alternative<cu_cp_path_switch_request_failure>(path_switch_response)) {
     logger.warning("ue={}: \"{}\" failed. Cause: Path Switch Request rejected by AMF", ue_index, name());
@@ -61,6 +63,10 @@ void retrieved_context_path_switch_routine::operator()(coro_context<async_task<b
     // The UE is served here either way, and the peer drops the context once its own supervision expires.
     logger.warning("ue={}: Could not release the UE context at the peer", ue_index);
   }
+
+  // The UE is now a UE of this node. A later resume or reestablishment finds its bearers here and must not set them up
+  // again from the retrieved PDU sessions.
+  ue.get_context_retrieval_context().reset();
 
   logger.info("ue={}: \"{}\" finished successfully", ue_index, name());
 

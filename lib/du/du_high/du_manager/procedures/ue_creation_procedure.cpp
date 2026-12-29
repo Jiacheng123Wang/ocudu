@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "../converters/rlc_config_helpers.h"
 #include "../converters/scheduler_configuration_helpers.h"
 #include "../metrics/du_procedure_metrics_collector.h"
+#include "../ran_resource_management/redcap_config_helpers.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
 #include "ocudu/rlc/rlc_factory.h"
@@ -63,6 +65,7 @@ void ue_creation_procedure::operator()(coro_context<async_task<void>>& ctx)
     CORO_AWAIT(clear_ue());
     CORO_EARLY_RETURN();
   }
+  ue_ctx->f1ap_ue_id = f1ap_resp.f1ap_ue_id;
 
   // > Initiate creation of RLC SRB0.
   create_rlc_srbs();
@@ -155,6 +158,11 @@ bool ue_creation_procedure::setup_du_ue_resources()
   // SRB0 is always created.
   ue_ctx->bearers.add_srb(srb_id_t::srb0);
 
+  if (req.is_redcap and not supports_redcap_admission(du_params.ran.cells[req.pcell_index])) {
+    proc_logger.log_proc_warning("RedCap access is disabled or unsupported by this cell; creating SRB0 for RRC Reject");
+    return true;
+  }
+
   if (ue_ctx->resources.resource_alloc_failed()) {
     // In special case, where the RAN resources were not allocated successfully for the UE (e.g. lack of PUCCH space),
     // only SRB0 is added, which will be used for RRC Reject.
@@ -189,7 +197,8 @@ void ue_creation_procedure::create_rlc_srbs()
                                                                        srb0,
                                                                        make_default_srb0_rlc_config(),
                                                                        du_params.services,
-                                                                       ue_ctx->get_rlc_rlf_notifier(),
+                                                                       ue_ctx->get_rlc_tx_rlf_notifier(),
+                                                                       ue_ctx->get_rlc_rx_rlf_notifier(),
                                                                        du_params.rlc,
                                                                        du_mem_resources.rlc));
 
@@ -203,7 +212,8 @@ void ue_creation_procedure::create_rlc_srbs()
                                                            srb1,
                                                            ue_ctx->resources->srbs[srb_id_t::srb1].rlc_cfg,
                                                            du_params.services,
-                                                           ue_ctx->get_rlc_rlf_notifier(),
+                                                           ue_ctx->get_rlc_tx_rlf_notifier(),
+                                                           ue_ctx->get_rlc_rx_rlf_notifier(),
                                                            du_params.rlc,
                                                            du_mem_resources.rlc));
   }
@@ -240,17 +250,17 @@ async_task<mac_ue_create_response> ue_creation_procedure::create_mac_ue()
   }
 
   // Derive the number of DL HARQ processes configured for the UE on its PCell.
-  const auto& ue_pcell = ue_ctx->resources->cell_group.cells.at(SERVING_PCELL_IDX);
+  const auto& cells    = ue_ctx->resources->cell_group.cells;
   const auto& cell_ran = du_params.ran.cells[req.pcell_index].ran;
-  if (not ue_ctx->resources.resource_alloc_failed() and ue_pcell.serv_cell_cfg.pdsch_serv_cell_cfg.has_value()) {
+  if (cells.contains(SERVING_PCELL_IDX)) {
+    const auto& ue_pcell = cells.at(SERVING_PCELL_IDX);
     // For NTN cells, pre-size the MAC DL HARQ buffer pool to the cell maximum. UE capabilities
-    // are unknown at creation time, so nof_harq_proc is capped at 16; after capability exchange
+    // are unknown at creation time, so the number of DL HARQs is capped at 16; after capability exchange
     // the scheduler HARQ entity is extended up to max_harq_procs (e.g. 32). The MAC buffer must
     // already be large enough at that point to avoid an out-of-bounds assertion.
-    mac_ue_create_msg.pdsch_harqs_per_cell =
-        cell_ran.ntn_params.has_value() and cell_ran.ntn_params->is_enabled()
-            ? cell_ran.init_bwp.pdsch.max_harq_procs
-            : static_cast<unsigned>(ue_pcell.serv_cell_cfg.pdsch_serv_cell_cfg->nof_harq_proc);
+    mac_ue_create_msg.pdsch_harqs_per_cell = cell_ran.ntn_params.has_value() and cell_ran.ntn_params->is_enabled()
+                                                 ? cell_ran.init_bwp.pdsch.max_harq_procs
+                                                 : ue_pcell.rrm.pdsch.nof_harqs;
   } else {
     // UE is going to be RRC Rejected. We only need one HARQ in such scenario.
     mac_ue_create_msg.pdsch_harqs_per_cell = 1;
@@ -271,6 +281,7 @@ f1ap_ue_creation_response ue_creation_procedure::create_f1ap_ue()
   f1ap_msg.ue_index    = ue_ctx->ue_index;
   f1ap_msg.c_rnti      = ue_ctx->rnti;
   f1ap_msg.pcell_index = ue_ctx->pcell_index;
+  f1ap_msg.is_redcap   = req.is_redcap;
 
   // Create SRBs.
   f1ap_msg.f1c_bearers_to_add.reserve(ue_ctx->bearers.srbs().size());
@@ -284,11 +295,12 @@ f1ap_ue_creation_response ue_creation_procedure::create_f1ap_ue()
   if (ue_ctx->bearers.srbs().contains(srb_id_t::srb1)) {
     // If allocation of UE RAN resources was successful, the cellGroupConfig is not empty.
     // Pack SRB1 configuration that is going to be passed in the F1AP DU-to-CU-RRC-Container IE to the CU as per
-    // TS38.473, Section 8.4.1.2.
-    calculate_cell_group_config_diff(cell_group, {}, ue_ctx->resources.value());
+    // TS 38.473, Section 8.4.1.2.
+    calculate_cell_group_config_diff(
+        cell_group, {}, ue_ctx->resources.value(), du_res_alloc.get_cell_rrm_config(ue_ctx->pcell_index));
 
     asn1::bit_ref       bref{f1ap_msg.du_cu_rrc_container};
-    asn1::OCUDUASN_CODE result = cell_group.pack(bref);
+    asn1::OCUDUASN_CODE result = asn1::pack(bref, cell_group);
     ocudu_assert(result == asn1::OCUDUASN_SUCCESS, "Failed to generate CellConfigGroup");
   }
 

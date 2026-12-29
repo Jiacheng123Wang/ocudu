@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -149,8 +150,14 @@ void conditional_handover_reconfiguration_routine::operator()(coro_context<async
       source_ue.get_rrc_ue()->handle_handover_reconfiguration_complete_expected(transaction_id, request.timeout));
 
   if (!reconfig_result) {
-    logger.warning(
-        "ue={}: \"{}\" failed. RRCReconfigurationComplete not received on source", source_ue.get_ue_index(), name());
+    if (reconfig_result.error() == protocol_transaction_failure::timeout) {
+      logger.warning("ue={}: \"{}\" failed. Cause: RRC Reconfiguration Complete not received on source within {}ms",
+                     source_ue.get_ue_index(),
+                     name(),
+                     request.timeout.count());
+    } else {
+      logger.info("ue={}: \"{}\" cancelled", source_ue.get_ue_index(), name());
+    }
     // Target routines are armed by this point (we waited up to request.timeout on the source transaction). Cancel
     // each target's RRC transaction; each target routine observes the cancellation and self-releases on its own fifo.
     cancel_cho_candidates(source_ue, ue_mng);
@@ -173,10 +180,14 @@ void conditional_handover_reconfiguration_routine::operator()(coro_context<async
       cho_ctx->state = cu_cp_ue_cho_context::state_t::execution;
       logger.info("ue={}: CHO reconfiguration acknowledged. Waiting for UE to complete handover to target",
                   source_ue.get_ue_index());
+
+      // Notify mobility manager about the UE configured with conditional handover.
+      const auto is_inter_cu = [](const cu_cp_cho_candidate& candidate) { return candidate.is_inter_cu(); };
+      mobility_mng.get_metrics_handler().aggregate_ue_configured_with_cho(
+          not std::all_of(cho_ctx->candidates.begin(), cho_ctx->candidates.end(), is_inter_cu),
+          std::any_of(cho_ctx->candidates.begin(), cho_ctx->candidates.end(), is_inter_cu));
     }
   }
-
-  mobility_mng.get_metrics_handler().aggregate_requested_handover_execution();
 
   logger.debug("ue={}: \"{}\" finished successfully", source_ue.get_ue_index(), name());
 
@@ -288,6 +299,10 @@ void conditional_handover_reconfiguration_routine::generate_gap_request()
   if (!packed_meas.empty()) {
     ue_context_mod_request.cu_to_du_rrc_info.emplace();
     ue_context_mod_request.cu_to_du_rrc_info->meas_cfg = std::move(packed_meas);
+    // Add the ongoing location measurements of the UE, so that the DU keeps their measurement gaps.
+    if (std::optional<byte_buffer> location_meas_info = source_ue.get_rrc_ue()->get_packed_location_meas_info()) {
+      ue_context_mod_request.cu_to_du_rrc_info->ie_exts.emplace().location_meas_info = std::move(location_meas_info);
+    }
   }
 }
 

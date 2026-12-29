@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,6 +27,7 @@
 #include "lib/mac/mac_ul/ul_bsr.h"
 #include "tests/test_doubles/du/test_du_high_worker_manager.h"
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
+#include "tests/test_doubles/mac/dummy_phy_cell_operation_controller.h"
 #include "tests/test_doubles/mac/mac_test_messages.h"
 #include "tests/test_doubles/pdcp/pdcp_pdu_generator.h"
 #include "tests/test_doubles/scheduler/cell_config_builder_profiles.h"
@@ -45,6 +47,7 @@
 #include "ocudu/mac/mac_cell_timing_context.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
+#include "ocudu/support/async/sync_wait.h"
 #include "ocudu/support/benchmark_utils.h"
 #include "ocudu/support/format/fmt_to_c_str.h"
 #include "ocudu/support/io/io_broker_factory.h"
@@ -479,8 +482,8 @@ public:
     slot_dl_data_result.si_pdus.clear();
     slot_dl_data_result.paging_pdus.clear();
     slot_dl_data_result.ue_pdus.clear();
-    slot_dl_result.dl_res = nullptr;
-    slot_ul_result.ul_res = nullptr;
+    slot_dl_result.dl_res = {};
+    slot_ul_result.ul_res = {};
   }
 
   mac_cell_result_notifier& get_cell(du_cell_index_t cell_index) override { return *this; }
@@ -524,7 +527,7 @@ public:
 private:
   void process_dl_results()
   {
-    if (slot_dl_result.dl_res == nullptr or slot_dl_result.dl_res->nof_dl_symbols == 0) {
+    if (not slot_dl_result.dl_res.valid() or slot_dl_result.dl_res.nof_dl_symbols() == 0) {
       // Early return.
       return;
     }
@@ -538,14 +541,15 @@ private:
 
   void process_ul_results()
   {
-    if (slot_ul_result.ul_res == nullptr or slot_ul_result.ul_res->nof_ul_symbols == 0) {
+    if (not slot_ul_result.ul_res.valid() or slot_ul_result.ul_res.nof_ul_symbols() == 0) {
       // Early return.
       return;
     }
 
+    const auto puschs = slot_ul_result.ul_res.puschs();
     metrics.slot_ul_count++;
-    metrics.nof_ul_grants += slot_ul_result.ul_res->puschs.size();
-    for (const ul_sched_info& pusch : slot_ul_result.ul_res->puschs) {
+    metrics.nof_ul_grants += puschs.size();
+    for (const ul_sched_info& pusch : puschs) {
       metrics.nof_ul_bytes += pusch.pusch_cfg.tb_size_bytes.value();
     }
   }
@@ -575,7 +579,7 @@ public:
     // Set slot point based on the SCS.
     next_sl_tx = slot_point_extended{params.scs_common, 0};
 
-    // Compute LBSR buffer size. According to TS38.321, 254 is the maximum value for the LBSR size.
+    // Compute LBSR buffer size. According to TS 38.321, 254 is the maximum value for the LBSR size.
     unsigned lbsr_buff_sz = 0;
     for (; lbsr_buff_sz < 255; ++lbsr_buff_sz) {
       if (buff_size_field_to_bytes(lbsr_buff_sz, ocudu::bsr_format::LONG_BSR) > ul_bsr_bytes) {
@@ -589,11 +593,24 @@ public:
     cfg.ran.gnb_du_id   = (gnb_du_id_t)1;
     cfg.ran.gnb_du_name = fmt::format("ocudu{}", fmt::underlying(cfg.ran.gnb_du_id));
 
+    // Increase nof. PUCCH resources to accommodate more UEs. The PRACH is placed after these PUCCH resources.
+    auto& pucch_resources                    = params.pucch_resources.emplace();
+    pucch_resources.nof_cell_sr_resources    = 80;
+    pucch_resources.nof_cell_csi_resources   = 80;
+    pucch_resources.res_set_size             = 8;
+    pucch_resources.nof_cell_res_set_configs = 2;
+    auto& f1_params                          = pucch_resources.f0_or_f1_params.emplace<pucch_f1_params>();
+    f1_params.nof_cyc_shifts                 = pucch_nof_cyclic_shifts::twelve;
+    f1_params.occ_supported                  = true;
+
     cfg.ran.cells                                  = {config_helpers::make_default_du_cell_config(params)};
     cfg.ran.sched_cfg                              = config_helpers::make_default_scheduler_expert_config();
     cfg.ran.sched_cfg.log_high_latency_diagnostics = sched_tracing_enabled;
     cfg.ran.sched_cfg.ue.policy_cfg                = strategy_cfg;
     cfg.ran.sched_cfg.ue.pdsch_nof_rbs             = {1, max_nof_rbs_per_dl_grant};
+    cfg.ran.sched_cfg.ue.max_pucchs_per_slot       = 120;
+    cfg.ran.sched_cfg.ue.max_puschs_per_slot       = 120;
+    cfg.ran.sched_cfg.ue.max_ul_grants_per_slot    = 128;
     cfg.ran.mac_cfg                                = mac_expert_config{.configs = {{10000, 10000, 10000}}};
     cfg.ran.qos = config_helpers::make_default_du_qos_config_list(/* warn_on_drop */ true, 1000);
 
@@ -606,19 +623,10 @@ public:
     dependencies.du_notifier        = &metrics_handler;
     dependencies.mac_p              = &mac_pcap;
     dependencies.rlc_p              = &rlc_pcap;
-
-    // Increase nof. PUCCH resources to accommodate more UEs.
-    auto& pucch_resources                       = cfg.ran.cells[0].ran.init_bwp.pucch.resources;
-    pucch_resources.nof_cell_sr_resources       = 80;
-    pucch_resources.nof_cell_csi_resources      = 80;
-    pucch_resources.res_set_size                = 8;
-    pucch_resources.nof_cell_res_set_configs    = 2;
-    auto& f1_params                             = pucch_resources.f0_or_f1_params.emplace<pucch_f1_params>();
-    f1_params.nof_cyc_shifts                    = pucch_nof_cyclic_shifts::twelve;
-    f1_params.occ_supported                     = true;
-    cfg.ran.sched_cfg.ue.max_pucchs_per_slot    = 120;
-    cfg.ran.sched_cfg.ue.max_puschs_per_slot    = 120;
-    cfg.ran.sched_cfg.ue.max_ul_grants_per_slot = 128;
+    phy_cell_op_ctrls.resize(cfg.ran.cells.size());
+    for (auto& ctrl : phy_cell_op_ctrls) {
+      dependencies.phy_cell_op_controllers.push_back(&ctrl);
+    }
 
     du_hi = std::make_unique<du_high_impl>(cfg, dependencies);
 
@@ -632,7 +640,7 @@ public:
                               "Unable to allocate PDU");
 
     // Start DU-high operation.
-    du_hi->start();
+    sync_wait([this](task_executor& exec) { return du_hi->start(exec); });
 
     // Connect PHY back to DU-High.
     sim_phy.ctrl_info_handler = &du_hi->get_control_info_handler(to_du_cell_index(0));
@@ -640,7 +648,7 @@ public:
 
   void stop()
   {
-    du_hi->stop();
+    sync_wait([this](task_executor& exec) { return du_hi->stop(exec); });
     timer_ctrl.reset();
     workers->stop();
   }
@@ -762,8 +770,8 @@ public:
       // Synchronization point to avoid that the upper layer executors get starved.
       this->workers->wait_pending_tasks();
 
-      if (sim_phy.slot_dl_result.dl_res != nullptr) {
-        return find_ue_pdsch_with_lcid(rnti, LCID_SRB0, sim_phy.slot_dl_result.dl_res->ue_grants) != nullptr;
+      if (sim_phy.slot_dl_result.dl_res.valid()) {
+        return find_ue_pdsch_with_lcid(rnti, LCID_SRB0, sim_phy.slot_dl_result.dl_res.ue_grants()) != nullptr;
       }
       return false;
     };
@@ -773,9 +781,9 @@ public:
     // Wait until the HARQ-ACK for the Msg4 PDSCH is scheduled on PUCCH and its UCI indication is processed by the DU.
     slot_point msg4_ack_slot;
     auto       msg4_ack_sched = [this, rnti, &msg4_ack_slot]() {
-      if (sim_phy.slot_ul_result.ul_res != nullptr) {
-        const auto& pucchs = sim_phy.slot_ul_result.ul_res->pucchs.unsorted();
-        auto        it     = std::find_if(pucchs.begin(), pucchs.end(), [rnti](const pucch_info& pucch) {
+      if (sim_phy.slot_ul_result.ul_res.valid()) {
+        const auto pucchs = sim_phy.slot_ul_result.ul_res.pucchs().unsorted();
+        auto       it     = std::find_if(pucchs.begin(), pucchs.end(), [rnti](const pucch_info& pucch) {
           return pucch.crnti == rnti and pucch.uci_bits.harq_ack_nof_bits > 0;
         });
         if (it != pucchs.end()) {
@@ -851,8 +859,8 @@ public:
 
     // Wait for RRC Reconf Complete to arrive to F1AP and that the RLC sends status report.
     auto dl_pdu_sched_srb1 = [this, rnti]() {
-      if (sim_phy.slot_dl_result.dl_res != nullptr) {
-        return find_ue_pdsch_with_lcid(rnti, LCID_SRB1, sim_phy.slot_dl_result.dl_res->ue_grants) != nullptr;
+      if (sim_phy.slot_dl_result.dl_res.valid()) {
+        return find_ue_pdsch_with_lcid(rnti, LCID_SRB1, sim_phy.slot_dl_result.dl_res.ue_grants()) != nullptr;
       }
       return false;
     };
@@ -943,14 +951,15 @@ public:
   void process_pucch_grants()
   {
     // Early return.
-    if (sim_phy.slot_ul_result.ul_res == nullptr) {
+    if (not sim_phy.slot_ul_result.ul_res.valid()) {
       return;
     }
 
     // Forwards HARQ-ACKs to the DU-High given the scheduled PUCCHs.
+    const auto                 nof_puschs = sim_phy.slot_ul_result.ul_res.puschs().size();
     mac_uci_indication_message uci{};
     uci.sl_rx = sim_phy.slot_ul_result.slot;
-    for (const pucch_info& pucch : sim_phy.slot_ul_result.ul_res->pucchs) {
+    for (const pucch_info& pucch : sim_phy.slot_ul_result.ul_res.pucchs()) {
       mac_uci_pdu& uci_pdu = uci.ucis.emplace_back();
       uci_pdu.rnti         = pucch.crnti;
       switch (pucch.format()) {
@@ -968,8 +977,7 @@ public:
           // UL grants is 0 or scheduler stops allocating UL grants.
           if (ul_bsr_bytes != 0 and pucch.uci_bits.sr_bits != sr_nof_bits::no_sr and
               (sim_phy.metrics.nof_ul_grants == 0 or
-               (sim_phy.metrics.nof_ul_grants ==
-                sim_phy.metrics.nof_ul_grants + sim_phy.slot_ul_result.ul_res->puschs.size()))) {
+               (sim_phy.metrics.nof_ul_grants == sim_phy.metrics.nof_ul_grants + nof_puschs))) {
             f1.sr_info.emplace();
             f1.sr_info->detected = true;
           }
@@ -987,8 +995,7 @@ public:
           // UL grants is 0 or scheduler stops allocating UL grants.
           if (ul_bsr_bytes != 0 and pucch.uci_bits.sr_bits != sr_nof_bits::no_sr and
               (sim_phy.metrics.nof_ul_grants == 0 or
-               (sim_phy.metrics.nof_ul_grants ==
-                sim_phy.metrics.nof_ul_grants + sim_phy.slot_ul_result.ul_res->puschs.size()))) {
+               (sim_phy.metrics.nof_ul_grants == sim_phy.metrics.nof_ul_grants + nof_puschs))) {
             f2.sr_info.emplace();
             f2.sr_info->resize(to_underlying(pucch.uci_bits.sr_bits));
             f2.sr_info->fill(0, to_underlying(pucch.uci_bits.sr_bits), true);
@@ -1019,7 +1026,7 @@ public:
     }
 
     // Early return.
-    if (sim_phy.slot_ul_result.ul_res == nullptr) {
+    if (not sim_phy.slot_ul_result.ul_res.valid()) {
       return;
     }
 
@@ -1030,7 +1037,7 @@ public:
     mac_rx_data_indication rx_ind{};
     rx_ind.sl_rx      = sim_phy.slot_ul_result.slot;
     rx_ind.cell_index = to_du_cell_index(0);
-    for (const ul_sched_info& pusch : sim_phy.slot_ul_result.ul_res->puschs) {
+    for (const ul_sched_info& pusch : sim_phy.slot_ul_result.ul_res.puschs()) {
       unsigned payload_len = std::min(mac_pdu.length(), static_cast<size_t>(pusch.pusch_cfg.tb_size_bytes.value()));
 
       // 1 Byte for LCID and other fields and 1/2 Byte(s) for payload length.
@@ -1127,20 +1134,21 @@ public:
     }
 
     // Early return.
-    if (sim_phy.slot_ul_result.ul_res == nullptr) {
+    if (not sim_phy.slot_ul_result.ul_res.valid()) {
       return;
     }
 
+    const auto                 puschs = sim_phy.slot_ul_result.ul_res.puschs();
     mac_crc_indication_message crc{};
     crc.sl_rx = sim_phy.slot_ul_result.slot;
-    for (const ul_sched_info& pusch : sim_phy.slot_ul_result.ul_res->puschs) {
+    for (const ul_sched_info& pusch : puschs) {
       mac_crc_pdu& crc_pdu   = crc.crcs.emplace_back();
       crc_pdu.rnti           = pusch.pusch_cfg.rnti;
       crc_pdu.harq_id        = pusch.pusch_cfg.harq_id;
       crc_pdu.tb_crc_success = true;
       crc_pdu.ul_sinr_dB     = 21.0;
     }
-    if (not sim_phy.slot_ul_result.ul_res->puschs.empty()) {
+    if (not puschs.empty()) {
       pending_crc.push_back(std::move(crc));
     }
   }
@@ -1148,7 +1156,9 @@ public:
   const unsigned             tx_rx_delay = 4;
   cell_config_builder_params params;
   du_high_configuration      cfg{};
-  du_high_dependencies       dependencies{};
+  /// One PHY cell operation controller per cell, declared before the dependencies that point at them.
+  std::vector<dummy_phy_cell_operation_controller> phy_cell_op_ctrls;
+  du_high_dependencies                             dependencies{};
   /// Size of the DL buffer status to push for DL Tx.
   unsigned     f1u_dl_pdu_bytes_per_slot;
   units::bytes f1u_pdu_size{DEFAULT_DL_PDU_SIZE};

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -48,7 +49,8 @@ bool is_ul_rrc_msg_transfer_valid(const f1ap_message& msg, srb_id_t srb_id);
 
 // UE Context Setup
 bool is_valid_ue_context_setup_request(const f1ap_message& msg, bool cell_group_config_present = false);
-bool is_valid_ue_context_setup_request_with_ue_capabilities(const f1ap_message& msg);
+bool is_valid_ue_context_setup_request_with_ue_capabilities(const f1ap_message& msg,
+                                                            bool                cell_group_config_present = false);
 bool is_valid_ue_context_setup_response(const f1ap_message& msg);
 bool is_valid_ue_context_setup_response(const f1ap_message& resp_msg, const f1ap_message& req_msg);
 
@@ -94,6 +96,12 @@ bool is_valid_f1ap_positioning_measurement_response(const f1ap_message& msg);
 bool is_valid_e_cid_measurement_initiation_request(const f1ap_message& msg);
 
 bool is_valid_f1ap_positioning_measurement_failure(const f1ap_message& msg);
+
+/// \brief Check if an F1AP message is a valid E-CID MEASUREMENT INITIATION RESPONSE.
+bool is_valid_f1ap_e_cid_measurement_initiation_response(const f1ap_message& msg);
+
+/// \brief Check if an F1AP message is a valid E-CID MEASUREMENT INITIATION FAILURE.
+bool is_valid_f1ap_e_cid_measurement_initiation_failure(const f1ap_message& msg);
 
 bool is_valid_gnb_cu_configuration_update(const f1ap_message& msg);
 

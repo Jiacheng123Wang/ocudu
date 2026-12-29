@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -51,8 +52,10 @@ struct message_receiver_dependencies {
   ocudulog::basic_logger* logger = nullptr;
   /// Ethernet receiver.
   std::unique_ptr<ether::receiver> eth_receiver;
-  /// Reception window checker.
-  rx_window_checker* window_checker = nullptr;
+  /// Uplink data reception window checker.
+  rx_window_checker* ul_data_window_checker = nullptr;
+  /// Uplink PRACH reception window checker.
+  rx_window_checker* ul_prach_window_checker = nullptr;
   /// Reception window handler.
   closed_rx_window_handler* window_handler;
   /// eCPRI packet decoder.
@@ -104,7 +107,8 @@ private:
   const static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC> ul_prach_eaxc;
   const static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC> ul_eaxc;
   bool                                                  warn_unreceived_frames_on_first_rx_message;
-  rx_window_checker&                                    window_checker;
+  rx_window_checker&                                    ul_data_window_checker;
+  rx_window_checker&                                    ul_prach_window_checker;
   closed_rx_window_handler&                             window_handler;
   std::unique_ptr<sequence_id_checker>                  seq_id_checker;
   std::unique_ptr<ether::vlan_frame_decoder>            vlan_decoder;

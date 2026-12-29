@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,6 +19,7 @@ set(SOURCES
         cu_cp_executor_mapper.cpp
         cu_cp_controller/cu_cp_controller.cpp
         cu_cp_controller/amf_connection_manager.cpp
+        cu_cp_controller/amf_selector.cpp
         cu_cp_controller/du_connection_manager.cpp
         cu_cp_controller/cu_up_connection_manager.cpp
         cu_cp_controller/xnc_connection_manager.cpp
@@ -28,6 +30,7 @@ set(SOURCES
         du_processor/du_processor_impl.cpp
         du_processor/du_processor_factory.cpp
         du_processor/du_processor_repository.cpp
+        eps_fallback/eps_fallback_helpers.cpp
         metrics_handler/metrics_handler_impl.cpp
         ntn/cu_cp_ntn_ref_time_store.cpp
         ngap_repository.cpp
@@ -74,6 +77,7 @@ set(SOURCES
         routines/mobility/conditional_handover_target_routine.cpp
         routines/mobility/inter_cu_conditional_handover_source_completion_routine.cpp
         routines/mobility/inter_cu_conditional_handover_target_execution_routine.cpp
+        routines/positioning/location_measurement_indication_routine.cpp
         routines/positioning/trp_information_exchange_routine.cpp
         task_schedulers/ngap_task_scheduler.cpp
         task_schedulers/xnap_task_scheduler.cpp
@@ -105,5 +109,8 @@ target_link_libraries(ocudu_cu_cp
         ${CMAKE_DL_LIBS}
 )
 
-add_library(ocudu_o_cu_cp o_cu_cp_factory.cpp o_cu_cp_impl.cpp)
+add_library(ocudu_o_cu_cp
+            o_cu_cp_factory.cpp
+            o_cu_cp_impl.cpp
+            )
 target_link_libraries(ocudu_o_cu_cp PRIVATE ocudu_cu_cp)

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,8 +7,55 @@
 #include "logical_channel_system.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/du_types.h"
+#include "ocudu/support/error_handling.h"
+#include "ocudu/support/math/math_utils.h"
+#include <algorithm>
+#include <cmath>
 
 using namespace ocudu;
+
+/// Returns the TA command processing time k, in UL slots, as per TS 38.213, Section 4.2.
+static unsigned get_ta_cmd_processing_slots(subcarrier_spacing ul_scs, subcarrier_spacing dl_scs)
+{
+  // N_1 with additional PDSCH DM-RS and N_2, of UE processing capability 1, at the minimum of the UL and DL SCS, as
+  // per TS 38.213, Section 4.2 and TS 38.214, Tables 5.3-1 and 6.4-1. N_1,0 is 14.
+  const subcarrier_spacing proc_scs   = std::min(ul_scs, dl_scs);
+  unsigned                 n1_symbols = 0;
+  unsigned                 n2_symbols = 0;
+  switch (proc_scs) {
+    case subcarrier_spacing::kHz15:
+      n1_symbols = 14;
+      n2_symbols = 10;
+      break;
+    case subcarrier_spacing::kHz30:
+      n1_symbols = 13;
+      n2_symbols = 12;
+      break;
+    case subcarrier_spacing::kHz60:
+      n1_symbols = 20;
+      n2_symbols = 23;
+      break;
+    case subcarrier_spacing::kHz120:
+      n1_symbols = 24;
+      n2_symbols = 36;
+      break;
+    default:
+      report_fatal_error("Unsupported SCS={} for the TA command processing time", scs_to_khz(proc_scs));
+  }
+
+  // T_c = 1 / (480 kHz * 4096) and kappa = T_s / T_c = 64, as per TS 38.211, Section 4.1.
+  static constexpr unsigned tc_per_ms = 480 * 4096;
+  static constexpr unsigned kappa     = 64;
+  const unsigned            proc_mu   = to_numerology_value(proc_scs);
+  const unsigned            ul_mu     = to_numerology_value(ul_scs);
+  // A normal cyclic prefix symbol spans (2048 + 144) * kappa * 2^-mu T_c, as per TS 38.211, Section 5.3.1. It is the
+  // per symbol factor of T_proc,1 and T_proc,2, as per TS 38.214, Sections 5.3 and 6.4.
+  const unsigned symbols_tc = (n1_symbols + n2_symbols) * (2048 + 144) * kappa / (1U << proc_mu);
+  // N_TA,max from T_A = 3846, as per TS 38.213, Section 4.2. N_TA,max and N_slot use the UL SCS.
+  const unsigned n_ta_max_tc = 3846 * 16 * kappa / (1U << ul_mu);
+
+  return divide_ceil(get_nof_slots_per_subframe(ul_scs) * (symbols_tc + n_ta_max_tc + tc_per_ms / 2), tc_per_ms);
+}
 
 ta_management_system::ta_management_system(const scheduler_ta_control_config& ta_cfg_) :
   ta_cfg(ta_cfg_),
@@ -28,7 +76,9 @@ ta_management_system::ta_management_system(const scheduler_ta_control_config& ta
 
 ue_ta_manager ta_management_system::add_ue(time_alignment_group::id_t         pcell_tag_id,
                                            subcarrier_spacing                 ul_scs,
-                                           ue_logical_channel_repository_view lc_ch_mgr)
+                                           subcarrier_spacing                 dl_scs,
+                                           ue_logical_channel_repository_view lc_ch_mgr,
+                                           unsigned                           ntn_ul_alloc_delay_slots)
 {
   if (ta_cfg.ta_cmd_offset_threshold < 0) {
     // TA management disabled for this UE.
@@ -36,7 +86,10 @@ ue_ta_manager ta_management_system::add_ue(time_alignment_group::id_t         pc
   }
 
   // Create UE context.
-  auto row_id = ues.insert(ue_ta_context{ul_scs, std::move(lc_ch_mgr)}, wheel_list_node{});
+  // The UE applies a TA command in UL slot n + k + 1 + 2^mu * K_offset, as per TS 38.213, Section 4.2. The first
+  // uplink it sends with the new timing reaches the gNB k_mac slots later still.
+  const unsigned ta_cmd_apply_delay = get_ta_cmd_processing_slots(ul_scs, dl_scs) + 1 + ntn_ul_alloc_delay_slots;
+  auto row_id = ues.insert(ue_ta_context{ul_scs, ta_cmd_apply_delay, std::move(lc_ch_mgr)}, wheel_list_node{});
   update_tags(row_id, std::array<time_alignment_group::id_t, 1>{pcell_tag_id});
 
   return ue_ta_manager{*this, row_id};
@@ -108,14 +161,11 @@ void ta_management_system::handle_ue_ta_cmds(ue_ta_context& u)
     }
 
     bool ta_cmd_sent = false;
+    // The new Timing Advance Command ranges from 0 to 63, and 31 means no change, as per TS 38.213, Section 4.2.
     if (abs(ta_meas.last_t_a - ta_cmd_offset_zero) >= ta_cfg.ta_cmd_offset_threshold) {
-      // This TAG has a pending TA CMD to be sent.
-      // Note: We need to check the threshold again here, because it could happen that a UE was added to the wheel, but
-      // later last_t_a was updated with a value below the threshold.
-
       // Send Timing Advance Command to UE.
       const time_alignment_group::id_t tag_id = ta_meas.tag_id;
-      const unsigned                   ta_cmd = std::max(0, ta_meas.last_t_a);
+      const unsigned                   ta_cmd = static_cast<unsigned>(ta_meas.last_t_a);
       // [Instrumentation] Log the TA control-loop decision: the averaged N_TA difference measured over the window and
       // the resulting TA command, for UE attach failure analysis (TA instability tracking).
       logger.debug("TAG {}: Sending TA CMD. ta_cmd={} avg_n_ta_diff={} samples={}",
@@ -126,6 +176,15 @@ void ta_management_system::handle_ue_ta_cmds(ue_ta_context& u)
       u.lc_ch_mgr.handle_mac_ce_indication(
           {.ce_lcid = lcid_dl_sch_t::TA_CMD, .ce_payload = ta_cmd_ce_payload{tag_id, ta_cmd}});
       ta_cmd_sent = true;
+
+      // The UE corrects its N_TA by the commanded amount, as per TS 38.213, Section 4.2. Shifting the outlier
+      // detection statistics by the same amount keeps the N_TA updates at the new timing from being discarded as
+      // outliers, which would leave only the updates measured before the correction.
+      const double n_ta_step = static_cast<double>(static_cast<int>(ta_cmd) - ta_cmd_offset_zero) * 16 * 64 /
+                               get_nof_slots_per_subframe(u.ul_scs);
+      const double mean = ta_meas.n_ta_diff_averager.average();
+      ta_meas.n_ta_diff_averager.add_offset(-n_ta_step);
+      ta_meas.n_ta_diff_sq_averager.add_offset(n_ta_step * n_ta_step - 2 * n_ta_step * mean);
     }
 
     // Reset stored measurements within the measurement window.
@@ -157,9 +216,13 @@ void ta_management_system::update_tags(soa::row_id ue_id, span<const time_alignm
 
 unsigned ta_management_system::compute_new_t_a(int64_t n_ta_diff, subcarrier_spacing ul_scs) const
 {
-  const float ta_offset = static_cast<float>(ta_cmd_offset_zero) - ta_cfg.target;
-  return static_cast<unsigned>(std::round(
-      static_cast<float>(n_ta_diff * get_nof_slots_per_subframe(ul_scs)) / static_cast<float>(16U * 64U) + ta_offset));
+  // The Timing Advance Command field has 6 bits, as per TS 38.321, Section 6.1.3.4. A correction outside its range is
+  // clamped, and the next measurement windows correct the rest.
+  static constexpr float max_t_a   = 63.0F;
+  const float            ta_offset = static_cast<float>(ta_cmd_offset_zero) - ta_cfg.target;
+  const float            t_a       = std::round(
+      static_cast<float>(n_ta_diff * get_nof_slots_per_subframe(ul_scs)) / static_cast<float>(16U * 64U) + ta_offset);
+  return static_cast<unsigned>(std::clamp(t_a, 0.0F, max_t_a));
 }
 
 int64_t ta_management_system::compute_avg_n_ta_difference(const tag_measurement& report)
@@ -216,7 +279,8 @@ void ta_management_system::handle_ul_n_ta_update_indication(soa::row_id         
 
   // Check if the TAG measurement is within the forbid period.
   if (tag_meas.forbid_period_start.has_value()) {
-    if (next_wheel_index - tag_meas.forbid_period_start.value() < ta_cfg.measurement_prohibit_period) {
+    if (next_wheel_index - tag_meas.forbid_period_start.value() <
+        ta_cfg.measurement_prohibit_period + u.ta_cmd_apply_delay) {
       // Within forbid period, discard measurement.
       return;
     }
@@ -247,32 +311,20 @@ void ta_management_system::handle_ul_n_ta_update_indication(soa::row_id         
   ++tag_meas.window_count_samples;
   tag_meas.last_t_a = compute_new_t_a(compute_avg_n_ta_difference(tag_meas), u.ul_scs);
 
-  // If UE has already pending TA CMDs, no need to add it again to the time wheel.
   wheel_list_node& ue_node = ues.at<ue_component::wheel_next_node>(ue_id);
   if (ue_node.wheel_meas_pos.has_value()) {
-    // UE is already in the time wheel.
+    // The measurement window of the UE is already open.
     return;
   }
 
-  if (not ue_node.meas_start_time.has_value()) {
-    // First measurement in the measurement window for this UE. Set the measurement start time.
-    ue_node.meas_start_time = next_wheel_index - 1;
-  }
-
-  // Send Timing Advance command only if the offset is equal to or greater than the threshold.
-  // The new Timing Advance Command is a value ranging from [0,...,63] as per TS 38.213, clause 4.2. Hence, we
-  // need to subtract a value of 31 (as per equation in the same clause) to get the change in Timing Advance
-  // Command.
-  const bool new_t_a_passed = std::abs(tag_meas.last_t_a - ta_cmd_offset_zero) >= ta_cfg.ta_cmd_offset_threshold;
-  if (new_t_a_passed) {
-    // When the new TA command passes the threshold and the UE is not already in the time wheel, we add it.
-    // For that reason, we push this UE to the time wheel.
-    unsigned offset        = (ue_node.meas_start_time.value() + ta_cfg.measurement_period);
-    ue_node.wheel_meas_pos = offset;
-    auto& wheel_head       = time_wheel[offset].head;
-    ue_node.next           = wheel_head;
-    wheel_head             = ue_id;
-  }
+  // First sample of a measurement window. The window closes measurement_period slots later, whether or not its
+  // estimate passes the threshold. Otherwise, the samples of a window without TA command would carry over to the next
+  // windows, and the averaged estimate would lag behind a drifting UE.
+  const unsigned window_end = next_wheel_index - 1 + ta_cfg.measurement_period;
+  ue_node.wheel_meas_pos    = window_end;
+  auto& wheel_head          = time_wheel[window_end].head;
+  ue_node.next              = wheel_head;
+  wheel_head                = ue_id;
 }
 
 ue_ta_manager::~ue_ta_manager()

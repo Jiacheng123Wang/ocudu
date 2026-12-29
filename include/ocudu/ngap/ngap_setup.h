@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,7 @@
 #include "ocudu/ran/cu_types.h"
 #include "ocudu/ran/guami.h"
 #include "ocudu/ran/tac.h"
+#include <chrono>
 #include <variant>
 
 namespace ocudu::ocucp {
@@ -27,12 +29,13 @@ struct ngap_supported_ta_item {
 };
 
 struct ngap_served_guami_item {
-  guami_t                    guami;
-  std::optional<std::string> backup_amf_name;
+  guami_t                     guami;
+  std::optional<std::string>  backup_amf_name;
+  std::optional<guami_type_t> guami_type;
 };
 
 struct ngap_plmn_support_item {
-  std::string                       plmn_id;
+  plmn_identity                     plmn_id = plmn_identity::test_value();
   std::vector<slice_support_item_t> slice_support_list;
 };
 
@@ -51,8 +54,9 @@ struct ngap_ng_setup_response {
 };
 
 struct ngap_ng_setup_failure {
-  ngap_cause_t                      cause;
-  std::optional<crit_diagnostics_t> crit_diagnostics;
+  ngap_cause_t                        cause;
+  std::optional<std::chrono::seconds> time_to_wait;
+  std::optional<crit_diagnostics_t>   crit_diagnostics;
 };
 
 using ngap_ng_setup_result = std::variant<ngap_ng_setup_response, ngap_ng_setup_failure>;

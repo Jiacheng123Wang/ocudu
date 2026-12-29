@@ -1,18 +1,24 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
 set_directory_properties(PROPERTIES LABELS "receiver")
+
+add_executable(ofh_closed_rx_window_handler_test ofh_closed_rx_window_handler_test.cpp)
+target_link_libraries(ofh_closed_rx_window_handler_test ocudu_ofh_receiver ocudu_support GTest::gtest GTest::gtest_main)
+gtest_discover_tests(ofh_closed_rx_window_handler_test)
 
 add_executable(ofh_data_flow_uplane_uplink_data_impl_test ofh_data_flow_uplane_uplink_data_impl_test.cpp)
 target_link_libraries(ofh_data_flow_uplane_uplink_data_impl_test ocudu_ofh_receiver ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_data_flow_uplane_uplink_data_impl_test)
 
 add_executable(ofh_data_flow_uplane_uplink_prach_impl_test ofh_data_flow_uplane_uplink_prach_impl_test.cpp)
-target_link_libraries(ofh_data_flow_uplane_uplink_prach_impl_test ocudu_ofh_receiver ocudu_support GTest::gtest GTest::gtest_main)
+target_link_libraries(ofh_data_flow_uplane_uplink_prach_impl_test ocudu_ofh_receiver ocudu_phy_support ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_data_flow_uplane_uplink_prach_impl_test)
 
 add_executable(ofh_message_receiver_test ofh_message_receiver_test.cpp)
+target_include_directories(ofh_message_receiver_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
 target_link_libraries(ofh_message_receiver_test ocudu_ofh ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_message_receiver_test)
 
@@ -21,11 +27,11 @@ target_link_libraries(ofh_rx_window_checker_test ocudu_ofh ocudu_support GTest::
 gtest_discover_tests(ofh_rx_window_checker_test)
 
 add_executable(ofh_uplane_prach_data_flow_notifier_test ofh_uplane_prach_data_flow_notifier_test.cpp)
-target_link_libraries(ofh_uplane_prach_data_flow_notifier_test ocudu_ofh_receiver ocudu_support GTest::gtest GTest::gtest_main)
+target_link_libraries(ofh_uplane_prach_data_flow_notifier_test ocudu_ofh_receiver ocudu_phy_support ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_uplane_prach_data_flow_notifier_test)
 
 add_executable(ofh_uplane_prach_symbol_data_flow_writer_test ofh_uplane_prach_symbol_data_flow_writer_test.cpp)
-target_link_libraries(ofh_uplane_prach_symbol_data_flow_writer_test ocudu_ofh_receiver ocudu_support GTest::gtest GTest::gtest_main)
+target_link_libraries(ofh_uplane_prach_symbol_data_flow_writer_test ocudu_ofh_receiver ocudu_phy_support ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_uplane_prach_symbol_data_flow_writer_test)
 
 add_executable(ofh_uplane_rx_symbol_data_flow_notifier_test ofh_uplane_rx_symbol_data_flow_notifier_test.cpp)

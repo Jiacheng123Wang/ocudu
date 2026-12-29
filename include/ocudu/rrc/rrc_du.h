@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,6 +14,7 @@
 #include "ocudu/rrc/rrc_ue.h"
 #include <chrono>
 #include <optional>
+#include <variant>
 
 namespace ocudu::ocucp {
 
@@ -69,7 +71,17 @@ struct rrc_resume_context_t {
   bool                                                       is_resume;
   std::optional<std::variant<short_i_rnti_t, full_i_rnti_t>> rrc_resume_id = std::nullopt;
   std::optional<resume_cause_t>                              resume_cause  = std::nullopt;
+  /// ResumeMAC-I of the request, which the CU-CP verifies before it resumes a local UE context.
+  security::sec_short_mac_i resume_mac_i = {};
 };
+
+/// Identify RRCReestablishmentRequest, which carries no extra fields.
+struct rrc_reest_request_t {};
+
+/// Parsing an UL-CCCH message to link a subsequent UE context creation failure to the correct RRC procedure and metric.
+/// Exactly one alternative is active: the establishment cause for an RRCSetupRequest, an RRCReestablishmentRequest
+/// indicator, or the context of an RRCResumeRequest/RRCResumeRequest1.
+using ul_ccch_msg_info_t = std::variant<establishment_cause_t, rrc_reest_request_t, rrc_resume_context_t>;
 
 struct rrc_ue_creation_message {
   cu_cp_ue_index_t                       ue_index;
@@ -105,11 +117,10 @@ public:
   /// context exists. Returns an empty buffer on packing failure.
   virtual byte_buffer pack_meas_config(const rrc_meas_cfg& meas_cfg) = 0;
 
-  /// \brief Get the RRC Resume context containing the resume ID and resume cause from a RRC container.
+  /// \brief Parse an UL-CCCH message and notify metrics about the attempted RRC procedure it starts.
   /// \param[in] rrc_container The RRC container from the DU.
-  /// \returns The RRC Resume context if the container contains a valid UL CCCH Message, std::nullopt if an error
-  /// occured e.g. during unpacking.
-  virtual std::optional<rrc_resume_context_t> get_rrc_resume_context(byte_buffer rrc_container) = 0;
+  /// \returns Information about the parsed message, or std::nullopt if an error occured e.g. during unpacking.
+  virtual std::optional<ul_ccch_msg_info_t> parse_ul_ccch_msg(byte_buffer rrc_container) = 0;
 
   /// Creates a new RRC UE object and returns a handle to it.
   virtual rrc_ue_interface* add_ue(const rrc_ue_creation_message& msg) = 0;
@@ -148,6 +159,10 @@ public:
   /// \brief Add the RRC inactive transition to the metrics.
   virtual void handle_rrc_inactive() = 0;
 
+  /// \brief Add the RRC connection setup time to the metrics.
+  /// \param[in] setup_time The time from the reception of the RRCSetupRequest to the reception of the RRCSetupComplete.
+  virtual void handle_rrc_connection_setup_time(std::chrono::milliseconds setup_time) = 0;
+
   /// \brief Add the attempted RRC connection establishment to the metrics.
   /// \param[in] cause The establishment cause of the RRC connection.
   virtual void handle_attempted_rrc_setup(establishment_cause_t cause) = 0;
@@ -158,11 +173,17 @@ public:
   /// \brief Add the failed RRC connection establishment to the metrics.
   virtual void handle_failed_rrc_connection_establishment(establishment_fail_cause_t cause) = 0;
 
+  /// \brief Add the idle-state RRC release message, sent without a suspend configuration, to the metrics.
+  virtual void handle_idle_state_rrc_release_without_suspend_config() = 0;
+
   /// \brief Add the successful RRC connection re-establishment to the metrics.
   virtual void handle_successful_rrc_reestablishment() = 0;
 
   /// \brief Add the successful RRC connection re-establishment fallback to the metrics.
   virtual void handle_successful_rrc_reestablishment_fallback() = 0;
+
+  /// \brief Add the RRC connection re-establishment attempt that falls back to RRC Setup to the metrics.
+  virtual void handle_attempted_rrc_reestablishment_followed_by_rrc_setup() = 0;
 
   /// \brief Add the attempted RRC connection resume to the metrics.
   virtual void handle_attempted_rrc_resume(resume_cause_t cause) = 0;
@@ -177,8 +198,14 @@ public:
   /// \brief Add the RRC connection resume followed by network release to the metrics.
   virtual void handle_rrc_resume_followed_by_network_release(resume_cause_t cause) = 0;
 
+  /// \brief Add the RRC connection resume followed by an RRCRelease with suspend configuration to the metrics.
+  virtual void handle_rrc_resume_followed_by_suspension(resume_cause_t cause) = 0;
+
   /// \brief Add the attempted RRC connection resume followed by RRC setup to the metrics.
   virtual void handle_attempted_rrc_resume_followed_by_rrc_setup(resume_cause_t cause) = 0;
+
+  /// \brief Add the RRC release with redirection for the EPS fallback to the metrics.
+  virtual void handle_eps_fallback_redirection() = 0;
 };
 
 class rrc_du_metrics_collector

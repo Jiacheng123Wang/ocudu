@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -15,18 +16,21 @@ using namespace ocudu;
 
 namespace {
 
-class gtpu_tunnel_rx_lower_dummy : public gtpu_tunnel_pdcp_rx_lower_layer_notifier
+class gtpu_tunnel_rx_lower_dummy final : public gtpu_tunnel_pdcp_rx_lower_layer_notifier
 {
 public:
-  void on_new_sdu(byte_buffer tpdu, uint32_t pdcp_pdu_number) final
+  void on_new_sdu(byte_buffer tpdu, std::optional<uint32_t> pdcp_pdu_number) override
   {
     last_tpdu            = std::move(tpdu);
     last_pdcp_pdu_number = pdcp_pdu_number;
   }
 
-  byte_buffer last_tpdu;
-  uint32_t    last_pdcp_pdu_number;
+  void on_end_marker_received() override {}
+
+  byte_buffer             last_tpdu;
+  std::optional<uint32_t> last_pdcp_pdu_number;
 };
+
 class gtpu_tunnel_tx_upper_dummy : public gtpu_tunnel_common_tx_upper_layer_notifier
 {
 public:

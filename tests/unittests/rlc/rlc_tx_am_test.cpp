@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "lib/rlc/rlc_tx_am_entity.h"
 #include "tests/test_doubles/pdcp/pdcp_pdu_generator.h"
+#include "ocudu/adt/byte_buffer_recycler.h"
 #include "ocudu/ran/pdsch/pdsch_constants.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include "ocudu/support/rtsan.h"
 #include "ocudu/support/test_utils.h"
@@ -162,7 +165,8 @@ protected:
                                              pcell_worker,
                                              ue_worker,
                                              timers,
-                                             get_window_pool());
+                                             get_window_pool(),
+                                             recycler);
 
     // Bind AM Rx/Tx interconnect
     rlc->set_status_provider(tester.get());
@@ -383,12 +387,13 @@ protected:
 
   rlc_drb_tx_window_seg_pool pool{rlc_drb_tx_window_seg_pool_size, rlc_drb_tx_window_seg_size};
 
-  ocudulog::basic_logger&                       logger  = ocudulog::fetch_basic_logger("TEST", false);
-  rlc_am_sn_size                                sn_size = GetParam();
-  rlc_tx_am_config                              config;
-  timer_manager                                 timers;
-  manual_task_worker                            ue_worker{128};
-  manual_task_worker                            pcell_worker{128};
+  ocudulog::basic_logger& logger  = ocudulog::fetch_basic_logger("TEST", false);
+  rlc_am_sn_size          sn_size = GetParam();
+  rlc_tx_am_config        config;
+  timer_manager           timers;
+  manual_task_worker      ue_worker{128};
+  manual_task_worker      pcell_worker{128};
+  byte_buffer_recycler    recycler{ue_worker, rlc_pdu_recycler_size, ocudulog::fetch_basic_logger("RLC", false)};
   std::unique_ptr<rlc_tx_am_test_frame>         tester;
   null_rlc_pcap                                 pcap;
   std::unique_ptr<rlc_tx_am_entity>             rlc;
@@ -1909,9 +1914,10 @@ TEST_P(rlc_tx_am_test, status_report_priority)
   size_t               pdu_len;
 
   // Read PDU, expect to be the status PDU
-  pdu_buf.resize(tester->status.get_packed_size());
+  uint32_t packed_size = tester->status.get_packed_size();
+  pdu_buf.resize(packed_size);
   pdu_len = rlc->pull_pdu(pdu_buf);
-  EXPECT_EQ(pdu_len, tester->status.get_packed_size());
+  EXPECT_EQ(pdu_len, packed_size);
 
   // The tester does not unflag status_required automatically, hence rlc still assumes that status PDU is needed
   EXPECT_EQ(rlc->get_buffer_state().pending_bytes, tester->status.get_packed_size() + pdu_size);
@@ -1969,10 +1975,14 @@ TEST_P(rlc_tx_am_test, status_report_trim)
   pdu_len = rlc->pull_pdu(pdu_buf);
   EXPECT_EQ(pdu_len, trimmed_size);
 
-  // Read untrimmed status PDU
+  // The status report shall be marked as invalid and further retransmissions shall be rejected.
   pdu_buf.resize(tester->status.get_packed_size());
   pdu_len = rlc->pull_pdu(pdu_buf);
-  EXPECT_EQ(pdu_len, tester->status.get_packed_size());
+  EXPECT_EQ(pdu_len, 0);
+
+  // Error shall be logged.
+  EXPECT_EQ(test_spy.get_warning_counter(), 0);
+  EXPECT_EQ(test_spy.get_error_counter(), 1);
 }
 
 // Expired poll retransmit timer should trigger a ReTx if no fresh SDUs or ReTx are available.

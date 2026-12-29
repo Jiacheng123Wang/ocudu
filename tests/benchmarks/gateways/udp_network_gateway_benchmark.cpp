@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "udp_network_gateway_benchmark_helpers.h"
@@ -7,8 +8,10 @@
 #include "ocudu/support/executors/inline_task_executor.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include "ocudu/support/io/io_broker_factory.h"
+#include "ocudu/support/string_parsing_utils.h"
 #include <arpa/inet.h>
 #include <getopt.h>
+#include <limits>
 #include <queue>
 
 using namespace ocudu;
@@ -20,24 +23,33 @@ struct bench_params {
   uint16_t rx_port          = 56701;
   uint16_t tx_port          = 56702;
   unsigned rx_mmsg          = 256;
+  unsigned rate             = 0;
+  unsigned burst_size       = 1;
 };
 
 static void usage(const char* prog, const bench_params& params)
 {
-  fmt::print("Usage: {} [-n <nof PDUs>] [-l <PDU len>] [-u <t us>]\n", prog);
+  fmt::print("Usage: {} [-n <nof PDUs>] [-l <PDU len>] [-u <t us>] [-r <PDU/s>] [-B <burst size>]\n", prog);
   fmt::print("\t-l PDU len [Default {}]\n", params.pdu_len);
   fmt::print("\t-n Number of PDUs [Default {}]\n", params.nof_pdus);
-  fmt::print("\t-u Notify large PDU inter arrival time longer than t microseconds [Default {}]\n",
+  fmt::print("\t-u Count PDU interarrival intervals longer than t microseconds [Default {}]\n",
              params.slow_inter_rx_us);
   fmt::print("\t-p TX port [Default {}]\n", params.tx_port);
   fmt::print("\t-P RX port [Default {}]\n", params.rx_port);
+  fmt::print("\t-r Target submission rate in PDU/s, integer in [0, {}] [Default 0, unpaced]\n",
+             std::numeric_limits<unsigned>::max());
+  fmt::print("\t-B PDUs per burst with -r, integer in [1, {}] [Default {}]\n",
+             std::numeric_limits<unsigned>::max(),
+             params.burst_size);
   fmt::print("\t-h Show this message\n");
+  fmt::print("Tx rates measure submissions; Rx rates use total observations over the first-to-last span.\n"
+             "Unavailable measurements print N/A. Interarrival is not latency; unobserved is not proven loss.\n");
 }
 
 static void parse_args(int argc, char** argv, bench_params& params)
 {
   int opt = 0;
-  while ((opt = getopt(argc, argv, "l:n:m:u:p:P:h")) != -1) {
+  while ((opt = getopt(argc, argv, "l:n:m:u:p:P:r:B:h")) != -1) {
     switch (opt) {
       case 'l':
         params.pdu_len = std::strtol(optarg, nullptr, 10);
@@ -57,6 +69,22 @@ static void parse_args(int argc, char** argv, bench_params& params)
       case 'P':
         params.rx_port = std::strtol(optarg, nullptr, 10);
         break;
+      case 'r': {
+        auto rate = parse_int<unsigned>(optarg);
+        if (!rate.has_value()) {
+          report_error("Invalid -r value '{}': expected an unsigned integer", optarg);
+        }
+        params.rate = rate.value();
+        break;
+      }
+      case 'B': {
+        auto burst_size = parse_int<unsigned>(optarg);
+        if (!burst_size.has_value() || burst_size.value() == 0) {
+          report_error("Invalid -B value '{}': expected a positive unsigned integer", optarg);
+        }
+        params.burst_size = burst_size.value();
+        break;
+      }
       case 'h':
       default:
         usage(argv[0], params);
@@ -76,6 +104,18 @@ int main(int argc, char** argv)
 
   bench_params params{};
   parse_args(argc, argv, params);
+  if (params.nof_pdus == 0) {
+    report_error("Number of PDUs must be greater than zero");
+  }
+  if (params.pdu_len == 0 || params.pdu_len > 9100) {
+    report_error("PDU length must be in the range [1, 9100]");
+  }
+  if (params.rx_mmsg == 0) {
+    report_error("RX max mmsg must be greater than zero");
+  }
+  if (params.nof_pdus > std::numeric_limits<uint64_t>::max() / (params.pdu_len * 8ULL)) {
+    report_error("Benchmark workload overflows the bit counter");
+  }
 
   udp_network_gateway_config gw1_cfg;
   gw1_cfg.bind_address      = "127.0.0.1";
@@ -100,8 +140,12 @@ int main(int argc, char** argv)
   gw1 = create_udp_network_gateway({gw1_cfg, gw1_dn, io_tx_executor, io_rx_executor});
   gw2 = create_udp_network_gateway({gw2_cfg, gw2_dn, io_tx_executor, io_rx_executor});
 
-  gw1->create_and_bind();
-  gw2->create_and_bind();
+  if (!gw1->create_and_bind()) {
+    report_error("Failed to bind UDP network gateway 1. bind_port={}", params.tx_port);
+  }
+  if (!gw2->create_and_bind()) {
+    report_error("Failed to bind UDP network gateway 2. bind_port={}", params.rx_port);
+  }
 
   std::unique_ptr<io_broker> epoll_broker;
 
@@ -117,21 +161,20 @@ int main(int argc, char** argv)
   sockaddr_storage gw2_addr = to_sockaddr_storage(gw2_cfg.bind_address, gw2_cfg.bind_port);
 
   byte_buffer pdu = make_tx_byte_buffer(params.pdu_len);
+  fmt::print("Offered load: {} PDU/s (0 = unpaced), {} PDUs/burst\n", params.rate, params.burst_size);
 
   auto t_start = std::chrono::steady_clock::now();
 
-  for (unsigned n = 0; n < params.nof_pdus; n++) {
-    gw1->handle_pdu(pdu.copy(), gw2_addr);
-  }
+  send_udp_benchmark_pdus(*gw1, pdu, gw2_addr, params.nof_pdus, params.rate, params.burst_size);
   auto t_end    = std::chrono::steady_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(t_end - t_start);
+  auto duration = std::chrono::duration<double, std::micro>(t_end - t_start);
   fmt::print("Tx done\n\n");
 
   std::this_thread::sleep_for(std::chrono::milliseconds(750));
   gw1.reset();
   gw2.reset();
 
-  uint64_t tx_duration_us = duration.count();
+  double   tx_duration_us = duration.count();
   uint64_t rx_duration_us = gw2_dn.get_t_rx().count();
 
   fmt::print("Tx time: {} us\n", tx_duration_us);
@@ -148,19 +191,28 @@ int main(int argc, char** argv)
   fmt::print("Tx bits: {} b\n", tx_bits);
   fmt::print("Rx bits: {} b\n\n", rx_bits);
 
-  fmt::print("Tx data rate: {:.2f} Mbit/s\n", (long double)(tx_bits) / tx_duration_us);
-  fmt::print("Rx data rate: {:.2f} Mbit/s\n\n", (long double)(rx_bits / rx_duration_us));
+  fmt::print(tx_duration_us > 0 ? "Tx data rate: {:.2f} Mbit/s\n" : "Tx data rate: N/A\n",
+             tx_duration_us > 0 ? (long double)tx_bits / tx_duration_us : 0);
+  fmt::print(rx_duration_us > 0 ? "Rx data rate: {:.2f} Mbit/s\n\n" : "Rx data rate: N/A\n\n",
+             rx_duration_us > 0 ? (long double)rx_bits / rx_duration_us : 0);
 
-  fmt::print("Tx PDU rate: {:.2f} PDU/s\n", (double)params.nof_pdus / (duration.count() * 1e-6));
-  fmt::print("Rx PDU rate: {:.2f} PDU/s\n\n", (double)gw2_dn.get_n_pdus() / (gw2_dn.get_t_rx().count() * 1e-6));
+  fmt::print(tx_duration_us > 0 ? "Tx PDU rate: {:.2f} PDU/s\n" : "Tx PDU rate: N/A\n",
+             tx_duration_us > 0 ? params.nof_pdus / (tx_duration_us * 1e-6) : 0);
+  fmt::print(rx_duration_us > 0 ? "Rx PDU rate: {:.2f} PDU/s\n\n" : "Rx PDU rate: N/A\n\n",
+             rx_duration_us > 0 ? gw2_dn.get_n_pdus() / (rx_duration_us * 1e-6) : 0);
 
   fmt::print("Tx PDUs total: {:>7}\n", params.nof_pdus);
-  fmt::print("Rx PDUs total: {:>7} ({:.2f}% lost)\n\n",
+  fmt::print("Rx PDUs total: {:>7} ({:.2f}% unobserved)\n\n",
              gw2_dn.get_n_pdus(),
              (1 - ((double)gw2_dn.get_n_pdus() / params.nof_pdus)) * 100);
 
-  fmt::print("PDU inter arrival time (min/avg/max) [us]: {}/{}/{}\n",
-             gw2_dn.get_t_min().count(),
-             gw2_dn.get_t_sum().count() / gw2_dn.get_n_pdus(),
-             gw2_dn.get_t_max().count());
+  if (gw2_dn.get_n_pdus() > 1) {
+    fmt::print("PDU inter arrival time (min/avg/max) [us]: {}/{:.2f}/{}\n",
+               gw2_dn.get_t_min().count(),
+               (double)gw2_dn.get_t_sum().count() / (gw2_dn.get_n_pdus() - 1),
+               gw2_dn.get_t_max().count());
+  } else {
+    fmt::print("PDU inter arrival time (min/avg/max) [us]: N/A\n");
+  }
+  fmt::print("PDU interarrival intervals > {} us: {}\n", params.slow_inter_rx_us, gw2_dn.get_nof_slow_intervals());
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 /// \file
@@ -65,6 +66,9 @@ public:
 
   /// Get the current average value.
   T average() const { return avg; }
+
+  /// Adds \c offset to the current average, as if every accumulated sample had been offset by it.
+  void add_offset(T offset) { avg += offset; }
 
   void set_alpha(T alpha_val)
   {

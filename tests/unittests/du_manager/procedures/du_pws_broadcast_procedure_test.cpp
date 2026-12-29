@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,7 +12,6 @@
 #include "ocudu/ran/sib/system_info_config.h"
 #include "ocudu/support/async/async_test_utils.h"
 #include "ocudu/support/error_handling.h"
-#include "ocudu/support/executors/task_worker.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -55,7 +55,7 @@ byte_buffer pack_valid_sib6_pdu()
 
   byte_buffer   buf;
   asn1::bit_ref bref{buf};
-  report_fatal_error_if_not(sib6.pack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to pack test SIB6");
+  report_fatal_error_if_not(asn1::pack(bref, sib6) == asn1::OCUDUASN_SUCCESS, "Failed to pack test SIB6");
   return buf;
 }
 
@@ -74,23 +74,10 @@ protected:
     dependencies.mac.mac_cell.wait_start.ready_ev.set();
     dependencies.mac.mac_cell.wait_stop.ready_ev.set();
 
-    du_mng->get_controller().start();
+    dependencies.start(*du_mng);
   }
-  ~du_pws_broadcast_procedure_test() override
-  {
-    std::atomic<bool> done{false};
-    worker.push_task_blocking([this, &done]() {
-      du_mng->get_controller().stop();
-      done = true;
-    });
-    while (not done) {
-      dependencies.worker.run_pending_tasks();
-      std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    worker.wait_pending_tasks();
-  }
+  ~du_pws_broadcast_procedure_test() override { dependencies.stop(*du_mng); }
 
-  task_worker                 worker{"worker", 16};
   std::vector<du_cell_config> cell_cfgs;
   du_manager_test_bench       dependencies;
   std::unique_ptr<du_manager> du_mng;

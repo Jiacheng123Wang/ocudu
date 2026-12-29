@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,10 +15,10 @@
 #include "pdu_translators/ssb.h"
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/adt/scope_exit.h"
 #include "ocudu/fapi/common/error_indication_builder.h"
 #include "ocudu/instrumentation/traces/critical_traces.h"
 #include "ocudu/instrumentation/traces/du_traces.h"
-#include "ocudu/phy/support/prach_buffer_context.h"
 #include "ocudu/phy/support/resource_grid_pool.h"
 #include "ocudu/phy/support/shared_resource_grid.h"
 #include "ocudu/phy/upper/channel_processors/prach/prach_detector.h"
@@ -25,6 +26,8 @@
 #include "ocudu/phy/upper/uplink_pdu_slot_repository.h"
 #include "ocudu/phy/upper/uplink_pdu_validator.h"
 #include "ocudu/phy/upper/uplink_request_processor.h"
+#include "ocudu/ran/cyclic_prefix.h"
+#include "ocudu/ran/prach/prach_format_type.h"
 
 using namespace ocudu;
 using namespace fapi_adaptor;
@@ -115,27 +118,6 @@ fapi_to_phy_fastpath_translator::slot_based_upper_phy_controller::operator=(
   return *this;
 }
 
-namespace {
-
-/// Helper struct to store the downlink channel PHY PDUs.
-struct downlink_pdus {
-  static_vector<pdcch_processor::pdu_t, MAX_DL_PDCCH_PDUS_PER_SLOT>       pdcch;
-  static_vector<pdsch_processor::pdu_t, MAX_PDSCH_PDUS_PER_SLOT>          pdsch;
-  static_vector<ssb_processor::pdu_t, MAX_SSB_PER_SLOT>                   ssb;
-  static_vector<nzp_csi_rs_generator::config_t, MAX_CSI_RS_PDUS_PER_SLOT> csi_rs;
-  static_vector<prs_generator_configuration, MAX_PRS_PDUS_PER_SLOT>       prs;
-};
-
-/// Helper struct to store the uplink channel PHY PDUs.
-struct uplink_pdus {
-  static_vector<uplink_pdu_slot_repository::pucch_pdu, MAX_PUCCH_PDUS_PER_SLOT> pucch;
-  static_vector<uplink_pdu_slot_repository::pusch_pdu, MAX_PUSCH_PDUS_PER_SLOT> pusch;
-  static_vector<prach_buffer_context, MAX_PRACH_OCCASIONS_PER_SLOT>             prach;
-  static_vector<uplink_pdu_slot_repository::srs_pdu, MAX_SRS_PDUS_PER_SLOT>     srs;
-};
-
-} // namespace
-
 /// Gets a RE pattern from the CSI-RS pattern for a given port.
 static re_pattern get_re_pattern_port(const csi_rs_pattern& pattern_all_ports, unsigned i_port)
 {
@@ -146,135 +128,111 @@ static re_pattern get_re_pattern_port(const csi_rs_pattern& pattern_all_ports, u
                     pattern_all_ports.prb_patterns[i_port].symbol_mask);
 }
 
-/// \brief Returns a list of the RE patterns that carry CSI-RS for the given DL_TTI.request.
+/// \brief Returns a list of the RE patterns that carry CSI-RS for the given CSI-RS PDUs.
 /// Each element of the list refers to a CSI-RS PDU with the same index.
 static static_vector<re_pattern_list, MAX_CSI_RS_PDUS_PER_SLOT>
-generate_csi_re_pattern_list(const fapi::dl_tti_request& msg, uint16_t cell_bandwidth_prb)
+generate_csi_re_pattern_list(span<const fapi::dl_csi_rs_pdu> csi_rs_pdus, uint16_t cell_bandwidth_prb)
 {
   static_vector<re_pattern_list, MAX_CSI_RS_PDUS_PER_SLOT> re_pattern_lst;
 
-  for (const auto& pdu : msg.pdus) {
-    if (const auto* csi_rs_pdu = std::get_if<fapi::dl_csi_rs_pdu>(&pdu.pdu)) {
-      csi_rs_pattern pattern;
-      get_csi_rs_pattern_from_fapi_pdu(pattern, *csi_rs_pdu, cell_bandwidth_prb);
+  for (const auto& csi_rs_pdu : csi_rs_pdus) {
+    csi_rs_pattern pattern;
+    get_csi_rs_pattern_from_fapi_pdu(pattern, csi_rs_pdu, cell_bandwidth_prb);
 
-      auto& re_pat = re_pattern_lst.emplace_back();
-      for (unsigned port = 0, nof_ports = pattern.prb_patterns.size(); port != nof_ports; ++port) {
-        re_pat.merge(get_re_pattern_port(pattern, port));
-      }
+    auto& re_pat = re_pattern_lst.emplace_back();
+    for (unsigned port = 0, nof_ports = pattern.prb_patterns.size(); port != nof_ports; ++port) {
+      re_pat.merge(get_re_pattern_port(pattern, port));
     }
   }
 
   return re_pattern_lst;
 }
 
-/// \brief Translates, validates and returns the FAPI PDUs to PHY PDUs.
-/// \note If a PDU fails the validation, the whole DL_TTI.request message is dropped.
-static expected<downlink_pdus> translate_dl_tti_pdus_to_phy_pdus(const fapi::dl_tti_request&   msg,
-                                                                 const downlink_pdu_validator& dl_pdu_validator,
-                                                                 ocudulog::basic_logger&       logger,
-                                                                 subcarrier_spacing            scs_common,
-                                                                 uint16_t                      cell_bandwidth_prb,
-                                                                 const precoding_codebook_repository& pm_repo,
-                                                                 unsigned                             sector_id)
+bool fapi_to_phy_fastpath_translator::translate_dl_tti_pdus_to_phy_pdus(const fapi::dl_tti_request& msg)
 {
-  downlink_pdus pdus;
-  const auto&   csi_re_patterns = generate_csi_re_pattern_list(msg, cell_bandwidth_prb);
+  uint16_t    cell_bandwidth_prb = carrier_cfg.dl_grid_size;
+  const auto& csi_re_patterns    = generate_csi_re_pattern_list(msg.csi_rs_pdus, cell_bandwidth_prb);
 
-  for (const auto& pdu : msg.pdus) {
-    if (const auto* csi_rs_pdu = std::get_if<fapi::dl_csi_rs_pdu>(&pdu.pdu)) {
-      if (csi_rs_pdu->type != csi_rs_type::CSI_RS_NZP && csi_rs_pdu->type != csi_rs_type::CSI_RS_ZP) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: Only NZP-CSI-RS and ZP-CSI-RS PDU types are supported",
-                       sector_id);
+  for (const auto& csi_rs_pdu : msg.csi_rs_pdus) {
+    if (csi_rs_pdu.type != csi_rs_type::CSI_RS_NZP && csi_rs_pdu.type != csi_rs_type::CSI_RS_ZP) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: Only NZP-CSI-RS and ZP-CSI-RS PDU types are supported",
+                     sector_id);
 
-        return make_unexpected(default_error_t{});
-      }
-      // ZP-CSI does not need any further work to do.
-      if (csi_rs_pdu->type == csi_rs_type::CSI_RS_ZP) {
-        continue;
-      }
-      nzp_csi_rs_generator::config_t& csi_pdu = pdus.csi_rs.emplace_back();
-      convert_csi_rs_fapi_to_phy(csi_pdu, *csi_rs_pdu, msg.slot, cell_bandwidth_prb);
-      if (error_type<std::string> phy_csi_validator = dl_pdu_validator.is_valid(csi_pdu);
-          !phy_csi_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: NZP-CSI-RS PDU flagged as invalid by the Upper PHY with "
-                       "the following error\n    {}",
-                       sector_id,
-                       phy_csi_validator.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
+      return false;
+    }
+    // ZP-CSI does not need any further work to do.
+    if (csi_rs_pdu.type == csi_rs_type::CSI_RS_ZP) {
       continue;
     }
+    nzp_csi_rs_generator::config_t& csi_pdu = dl_pdus.csi_rs.emplace_back();
+    convert_csi_rs_fapi_to_phy(csi_pdu, csi_rs_pdu, msg.slot, cell_bandwidth_prb);
+    if (error_type<std::string> phy_csi_validator = dl_pdu_validator.is_valid(csi_pdu);
+        !phy_csi_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: NZP-CSI-RS PDU flagged as invalid by the Upper PHY with "
+                     "the following error\n    {}",
+                     sector_id,
+                     phy_csi_validator.error());
 
-    if (const auto* pdcch_pdu = std::get_if<fapi::dl_pdcch_pdu>(&pdu.pdu)) {
-      // Create a pdcch_processor::pdu_t for the DCI in the PDCCH PDU.
-      pdcch_processor::pdu_t& pdcch = pdus.pdcch.emplace_back();
-      convert_pdcch_fapi_to_phy(pdcch, *pdcch_pdu, msg.slot, pm_repo);
-      if (error_type<std::string> phy_pdsch_validator = dl_pdu_validator.is_valid(pdcch);
-          !phy_pdsch_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: DL DCI PDU flagged as invalid by the "
-                       "Upper PHY with the following error\n    {}",
-                       sector_id,
-                       phy_pdsch_validator.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
+      return false;
     }
-
-    if (const auto* pdsch_pdu = std::get_if<fapi::dl_pdsch_pdu>(&pdu.pdu)) {
-      pdsch_processor::pdu_t& pdsch = pdus.pdsch.emplace_back();
-      convert_pdsch_fapi_to_phy(pdsch, *pdsch_pdu, msg.slot, csi_re_patterns, pm_repo);
-      if (error_type<std::string> phy_pdsch_validator = dl_pdu_validator.is_valid(pdsch);
-          !phy_pdsch_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: PDSCH PDU flagged as invalid by the Upper PHY with the "
-                       "following error\n    {}",
-                       sector_id,
-                       phy_pdsch_validator.error());
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    if (const auto* ssb_pdu = std::get_if<fapi::dl_ssb_pdu>(&pdu.pdu)) {
-      ssb_processor::pdu_t& ssb = pdus.ssb.emplace_back();
-      convert_ssb_fapi_to_phy(ssb, *ssb_pdu, msg.slot, scs_common);
-      if (error_type<std::string> phy_ssb_validator = dl_pdu_validator.is_valid(ssb, cell_bandwidth_prb);
-          !phy_ssb_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: SSB PDU flagged as invalid by the Upper PHY with the "
-                       "following error\n    {}",
-                       sector_id,
-                       phy_ssb_validator.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    if (const auto* prs_pdu = std::get_if<fapi::dl_prs_pdu>(&pdu.pdu)) {
-      prs_generator_configuration& prs = pdus.prs.emplace_back();
-      convert_prs_fapi_to_phy(prs, *prs_pdu, msg.slot, pm_repo);
-      if (error_type<std::string> phy_prs_validator = dl_pdu_validator.is_valid(prs); !phy_prs_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping DL_TTI.request: PRS PDU flagged as invalid by the Upper PHY with the "
-                       "following error\n    {}",
-                       sector_id,
-                       phy_prs_validator.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    ocudu_assert(0, "Sector#{}: DL_TTI.request PDU type not recognized.", sector_id);
   }
 
-  return pdus;
+  for (const auto& pdcch_pdu : msg.pdcch_pdus) {
+    // Create a pdcch_processor::pdu_t for the DCI in the PDCCH PDU.
+    pdcch_processor::pdu_t& pdcch = dl_pdus.pdcch.emplace_back();
+    convert_pdcch_fapi_to_phy(pdcch, pdcch_pdu, msg.slot, *pm_repo);
+    if (error_type<std::string> phy_pdsch_validator = dl_pdu_validator.is_valid(pdcch);
+        !phy_pdsch_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: DL DCI PDU flagged as invalid by the "
+                     "Upper PHY with the following error\n    {}",
+                     sector_id,
+                     phy_pdsch_validator.error());
+
+      return false;
+    }
+  }
+
+  for (const auto& pdsch_pdu : msg.pdsch_pdus) {
+    pdsch_processor::pdu_t& pdsch = dl_pdus.pdsch.emplace_back();
+    convert_pdsch_fapi_to_phy(pdsch, pdsch_pdu, msg.slot, csi_re_patterns, *pm_repo);
+    if (error_type<std::string> phy_pdsch_validator = dl_pdu_validator.is_valid(pdsch, cell_bandwidth_prb);
+        !phy_pdsch_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: PDSCH PDU flagged as invalid by the Upper PHY with the "
+                     "following error\n    {}",
+                     sector_id,
+                     phy_pdsch_validator.error());
+      return false;
+    }
+  }
+
+  for (const auto& ssb_pdu : msg.ssb_pdus) {
+    ssb_processor::pdu_t& ssb = dl_pdus.ssb.emplace_back();
+    convert_ssb_fapi_to_phy(ssb, ssb_pdu, msg.slot, scs_common);
+    if (error_type<std::string> phy_ssb_validator = dl_pdu_validator.is_valid(ssb, cell_bandwidth_prb);
+        !phy_ssb_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: SSB PDU flagged as invalid by the Upper PHY with the "
+                     "following error\n    {}",
+                     sector_id,
+                     phy_ssb_validator.error());
+
+      return false;
+    }
+  }
+
+  for (const auto& prs_pdu : msg.prs_pdus) {
+    prs_generator_configuration& prs = dl_pdus.prs.emplace_back();
+    convert_prs_fapi_to_phy(prs, prs_pdu, msg.slot, *pm_repo);
+    if (error_type<std::string> phy_prs_validator = dl_pdu_validator.is_valid(prs); !phy_prs_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping DL_TTI.request: PRS PDU flagged as invalid by the Upper PHY with the "
+                     "following error\n    {}",
+                     sector_id,
+                     phy_prs_validator.error());
+
+      return false;
+    }
+  }
+
+  return true;
 }
 
 void fapi_to_phy_fastpath_translator::send_dl_tti_request(const fapi::dl_tti_request& msg)
@@ -310,7 +268,7 @@ void fapi_to_phy_fastpath_translator::send_dl_tti_request(const fapi::dl_tti_req
   }
 
   // Ignore FAPI request message when there are no PDUs to process.
-  if (msg.pdus.empty()) {
+  if (msg.empty()) {
     return;
   }
 
@@ -326,31 +284,31 @@ void fapi_to_phy_fastpath_translator::send_dl_tti_request(const fapi::dl_tti_req
     return;
   }
 
-  // Translate the downlink PDUs.
-  expected<downlink_pdus> pdus = translate_dl_tti_pdus_to_phy_pdus(
-      msg, dl_pdu_validator, logger, scs_common, carrier_cfg.dl_grid_size, *pm_repo, sector_id);
+  // Keep the reused PDU buffer empty between requests.
+  auto clear_pdus_on_exit = make_scope_exit([this]() { dl_pdus.clear(); });
 
-  // Raise invalid format error.
-  if (!pdus.has_value()) {
+  // Translate the downlink PDUs.
+  if (!translate_dl_tti_pdus_to_phy_pdus(msg)) {
+    // Raise invalid format error.
     error_notifier->on_error_indication(
         fapi::build_msg_error_indication(msg.slot, fapi::message_type_id::dl_tti_request));
     return;
   }
 
   // Process the PDUs.
-  for (const auto& ssb : pdus.value().ssb) {
+  for (const auto& ssb : dl_pdus.ssb) {
     controller->process_ssb(ssb);
   }
-  for (const auto& pdcch : pdus.value().pdcch) {
+  for (const auto& pdcch : dl_pdus.pdcch) {
     controller->process_pdcch(pdcch);
   }
-  for (const auto& csi : pdus.value().csi_rs) {
+  for (const auto& csi : dl_pdus.csi_rs) {
     controller->process_nzp_csi_rs(csi);
   }
-  for (const auto& prs : pdus.value().prs) {
+  for (const auto& prs : dl_pdus.prs) {
     controller->process_prs(prs);
   }
-  for (const auto& pdsch : pdus.value().pdsch) {
+  for (const auto& pdsch : dl_pdus.pdsch) {
     pdsch_repository.pdus.push_back(pdsch);
   }
 
@@ -365,8 +323,9 @@ static error_type<std::string> is_pucch_pdu_valid(const uplink_pdu_validator&   
                     ul_pdu.config);
 }
 
-/// Returns a PRACH detector slot configuration using the given PRACH buffer context.
-static prach_detector::configuration get_prach_dectector_config_from(const prach_buffer_context& context)
+/// Returns a PRACH detector configuration for the given time-domain occasion of the PRACH buffer context.
+static prach_detector::configuration get_prach_dectector_config_from(const prach_buffer_context& context,
+                                                                     unsigned                    td_occasion)
 {
   prach_detector::configuration config;
   config.root_sequence_index   = context.root_sequence_index;
@@ -382,93 +341,117 @@ static prach_detector::configuration get_prach_dectector_config_from(const prach
     config.ra_scs = prach_subcarrier_spacing::kHz5;
   }
   config.nof_rx_ports = context.ports.size();
+  config.td_occasion  = td_occasion;
 
   return config;
 }
 
-/// \brief Translates, validates and returns the FAPI PDUs to PHY PDUs.
-/// \note If a PDU fails the validation, the whole UL_TTI.request message is dropped.
-static expected<uplink_pdus> translate_ul_tti_pdus_to_phy_pdus(const fapi::ul_tti_request&          msg,
-                                                               const uplink_pdu_validator&          ul_pdu_validator,
-                                                               const rach_config_common&            prach_cfg,
-                                                               const fapi::carrier_config&          carrier_cfg,
-                                                               span<const uint8_t>                  ports,
-                                                               ocudulog::basic_logger&              logger,
-                                                               uci_part2_correspondence_repository& part2_repo,
-                                                               unsigned                             sector_id,
-                                                               subcarrier_spacing                   scs,
-                                                               unsigned                             ntn_k_mac_slots)
+/// Validates the time-domain occasions of the given PRACH buffer context.
+static error_type<std::string> is_prach_context_valid(const uplink_pdu_validator& ul_pdu_validator,
+                                                      const prach_buffer_context& context)
 {
-  uplink_pdus pdus;
-  for (const auto& pdu : msg.pdus) {
-    if (const auto* prach_pdu = std::get_if<fapi::ul_prach_pdu>(&pdu.pdu)) {
-      prach_buffer_context& context = pdus.prach.emplace_back();
-      convert_prach_fapi_to_phy(context, *prach_pdu, prach_cfg, carrier_cfg, ports, msg.slot, sector_id);
-      if (error_type<std::string> phy_prach_validation =
-              ul_pdu_validator.is_valid(get_prach_dectector_config_from(context));
-          !phy_prach_validation.has_value()) {
-        logger.warning(
-            "Sector#{}: Skipping UL_TTI.request in slot: PRACH PDU flagged as invalid by the Upper PHY with the "
-            "following error\n    {}",
-            sector_id,
-            phy_prach_validation.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    if (const auto* pucch_pdu = std::get_if<fapi::ul_pucch_pdu>(&pdu.pdu)) {
-      uplink_pdu_slot_repository::pucch_pdu& ul_pdu = pdus.pucch.emplace_back();
-      convert_pucch_fapi_to_phy(ul_pdu, *pucch_pdu, msg.slot, carrier_cfg.num_rx_ant, ntn_k_mac_slots);
-      if (error_type<std::string> phy_pucch_validation = is_pucch_pdu_valid(ul_pdu_validator, ul_pdu);
-          !phy_pucch_validation.has_value()) {
-        logger.warning("Sector#{}: Skipping UL_TTI.request: PUCCH PDU flagged as invalid by the Upper PHY with the "
-                       "following error\n    {}",
-                       sector_id,
-                       phy_pucch_validation.error());
-
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    if (const auto* pusch_pdu = std::get_if<fapi::ul_pusch_pdu>(&pdu.pdu)) {
-      uplink_pdu_slot_repository::pusch_pdu& ul_pdu = pdus.pusch.emplace_back();
-      convert_pusch_fapi_to_phy(ul_pdu, *pusch_pdu, msg.slot, carrier_cfg.num_rx_ant, part2_repo, ntn_k_mac_slots);
-      if (error_type<std::string> phy_pusch_validator = ul_pdu_validator.is_valid(ul_pdu.pdu);
-          !phy_pusch_validator.has_value()) {
-        logger.warning("Sector#{}: Skipping UL_TTI.request: PUSCH PDU flagged as invalid by the Upper PHY with the "
-                       "following error\n    {}",
-                       sector_id,
-                       phy_pusch_validator.error());
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    if (const auto* srs_pdu = std::get_if<fapi::ul_srs_pdu>(&pdu.pdu)) {
-      uplink_pdu_slot_repository::srs_pdu& ul_pdu = pdus.srs.emplace_back();
-      convert_srs_fapi_to_phy(ul_pdu, *srs_pdu, sector_id, carrier_cfg.num_rx_ant, msg.slot, ntn_k_mac_slots);
-      if (error_type<std::string> srs_validation = ul_pdu_validator.is_valid(ul_pdu.config);
-          !srs_validation.has_value()) {
-        logger.warning(
-            "Sector#{}: Skipping UL_TTI.request: SRS PDU flagged as invalid with the following error\n    {}",
-            sector_id,
-            srs_validation.error());
-        return make_unexpected(default_error_t{});
-      }
-
-      continue;
-    }
-
-    ocudu_assert(0, "Sector#{}: UL_TTI.request PDU type not recognized.", sector_id);
+  if (context.nof_td_occasions == 0) {
+    return make_unexpected("The PRACH PDU has no time-domain occasion.");
   }
 
-  return pdus;
+  // Long preambles have a single occasion per PRACH slot (TS 38.211 Section 5.3.2).
+  if (is_long_preamble(context.format) && (context.nof_td_occasions != 1)) {
+    return make_unexpected(fmt::format("Long preamble PRACH PDUs have a single time-domain occasion (i.e., {}).",
+                                       context.nof_td_occasions));
+  }
+
+  // The short preamble occasions must fit in the slot (TS 38.211 Section 5.3.2).
+  if (is_short_preamble(context.format) &&
+      (context.start_symbol + context.nof_td_occasions * get_preamble_duration(context.format) > MAX_NSYMB_PER_SLOT)) {
+    return make_unexpected(fmt::format("The PRACH PDU time-domain occasions exceed the slot, start_symbol={} "
+                                       "nof_td_occasions={} format={}.",
+                                       context.start_symbol,
+                                       context.nof_td_occasions,
+                                       to_string(context.format)));
+  }
+
+  // The occasions differ only in td_occasion, which the validator bounds from above, so validating the last occasion
+  // covers all of them.
+  return ul_pdu_validator.is_valid(get_prach_dectector_config_from(context, context.nof_td_occasions - 1));
+}
+
+bool fapi_to_phy_fastpath_translator::translate_ul_tti_pdus_to_phy_pdus(const fapi::ul_tti_request& msg)
+{
+  for (const auto& prach_pdu : msg.prach_pdus) {
+    prach_buffer_context& context = ul_pdus.prach.emplace_back();
+    convert_prach_fapi_to_phy(context, prach_pdu, prach_cfg, carrier_cfg, prach_ports, msg.slot, sector_id);
+    if (error_type<std::string> phy_prach_validation = is_prach_context_valid(ul_pdu_validator, context);
+        !phy_prach_validation.has_value()) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request in slot: PRACH PDU flagged as invalid with the following "
+                     "error\n    {}",
+                     sector_id,
+                     phy_prach_validation.error());
+
+      return false;
+    }
+  }
+
+  for (const auto& pucch_pdu : msg.pucch_pdus) {
+    uplink_pdu_slot_repository::pucch_pdu& ul_pdu = ul_pdus.pucch.emplace_back();
+    convert_pucch_fapi_to_phy(ul_pdu, pucch_pdu, msg.slot, carrier_cfg.num_rx_ant, ntn_k_mac_slots);
+    if (error_type<std::string> phy_pucch_validation = is_pucch_pdu_valid(ul_pdu_validator, ul_pdu);
+        !phy_pucch_validation.has_value()) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request: PUCCH PDU flagged as invalid by the Upper PHY with the "
+                     "following error\n    {}",
+                     sector_id,
+                     phy_pucch_validation.error());
+
+      return false;
+    }
+  }
+
+  for (const auto& pusch_pdu : msg.pusch_pdus) {
+    // The number of layers must match the number of DM-RS ports, as the PHY derives the layers from the ports.
+    if (pusch_pdu.dmrs_ports.count() != pusch_pdu.num_layers) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request: PUSCH PDU number of layers (i.e., {}) does not match the "
+                     "number of DM-RS ports (i.e., {}).",
+                     sector_id,
+                     pusch_pdu.num_layers,
+                     pusch_pdu.dmrs_ports.count());
+      return false;
+    }
+
+    uplink_pdu_slot_repository::pusch_pdu& ul_pdu = ul_pdus.pusch.emplace_back();
+    if (error_type<std::string> conversion = convert_pusch_fapi_to_phy(
+            ul_pdu, pusch_pdu, msg.slot, carrier_cfg.num_rx_ant, *part2_repo, ntn_k_mac_slots);
+        !conversion.has_value()) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request: invalid PUSCH PDU with the following error\n    {}",
+                     sector_id,
+                     conversion.error());
+      return false;
+    }
+
+    // Each FAPI PUSCH PDU carries a single UE. The buffers are not needed for the validation.
+    pusch_processor::ue_specific_parameters ue_params = {
+        .grant = ul_pdu.ues.front().grant, .rm_buffer = unique_rx_buffer(), .data = {}};
+    if (error_type<std::string> phy_pusch_validator = ul_pdu_validator.is_valid(ul_pdu.common, {&ue_params, 1});
+        !phy_pusch_validator.has_value()) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request: PUSCH PDU flagged as invalid by the Upper PHY with the "
+                     "following error\n    {}",
+                     sector_id,
+                     phy_pusch_validator.error());
+      return false;
+    }
+  }
+
+  for (const auto& srs_pdu : msg.srs_pdus) {
+    uplink_pdu_slot_repository::srs_pdu& ul_pdu = ul_pdus.srs.emplace_back();
+    convert_srs_fapi_to_phy(ul_pdu, srs_pdu, sector_id, carrier_cfg.num_rx_ant, msg.slot, ntn_k_mac_slots);
+    if (error_type<std::string> srs_validation = ul_pdu_validator.is_valid(ul_pdu.config);
+        !srs_validation.has_value()) {
+      logger.warning("Sector#{}: Skipping UL_TTI.request: SRS PDU flagged as invalid with the following error\n    {}",
+                     sector_id,
+                     srs_validation.error());
+      return false;
+    }
+  }
+
+  return true;
 }
 
 void fapi_to_phy_fastpath_translator::send_ul_tti_request(const fapi::ul_tti_request& msg)
@@ -495,7 +478,7 @@ void fapi_to_phy_fastpath_translator::send_ul_tti_request(const fapi::ul_tti_req
   }
 
   // No PDUs to process.
-  if (msg.pdus.empty() && !allow_request_on_empty_ul_tti) {
+  if (msg.empty() && !allow_request_on_empty_ul_tti) {
     return;
   }
 
@@ -513,42 +496,33 @@ void fapi_to_phy_fastpath_translator::send_ul_tti_request(const fapi::ul_tti_req
     return;
   }
 
-  expected<uplink_pdus> pdus = translate_ul_tti_pdus_to_phy_pdus(msg,
-                                                                 ul_pdu_validator,
-                                                                 prach_cfg,
-                                                                 carrier_cfg,
-                                                                 prach_ports,
-                                                                 logger,
-                                                                 *part2_repo,
-                                                                 sector_id,
-                                                                 scs_common,
-                                                                 ntn_k_mac_slots);
+  // Keep the reused PDU buffer empty between requests.
+  auto clear_pdus_on_exit = make_scope_exit([this]() { ul_pdus.clear(); });
 
-  // Raise invalid format error.
-  if (!pdus.has_value()) {
+  if (!translate_ul_tti_pdus_to_phy_pdus(msg)) {
+    // Raise invalid format error.
     error_notifier->on_error_indication(
         fapi::build_msg_error_indication(msg.slot, fapi::message_type_id::ul_tti_request));
     return;
   }
 
   // Process the PRACHs.
-  for (const auto& context : pdus.value().prach) {
+  for (const auto& context : ul_pdus.prach) {
     ul_request_processor.process_prach_request(context);
   }
 
-  if (!allow_request_on_empty_ul_tti && pdus.value().pusch.empty() && pdus.value().pucch.empty() &&
-      pdus.value().srs.empty()) {
+  if (!allow_request_on_empty_ul_tti && ul_pdus.pusch.empty() && ul_pdus.pucch.empty() && ul_pdus.srs.empty()) {
     return;
   }
 
   // Add the PUCCH, PUSCH and SRS PDUs to the repository for later processing.
-  for (const auto& pdu : pdus.value().pusch) {
+  for (const auto& pdu : ul_pdus.pusch) {
     ul_pdu_slot_repository->add_pusch_pdu(pdu);
   }
-  for (const auto& pdu : pdus.value().pucch) {
+  for (const auto& pdu : ul_pdus.pucch) {
     ul_pdu_slot_repository->add_pucch_pdu(pdu);
   }
-  for (const auto& pdu : pdus.value().srs) {
+  for (const auto& pdu : ul_pdus.srs) {
     ul_pdu_slot_repository->add_srs_pdu(pdu);
   }
 
@@ -647,11 +621,16 @@ void fapi_to_phy_fastpath_translator::send_tx_data_request(const fapi::tx_data_r
     return;
   }
 
-  if (msg.pdus.size() != pdsch_repository.pdus.size()) {
+  // One TX_DATA.request per slot carries a TB for each codeword of every stored PDSCH PDU.
+  unsigned expected_tb_count = 0;
+  for (const auto& pdu : pdsch_repository.pdus) {
+    expected_tb_count += pdu.codewords.size();
+  }
+  if (msg.pdus.size() != expected_tb_count) {
     logger.warning("Sector#{}: Invalid TX_Data.request. Message contains '{}' payload PDUs but expected '{}'",
                    sector_id,
                    msg.pdus.size(),
-                   pdsch_repository.pdus.size());
+                   expected_tb_count);
     // Raise invalid format error.
     error_notifier->on_error_indication(fapi::build_msg_tx_error_indication(msg.slot));
 
@@ -709,11 +688,30 @@ void fapi_to_phy_fastpath_translator::send_tx_data_request(const fapi::tx_data_r
     return;
   }
 
-  for (unsigned i = 0, e = msg.pdus.size(); i != e; ++i) {
-    // Process PDSCH.
-    controller->process_pdsch(
-        static_vector<shared_transport_block, pdsch_processor::MAX_NOF_TRANSPORT_BLOCKS>{msg.pdus[i].pdu},
-        pdsch_repository.pdus[i]);
+  // Validate codeword ordering against the stored PDSCH PDUs before dispatching any of them.
+  unsigned tb_idx = 0;
+  for (const auto& pdsch : pdsch_repository.pdus) {
+    for (unsigned cw = 0, nof_cws = pdsch.codewords.size(); cw != nof_cws; ++cw, ++tb_idx) {
+      if (msg.pdus[tb_idx].cw_index != cw) {
+        logger.warning("Sector#{}: Invalid TX_Data.request. Expected codeword '{}' at PDU '{}' but got '{}'",
+                       sector_id,
+                       cw,
+                       tb_idx,
+                       msg.pdus[tb_idx].cw_index);
+        error_notifier->on_error_indication(fapi::build_msg_tx_error_indication(msg.slot));
+        pdsch_repository.clear();
+        return;
+      }
+    }
+  }
+
+  tb_idx = 0;
+  for (const auto& pdsch : pdsch_repository.pdus) {
+    static_vector<shared_transport_block, pdsch_processor::MAX_NOF_TRANSPORT_BLOCKS> tbs;
+    for (unsigned cw = 0, nof_cws = pdsch.codewords.size(); cw != nof_cws; ++cw, ++tb_idx) {
+      tbs.push_back(msg.pdus[tb_idx].pdu);
+    }
+    controller->process_pdsch(std::move(tbs), pdsch);
   }
 
   // All the PDSCH PDUs have been processed. Clear the repository.

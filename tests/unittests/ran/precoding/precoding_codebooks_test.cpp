@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -47,7 +48,7 @@ struct codebook_typeI_single_panel_beam {
 /// \brief Calculates a layer to antenna port weights.
 ///
 /// The formula for the coefficients layer to port coefficients are given by \f$\nu _{l,m}\f$ and
-/// \f$\tilde{\nu}_{l,m}\f$ for \c layer_wights of size 2 and 4 respectively is TS38.214 Section 5.2.2.2.1.
+/// \f$\tilde{\nu}_{l,m}\f$ for \c layer_wights of size 2 and 4 respectively is TS 38.214 Section 5.2.2.2.1.
 ///
 /// \param beam_descr    Parameters that describe the beam creation.
 /// \param layer_weights Layer weights for each of the beams.

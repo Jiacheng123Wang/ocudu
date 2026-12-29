@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,8 +26,22 @@ static void configure_cli11_ngu_socket_args(CLI::App& app, cu_up_unit_ngu_socket
   add_option(app,
              "--ext_addr",
              ngu_sock_params.ext_addr,
-             "External IP address that is advertised to receive GTP-U packets from UPF via NG-U interface")
+             "External IP address that is advertised to receive GTP-U packets from UPF via NG-U interface. "
+             "'auto' advertises the address the socket is bound to")
       ->check(CLI::ValidIPV4 | CLI::IsMember({"auto"}));
+  add_option(
+      app,
+      "--sst",
+      ngu_sock_params.sst,
+      "Slice Service Type of the S-NSSAI the socket is dedicated to. Without it, the socket serves every S-NSSAI "
+      "that has no dedicated socket")
+      ->range(0, 255);
+  add_option(app,
+             "--sd",
+             ngu_sock_params.sd,
+             "Service Differentiator of the S-NSSAI the socket is dedicated to. Without it, the socket serves the "
+             "S-NSSAI of the given SST that has no SD")
+      ->range(0, 0xfffffe);
 
   configure_cli11_with_udp_config_schema(app, ngu_sock_params.udp_config);
 }
@@ -36,8 +51,12 @@ static void configure_cli11_ngu_gtpu_args(CLI::App& app, cu_up_unit_ngu_gtpu_con
   add_option(app, "--queue_size", gtpu_cfg.gtpu_queue_size, "GTP-U queue size, in PDUs")->capture_default_str();
   add_option(app, "--batch_size", gtpu_cfg.gtpu_batch_size, "Maximum number of GTP-U PDUs processed in a batch")
       ->capture_default_str();
-  add_option(
-      app, "--reordering_timer", gtpu_cfg.gtpu_reordering_timer_ms, "GTP-U RX reordering timer (in milliseconds)")
+  add_option(app, "--global_rate_limiter", gtpu_cfg.global_rate_limiter_bps, "NG-U global rate limiter in bps")
+      ->capture_default_str();
+  add_option(app,
+             "--reordering_timer",
+             gtpu_cfg.gtpu_reordering_timer_ms,
+             "GTP-U RX reordering timer in milliseconds. 0 disables reordering")
       ->capture_default_str();
   add_option(
       app, "--rate_limiter_period", gtpu_cfg.rate_limiter_period, "GTP-U RX rate limiter period (in milliseconds)")
@@ -75,7 +94,7 @@ static void configure_cli11_execution_args(CLI::App& app, cu_up_unit_execution_c
 
 static void configure_cli11_ngu_args(CLI::App& app, cu_up_unit_ngu_config& ngu_params)
 {
-  add_option(app, "--no_core", ngu_params.no_core, "Allow gNB to run without a core");
+  add_option(app, "--no_core", ngu_params.no_core, "Allow CU-UP to run without a core");
 
   // Add GTP-U options
   CLI::App* gtpu_subcmd = add_subcommand(app, "gtpu", "CU-UP NG-U GTP-U parameters")->configurable();
@@ -86,30 +105,30 @@ static void configure_cli11_ngu_args(CLI::App& app, cu_up_unit_ngu_config& ngu_p
                                                        "--socket",
                                                        ngu_params.ngu_socket_cfg,
                                                        configure_cli11_ngu_socket_args,
-                                                       "Configures UDP/IP socket parameters of the NG-U interface");
+                                                       "UDP/IP socket parameters of the NG-U interface");
 }
 
 static void configure_cli11_test_mode_args(CLI::App& app, cu_up_unit_test_mode_config& test_mode_params)
 {
-  add_option(app, "--enable", test_mode_params.enabled, "Enable or disable CU-UP test mode");
-  add_option(app, "--integrity_enable", test_mode_params.integrity_enabled, "Enable or disable PDCP integrity testing");
-  add_option(app, "--ciphering_enable", test_mode_params.ciphering_enabled, "Enable or disable PDCP ciphering testing");
-  add_option(app, "--nea_algo", test_mode_params.nea_algo, "NEA algo to use for testing. Valid values {0, 1, 2, 3}.")
+  add_option(app, "--enable", test_mode_params.enabled, "Enable CU-UP test mode");
+  add_option(app, "--integrity_enable", test_mode_params.integrity_enabled, "Enable PDCP integrity testing");
+  add_option(app, "--ciphering_enable", test_mode_params.ciphering_enabled, "Enable PDCP ciphering testing");
+  add_option(app, "--nea_algo", test_mode_params.nea_algo, "NEA algorithm to use for testing")
       ->capture_default_str()
       ->range(0, 3);
-  add_option(app, "--nia_algo", test_mode_params.nea_algo, "NIA algo to use for testing. Valid values {1, 2, 3}.")
+  add_option(app, "--nia_algo", test_mode_params.nia_algo, "NIA algorithm to use for testing")
       ->capture_default_str()
       ->range(1, 3);
   add_option(app, "--ue_ambr", test_mode_params.ue_ambr, "DL UE-AMBR used for testing in bps");
   add_option(app,
              "--attach_detach_period",
              test_mode_params.attach_detach_period,
-             "Attach/detach period for test mode. 0 means always attached")
+             "Attach/detach period for test mode in milliseconds. 0 means always attached")
       ->capture_default_str();
   add_option(app,
              "--reestablish_period",
              test_mode_params.reestablish_period,
-             "Reestablish period for test mode. 0 means always attached")
+             "Reestablish period for test mode in milliseconds. 0 means no re-establishment")
       ->capture_default_str();
   add_option(app, "--f1u_peer_address", test_mode_params.f1u_peer_address, "Address for DL F1-U packets for test mode")
       ->capture_default_str();
@@ -121,8 +140,10 @@ static void configure_cli11_xnu_gtpu_args(CLI::App& app, cu_up_unit_xnu_gtpu_con
   add_option(app, "--queue_size", gtpu_cfg.gtpu_queue_size, "GTP-U queue size, in PDUs")->capture_default_str();
   add_option(app, "--batch_size", gtpu_cfg.gtpu_batch_size, "Maximum number of GTP-U PDUs processed in a batch")
       ->capture_default_str();
-  add_option(
-      app, "--reordering_timer", gtpu_cfg.gtpu_reordering_timer_ms, "GTP-U RX reordering timer (in milliseconds)")
+  add_option(app,
+             "--reordering_timer",
+             gtpu_cfg.gtpu_reordering_timer_ms,
+             "GTP-U RX reordering timer in milliseconds. 0 disables reordering")
       ->capture_default_str();
   add_option(
       app, "--rate_limiter_period", gtpu_cfg.rate_limiter_period, "GTP-U RX rate limiter period (in milliseconds)")
@@ -143,6 +164,16 @@ static void configure_cli11_xnu_args(CLI::App& app, cu_up_unit_xnu_config& xnu_p
   configure_cli11_xnu_sockets_args(app, xnu_params.sockets_cfg);
 }
 
+static void configure_cli11_cu_up_pdcp_args(CLI::App& app, cu_up_unit_pdcp_config& pdcp_params)
+{
+  add_option(app,
+             "--data_forwarding_timeout_ms",
+             pdcp_params.data_forwarding_timeout,
+             "t-DataForwarding watchdog timeout (ms)")
+      ->capture_default_str()
+      ->check(CLI::NonNegativeNumber);
+}
+
 static void configure_cli11_cu_up_args(CLI::App& app, cu_up_unit_config& cu_up_params)
 {
   // NG-U section.
@@ -152,6 +183,10 @@ static void configure_cli11_cu_up_args(CLI::App& app, cu_up_unit_config& cu_up_p
   // Xn-U section.
   CLI::App* xnu_subcmd = add_subcommand(app, "xnu", "Xn-U parameters")->configurable();
   configure_cli11_xnu_args(*xnu_subcmd, cu_up_params.xnu_cfg);
+
+  // PDCP section.
+  CLI::App* pdcp_subcmd = add_subcommand(app, "pdcp", "PDCP parameters")->configurable();
+  configure_cli11_cu_up_pdcp_args(*pdcp_subcmd, cu_up_params.pdcp_cfg);
 
   // Test mode section.
   CLI::App* test_mode_subcmd = add_subcommand(app, "test_mode", "CU-UP test mode parameters")->configurable();
@@ -167,10 +202,15 @@ static void configure_cli11_cu_up_args(CLI::App& app, cu_up_unit_config& cu_up_p
       ->capture_default_str()
       ->range(static_cast<uint32_t>(1), MAX_NOF_CU_UP_UES);
 
+  add_option(
+      app, "--max_nof_drbs", cu_up_params.max_nof_drbs, "Maximum number of DRBs of all Bearer Contexts of the CU-UP")
+      ->capture_default_str()
+      ->check(CLI::PositiveNumber);
+
   auto plmn_is_valid = [](const std::string& value) -> std::string {
     return plmn_identity::parse(value).has_value() ? "" : "Invalid PLMN format";
   };
-  add_option(app, "--plmn_list", cu_up_params.plmn_list, "List of supported PLMN IDs (e.g. \"00101\")")
+  add_option(app, "--plmn_list", cu_up_params.plmn_list, "List of supported PLMN IDs (e.g. \"00101\"), at most 12")
       ->capture_default_str()
       ->check(plmn_is_valid)
       ->pattern("^[0-9]{5,6}$")
@@ -206,9 +246,14 @@ static void configure_cli11_pcap_args(CLI::App& app, cu_up_unit_pcap_config& pca
   add_option(app, "--n3_enable", pcap_params.ngu.enabled, "Enable NG-U GTP-U packet capture")->always_capture_default();
   add_option(app, "--f1u_filename", pcap_params.f1u.filename, "F1-U GTP-U PCAP file output path")
       ->capture_default_str();
-  add_option(app, "--f1u_enable", pcap_params.f1u.enabled, "F1-U GTP-U PCAP")->always_capture_default();
+  add_option(app, "--xnu_filename", pcap_params.xnu.filename, "Xn-U GTP-U PCAP file output path")
+      ->capture_default_str();
+  add_option(app, "--f1u_enable", pcap_params.f1u.enabled, "Enable F1-U GTP-U packet capture")
+      ->always_capture_default();
+  add_option(app, "--xnu_enable", pcap_params.xnu.enabled, "Enable Xn-U GTP-U packet capture")
+      ->always_capture_default();
   add_option(app, "--e1ap_filename", pcap_params.e1ap.filename, "E1AP PCAP file output path")->capture_default_str();
-  add_option(app, "--e1ap_enable", pcap_params.e1ap.enabled, "E1AP PCAP")->always_capture_default();
+  add_option(app, "--e1ap_enable", pcap_params.e1ap.enabled, "Enable E1AP packet capture")->always_capture_default();
 }
 
 static void configure_cli11_metrics_layers_args(CLI::App& app, cu_up_unit_metrics_layer_config& metrics_params)
@@ -217,10 +262,17 @@ static void configure_cli11_metrics_layers_args(CLI::App& app, cu_up_unit_metric
   add_option(app, "--enable_pdcp", metrics_params.enable_pdcp, "Enable PDCP metrics")->capture_default_str();
   add_option(app, "--enable_nrup_cu", metrics_params.enable_nrup, "Enable NRUP metrics (CU side)")
       ->capture_default_str();
+  add_option(app, "--enable_udp_ngu", metrics_params.enable_udp_ngu, "Enable UDP traffic metrics of the NG-U sockets")
+      ->capture_default_str();
+  add_option(app,
+             "--enable_udp_f1u",
+             metrics_params.enable_udp_f1u,
+             "Enable UDP traffic metrics of the F1-U sockets (CU-UP side, split F1-U only)")
+      ->capture_default_str();
   add_option(app,
              "--skip_cu_up_executor",
              metrics_params.skip_cu_up_executor,
-             "Whether to skip logging CU-UP executor metrics when executor logging is enabled application wide")
+             "Skip logging CU-UP executor metrics when executor logging is enabled application-wide")
       ->capture_default_str();
 }
 
@@ -239,23 +291,27 @@ static void configure_cli11_metrics_args(CLI::App& app, cu_up_unit_metrics_confi
 
 static void configure_cli11_trace(CLI::App& app, cu_up_unit_trace_config& trace_params)
 {
-  CLI::App* layers_subcmd = add_subcommand(app, "layers", "Metrics configuration")->configurable();
+  CLI::App* layers_subcmd = add_subcommand(app, "layers", "Layer basis tracing configuration")->configurable();
   add_option(*layers_subcmd, "--cu_up_enable", trace_params.cu_up_enable, "Enable tracing for CU-UP executors")
       ->capture_default_str();
 }
 
 static void configure_cli11_f1u_cu_up_args(CLI::App& app, cu_cp_unit_f1u_config& f1u_cu_up_params)
 {
-  add_option(app, "--backoff_timer", f1u_cu_up_params.t_notify, "F1-U backoff timer (ms)")->capture_default_str();
-  add_option(app, "--queue_size", f1u_cu_up_params.queue_size, "F1-U backoff timer (ms)")->capture_default_str();
-  add_option(app, "--batch_size", f1u_cu_up_params.batch_size, "F1-U backoff timer (ms)")->capture_default_str();
+  add_option(app,
+             "--backoff_timer",
+             f1u_cu_up_params.t_notify,
+             "Maximum backoff time for discard notifications to the DU, in ms")
+      ->capture_default_str();
+  add_option(app, "--queue_size", f1u_cu_up_params.queue_size, "F1-U PDU queue size")->capture_default_str();
+  add_option(app, "--batch_size", f1u_cu_up_params.batch_size, "F1-U PDU batch size")->capture_default_str();
 }
 
 static void configure_cli11_qos_args(CLI::App& app, cu_up_unit_qos_config& qos_params)
 {
   add_option(app, "--five_qi", qos_params.five_qi, "5QI")->capture_default_str()->range(0, 255);
 
-  CLI::App* f1u_cu_up_subcmd = add_subcommand(app, "f1u_cu_up", "F1-U parameters at CU_UP side");
+  CLI::App* f1u_cu_up_subcmd = add_subcommand(app, "f1u_cu_up", "F1-U parameters at CU-UP side");
   configure_cli11_f1u_cu_up_args(*f1u_cu_up_subcmd, qos_params.f1u_cu_up);
 }
 
@@ -302,7 +358,7 @@ void ocudu::configure_cli11_with_cu_up_unit_config_schema(CLI::App& app, cu_up_u
       "--qos",
       unit_cfg.qos_cfg,
       configure_cli11_qos_args,
-      "Configures RLC and PDCP radio bearers on a per 5QI basis.",
+      "Per-5QI RLC and PDCP radio bearer configuration",
       // The gNB declares --qos in the DU, CU-CP and CU-UP alike, so every unit parses each element and must
       // tolerate the keys owned by the sibling units.
       nullptr,

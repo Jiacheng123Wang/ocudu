@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
+#include "lib/scheduler/support/pdcch_aggregation_level_calculator.h"
 #include "lib/scheduler/ue_context/ue_cell_repository.h"
 #include "lib/scheduler/ue_context/ue_repository.h"
 #include "tests/ocudu_test_requirements.h"
@@ -65,7 +67,7 @@ TEST_F(ue_configuration_test, configuration_valid_on_creation)
   ASSERT_TRUE(ue_cfg.find_coreset(to_coreset_id(2)) == nullptr);
   ASSERT_EQ(2, fmt::underlying(ue_cfg.search_space(to_search_space_id(2)).cfg->get_id()));
   ASSERT_TRUE(*ue_cfg.search_space(to_search_space_id(2)).cfg ==
-              (*ue_create_msg.cfg.cells)[0].serv_cell_cfg.init_dl_bwp.pdcch_cfg->search_spaces[0]);
+              (*ue_create_msg.cfg.cells)[0].ded->serv_cell_cfg.init_dl_bwp.pdcch_cfg->search_spaces[0]);
   ASSERT_TRUE(ue_cfg.find_search_space(to_search_space_id(3)) == nullptr);
 }
 
@@ -73,32 +75,46 @@ TEST_F(ue_configuration_test, configuration_valid_on_reconfiguration)
 {
   const cell_configuration& cell_cfg = cfg_pool.add_cell(sched_cfg, msg);
   ue_cell_configuration ue_cfg{to_rnti(0x4601), cell_cfg, cfg_pool.add_ue(ue_create_msg).cells[to_du_cell_index(0)]};
-  ASSERT_EQ(ue_cfg.init_bwp().dl.pdsch().ded()->mcs_table, pdsch_mcs_table::qam256);
+  ASSERT_EQ(ue_cfg.init_bwp().dl.ue_cfg()->pdsch.mcs_table, pdsch_mcs_table::qam256);
 
   sched_ue_reconfiguration_message recfg_req;
   recfg_req.ue_index = ue_create_msg.ue_index;
   recfg_req.crnti    = ue_create_msg.crnti;
   recfg_req.cfg.cells.emplace();
   recfg_req.cfg.cells.value().push_back(ue_create_msg.cfg.cells->at(0));
-  recfg_req.cfg.cells.value()[0].bwps             = ue_create_msg.cfg.cells->at(0).bwps;
-  serving_cell_config& ue_cell_reconf             = recfg_req.cfg.cells.value()[0].serv_cell_cfg;
-  ue_cell_reconf.init_dl_bwp.pdsch_cfg->mcs_table = pdsch_mcs_table::qam64;
+  recfg_req.cfg.cells.value()[0].ded->bwps                = ue_create_msg.cfg.cells->at(0).ded->bwps;
+  recfg_req.cfg.cells.value()[0].ded->rrm.pdsch.mcs_table = pdsch_mcs_table::qam64;
   ue_cfg.reconfigure(cfg_pool.reconf_ue(recfg_req).cells[to_du_cell_index(0)]);
 
-  ASSERT_EQ(ue_cfg.init_bwp().dl.pdsch().ded()->mcs_table, pdsch_mcs_table::qam64);
+  ASSERT_EQ(ue_cfg.init_bwp().dl.ue_cfg()->pdsch.mcs_table, pdsch_mcs_table::qam64);
 }
 
 TEST_F(ue_configuration_test, when_td_alloc_list_r16_is_configured_then_dci_tdra_field_size_follows_it)
 {
+  // The cell supports PDSCH repetitions, with a list that has more entries than the common list.
+  const auto& common_pdsch_list = msg.ran.dl_cfg_common.init_dl_bwp.pdsch_common.pdsch_td_alloc_list;
+  msg.rrm.pdsch.rep_td_alloc_list.assign(common_pdsch_list.begin(), common_pdsch_list.end());
+  for (unsigned i = 0; i != 3; ++i) {
+    msg.rrm.pdsch.rep_td_alloc_list.push_back(common_pdsch_list.front());
+  }
+
+  // The cell supports PUSCH repetitions too.
+  const auto& common_pusch_list = msg.ran.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list;
+  msg.rrm.pusch.rep_td_alloc_list.assign(common_pusch_list.begin(), common_pusch_list.end());
+  for (unsigned i = 0; i != 3; ++i) {
+    msg.rrm.pusch.rep_td_alloc_list.push_back(common_pusch_list.front());
+  }
+
   const cell_configuration& cell_cfg = add_cell();
   ue_cell_configuration ue_cfg{to_rnti(0x4601), cell_cfg, cfg_pool.add_ue(ue_create_msg).cells[cell_cfg.cell_index]};
 
-  // Without Rel-16 TDRA lists, the DCI 1_1/0_1 TDRA field size follows the applied legacy/common lists.
+  // Without Rel-16 TDRA lists, the DCI 1_1/0_1 TDRA field size follows the applied legacy/common lists. The list of
+  // the repetitions of the cell has a different size.
+  ASSERT_NE(log2_ceil(common_pdsch_list.size()), log2_ceil(msg.rrm.pdsch.rep_td_alloc_list.size()));
   {
     const search_space_info& ss = ue_cfg.search_space(to_search_space_id(2));
     ASSERT_TRUE(ss.dci_sz.format1_1_ue_size.has_value());
-    ASSERT_EQ(ss.dci_sz.format1_1_ue_size->time_resource,
-              units::bits(log2_ceil(ss.bwp->dl.td_mapper().dedicated_pdsch_td_resources().size())));
+    ASSERT_EQ(ss.dci_sz.format1_1_ue_size->time_resource, units::bits(log2_ceil(common_pdsch_list.size())));
     ASSERT_TRUE(ss.dci_sz.format0_1_ue_size.has_value());
     ASSERT_EQ(ss.dci_sz.format0_1_ue_size->time_resource,
               units::bits(log2_ceil(ss.bwp->ul.td_mapper().dedicated_pusch_td_resources().size())));
@@ -110,29 +126,10 @@ TEST_F(ue_configuration_test, when_td_alloc_list_r16_is_configured_then_dci_tdra
   recfg_req.crnti    = ue_create_msg.crnti;
   recfg_req.cfg.cells.emplace();
   recfg_req.cfg.cells.value().push_back(ue_create_msg.cfg.cells->at(0));
-  recfg_req.cfg.cells.value()[0].bwps = ue_create_msg.cfg.cells->at(0).bwps;
-  serving_cell_config& serv_cell      = recfg_req.cfg.cells.value()[0].serv_cell_cfg;
+  recfg_req.cfg.cells.value()[0].ded->bwps = ue_create_msg.cfg.cells->at(0).ded->bwps;
 
-  auto&                        pdsch_cfg = serv_cell.init_dl_bwp.pdsch_cfg.value();
-  const dl_time_domain_mapper& dl_mapper = ue_cfg.search_space(to_search_space_id(2)).bwp->dl.td_mapper();
-  for (const auto& alloc : dl_mapper.dedicated_pdsch_td_resources()) {
-    pdsch_cfg.pdsch_td_alloc_list.push_back(alloc);
-  }
-  for (uint8_t rep : {2, 4, 8}) {
-    pdsch_time_domain_resource_allocation rep_alloc = pdsch_cfg.pdsch_td_alloc_list.front();
-    rep_alloc.rep_number                            = rep;
-    pdsch_cfg.pdsch_td_alloc_list.push_back(rep_alloc);
-  }
-  auto& pusch_cfg = serv_cell.ul_config->init_ul_bwp.pusch_cfg.value();
-  for (const auto& alloc :
-       ue_cfg.search_space(to_search_space_id(2)).bwp->ul.td_mapper().dedicated_pusch_td_resources()) {
-    pusch_cfg.pusch_td_alloc_list.push_back(alloc);
-  }
-  for (uint8_t rep : {2, 4, 8}) {
-    pusch_time_domain_resource_allocation rep_alloc = pusch_cfg.pusch_td_alloc_list.front();
-    rep_alloc.nof_repetitions                       = rep;
-    pusch_cfg.pusch_td_alloc_list.push_back(rep_alloc);
-  }
+  recfg_req.cfg.cells.value()[0].ded->rrm.pdsch.max_nof_repetitions = 4;
+  recfg_req.cfg.cells.value()[0].ded->rrm.pusch.max_nof_repetitions = 4;
   ue_cfg.reconfigure(cfg_pool.reconf_ue(recfg_req).cells[to_du_cell_index(0)]);
 
   // The TDRA field size of the non-fallback DCI formats now follows the Rel-16 lists, which the scheduler selects rows
@@ -140,10 +137,51 @@ TEST_F(ue_configuration_test, when_td_alloc_list_r16_is_configured_then_dci_tdra
   {
     const search_space_info& ss = ue_cfg.search_space(to_search_space_id(2));
     ASSERT_TRUE(ss.dci_sz.format1_1_ue_size.has_value());
-    ASSERT_EQ(ss.dci_sz.format1_1_ue_size->time_resource, units::bits(log2_ceil(pdsch_cfg.pdsch_td_alloc_list.size())));
+    ASSERT_EQ(ss.dci_sz.format1_1_ue_size->time_resource,
+              units::bits(log2_ceil(msg.rrm.pdsch.rep_td_alloc_list.size())));
     ASSERT_TRUE(ss.dci_sz.format0_1_ue_size.has_value());
-    ASSERT_EQ(ss.dci_sz.format0_1_ue_size->time_resource, units::bits(log2_ceil(pusch_cfg.pusch_td_alloc_list.size())));
+    ASSERT_EQ(ss.dci_sz.format0_1_ue_size->time_resource,
+              units::bits(log2_ceil(msg.rrm.pusch.rep_td_alloc_list.size())));
   }
+}
+
+TEST_F(ue_configuration_test, when_resource_allocation_type_0_is_configured_then_dci_frequency_field_size_is_nof_rbgs)
+{
+  msg.rrm.pdsch.rbg_sz                                    = rbg_size::config2;
+  ue_create_msg.cfg.cells->at(0).ded->rrm.pdsch.res_alloc = resource_allocation::type_0;
+  ue_create_msg.cfg.cells->at(0).ded->rrm.pusch.res_alloc = resource_allocation::type_0;
+
+  const cell_configuration& cell_cfg = add_cell();
+  ue_cell_configuration ue_cfg{to_rnti(0x4601), cell_cfg, cfg_pool.add_ue(ue_create_msg).cells[cell_cfg.cell_index]};
+
+  const search_space_info& ss          = ue_cfg.search_space(to_search_space_id(2));
+  const crb_interval       dl_bwp_crbs = ss.bwp->dl.cfg().crbs;
+  const crb_interval       ul_bwp_crbs = ss.bwp->ul.cfg().crbs;
+  // Ensure the test discriminates between the number of RBGs and the nominal RBG size.
+  ASSERT_NE(get_nof_rbgs(dl_bwp_crbs, rbg_size::config2),
+            to_underlying(get_nominal_rbg_size(dl_bwp_crbs.length(), rbg_size::config2)));
+  ASSERT_TRUE(ss.dci_sz.format1_1_ue_size.has_value());
+  ASSERT_EQ(ss.dci_sz.format1_1_ue_size->frequency_resource, units::bits(get_nof_rbgs(dl_bwp_crbs, rbg_size::config2)));
+  ASSERT_TRUE(ss.dci_sz.format0_1_ue_size.has_value());
+  ASSERT_EQ(ss.dci_sz.format0_1_ue_size->frequency_resource, units::bits(get_nof_rbgs(ul_bwp_crbs, rbg_size::config1)));
+}
+
+TEST_F(ue_configuration_test, when_cell_pusch_has_dmrs_max_length_2_then_dci_antenna_ports_field_follows_it)
+{
+  const auto antenna_ports_size = [&](dmrs_max_length len) {
+    msg.rrm.pusch.dmrs_max_len = len;
+    du_cell_group_config_pool pool;
+    const cell_configuration& cell_cfg = pool.add_cell(sched_cfg, msg);
+    ue_cell_configuration     ue_cfg{to_rnti(0x4601), cell_cfg, pool.add_ue(ue_create_msg).cells[cell_cfg.cell_index]};
+    const search_space_info&  ss = ue_cfg.search_space(to_search_space_id(2));
+    EXPECT_TRUE(ss.dci_sz.format0_1_ue_size.has_value());
+    return ss.dci_sz.format0_1_ue_size->antenna_ports;
+  };
+
+  // TS 38.212, Section 7.3.1.1.2: with the transform precoder disabled and the DM-RS type 1, the field has 3 bits for a
+  // maximum length of 1, and 4 bits for 2.
+  ASSERT_EQ(antenna_ports_size(dmrs_max_length::len1), units::bits(3));
+  ASSERT_EQ(antenna_ports_size(dmrs_max_length::len2), units::bits(4));
 }
 
 TEST_F(ue_configuration_test, when_reconfiguration_is_received_then_ue_updates_logical_channel_states)
@@ -169,13 +207,13 @@ TEST_F(ue_configuration_test, when_reconfiguration_is_received_then_ue_updates_l
   ASSERT_TRUE(u.get_pcell().get_pcell_state().config_st == ue_config_state::pending_reconf);
 
   // While in fallback, DL buffer status that are not for SRB0/SRB1, do not get represented in pending bytes.
-  ASSERT_FALSE(u.logical_channels().has_dl_pending_bytes());
+  ASSERT_FALSE(u.logical_channels().has_fallback_dl_pending_bytes());
   for (const auto& lc : *recfg.cfg.lc_config_list) {
     u.handle_dl_buffer_state_indication(lc.lcid, 10);
     if (lc.lcid <= LCID_SRB1) {
-      ASSERT_TRUE(u.logical_channels().has_dl_pending_bytes());
+      ASSERT_TRUE(u.logical_channels().has_fallback_dl_pending_bytes());
     } else {
-      ASSERT_FALSE(u.logical_channels().has_dl_pending_bytes());
+      ASSERT_FALSE(u.logical_channels().has_fallback_dl_pending_bytes());
     }
     u.handle_dl_buffer_state_indication(lc.lcid, 0);
   }
@@ -277,6 +315,30 @@ TEST_F(ue_ul_meas_gap_test, when_the_cell_does_not_track_the_timing_advance_then
   ASSERT_FALSE(ue_cfg.is_ul_enabled(slot_at_gap_phase(14), report));
 }
 
+TEST_F(ue_ul_meas_gap_test, when_the_cell_configures_k_mac_then_the_window_follows_the_gnb_clock)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-NTN-MOB-1");
+
+  // The slot tested is the one the grant occupies on the gNB downlink clock, which the UE transmission reaches k_mac
+  // slots after the UE sends it, while the gap stays anchored to the UE downlink timing. A T_TA of 14 slots on its own
+  // blocks the phases 13..21, and a k_mac of 20 slots carries that window to the phases 33..41. The cell configures no
+  // Koffset, which the UE applies itself and which therefore leaves the window where it is.
+  //
+  // k_mac displaces the window modulo the gap period, so a larger value does not make the test stricter: the two
+  // windows only stay apart for a k_mac of 9..71 slots, and a multiple of the 80 slot period puts the window back
+  // where a cell without k_mac has it.
+  msg.ran.ntn_params.emplace();
+  msg.ran.ntn_params->ntn_cfg.k_mac = std::chrono::milliseconds{20};
+  ue_cell_configuration ue_cfg      = make_ue_cfg(std::chrono::microseconds{14600});
+  ASSERT_EQ(ue_cfg.cell_cfg_common.ntn_k_mac_slots, 20U) << "the phases below assume a k_mac of 20 slots";
+
+  ASSERT_TRUE(ue_cfg.is_ul_enabled(slot_at_gap_phase(14), no_report))
+      << "the window must not stay where T_TA alone puts it";
+  ASSERT_FALSE(ue_cfg.is_ul_enabled(slot_at_gap_phase(34), no_report));
+  ASSERT_TRUE(ue_cfg.is_ul_enabled(slot_at_gap_phase(0), no_report))
+      << "the window must not travel towards the gNB clock instead";
+}
+
 TEST_F(ue_configuration_test, search_spaces_pdcch_candidate_lists_does_not_surpass_limit)
 {
   cell_config_builder_params params{};
@@ -325,4 +387,26 @@ TEST_F(ue_configuration_test, search_spaces_pdcch_candidate_lists_does_not_surpa
     // given numerology as per TS 38.213 Table 10.1-2.
     ASSERT_LE(pdcch_candidates_count, max_candidates);
   }
+}
+
+TEST_F(ue_configuration_test, when_ue_pdsch_does_not_use_qam256_then_aggregation_level_follows_the_cqi_table_1)
+{
+  // The cell MCS table is qam256, which maps to the CQI table 2.
+  (*ue_create_msg.cfg.cells)[0].ded->rrm.pdsch.mcs_table = pdsch_mcs_table::qam64;
+
+  const cell_configuration& cell_cfg = add_cell();
+  cell_ues.emplace(cell_cfg, nullptr);
+  ue_db.register_cell(*cell_ues);
+  ue_cell& ue_cc = add_ue(ue_create_msg).get_pcell();
+
+  const search_space_info& ss       = ue_cc.cfg().search_space(to_search_space_id(2));
+  const unsigned           dci_size = ss.dci_sz.format1_1_ue_size->total.value();
+  const float              cqi      = 3;
+  const aggregation_level  al_table1 =
+      map_cqi_to_aggregation_level(cqi, cqi_table_t::table1, ss.cfg->get_nof_candidates(), dci_size);
+  const aggregation_level al_table2 =
+      map_cqi_to_aggregation_level(cqi, cqi_table_t::table2, ss.cfg->get_nof_candidates(), dci_size);
+  ASSERT_NE(al_table1, al_table2) << "This test cannot tell the CQI tables apart";
+
+  ASSERT_EQ(ue_cc.get_aggregation_level(cqi, ss, true), al_table1);
 }

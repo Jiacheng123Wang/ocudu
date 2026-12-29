@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,12 +20,14 @@ public:
 
   void disconnect() { cu_up_handler = nullptr; }
 
+  // See interface for documentation.
   e1ap_bearer_context_setup_response
   on_bearer_context_setup_request_received(const e1ap_bearer_context_setup_request& msg) override
   {
     if (cu_up_handler == nullptr) {
       logger.warning("Could not handle context setup command, no CU-UP handler present");
-      return {}; // return failure to setup bearer context
+      // Return failure to set up bearer context.
+      return {};
     }
     return cu_up_handler->handle_bearer_context_setup_request(msg);
   }
@@ -34,7 +37,8 @@ public:
   {
     if (cu_up_handler == nullptr) {
       logger.warning("Could not handle context modification command, no CU-UP handler present. ue={}", msg.ue_index);
-      return {}; // return failure to modify bearer context
+      // Return failure to modify bearer context.
+      return {};
     }
     return cu_up_handler->handle_bearer_context_modification_request(msg);
   }
@@ -63,22 +67,22 @@ public:
     return cu_up_handler->handle_e1_reset(msg);
   }
 
-  void on_schedule_cu_up_async_task(async_task<void> task) override
+  [[nodiscard]] bool on_schedule_cu_up_async_task(async_task<void> task) override
   {
     if (cu_up_handler == nullptr) {
       logger.error("Could not schedule CU-UP task, no CU-UP handler present");
-      return;
+      return false;
     }
-    cu_up_handler->schedule_cu_up_async_task(std::move(task));
+    return cu_up_handler->schedule_cu_up_async_task(std::move(task));
   }
 
-  void on_schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) override
+  [[nodiscard]] bool on_schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) override
   {
     if (cu_up_handler == nullptr) {
       logger.error("Could not schedule UE task, no CU-UP handler present. ue={}", ue_index);
-      return;
+      return false;
     }
-    cu_up_handler->schedule_ue_async_task(ue_index, std::move(task));
+    return cu_up_handler->schedule_ue_async_task(ue_index, std::move(task));
   }
 
   void on_connection_loss(cu_up_e1_index_t e1_index) override
@@ -87,7 +91,7 @@ public:
       logger.error("Connection loss detected, but no CU-UP handler present.");
       return;
     }
-    cu_up_handler->handle_e1ap_connection_drop(e1_index);
+    cu_up_handler->handle_e1ap_connection_drop(e1_index, std::nullopt, std::nullopt);
   }
 
 private:

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -21,6 +22,9 @@
 #include <type_traits>
 
 namespace ocudu {
+
+/// Whether the AMF and the UE support the redirection for EPS fallback for voice (TS 38.413 section 9.3.1.116).
+enum class cu_cp_redirection_voice_fallback : uint8_t { possible, not_possible };
 
 /// \brief Ue_index internally used to identify the UE CU-CP-wide.
 enum class cu_cp_ue_index_t : uint64_t {
@@ -148,7 +152,6 @@ struct cu_cp_initial_ue_message {
   establishment_cause_t          establishment_cause;
   cu_cp_user_location_info_nr    user_location_info;
   std::optional<five_g_s_tmsi_t> five_g_s_tmsi;
-  std::optional<uint16_t>        amf_set_id;
 };
 
 struct cu_cp_ul_nas_transport {

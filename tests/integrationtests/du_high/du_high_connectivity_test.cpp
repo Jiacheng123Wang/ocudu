@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "tests/test_doubles/mac/mac_test_messages.h"
 #include "ocudu/asn1/f1ap/common.h"
 #include "ocudu/f1ap/f1ap_message.h"
+#include "ocudu/support/async/async_test_utils.h"
 #include <gtest/gtest.h>
 #include <thread>
 
@@ -28,7 +30,7 @@ protected:
   void run_f1_setup()
   {
     // Start DU and try to connect to CU.
-    this->du_hi->start();
+    start_du();
 
     // Ensure the result is saved in the notifier.
     run_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); });
@@ -86,7 +88,7 @@ TEST_F(du_high_connectivity_test, when_du_does_not_start_then_no_f1_setup_is_sen
 TEST_F(du_high_connectivity_test, when_du_starts_it_then_initiates_f1_setup)
 {
   // Start DU and try to connect to CU.
-  this->du_hi->start();
+  start_du();
 
   // Ensure the F1 Setup Request is saved in the CU notifier.
   ASSERT_TRUE(run_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); }));
@@ -103,7 +105,7 @@ TEST_F(du_high_f1c_retry_test, when_cu_cp_is_not_reachable_on_start_then_du_retr
   cu_notifier.set_f1_channel_state(false);
 
   // The start does not wait for the F1 Setup to complete, as the CU-CP may never show up.
-  du_hi->start();
+  start_du();
 
   // No F1 Setup Request can be sent while the F1-C TNL association is down.
   EXPECT_FALSE(poll_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); }, std::chrono::milliseconds{100}));
@@ -121,12 +123,89 @@ TEST_F(du_high_f1c_retry_test, when_cu_cp_is_not_reachable_then_du_can_still_be_
 {
   // CU-CP is not reachable and never will be.
   cu_notifier.set_f1_channel_state(false);
-  du_hi->start();
+  start_du();
 
   // The stop cancels the pending setup instead of waiting for a CU-CP that is not coming.
-  du_hi->stop();
+  stop_du();
 
   ASSERT_TRUE(cu_notifier.f1ap_ul_msgs.empty());
+}
+
+TEST_F(du_high_f1c_retry_test, when_cu_cp_rejects_the_f1_setup_then_du_retries_it)
+{
+  // The CU-CP rejects the first F1 Setup.
+  cu_notifier.nof_f1_setups_to_reject = 1;
+  start_du();
+
+  // The DU reconnects and sends a new F1 Setup Request.
+  ASSERT_TRUE(poll_until([this]() { return cu_notifier.f1ap_ul_msgs.size() == 2; }));
+  for (const auto& [msg_no, msg] : cu_notifier.f1ap_ul_msgs) {
+    ASSERT_EQ(msg.pdu.type().value, f1ap_pdu_c::types_opts::init_msg);
+    ASSERT_EQ(msg.pdu.init_msg().proc_code, ASN1_F1AP_ID_F1_SETUP);
+  }
+  ASSERT_EQ(cu_notifier.nof_f1_setups_to_reject, 0);
+}
+
+TEST_F(du_high_f1c_retry_test, when_cu_cp_keeps_rejecting_the_f1_setup_then_du_can_still_be_stopped)
+{
+  cu_notifier.nof_f1_setups_to_reject = 100;
+  start_du();
+  ASSERT_TRUE(poll_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); }));
+
+  // The stop cancels the backoff of the pending retry.
+  stop_du();
+}
+
+TEST_F(du_high_f1c_retry_test, when_f1_setup_completes_after_stop_is_requested_then_stop_tears_down_the_f1_interface)
+{
+  cu_notifier.hold_f1_setup_answer = true;
+  start_du();
+  ASSERT_TRUE(poll_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); }));
+  cu_notifier.f1ap_ul_msgs.clear();
+
+  // The stop is requested while the F1 Setup Request awaits its answer.
+  async_task<void>         stop_task = du_hi->stop(workers.test_worker);
+  lazy_task_launcher<void> stop_launcher(stop_task);
+  workers.flush_pending_control_tasks();
+  ASSERT_FALSE(stop_launcher.ready());
+
+  // The CU-CP accepts the F1 Setup, which activates the cells.
+  ASSERT_TRUE(cu_notifier.release_f1_setup_answer());
+
+  // The stop tears down the F1 interface that the setup established.
+  ASSERT_TRUE(poll_until([&stop_launcher]() { return stop_launcher.ready(); }));
+  ASSERT_EQ(cu_notifier.f1ap_ul_msgs.size(), 1);
+  const f1ap_message& msg = cu_notifier.f1ap_ul_msgs.begin()->second;
+  ASSERT_EQ(msg.pdu.type().value, f1ap_pdu_c::types_opts::init_msg);
+  ASSERT_EQ(msg.pdu.init_msg().proc_code, ASN1_F1AP_ID_F1_REMOVAL);
+}
+
+TEST_F(du_high_f1c_retry_test, when_cu_cp_is_not_reachable_then_du_reports_f1_as_disconnected)
+{
+  // CU-CP is not reachable, so no cell gets activated and the MAC does not report metrics.
+  cu_notifier.set_f1_channel_state(false);
+  start_du();
+
+  // The DU metrics are reported nonetheless.
+  ASSERT_TRUE(poll_until([this]() { return du_metrics.last_report.has_value(); }));
+  ASSERT_TRUE(du_metrics.last_report->f1ap.has_value());
+  ASSERT_FALSE(du_metrics.last_report->f1ap->connected);
+  ASSERT_FALSE(du_metrics.last_report->mac.has_value());
+}
+
+TEST_F(du_high_connectivity_test, when_f1_setup_completes_then_du_reports_f1_as_connected)
+{
+  run_f1_setup();
+  du_metrics.last_report.reset();
+
+  ASSERT_TRUE(run_until(
+      [this]() {
+        workers.flush_pending_control_tasks();
+        return du_metrics.last_report.has_value();
+      },
+      10000));
+  ASSERT_TRUE(du_metrics.last_report->f1ap.has_value());
+  ASSERT_TRUE(du_metrics.last_report->f1ap->connected);
 }
 
 TEST_F(du_high_connectivity_test, when_f1_connection_is_lost_then_du_detects_connection_loss)

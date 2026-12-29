@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -51,7 +52,7 @@ struct csi_report_data {
   /// Subband differential CQI for the second TB.
   std::optional<subband_diff_cqi_list> second_tb_subband_diff_cqi;
   /// Flag indicating if the CSI was detected correctly.
-  bool valid;
+  bool valid = false;
 };
 
 } // namespace ocudu

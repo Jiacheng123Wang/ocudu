@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "drb_limiter.h"
 #include "ngu_session_manager.h"
 #include "ue_manager_interfaces.h"
+#include "xnu_session_manager.h"
 #include "ocudu/adt/slotted_array.h"
 #include "ocudu/cu_up/cu_up_state.h"
 #include "ocudu/f1u/cu_up/f1u_gateway.h"
@@ -23,6 +26,7 @@ namespace ocuup {
 /// UE manager configuration.
 struct ue_manager_config {
   uint32_t                      max_nof_ues;
+  uint32_t                      max_nof_drbs;
   const ngu_interface_config&   ngu_config;
   const cu_up_test_mode_config& test_mode_config;
 };
@@ -34,11 +38,15 @@ struct ue_manager_dependencies {
   f1u_cu_up_gateway&                                  f1u_gw;
   ngu_session_manager&                                ngu_session_mngr;
   cu_up_manager_pdcp_interface&                       cu_up_mngr_pdcp_if;
-  gtpu_demux_ctrl&                                    gtpu_rx_demux;
+  gtpu_demux_ctrl&                                    ngu_gtpu_rx_demux;
+  gtpu_demux_ctrl&                                    xnu_gtpu_rx_demux;
   gtpu_teid_pool&                                     ngu_teid_allocator;
+  gtpu_teid_pool&                                     xnu_teid_allocator;
+  xnu_session_manager*                                xnu_session_mngr;
   gtpu_teid_pool&                                     f1u_teid_allocator;
   cu_up_executor_mapper&                              exec_pool;
-  dlt_pcap&                                           gtpu_pcap;
+  dlt_pcap&                                           ngu_gtpu_pcap;
+  dlt_pcap&                                           xnu_gtpu_pcap;
   ocudulog::basic_logger&                             logger;
 };
 
@@ -68,7 +76,7 @@ public:
     return st;
   }
 
-  void schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task);
+  [[nodiscard]] bool schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task);
 
 private:
   /// \brief Get the next available UE index.
@@ -92,12 +100,17 @@ private:
   f1u_cu_up_gateway&                                  f1u_gw;
   ngu_session_manager&                                ngu_session_mngr;
   cu_up_manager_pdcp_interface&                       cu_up_mngr_pdcp_if;
-  gtpu_demux_ctrl&                                    gtpu_rx_demux;
+  gtpu_demux_ctrl&                                    ngu_gtpu_rx_demux;
+  gtpu_demux_ctrl&                                    xnu_gtpu_rx_demux;
   gtpu_teid_pool&                                     ngu_teid_allocator;
+  gtpu_teid_pool&                                     xnu_teid_allocator;
+  xnu_session_manager*                                xnu_session_mngr;
   gtpu_teid_pool&                                     f1u_teid_allocator;
+  drb_limiter                                         drb_limit;
   cu_up_executor_mapper&                              exec_pool;
   task_executor&                                      ctrl_executor;
-  dlt_pcap&                                           gtpu_pcap;
+  dlt_pcap&                                           ngu_gtpu_pcap;
+  dlt_pcap&                                           xnu_gtpu_pcap;
   timer_manager&                                      timers;
   ue_db_t                                             ue_db;
   ue_task_schedulers_t                                ue_task_schedulers;

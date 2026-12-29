@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -23,6 +24,9 @@ public:
 
   /// Pop the last E1AP PDU received by the CU-UP.
   virtual bool try_pop_rx_pdu(e1ap_message& pdu) = 0;
+
+  /// Whether the CU-CP aborted the connection to this CU-UP.
+  virtual bool connection_aborted() const = 0;
 };
 
 /// Create a mock of the CU-UP for CU-CP testing.

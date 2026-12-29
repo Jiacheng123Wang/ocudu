@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,9 +10,6 @@
 #include <random>
 
 using namespace ocudu;
-
-// Maximum number of resource block groups per BWP.
-static constexpr unsigned MAX_NOF_RBGS = 18;
 
 // Asserts that the validator returns false on an invalid configuration, and that the assertion message matches the
 // expected message.
@@ -108,7 +106,7 @@ private:
       // Dual dynamic HARQ-ACK codebook flag.
       false,
       // PUSCH resource allocation type for DCI format 0_1.
-      resource_allocation::resource_allocation_type_1,
+      resource_allocation::type_1,
       // Number of UL RB groups.
       1,
       // Number of antenna ports used for PUSCH codebook-based transmission.
@@ -150,7 +148,7 @@ private:
       // CBG flushing out information flag.
       false,
       // PDSCH resource allocation type for DCI format 1_1.
-      resource_allocation::resource_allocation_type_1,
+      resource_allocation::type_1,
       // Number of DL RB groups.
       1,
       // Interleaved VRB-to-PRB mapping flag.
@@ -439,7 +437,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
 {
   {
     dci_size_config config           = get_base_dci_config();
-    config.pusch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pusch_res_allocation_type = resource_allocation::type_0;
     config.nof_ul_rb_groups.reset();
     std::string assert_message = fmt::format("The number of UL RBGs is required for resource allocation type 0.");
 
@@ -447,7 +445,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
   }
   {
     dci_size_config config           = get_base_dci_config();
-    config.pusch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pusch_res_allocation_type = resource_allocation::type_0;
     config.nof_ul_rb_groups          = MAX_NOF_RBGS + 1;
     std::string assert_message =
         fmt::format("The number of UL RBGs {} is out of range [1..{}].", config.nof_ul_rb_groups, MAX_NOF_RBGS);
@@ -456,7 +454,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
   }
   {
     dci_size_config config           = get_base_dci_config();
-    config.pusch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pusch_res_allocation_type = resource_allocation::type_0;
     config.nof_ul_rb_groups          = 0;
     std::string assert_message =
         fmt::format("The number of UL RBGs {} is out of range [1..{}].", config.nof_ul_rb_groups, MAX_NOF_RBGS);
@@ -465,7 +463,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
   }
   {
     dci_size_config config           = get_base_dci_config();
-    config.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pdsch_res_allocation_type = resource_allocation::type_0;
     config.nof_dl_rb_groups.reset();
     std::string assert_message = fmt::format("The number of DL RBGs is required for resource allocation type 0.");
 
@@ -473,7 +471,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
   }
   {
     dci_size_config config           = get_base_dci_config();
-    config.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pdsch_res_allocation_type = resource_allocation::type_0;
     config.nof_dl_rb_groups          = MAX_NOF_RBGS + 1;
     std::string assert_message =
         fmt::format("The number of DL RBGs {} is out of range [1..{}].", config.nof_dl_rb_groups, MAX_NOF_RBGS);
@@ -482,7 +480,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
   }
   {
     dci_size_config config           = get_base_dci_config();
-    config.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_0;
+    config.pdsch_res_allocation_type = resource_allocation::type_0;
     config.nof_dl_rb_groups          = 0;
     std::string assert_message =
         fmt::format("The number of DL RBGs {} is out of range [1..{}].", config.nof_dl_rb_groups, MAX_NOF_RBGS);
@@ -495,7 +493,7 @@ TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeZeroInvalidConfig)
 TEST_F(DciValidatorNonFallbackFixture, ResourceAllocationTypeOneInvalidConfig)
 {
   dci_size_config config           = get_base_dci_config();
-  config.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_1;
+  config.pdsch_res_allocation_type = resource_allocation::type_1;
   config.interleaved_vrb_prb_mapping.reset();
   std::string assert_message =
       fmt::format("Interleaved VRB to PRB mapping flag is required for PDSCH resource allocation type 1.");

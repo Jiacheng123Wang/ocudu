@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -42,6 +43,21 @@ public:
   /// Determines if LCG-ID is part of this slice.
   bool contains(lcg_id_t lcg_id) const { return u.logical_channels().get_slice_id(lcg_id) == slice_id; }
 
+  /// \brief Selects the grant a new allocation for this slice is built on, and the bytes it can serve.
+  ///
+  /// See \c allowedHARQ-mode, TS 38.331, which the UE applies as per TS 38.321, Section 5.4.3.1.2.
+  /// \return The restrictions the grant satisfies and the pending bytes it can serve.
+  ue_logical_channel_repository::ul_grant_selection select_ul_grant() const;
+
+  /// \brief Selects the transport block a new grant for this slice is built on, and the bytes it can take.
+  ///
+  /// [Implementation-defined] TS 38.331 binds no logical channel to a DL HARQ feedback.
+  /// \return The restrictions the block carries and the pending bytes it can take.
+  ue_logical_channel_repository::dl_transport_block_selection select_dl_transport_block() const
+  {
+    return u.logical_channels().select_dl_transport_block(slice_id);
+  }
+
   /// \brief Checks if there are DL pending bytes that are yet to be allocated in a DL HARQ.
   /// This method is faster than computing \c pending_dl_newtx_bytes() > 0.
   /// \remark Excludes SRB0 and UE Contention Resolution Identity CE.
@@ -61,7 +77,7 @@ public:
 
   /// \brief Computes the number of UL pending bytes in bearers belonging to this slice that are not already allocated
   /// in a UL HARQ.
-  unsigned pending_ul_newtx_bytes() const;
+  units::bytes pending_ul_newtx_bytes() const;
 
   /// \brief Computes the number of UL bytes that are yet to be received by the scheduler. This includes the UL bytes
   /// of grants not yet scheduled and the UL bytes of already scheduled grants whose CRC has not reached the scheduled.
@@ -99,6 +115,9 @@ public:
 
 private:
   friend class slice_ue_repository;
+
+  /// Returns the bytes a new transmission takes out of the pending bytes of a slice.
+  units::bytes get_newtx_bytes(units::bytes slice_pending_bytes) const;
 
   ue&                  u;
   ue_cell&             ue_cc;
@@ -144,14 +163,14 @@ public:
   auto find(du_ue_index_t ue_index) const { return ue_map.find(ue_index); }
   auto lower_bound(du_ue_index_t ue_index) const { return ue_map.lower_bound(ue_index); }
 
-  /// Retrieve UEs with pending data for this RAN slice.
+  /// Retrieves UEs of this cell with pending data for this RAN slice.
   bounded_bitset<MAX_NOF_DU_UES> get_ues_with_pending_newtx_data(bool is_dl) const
   {
-    return ues.get_ues_with_pending_newtx_data(slice_id, is_dl);
+    return ues.get_ues_with_pending_newtx_data(slice_id, cell_index, is_dl);
   }
 
 private:
-  /// Add new UE to the RAN slice.
+  /// Adds new UE to the RAN slice.
   bool add_ue(ue& u);
 
   const ran_slice_id_t  slice_id;

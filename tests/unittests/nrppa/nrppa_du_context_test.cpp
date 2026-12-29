@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -40,6 +41,15 @@ public:
     return launch_no_op_task(
         expected<e_cid_measurement_response_t, e_cid_measurement_failure_t>{e_cid_measurement_response_t{}});
   }
+
+  void on_e_cid_measurement_termination_command(const e_cid_measurement_termination_command_t& command) override
+  {
+    e_cid_measurement_terminated = true;
+    last_termination_command     = command;
+  }
+
+  bool                                                   e_cid_measurement_terminated = false;
+  std::optional<e_cid_measurement_termination_command_t> last_termination_command;
 };
 
 // Test class.

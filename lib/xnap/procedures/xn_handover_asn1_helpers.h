@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "../xnap_asn1_converters.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/xnap/xnap_pdu_contents.h"
 #include "ocudu/cu_cp/cu_cp_cho_types.h"
 #include "ocudu/support/io/transport_layer_address.h"
@@ -20,7 +21,16 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
   // > Fill NG-C UE associated signalling reference (AMF UE NGAP ID).
   request.amf_ue_id = asn1_request.ng_c_ue_ref;
   // > Fill CP TNL info source (AMF SCTP IP address).
-  request.amf_addr = tla_from_asn1_bitstring(asn1_request.cp_tnl_info_source.endpoint_ip_address());
+  if (asn1_request.cp_tnl_info_source.type() !=
+      asn1::xnap::cp_transport_layer_info_c::types_opts::endpoint_ip_address) {
+    return false;
+  }
+  expected<transport_layer_address> amf_addr =
+      tla_from_asn1_bitstring(asn1_request.cp_tnl_info_source.endpoint_ip_address());
+  if (not amf_addr.has_value()) {
+    return false;
+  }
+  request.amf_addr = amf_addr.value();
   // > Fill security context.
   asn1_to_security_context(request.security_context, asn1_request.ue_security_cap, asn1_request.security_info);
   // > Fill UE aggregated max bit rate.
@@ -41,10 +51,12 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
       pdu_session_item.pdu_session_aggregate_maximum_bit_rate_ul = asn1_pdu_session.pdu_session_ambr.ul_session_ambr;
     }
     // Fill UL NGU UP TNL info.
-    if (asn1_pdu_session.ul_ng_u_tnl_at_up_f.type() != asn1::xnap::up_transport_layer_info_c::types_opts::gtp_tunnel) {
+    expected<up_transport_layer_info> ul_ngu_up_tnl_info =
+        asn1_to_up_transport_layer_info(asn1_pdu_session.ul_ng_u_tnl_at_up_f);
+    if (not ul_ngu_up_tnl_info.has_value()) {
       return false;
     }
-    pdu_session_item.ul_ngu_up_tnl_info = asn1_to_up_transport_layer_info(asn1_pdu_session.ul_ng_u_tnl_at_up_f);
+    pdu_session_item.ul_ngu_up_tnl_info = ul_ngu_up_tnl_info.value();
     // Fill PDU session type.
     pdu_session_item.pdu_session_type = asn1_to_pdu_session_type(asn1_pdu_session.pdu_session_type);
     // Fill Security indication.
@@ -68,14 +80,20 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
       pdu_session_item.qos_flow_setup_request_items.emplace(qos_flow_id, qos_flow_item);
     }
 
-    request.pdu_session_res_to_be_setup_list.emplace(pdu_session_id, pdu_session_item);
-
-    // Fill the source's DRB-to-QoS-flow mapping, if the peer signalled it in the Data Forwarding and Offloading Info
-    // from source NG-RAN node IE (TS 38.423 Section 9.2.1.17). This node reports the mapping through AS-Config in the
-    // RRC container instead, but peers may use this XnAP-native IE, so both are accepted and merged at the target.
+    // Fill the QoS flows the source proposed for data forwarding and its DRB-to-QoS-flow mapping, if the peer
+    // signalled them in the Data Forwarding and Offloading Info from source NG-RAN node IE (TS 38.423 Section
+    // 9.2.1.17). The target also derives the mapping from AS-Config in the RRC container, which takes precedence
+    // where the two disagree.
     if (asn1_pdu_session.dataforwardinginfofrom_source_present) {
-      cu_cp_pdu_session_res_info_item pdu_session_res_info_item;
-      pdu_session_res_info_item.pdu_session_id = pdu_session_id;
+      cu_cp_data_forwarding_info_from_source forwarding_info;
+      for (const auto& asn1_qos_flow_to_be_forwarded :
+           asn1_pdu_session.dataforwardinginfofrom_source.qos_flows_to_be_forwarded) {
+        cu_cp_qos_flow_to_be_forwarded_item qos_flow_to_be_forwarded;
+        qos_flow_to_be_forwarded.qos_flow_id = uint_to_qos_flow_id(asn1_qos_flow_to_be_forwarded.qos_flow_id);
+        qos_flow_to_be_forwarded.dl_forwarding =
+            asn1_qos_flow_to_be_forwarded.dl_dataforwarding == asn1::xnap::dl_forwarding_opts::dl_forwarding_proposed;
+        forwarding_info.qos_flows_to_be_forwarded.push_back(qos_flow_to_be_forwarded);
+      }
       for (const auto& asn1_drb_to_qos_flow_map :
            asn1_pdu_session.dataforwardinginfofrom_source.source_drb_to_qos_flow_map) {
         cu_cp_drbs_to_qos_flows_map_item drb_to_qos_flow_map;
@@ -85,10 +103,12 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
           assoc_qos_flow.qos_flow_id = uint_to_qos_flow_id(asn1_qos_flow.qfi);
           drb_to_qos_flow_map.associated_qos_flow_list.push_back(assoc_qos_flow);
         }
-        pdu_session_res_info_item.drbs_to_qos_flows_map_list.push_back(drb_to_qos_flow_map);
+        forwarding_info.drbs_to_qos_flows_map_list.push_back(drb_to_qos_flow_map);
       }
-      request.pdu_session_res_info_list.push_back(pdu_session_res_info_item);
+      pdu_session_item.data_forwarding_info_from_source = std::move(forwarding_info);
     }
+
+    request.pdu_session_res_to_be_setup_list.emplace(pdu_session_id, pdu_session_item);
   }
 
   // Fill RRC container (RRC handover preparation information).
@@ -96,7 +116,12 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
 
   // Fill location reporting information.
   if (asn1_request.location_report_info_present) {
-    request.location_report_info = asn1_to_location_report_info(asn1_request.location_report_info);
+    expected<location_report_request> location_report_info =
+        asn1_to_location_report_info(asn1_request.location_report_info);
+    if (not location_report_info.has_value()) {
+      return false;
+    }
+    request.location_report_info = location_report_info.value();
   }
 
   return true;
@@ -108,14 +133,19 @@ inline bool asn1_to_ue_context_info_ho_request(xnap_ue_context_info_ho_request& 
 /// \returns True if the conversion was successful, false otherwise.
 inline bool asn1_to_handover_request(xnap_handover_request& request, const asn1::xnap::ho_request_s& asn1_request)
 {
-  // Fill cause.
-  request.cause = asn1_to_cause(asn1_request->cause);
-
   // Fill NR-CGI.
   if (asn1_request->target_cell_global_id.type() != asn1::xnap::target_cgi_c::types_opts::options::nr) {
     return false;
   }
-  request.nr_cgi = asn1_to_cgi(asn1_request->target_cell_global_id.nr());
+  const auto& target_cell = asn1_request->target_cell_global_id.nr();
+  auto        cgi         = asn1_to_cgi(target_cell);
+  if (not cgi.has_value()) {
+    return false;
+  }
+  request.nr_cgi = *cgi;
+
+  // Fill cause.
+  request.cause = asn1_to_cause(asn1_request->cause);
 
   // Fill GUAMI.
   expected<guami_t, std::string> guami = asn1_to_guami(asn1_request->guami);
@@ -179,7 +209,7 @@ inline bool handover_request_ack_to_asn1(asn1::xnap::ho_request_ack_s&     asn1_
   }
 
   // Fill target to source NG RAN node transparent container (containing RRC handover command container).
-  asn1_ho_request_ack->target2_source_ng_ra_nnode_transp_container = ho_response.rrc_handover_command.copy();
+  asn1_ho_request_ack->target2_source_ng_ran_node_transp_container = ho_response.rrc_handover_command.copy();
 
   // TODO: add optional parameters.
 

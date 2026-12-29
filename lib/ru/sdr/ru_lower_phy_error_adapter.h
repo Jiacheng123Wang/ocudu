@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -74,6 +75,21 @@ public:
                    context.sector,
                    context.slot);
     general_critical_tracer << instant_trace_event{"on_puxch_request_late",
+                                                   instant_trace_event::cpu_scope::global,
+                                                   instant_trace_event::event_criticality::severe};
+  }
+
+  // See interface for documentation.
+  void on_puxch_request_discarded(const resource_grid_context& context, puxch_request_discard_reason reason) override
+  {
+    notifier.on_late_uplink_message(ru_error_context{.slot = context.slot, .sector = context.sector});
+    logger.warning(context.slot.sfn(),
+                   context.slot.slot_index(),
+                   "Real-time failure in lower PHY: PUxCH request discarded for sector {}, slot {}, {}.",
+                   context.sector,
+                   context.slot,
+                   to_string(reason));
+    general_critical_tracer << instant_trace_event{"on_puxch_request_discarded",
                                                    instant_trace_event::cpu_scope::global,
                                                    instant_trace_event::event_criticality::severe};
   }

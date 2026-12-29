@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -29,11 +30,6 @@ struct cu_cp_data_forwarding_resp_drb_item {
 struct cu_cp_qos_flow_info_item {
   qos_flow_id_t       qos_flow_id = qos_flow_id_t::invalid;
   std::optional<bool> dl_forwarding;
-};
-
-struct cu_cp_drbs_to_qos_flows_map_item {
-  drb_id_t                               drb_id = drb_id_t::invalid;
-  std::vector<cu_cp_associated_qos_flow> associated_qos_flow_list;
 };
 
 struct cu_cp_pdu_session_res_info_item {
@@ -108,7 +104,7 @@ struct cu_cp_rrc_handover_command {
   /// \brief Data forwarding tunnels to send the data still held for the UE to, per PDU session.
   ///
   /// For direct data forwarding these are the endpoints of the handover target, for indirect data forwarding those of
-  /// the UPF the 5GC inserted (TS 38.413 section 9.3.4.10).
+  /// the UPF the 5GC inserted (TS 38.413 section 9.3.4.10, TS 38.423 section 9.2.1.19).
   std::map<pdu_session_id_t, cu_cp_data_forwarding_info_from_target_ng_ran_node> data_forwarding_info_from_target;
 };
 
@@ -182,6 +178,7 @@ struct cu_cp_path_switch_request_ack {
   std::vector<s_nssai_t>                                      allowed_nssai;
   std::optional<cu_cp_core_network_assist_info_for_inactive>  core_network_assist_info_for_inactive;
   std::optional<cu_cp_rrc_inactive_transition_report_request> rrc_inactive_transition_report_request;
+  std::optional<cu_cp_redirection_voice_fallback>             redirection_voice_fallback;
 };
 
 struct cu_cp_path_switch_request_failure {

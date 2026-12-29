@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "lower_phy_sector_metrics_collector.h"
 #include "lower_phy_sector_timing_handler.h"
 #include "ocudu/phy/lower/lower_phy.h"
 #include <memory>
@@ -51,16 +51,12 @@ public:
     lower_phy = std::move(phy);
   }
 
-  /// Returns the metrics collector of this lower PHY sector.
-  lower_phy_sector_metrics_collector& get_metrics_collector() { return metric_collector; }
-
   /// Returns the timing notifier of this lower PHY sector.
   lower_phy_timing_notifier& get_timing_notifier() { return timing_handler; }
 
 private:
-  lower_phy_sector_metrics_collector metric_collector;
-  lower_phy_sector_timing_handler    timing_handler;
-  std::unique_ptr<lower_phy>         lower_phy;
+  lower_phy_sector_timing_handler timing_handler;
+  std::unique_ptr<lower_phy>      lower_phy;
 };
 
 } // namespace ocudu

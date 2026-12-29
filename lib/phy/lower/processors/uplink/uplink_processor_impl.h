@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,8 @@
 #include "../baseband_cfo_processor.h"
 #include "ocudu/adt/tensor.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_dynamic.h"
+#include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_pool.h"
+#include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_ptr_view.h"
 #include "ocudu/phy/lower/processors/lower_phy_center_freq_controller.h"
 #include "ocudu/phy/lower/processors/uplink/prach/prach_processor.h"
 #include "ocudu/phy/lower/processors/uplink/puxch/puxch_processor.h"
@@ -17,7 +20,6 @@
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <memory>
-#include <optional>
 
 namespace ocudu {
 
@@ -37,8 +39,6 @@ public:
     sampling_rate rate;
     /// Number of receive ports.
     unsigned nof_rx_ports;
-    /// Measure the baseband metrics of every symbol (see uplink_processor_configuration).
-    bool metrics_enabled = true;
   };
 
   /// \brief Constructs a software generic lower PHY uplink processor that can process PRACH and PUxCH.
@@ -81,52 +81,27 @@ private:
   enum class fsm_states {
     /// The processor is waiting to receive the next subframe boundary.
     alignment,
-    /// \brief The processor consumed a whole OFDM symbol and the next input block starts at a symbol
-    /// boundary: the next symbol is chosen from the timestamp of that block.
-    ///
-    /// This state is what lets a symbol be read where the radio put it: the samples of a symbol are
-    /// only looked at when they are in the block being processed, instead of reserving an assembly
-    /// buffer for a symbol whose samples have not arrived yet (see process_symbol_boundary()).
-    symbol_start,
     /// The processor baseband buffering is synchronized and it is collecting samples.
     collecting
   };
 
   // See interface for documentation.
-  void
-  process(const baseband_gateway_buffer_reader& samples, baseband_gateway_timestamp timestamp, rx_buffer_handle owner) override;
-
-  // See interface for documentation.
-  symbol_grid_position locate_symbols(baseband_gateway_timestamp timestamp, unsigned nof_symbols) const override;
+  void process(baseband_gateway_buffer_ptr samples, baseband_gateway_timestamp timestamp) override;
 
   /// \brief Processes samples in alignment state.
   /// \param[in] samples   Input baseband samples.
   /// \param[in] timestamp Time instant in which the first sample within \c samples was received.
-  void process_alignment(const baseband_gateway_buffer_reader& samples, baseband_gateway_timestamp timestamp);
+  void process_alignment(const baseband_gateway_buffer_ptr_view& samples, baseband_gateway_timestamp timestamp);
 
-  /// \brief Chooses the symbol that starts at \c timestamp and processes its samples.
-  ///
-  /// The samples of the symbol are handed over where they are - as a slice of \c samples - whenever
-  /// they lie entirely in it and they need no modification on the host; otherwise the symbol is
-  /// assembled in a symbol buffer (see process_collecting()).
+  /// \brief Processes a symbol boundary.
   /// \param[in] samples   Input baseband samples.
   /// \param[in] timestamp Time instant in which the first sample within \c samples was received.
-  void process_symbol_boundary(const baseband_gateway_buffer_reader& samples, baseband_gateway_timestamp timestamp);
+  void process_symbol_boundary(const baseband_gateway_buffer_ptr_view& samples, baseband_gateway_timestamp timestamp);
 
   /// \brief Collects symbol samples.
   /// \param[in] samples   Input baseband samples.
   /// \param[in] timestamp Time instant in which the first sample within \c samples was received.
-  void process_collecting(const baseband_gateway_buffer_reader& samples, baseband_gateway_timestamp timestamp);
-
-  /// \brief Processes a complete OFDM symbol: compensation bookkeeping, PRACH, PUxCH and metrics.
-  ///
-  /// Called with the samples of exactly one symbol, either a slice of the receive buffer being processed
-  /// or the symbol buffer it was assembled in.
-  /// \param[in] symbol_samples Samples of the symbol, \c current_symbol_size of them.
-  /// \param[in] symbol_buffer  Symbol buffer holding them, or \c std::nullopt when they were read where
-  ///                           the radio put them.
-  void process_complete_symbol(const baseband_gateway_buffer_reader& symbol_samples,
-                               std::optional<unsigned>               symbol_buffer);
+  void process_collecting(const baseband_gateway_buffer_ptr_view& samples, baseband_gateway_timestamp timestamp);
 
   /// Finite state machine state.
   fsm_states state = fsm_states::alignment;
@@ -136,8 +111,6 @@ private:
   subcarrier_spacing scs;
   /// Number of receive ports.
   unsigned nof_rx_ports;
-  /// Measure the baseband metrics of every symbol (see uplink_processor_configuration).
-  bool metrics_enabled = true;
   /// Number of slots per subframe.
   unsigned nof_slots_per_subframe;
   /// Number of symbols per slot.
@@ -146,36 +119,25 @@ private:
   unsigned nof_samples_per_subframe;
   /// Number of symbols per subframe.
   unsigned nof_symbols_per_subframe;
-  /// \brief Write index for the symbol buffer holding the OFDM symbol being collected.
+  /// \brief Write index for the \ref filling_buffer holding OFDM symbols.
   ///
-  /// Sample index within the \c symbol_buffers data, it points the writing position within the buffered
-  /// signal. It is used to copy the samples aligned with the requested timestamp into the destination
-  /// buffer.
-  unsigned symbol_buffer_write_index;
-  /// Index of the symbol buffer the symbol being collected is assembled in.
-  unsigned current_symbol_buffer = 0;
+  /// Sample index within the \c filling_buffer data, it points the writing position within the buffered signal. It is
+  /// used to copy the samples aligned with the requested timestamp into the destination buffer.
+  unsigned temp_buffer_write_index;
   /// Current symbol index within the slot.
   unsigned current_symbol_index;
   /// Current symbol size.
   unsigned current_symbol_size;
   /// Current symbol timestamp.
   baseband_gateway_timestamp current_symbol_timestamp;
-  /// Handle of the receive buffer the samples being processed came in (see the interface): every
-  /// symbol submitted from this call hands it to the PUxCH, which keeps it until the transform
-  /// reading that symbol has been finished. Null when the caller owns the samples for long enough.
-  rx_buffer_handle current_owner;
   /// Current slot point.
   slot_point current_slot;
   /// List of the symbol sizes in number samples for each symbol within the subframe.
   std::vector<unsigned> symbol_sizes;
-  /// \brief Storage of the baseband samples of the OFDM symbols being collected.
-  ///
-  /// One buffer per symbol the PUxCH pipeline can keep in flight (see
-  /// puxch_processor_baseband::get_nof_symbol_buffers()): a symbol is assembled in the buffer that
-  /// acquire_symbol_buffer() hands out, which no transform in flight reads anymore, so the samples of
-  /// a symbol are never overwritten while they are still being transformed. The page-aligned variant
-  /// is what lets a transform read them without a copy.
-  std::vector<baseband_gateway_buffer_dynamic_aligned> symbol_buffers;
+  /// Pool of buffers for assembling OFDM symbols.
+  baseband_gateway_buffer_pool temp_buffer_pool;
+  /// Buffer of the OFDM symbol being assembled.
+  baseband_gateway_buffer_ptr filling_buffer;
   /// Internal PRACH processor.
   std::unique_ptr<prach_processor> prach_proc;
   /// Internal PUxCH processor.

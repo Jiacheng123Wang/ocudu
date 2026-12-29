@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "sch_pdu_builder.h"
 #include "dmrs_helpers.h"
 #include "pdsch/pdsch_default_time_allocation.h"
-#include "ocudu/ran/csi_report/csi_report_config_helpers.h"
 #include "ocudu/ran/csi_report/csi_report_on_pucch_helpers.h"
 #include "ocudu/ran/csi_report/csi_report_on_pusch_helpers.h"
 #include "ocudu/ran/csi_report/csi_report_size.h"
@@ -13,21 +13,21 @@
 
 using namespace ocudu;
 
-// See TS 38.211, 7.3.1.1. - Scrambling.
-static unsigned get_pdsch_n_id(pci_t pci, const sched_bwp_config& bwp, dci_dl_format dci_fmt, bool is_common_ss)
+/// Fills the power offsets of a PDSCH that is scheduled without UE-dedicated configuration.
+static void populate_pdsch_pwr_offsets(pdsch_information& pdsch, const cell_configuration& cell_cfg)
 {
-  if (bwp.dl.pdsch().ded() != nullptr and bwp.dl.pdsch().ded()->data_scrambling_id_pdsch.has_value() and
-      (dci_fmt != dci_dl_format::f1_0 or not is_common_ss)) {
-    return *bwp.dl.pdsch().ded()->data_scrambling_id_pdsch;
+  const auto& csi_cfg = cell_cfg.bwp_res[to_bwp_id(0)].dl().csi;
+  if (csi_cfg.has_value()) {
+    // [Implementation-defined] It is assumed that same powerControlOffset is configured in NZP-CSI-RS-Resource across
+    // all resources. The powerControlOffsetSS is always 0 dB.
+    pdsch.tx_pwr_info.pwr_ctrl_offset = csi_cfg->nzp_csi_rs_list.front().pwr_ctrl_offset;
   }
-  return pci;
 }
 
 pusch_config_params ocudu::get_pusch_config_f0_0_tc_rnti(const cell_configuration&                    cell_cfg,
                                                          const pusch_time_domain_resource_allocation& pusch_td_cfg)
 {
-  constexpr pusch_mcs_table mcs_table  = pusch_mcs_table::qam64;
-  constexpr unsigned        nof_layers = 1;
+  constexpr pusch_mcs_table mcs_table = pusch_mcs_table::qam64;
   // As per TS 38.214, Section 6.1.4.2, nof_oh_prb by \c xOverhead, defined in \c PUSCH-ServingCellConfig, TS 38.331; it
   // is in the dedicated resources, configured the after DCI Format 0-0 TC-RNTI is used. Hence, nof_oh_prb is here set
   // as 0.
@@ -48,7 +48,6 @@ pusch_config_params ocudu::get_pusch_config_f0_0_tc_rnti(const cell_configuratio
   pusch.symbols = pusch_td_cfg.symbols;
 
   pusch.mcs_table              = mcs_table;
-  pusch.nof_layers             = nof_layers;
   pusch.tp_pi2bpsk_present     = tp_pi2bpsk_present;
   pusch.use_transform_precoder = cell_cfg.use_msg3_transform_precoder();
   pusch.tb_scaling_field       = tb_scaling_field;
@@ -66,8 +65,7 @@ pusch_config_params ocudu::get_pusch_config_f0_0_c_rnti(const cell_configuration
                                                         const unsigned                               nof_harq_ack_bits,
                                                         bool                                         is_csi_report_slot)
 {
-  const pusch_mcs_table mcs_table  = pusch_mcs_table::qam64;
-  constexpr unsigned    nof_layers = 1;
+  const pusch_mcs_table mcs_table = pusch_mcs_table::qam64;
   // As per TS 38.214, Section 5.1.3.2 and 6.1.4.2, and TS 38.212, Section 7.3.1.1 and 7.3.1.2, TB scaling filed is only
   // used for DCI Format 1-0 (in the DL). Therefore, for the PUSCH this is set to 0.
   constexpr unsigned tb_scaling_field = 0;
@@ -81,25 +79,23 @@ pusch_config_params ocudu::get_pusch_config_f0_0_c_rnti(const cell_configuration
   pusch.symbols = pusch_td_cfg.symbols;
 
   pusch.mcs_table              = mcs_table;
-  pusch.nof_layers             = nof_layers;
   pusch.tp_pi2bpsk_present     = tp_pi2bpsk_present;
   pusch.use_transform_precoder = cell_cfg.use_msg3_transform_precoder();
   pusch.tb_scaling_field       = tb_scaling_field;
 
   // According to TS 38.214, Section 6.1.4.2, nof_oh_prb is set equal to xOverhead, when set; else nof_oh_prb = 0.
   // NOTE: x_overhead::not_set is mapped to 0.
-  pusch.nof_oh_prb = ue_cell_cfg != nullptr and ue_cell_cfg->pusch_serving_cell_cfg() != nullptr
-                         ? static_cast<unsigned>(ue_cell_cfg->pusch_serving_cell_cfg()->x_ov_head)
-                         : static_cast<unsigned>(x_overhead::not_set);
+  pusch.nof_oh_prb =
+      ue_cell_cfg != nullptr ? ue_cell_cfg->pusch_nof_oh_prb() : static_cast<unsigned>(x_overhead::not_set);
 
   // TODO: verify if this needs to be set depending on some configuration.
   pusch.nof_harq_ack_bits = nof_harq_ack_bits;
   if (is_csi_report_slot and ue_cell_cfg != nullptr) {
-    csi_report_configuration csi_rep_cfg = create_csi_report_configuration(*ue_cell_cfg->csi_meas_cfg());
+    const csi_report_configuration& csi_rep_cfg = ue_cell_cfg->csi_report_cfg();
     // NOTE: The CSI size depends on whether the CSI is configured on PUSCH or PUCCH, as per Section 5.2.3, TS 38.214:
     // "For both Type I and Type II reports configured for PUCCH but transmitted on PUSCH, the determination of the
     // payload for CSI part 1 and CSI part 2 follows that of PUCCH as described in clause 5.2.4."
-    if (not ue_cell_cfg->init_bwp().ul.ue_cfg()->periodic_csi_report.has_value()) {
+    if (not ue_cell_cfg->init_bwp().ul.ue_cfg()->csi.periodic_report.has_value()) {
       csi_report_size csi_size     = get_csi_report_pusch_size(csi_rep_cfg);
       pusch.nof_csi_part1_bits     = csi_size.part1_size.value();
       pusch.max_nof_csi_part2_bits = csi_size.part2_max_size.value();
@@ -113,56 +109,51 @@ pusch_config_params ocudu::get_pusch_config_f0_0_c_rnti(const cell_configuration
 
 pusch_config_params ocudu::get_pusch_config_f0_1_c_rnti(const ue_cell_configuration&                 ue_cell_cfg,
                                                         const pusch_time_domain_resource_allocation& pusch_td_cfg,
-                                                        unsigned                                     nof_layers,
-                                                        const unsigned                               nof_harq_ack_bits,
-                                                        bool                                         is_csi_report_slot)
+                                                        const dmrs_port_mask&                        dmrs_ports,
+                                                        std::optional<unsigned> nof_cdm_groups_without_data,
+                                                        const unsigned          nof_harq_ack_bits,
+                                                        bool                    is_csi_report_slot)
 {
-  const pusch_mcs_table mcs_table = ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg->mcs_table;
+  const pusch_mcs_table mcs_table = ue_cell_cfg.init_bwp().ul.ue_cfg()->pusch.mcs_table;
   // As per TS 38.214, Section 5.1.3.2 and 6.1.4.2, and TS 38.212, Section 7.3.1.1 and 7.3.1.2, TB scaling filed is only
   // used for DCI Format 1-0 (in the DL). Therefore, for the PUSCH this is set to 0.
   constexpr unsigned tb_scaling_field = 0;
   // Parameter \c tp-pi2BPSK enabled is not supported yet.
   constexpr bool tp_pi2bpsk_present = false;
-  // TODO: Update the value based on nof. CWs enabled.
-  static constexpr bool are_both_cws_enabled = false;
 
   pusch_config_params pusch;
 
   // TODO: Consider DMRS configured in PUSCH-Config. Need helpers from Phy.
-  ocudu_assert(ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg->pusch_mapping_type_a_dmrs.has_value(),
-               "No DMRS configured in PUSCH configuration");
   pusch.dmrs = make_dmrs_info_dedicated(pusch_td_cfg,
                                         ue_cell_cfg.cell_cfg_common.params.pci,
                                         ue_cell_cfg.cell_cfg_common.params.dmrs_typeA_pos,
-                                        ue_cell_cfg.init_bwp().ul.ded()->pusch_cfg->pusch_mapping_type_a_dmrs.value(),
-                                        nof_layers,
-                                        ue_cell_cfg.cell_cfg_common.params.ul_carrier.nof_ant,
-                                        are_both_cws_enabled);
+                                        ue_cell_cfg.cell_cfg_common.bwp_res[to_bwp_id(0)].ul().pusch.dmrs_add_pos,
+                                        ue_cell_cfg.cell_cfg_common.bwp_res[to_bwp_id(0)].ul().pusch.dmrs_max_len,
+                                        ue_cell_cfg.use_pusch_transform_precoding_dci_0_1(),
+                                        dmrs_ports,
+                                        nof_cdm_groups_without_data);
 
   pusch.symbols = pusch_td_cfg.symbols;
 
   pusch.mcs_table              = mcs_table;
-  pusch.nof_layers             = nof_layers;
   pusch.tp_pi2bpsk_present     = tp_pi2bpsk_present;
   pusch.use_transform_precoder = ue_cell_cfg.use_pusch_transform_precoding_dci_0_1();
   pusch.tb_scaling_field       = tb_scaling_field;
 
   // According to TS 38.214, Section 6.1.4.2, nof_oh_prb is set equal to xOverhead, when set; else nof_oh_prb = 0.
   // NOTE: x_overhead::not_set is mapped to 0.
-  pusch.nof_oh_prb = ue_cell_cfg.pusch_serving_cell_cfg() != nullptr
-                         ? static_cast<unsigned>(ue_cell_cfg.pusch_serving_cell_cfg()->x_ov_head)
-                         : static_cast<unsigned>(x_overhead::not_set);
+  pusch.nof_oh_prb = ue_cell_cfg.pusch_nof_oh_prb();
 
   // TODO: verify if this needs to be set depending on some configuration.
   pusch.nof_harq_ack_bits = nof_harq_ack_bits;
   pusch.aperiodic_csi =
-      ue_cell_cfg.csi_meas_cfg() != nullptr and not ue_cell_cfg.init_bwp().ul.ue_cfg()->periodic_csi_report.has_value();
+      ue_cell_cfg.has_csi_cfg() and not ue_cell_cfg.init_bwp().ul.ue_cfg()->csi.periodic_report.has_value();
   if (is_csi_report_slot) {
-    csi_report_configuration csi_rep_cfg = create_csi_report_configuration(*ue_cell_cfg.csi_meas_cfg());
+    const csi_report_configuration& csi_rep_cfg = ue_cell_cfg.csi_report_cfg();
     // NOTE: The CSI size depends on whether the CSI is configured on PUSCH or PUCCH, as per Section 5.2.3, TS 38.214:
     // "For both Type I and Type II reports configured for PUCCH but transmitted on PUSCH, the determination of the
     // payload for CSI part 1 and CSI part 2 follows that of PUCCH as described in clause 5.2.4."
-    if (not ue_cell_cfg.init_bwp().ul.ue_cfg()->periodic_csi_report.has_value()) {
+    if (not ue_cell_cfg.init_bwp().ul.ue_cfg()->csi.periodic_report.has_value()) {
       csi_report_size csi_size     = get_csi_report_pusch_size(csi_rep_cfg);
       pusch.nof_csi_part1_bits     = csi_size.part1_size.value();
       pusch.max_nof_csi_part2_bits = csi_size.part2_max_size.value();
@@ -211,15 +202,7 @@ void ocudu::build_pdsch_f1_0_si_rnti(pdsch_information&                   pdsch,
   // [Implementation-defined] A PDSCH scheduled with DCI format 1_0 is neither precoded nor beamformed.
   pdsch.precoding_and_beamforming = make_default_precoding();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 }
 
 void ocudu::build_pdsch_f1_0_p_rnti(pdsch_information&                  pdsch,
@@ -261,15 +244,7 @@ void ocudu::build_pdsch_f1_0_p_rnti(pdsch_information&                  pdsch,
   // [Implementation-defined] A PDSCH scheduled with DCI format 1_0 is neither precoded nor beamformed.
   pdsch.precoding_and_beamforming = make_default_precoding();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 }
 
 void ocudu::build_pdsch_f1_0_ra_rnti(pdsch_information&                   pdsch,
@@ -317,15 +292,7 @@ void ocudu::build_pdsch_f1_0_ra_rnti(pdsch_information&                   pdsch,
   // [Implementation-defined] A PDSCH scheduled with DCI format 1_0 is neither precoded nor beamformed.
   pdsch.precoding_and_beamforming = make_default_precoding();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 }
 
 void ocudu::build_pdsch_f1_0_tc_rnti(pdsch_information&                   pdsch,
@@ -357,7 +324,7 @@ void ocudu::build_pdsch_f1_0_tc_rnti(pdsch_information&                   pdsch,
   // See TS 38.211, 7.3.1.1. - Scrambling.
   pdsch.n_id            = cell_cfg.params.pci;
   pdsch.vrb_prb_mapping = vrb_to_prb::mapping_type::non_interleaved;
-  // See TS38.213, 10.1. - Type1-PDCCH CSS set for CRC scrambled by a TC-RNTI on the PCell.
+  // See TS 38.213, 10.1. - Type1-PDCCH CSS set for CRC scrambled by a TC-RNTI on the PCell.
   pdsch.ss_set_type = search_space_set_type::type1;
   pdsch.dci_fmt     = dci_dl_format::f1_0;
   pdsch.harq_id     = to_harq_id(dci_cfg.harq_process_number);
@@ -366,15 +333,7 @@ void ocudu::build_pdsch_f1_0_tc_rnti(pdsch_information&                   pdsch,
   // [Implementation-defined] A PDSCH scheduled with DCI format 1_0 is neither precoded nor beamformed.
   pdsch.precoding_and_beamforming = make_default_precoding();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 
   pdsch.mcs_table = pdsch_cfg.mcs_table;
 
@@ -391,12 +350,13 @@ void ocudu::build_pdsch_f1_0_c_rnti(pdsch_information&                  pdsch,
                                     const pdsch_config_params&          pdsch_cfg,
                                     units::bytes                        tbs_bytes,
                                     rnti_t                              rnti,
-                                    const cell_configuration&           cell_cfg,
+                                    const ue_cell_configuration&        ue_cell_cfg,
                                     const search_space_info&            ss_info,
                                     const dci_1_0_c_rnti_configuration& dci_cfg,
                                     const vrb_interval&                 vrbs,
                                     bool                                is_new_data)
 {
+  const cell_configuration&    cell_cfg   = ue_cell_cfg.cell_cfg_common;
   const coreset_configuration& cs_cfg     = ss_info.coreset->cfg();
   const sched_bwp_config&      active_bwp = *ss_info.bwp;
 
@@ -408,28 +368,19 @@ void ocudu::build_pdsch_f1_0_c_rnti(pdsch_information&                  pdsch,
   pdsch.symbols         = pdsch_cfg.symbols;
   pdsch.dmrs            = pdsch_cfg.dmrs;
   pdsch.vrb_prb_mapping = vrb_to_prb::mapping_type::non_interleaved;
-  // See TS38.213, 10.1.
+  // See TS 38.213, 10.1.
   pdsch.ss_set_type =
       not ss_info.cfg->is_common_search_space() ? search_space_set_type::ue_specific : search_space_set_type::type3;
   pdsch.dci_fmt = dci_dl_format::f1_0;
   pdsch.harq_id = to_harq_id(dci_cfg.harq_process_number);
   // See TS 38.211, 7.3.1.1. - Scrambling.
-  pdsch.n_id =
-      get_pdsch_n_id(cell_cfg.params.pci, active_bwp, dci_dl_format::f1_0, ss_info.cfg->is_common_search_space());
+  pdsch.n_id       = cell_cfg.params.pci;
   pdsch.nof_layers = 1;
 
   // [Implementation-defined] A PDSCH scheduled with DCI format 1_0 is neither precoded nor beamformed.
   pdsch.precoding_and_beamforming = make_default_precoding();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 
   pdsch.mcs_table = pdsch_cfg.mcs_table;
 
@@ -440,6 +391,12 @@ void ocudu::build_pdsch_f1_0_c_rnti(pdsch_information&                  pdsch,
   cw.mcs_index       = dci_cfg.modulation_coding_scheme;
   cw.mcs_descr       = pdsch_mcs_get_config(pdsch.mcs_table, cw.mcs_index);
   cw.tb_size_bytes   = tbs_bytes;
+
+  // The UE uses the TBS_LBRM of its previous configuration until it applies an RRC reconfiguration. A grant sent
+  // meanwhile is decoded with either value. With one layer and the 64-QAM MCS table, the RV 0 bits fit in N_cb for any
+  // TBS_LBRM. N_cb = N for the other RVs while the TBS is at most half of the TBS_LBRM, which holds for the SRB0 and
+  // SRB1 grants up to an initial CQI of 9 (TS 38.212, Section 5.4.2.1).
+  pdsch.tbs_lbrm = ue_cell_cfg.pdsch_tbs_lbrm();
 }
 
 void ocudu::build_pdsch_f1_1_c_rnti(pdsch_information&              pdsch,
@@ -449,7 +406,7 @@ void ocudu::build_pdsch_f1_1_c_rnti(pdsch_information&              pdsch,
                                     const ue_cell_configuration&    ue_cell_cfg,
                                     search_space_id                 ss_id,
                                     const dci_1_1_configuration&    dci_cfg,
-                                    const vrb_interval&             vrbs,
+                                    const vrb_alloc&                vrbs,
                                     bool                            is_new_data,
                                     const ue_channel_state_manager& cs_mgr)
 {
@@ -467,16 +424,15 @@ void ocudu::build_pdsch_f1_1_c_rnti(pdsch_information&              pdsch,
   pdsch.symbols         = pdsch_cfg.symbols;
   pdsch.dmrs            = pdsch_cfg.dmrs;
   pdsch.vrb_prb_mapping = dci_cfg.vrb_prb_mapping.has_value() and dci_cfg.vrb_prb_mapping.value()
-                              ? ue_cell_cfg.init_bwp().dl.pdsch().ded()->vrb_to_prb_interleaving
+                              ? ue_cell_cfg.init_bwp().dl.ue_cfg()->pdsch.interleaving
                               : vrb_to_prb::mapping_type::non_interleaved;
-  // See TS38.213, 10.1.
+  // See TS 38.213, 10.1.
   pdsch.ss_set_type = search_space_set_type::ue_specific;
   pdsch.dci_fmt     = dci_dl_format::f1_1;
   pdsch.harq_id     = to_harq_id(dci_cfg.harq_process_number);
   // See TS 38.211, 7.3.1.1. - Scrambling.
-  pdsch.n_id =
-      get_pdsch_n_id(cell_cfg.params.pci, active_bwp, dci_dl_format::f1_1, ss_info.cfg->is_common_search_space());
-  pdsch.nof_layers = pdsch_cfg.nof_layers;
+  pdsch.n_id       = cell_cfg.params.pci;
+  pdsch.nof_layers = pdsch_cfg.nof_layers();
 
   pdsch.mcs_table = pdsch_cfg.mcs_table;
 
@@ -489,18 +445,12 @@ void ocudu::build_pdsch_f1_1_c_rnti(pdsch_information&              pdsch,
   cw.mcs_descr       = pdsch_mcs_get_config(pdsch.mcs_table, cw.mcs_index);
   cw.tb_size_bytes   = mcs_tbs_info.tbs;
 
-  // Beamforming and precoding.
-  pdsch.precoding_and_beamforming = cs_mgr.get_precoding(pdsch_cfg.nof_layers);
+  pdsch.tbs_lbrm = ue_cell_cfg.pdsch_tbs_lbrm();
 
-  // Populate power offsets.
-  if (not cell_cfg.nzp_csi_rs_list.empty()) {
-    // [Implementation-defined] It is assumed that same powerControlOffset and powerControlOffsetSS is configured in
-    // NZP-CSI-RS-Resource across all resources.
-    pdsch.tx_pwr_info.pwr_ctrl_offset = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset;
-    if (cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.has_value()) {
-      pdsch.tx_pwr_info.pwr_ctrl_offset_ss = cell_cfg.nzp_csi_rs_list.front().pwr_ctrl_offset_ss_db.value();
-    }
-  }
+  // Beamforming and precoding.
+  pdsch.precoding_and_beamforming = cs_mgr.get_precoding(pdsch_cfg.nof_layers());
+
+  populate_pdsch_pwr_offsets(pdsch, cell_cfg);
 }
 
 void ocudu::build_pusch_f0_0_tc_rnti(pusch_information&                   pusch,
@@ -538,7 +488,7 @@ void ocudu::build_pusch_f0_0_tc_rnti(pusch_information&                   pusch,
 
   // As per TS 38.211, Section 6.3.1.1, n_ID is set to Physical Cell ID for TC-RNTI.
   pusch.n_id       = cell_cfg.params.pci;
-  pusch.nof_layers = pusch_cfg.nof_layers;
+  pusch.nof_layers = pusch_cfg.nof_layers();
   pusch.dmrs       = pusch_cfg.dmrs;
   // TS 38.211, Section 6.4.1.1.1.2, n^RS_ID is set to to Physical Cell ID for TC-RNTI.
   pusch.pusch_dmrs_id = cell_cfg.params.pci;
@@ -594,7 +544,7 @@ void ocudu::build_pusch_f0_0_c_rnti(pusch_information&                  pusch,
   pusch.pusch_dmrs_id = cell_cfg.params.pci;
 
   // TBS.
-  pusch.nof_layers    = pusch_cfg.nof_layers;
+  pusch.nof_layers    = pusch_cfg.nof_layers();
   pusch.tb_size_bytes = tbs_bytes;
   pusch.nof_cb        = 0;
 
@@ -614,13 +564,9 @@ void ocudu::build_pusch_f0_1_c_rnti(pusch_information&           pusch,
                                     const vrb_interval&          vrbs,
                                     bool                         is_new_data)
 {
-  const cell_configuration&                cell_cfg      = ue_cell_cfg.cell_cfg_common;
-  const search_space_info&                 ss_info       = ue_cell_cfg.search_space(ss_id);
-  const sched_bwp_config&                  bwp_info      = *ss_info.bwp;
-  const bwp_uplink_dedicated*              bwp_ul_ded    = bwp_info.ul.ded();
-  const bwp_uplink_common&                 bwp_ul_cmn    = bwp_info.ul.common();
-  const std::optional<rach_config_common>& opt_rach_cfg  = bwp_ul_cmn.rach_cfg_common;
-  const std::optional<pusch_config>&       pusch_cfg_ded = bwp_ul_ded->pusch_cfg;
+  const cell_configuration& cell_cfg = ue_cell_cfg.cell_cfg_common;
+  const search_space_info&  ss_info  = ue_cell_cfg.search_space(ss_id);
+  const sched_bwp_config&   bwp_info = *ss_info.bwp;
 
   // TODO: Populate based on config.
   pusch.intra_slot_freq_hopping = false;
@@ -646,28 +592,14 @@ void ocudu::build_pusch_f0_1_c_rnti(pusch_information&           pusch,
                                          ue_cell_cfg.use_pusch_transform_precoding_dci_0_1(),
                                          pusch_cfg.tp_pi2bpsk_present);
 
-  pusch.n_id          = cell_cfg.params.pci;
-  pusch.pusch_dmrs_id = cell_cfg.params.pci;
-  if (opt_rach_cfg.has_value()) {
-    pusch.transform_precoding = opt_rach_cfg.value().msg3_transform_precoder;
-  }
-
-  // Dedicated config overrides previously set value.
-  if (pusch_cfg_ded.has_value()) {
-    pusch.transform_precoding = false;
-    if (pusch_cfg_ded.value().trans_precoder != pusch_config::transform_precoder::not_set) {
-      pusch.transform_precoding = pusch_cfg_ded.value().trans_precoder == pusch_config::transform_precoder::enabled;
-    }
-
-    if (pusch_cfg_ded.value().data_scrambling_id_pusch.has_value()) {
-      pusch.n_id = pusch_cfg_ded.value().data_scrambling_id_pusch.value();
-    }
-  }
+  pusch.n_id                = cell_cfg.params.pci;
+  pusch.pusch_dmrs_id       = cell_cfg.params.pci;
+  pusch.transform_precoding = ue_cell_cfg.use_pusch_transform_precoding_dci_0_1();
 
   pusch.dmrs = pusch_cfg.dmrs;
 
   // TBS.
-  pusch.nof_layers    = pusch_cfg.nof_layers;
+  pusch.nof_layers    = pusch_cfg.nof_layers();
   pusch.tb_size_bytes = mcs_tbs_info.tbs;
   // TODO: Set based on CobeBook config.
   pusch.nof_cb = 0;
@@ -689,10 +621,7 @@ void ocudu::build_pusch_cs_rnti(pusch_information&           pusch,
                                 harq_id_t                    harq_id)
 {
   const cell_configuration& cell_cfg = ue_cell_cfg.cell_cfg_common;
-  ocudu_assert(bwp_info.ul.ded() != nullptr and bwp_info.ul.ded()->cg_cfg.has_value(),
-               "Configured Grant configuration doesn't exist");
-  const cg_configuration& cg_cfg = bwp_info.ul.ded()->cg_cfg.value();
-  ocudu_assert(cg_cfg.rrc_configured_ul_grant_cfg.has_value(), "RRC-ConfiguredUplinkGrant for CG type 1 not set");
+  ocudu_assert(ue_cell_cfg.has_cg(), "Configured Grant configuration doesn't exist");
 
   pusch.intra_slot_freq_hopping = false;
   pusch.is_cg                   = true;
@@ -705,11 +634,10 @@ void ocudu::build_pusch_cs_rnti(pusch_information&           pusch,
   pusch.bwp_cfg              = &bwp_info.ul.cfg();
   pusch.rbs                  = vrbs;
   pusch.symbols              = pusch_cfg.symbols;
-  pusch.mcs_table            = pusch_cfg.mcs_table;
 
-  // Backup to MSG3 transform precode in RACH-ConfigCommon if CG transform precoding is not set.
-  pusch.transform_precoding = cg_cfg.trans_precoder.value_or(ue_cell_cfg.cell_cfg_common.use_msg3_transform_precoder());
-  pusch.mcs_table           = pusch.transform_precoding ? cg_cfg.mcs_table_transform_precoder : cg_cfg.mcs_table;
+  // The CG PUSCH uses CP-OFDM.
+  pusch.transform_precoding = false;
+  pusch.mcs_table           = CG_MCS_TABLE;
   pusch.mcs_index           = mcs_tbs_info.mcs.value();
   // tp_pi2bpsk is only set with dynamic grants;
   constexpr bool tp_pi2bpsk_present = false;
@@ -723,7 +651,7 @@ void ocudu::build_pusch_cs_rnti(pusch_information&           pusch,
   // to Section 6.4.1.1.1.2, TS 38.211).
   pusch.pusch_dmrs_id = cell_cfg.params.pci;
   pusch.dmrs          = pusch_cfg.dmrs;
-  pusch.nof_layers    = pusch_cfg.nof_layers;
+  pusch.nof_layers    = pusch_cfg.nof_layers();
   pusch.tb_size_bytes = mcs_tbs_info.tbs;
   // Only 1 Codeword supported.
   pusch.nof_cb = 1U;

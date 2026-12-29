@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -37,6 +38,13 @@ struct data_flow_cplane_scheduling_prach_context {
   unsigned prach_nof_rb;
   /// Time offset to the start of PRACH.
   unsigned time_offset;
+  /// \brief Span of the PRACH symbols of the slot requested from the RU for this eAxC.
+  ///
+  /// It spans all requested time-domain occasions and is stored in the PRACH Control-Plane context repo to validate the
+  /// received U-Plane symbols.
+  ofdm_symbol_range uplane_symbols;
+  /// Section identifier of the PRACH message.
+  uint8_t section_id;
 };
 
 /// Open Fronthaul Control-Plane type 1 context parameters.

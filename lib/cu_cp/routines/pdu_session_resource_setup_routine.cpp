@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -21,6 +22,7 @@ static bool handle_bearer_context_modification_response(
     f1ap_ue_context_modification_request&            ue_context_mod_request,
     up_config_update&                                next_config,
     const ngap_pdu_session_resource_setup_request&   setup_msg,
+    const e1ap_bearer_context_modification_request&  bearer_context_modification_request,
     const e1ap_bearer_context_modification_response& bearer_context_modification_response,
     up_resource_manager&                             up_resource_mng,
     const static_vector<srb_id_t, MAX_NOF_SRBS>&     setup_srbs,
@@ -32,6 +34,7 @@ static bool
 handle_bearer_context_setup_response(ngap_pdu_session_resource_setup_response&      response_msg,
                                      f1ap_ue_context_modification_request&          ue_context_mod_request,
                                      const ngap_pdu_session_resource_setup_request& setup_msg,
+                                     const e1ap_bearer_context_setup_request&       bearer_context_setup_request,
                                      const e1ap_bearer_context_setup_response&      bearer_context_setup_response,
                                      up_config_update&                              next_config,
                                      up_resource_manager&                           up_resource_mng_,
@@ -99,7 +102,7 @@ void pdu_session_resource_setup_routine::operator()(
 
   {
     // Calculate next user-plane configuration based on incoming setup message.
-    next_config = up_resource_mng.calculate_update(setup_msg.pdu_session_res_setup_items);
+    next_config = up_resource_mng.calculate_update(setup_msg.pdu_session_res_setup_items, rrc_ue->get_capabilities());
   }
 
   // Check next configuration.
@@ -131,6 +134,7 @@ void pdu_session_resource_setup_routine::operator()(
     if (!handle_bearer_context_setup_response(response_msg,
                                               ue_context_mod_request,
                                               setup_msg,
+                                              bearer_context_setup_request,
                                               bearer_context_setup_response,
                                               next_config,
                                               up_resource_mng,
@@ -138,6 +142,11 @@ void pdu_session_resource_setup_routine::operator()(
                                               default_security_indication,
                                               logger)) {
       logger.warning("ue={}: \"{}\" failed to setup bearer at CU-UP", setup_msg.ue_index, name());
+      if (bearer_context_setup_response.success) {
+        // The CU-UP has set up the bearer context, so release it.
+        CORO_AWAIT(e1ap_bearer_ctxt_mng.handle_bearer_context_release_command(
+            {setup_msg.ue_index, e1ap_cause_radio_network_t::interaction_with_other_proc}));
+      }
       CORO_EARLY_RETURN(
           handle_pdu_session_resource_setup_result(false, cause_protocol_t::msg_not_compatible_with_receiver_state));
     }
@@ -156,6 +165,7 @@ void pdu_session_resource_setup_routine::operator()(
                                                      ue_context_mod_request,
                                                      next_config,
                                                      setup_msg,
+                                                     bearer_context_modification_request,
                                                      bearer_context_modification_response,
                                                      up_resource_mng,
                                                      rrc_ue->get_srbs(),
@@ -177,6 +187,10 @@ void pdu_session_resource_setup_routine::operator()(
     ue_context_mod_request.cu_to_du_rrc_info.value().meas_cfg = rrc_ue->get_packed_meas_config();
     ue_context_mod_request.gnb_du_ue_ambr_ul                  = setup_msg.ue_ambr.ul;
     ue_context_mod_request.serving_cell_mo                    = rrc_ue->get_serving_cell_mo();
+    // Add the ongoing location measurements of the UE, so that the DU keeps their measurement gaps.
+    if (std::optional<byte_buffer> location_meas_info = rrc_ue->get_packed_location_meas_info()) {
+      ue_context_mod_request.cu_to_du_rrc_info->ie_exts.emplace().location_meas_info = std::move(location_meas_info);
+    }
 
     // DRB setup have already added above.
     CORO_AWAIT_VALUE(ue_context_modification_response,
@@ -222,6 +236,7 @@ void pdu_session_resource_setup_routine::operator()(
                                                      ue_context_mod_request,
                                                      next_config,
                                                      setup_msg,
+                                                     bearer_context_modification_request,
                                                      bearer_context_modification_response,
                                                      up_resource_mng,
                                                      rrc_ue->get_srbs(),
@@ -277,8 +292,28 @@ void pdu_session_resource_setup_routine::operator()(
 
     CORO_AWAIT_VALUE(rrc_reconfig_result, rrc_ue->handle_rrc_reconfiguration_request(rrc_reconfig_args));
 
+    // A cancel means that an RRC Reestablishment takes over the UE context. Keep the UE and remove the new bearers,
+    // because the UE did not receive them.
+    if (rrc_reconfig_result == rrc_procedure_outcome::cancelled) {
+      logger.info("ue={}: \"{}\" RRC reconfiguration cancelled. Removing the new bearers", setup_msg.ue_index, name());
+      CORO_AWAIT_VALUE(bearers_removed,
+                       remove_bearers_at_cu_up_and_du(e1ap_bearer_ctxt_mng,
+                                                      f1ap_ue_ctxt_mng,
+                                                      generate_bearer_context_removal_request(),
+                                                      generate_drb_release_request()));
+      if (not bearers_removed) {
+        logger.warning("ue={}: \"{}\" Could not remove the new bearers. Releasing the UE", setup_msg.ue_index, name());
+        // Request the release before the RRC Reestablishment moves the UE context to the new UE.
+        CORO_AWAIT(cu_cp_notifier.handle_ue_context_release(
+            {setup_msg.ue_index, {}, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason}));
+      }
+      CORO_EARLY_RETURN(
+          handle_pdu_session_resource_setup_result(false, ngap_cause_radio_network_t::interaction_with_other_proc));
+    }
+
     // Handle RRCReconfiguration result.
-    if (!handle_rrc_reconfiguration_response(response_msg, setup_msg, rrc_reconfig_result, logger)) {
+    if (!handle_rrc_reconfiguration_response(
+            response_msg, setup_msg, rrc_reconfig_result == rrc_procedure_outcome::success, logger)) {
       logger.warning("ue={}: \"{}\" RRC reconfiguration failed", setup_msg.ue_index, name());
       // Notify NGAP to request UE context release from AMF.
       ue_task_sched.schedule_async_task(cu_cp_notifier.handle_ue_context_release(
@@ -302,6 +337,30 @@ void pdu_session_resource_setup_routine::operator()(
 
   // We are done, all good.
   CORO_RETURN(handle_pdu_session_resource_setup_result(true));
+}
+
+e1ap_bearer_context_modification_request
+pdu_session_resource_setup_routine::generate_bearer_context_removal_request() const
+{
+  e1ap_bearer_context_modification_request request;
+  request.ue_index                                   = setup_msg.ue_index;
+  e1ap_ng_ran_bearer_context_mod_request& ng_ran_req = request.ng_ran_bearer_context_mod_request.emplace();
+  for (const auto& [psi, session] : next_config.pdu_sessions_to_setup_list) {
+    ng_ran_req.pdu_session_res_to_rem_list.push_back(psi);
+  }
+  return request;
+}
+
+f1ap_ue_context_modification_request pdu_session_resource_setup_routine::generate_drb_release_request() const
+{
+  f1ap_ue_context_modification_request request;
+  request.ue_index = setup_msg.ue_index;
+  for (const auto& [psi, session] : next_config.pdu_sessions_to_setup_list) {
+    for (const auto& [drb_id, drb] : session.drb_to_add) {
+      request.drbs_to_be_released_list.push_back(drb_id);
+    }
+  }
+  return request;
 }
 
 /// \brief Processes the response of a Bearer Context Setup/Modification Request.
@@ -572,6 +631,7 @@ bool handle_bearer_context_modification_response(
     f1ap_ue_context_modification_request&            ue_context_mod_request,
     up_config_update&                                next_config,
     const ngap_pdu_session_resource_setup_request&   setup_msg,
+    const e1ap_bearer_context_modification_request&  bearer_context_modification_request,
     const e1ap_bearer_context_modification_response& bearer_context_modification_response,
     up_resource_manager&                             up_resource_mng,
     const static_vector<srb_id_t, MAX_NOF_SRBS>&     setup_srbs,
@@ -590,6 +650,11 @@ bool handle_bearer_context_modification_response(
           setup_srbs,
           default_security_indication,
           logger)) {
+    return false;
+  }
+
+  // Check that the failed lists only contain PDU sessions that the request asked the CU-UP to set up or modify.
+  if (!validate_failed_lists(bearer_context_modification_request, bearer_context_modification_response, logger)) {
     return false;
   }
 
@@ -616,6 +681,7 @@ bool handle_bearer_context_modification_response(
 bool handle_bearer_context_setup_response(ngap_pdu_session_resource_setup_response&      response_msg,
                                           f1ap_ue_context_modification_request&          ue_context_mod_request,
                                           const ngap_pdu_session_resource_setup_request& setup_msg,
+                                          const e1ap_bearer_context_setup_request&       bearer_context_setup_request,
                                           const e1ap_bearer_context_setup_response&      bearer_context_setup_response,
                                           up_config_update&                              next_config,
                                           up_resource_manager&                           up_resource_mng_,
@@ -639,6 +705,9 @@ bool handle_bearer_context_setup_response(ngap_pdu_session_resource_setup_respon
   }
 
   // Traverse failed list.
+  if (!validate_failed_lists(bearer_context_setup_request, bearer_context_setup_response, logger)) {
+    return false;
+  }
   update_failed_list(response_msg, next_config, bearer_context_setup_response.pdu_session_resource_failed_list);
 
   return bearer_context_setup_response.success;

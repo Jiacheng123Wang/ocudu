@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -38,6 +39,7 @@ struct formatter<ocudu::prach_detector::configuration> {
     helper.format_if_verbose(ctx, "zcz={}", config.zero_correlation_zone);
     helper.format_if_verbose(ctx, "scs={}", to_string(config.ra_scs));
     helper.format_if_verbose(ctx, "nof_rx_ports={}", config.nof_rx_ports);
+    helper.format_if_verbose(ctx, "td_occasion={}", config.td_occasion);
 
     return ctx.out();
   }

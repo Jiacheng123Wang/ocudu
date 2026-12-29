@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_configuration.h"
+#include "../support/dmrs_helpers.h"
 #include "../support/pdsch/pdsch_default_time_allocation.h"
 #include "../support/pdsch/pdsch_resource_allocation.h"
 #include "../support/pusch/pusch_default_time_allocation.h"
@@ -12,6 +14,7 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/ran/pdcch/dci_format.h"
 #include "ocudu/ran/resource_allocation/vrb_to_prb.h"
+#include "ocudu/ran/sch/tbs_calculator.h"
 #include "ocudu/support/math/math_utils.h"
 #include <algorithm>
 
@@ -49,14 +52,16 @@ void search_space_info::update_pdsch_time_domain_list(const ue_cell_configuratio
       case dci_dl_format::f1_0: {
         pdsch_cfg_list[i].resize(1);
         pdsch_cfg_list[i][0] = sched_helper::get_pdsch_config_f1_0_c_rnti(
-            ue_cell_cfg.cell_cfg_common, ue_cell_cfg.pdsch_serving_cell_cfg(), pdsch_td_res);
+            ue_cell_cfg.cell_cfg_common, ue_cell_cfg.pdsch_nof_oh_prb(), pdsch_td_res);
       } break;
       case dci_dl_format::f1_1: {
         pdsch_cfg_list[i].resize(ue_cell_cfg.cell_cfg_common.params.init_bwp.pdsch.max_nof_layers);
         for (unsigned j = 0, je = pdsch_cfg_list[i].size(); j != je; ++j) {
           pdsch_cfg_list[i][j] = sched_helper::get_pdsch_config_f1_1_c_rnti(ue_cell_cfg.cell_cfg_common,
-                                                                            *bwp->dl.pdsch().ded(),
-                                                                            ue_cell_cfg.pdsch_serving_cell_cfg(),
+                                                                            cell_pdsch->dmrs_add_pos,
+                                                                            cell_pdsch->dmrs_max_len,
+                                                                            bwp->dl.ue_cfg()->pdsch.mcs_table,
+                                                                            ue_cell_cfg.pdsch_nof_oh_prb(),
                                                                             pdsch_td_res,
                                                                             j + 1);
         }
@@ -65,6 +70,19 @@ void search_space_info::update_pdsch_time_domain_list(const ue_cell_configuratio
         break;
     }
   }
+}
+
+pdsch_config_params search_space_info::get_pdsch_config(unsigned              pdsch_td_res_index,
+                                                        const dmrs_port_mask& dmrs_ports,
+                                                        unsigned              nof_cdm_groups_without_data) const
+{
+  pdsch_config_params pdsch_cfg = get_pdsch_config(pdsch_td_res_index, dmrs_ports.count());
+  if (pdsch_cfg.dmrs.dmrs_ports != dmrs_ports or
+      pdsch_cfg.dmrs.num_dmrs_cdm_grps_no_data != nof_cdm_groups_without_data) {
+    ocudu_assert(get_dl_dci_format() == dci_dl_format::f1_1, "Only DCI f1_1 signals the PDSCH DM-RS ports");
+    set_pdsch_dmrs_ports(pdsch_cfg.dmrs, cell_pdsch->dmrs_max_len, dmrs_ports, nof_cdm_groups_without_data);
+  }
+  return pdsch_cfg;
 }
 
 void search_space_info::update_pdsch_mappings(vrb_to_prb::mapping_type interleaving_bundle_size)
@@ -116,16 +134,15 @@ static dci_size_config get_dci_size_config(const ue_cell_configuration& ue_cell_
                                            bool                         is_ue_configured_multiple_serving_cells,
                                            search_space_id              ss_id)
 {
-  const search_space_info&                 ss_info                    = ue_cell_cfg.search_space(ss_id);
-  const sched_bwp_config&                  init_bwp                   = ue_cell_cfg.init_bwp();
-  const sched_bwp_config&                  active_bwp                 = *ss_info.bwp;
-  const bwp_configuration&                 active_dl_bwp              = active_bwp.dl.cfg();
-  const bwp_uplink_common&                 init_ul_bwp                = init_bwp.ul.common();
-  const bwp_configuration&                 active_ul_bwp              = active_bwp.ul.cfg();
-  const std::optional<rach_config_common>& opt_rach_cfg               = active_bwp.ul.common().rach_cfg_common;
-  const csi_meas_config*                   opt_csi_meas_cfg           = ue_cell_cfg.csi_meas_cfg();
-  const auto*                              opt_pdsch_cfg              = active_bwp.dl.pdsch().ded();
-  const auto*                              opt_pdsch_serving_cell_cfg = ue_cell_cfg.pdsch_serving_cell_cfg();
+  const search_space_info&                 ss_info       = ue_cell_cfg.search_space(ss_id);
+  const sched_bwp_config&                  init_bwp      = ue_cell_cfg.init_bwp();
+  const sched_bwp_config&                  active_bwp    = *ss_info.bwp;
+  const bwp_configuration&                 active_dl_bwp = active_bwp.dl.cfg();
+  const bwp_uplink_common&                 init_ul_bwp   = init_bwp.ul.common();
+  const bwp_configuration&                 active_ul_bwp = active_bwp.ul.cfg();
+  const std::optional<rach_config_common>& opt_rach_cfg  = active_bwp.ul.common().rach_cfg_common;
+  const cell_pdsch_res_config&             cell_pdsch = ue_cell_cfg.cell_cfg_common.bwp_res[active_bwp.id].dl().pdsch;
+  const ue_pdsch_config* ue_pdsch = active_bwp.dl.ue_cfg() != nullptr ? &active_bwp.dl.ue_cfg()->pdsch : nullptr;
 
   auto dci_sz_cfg =
       dci_size_config{is_dci_format_monitored_in_ue_ss(ue_cell_cfg, active_bwp.id, true),
@@ -149,79 +166,46 @@ static dci_size_config get_dci_size_config(const ue_cell_configuration& ue_cell_
   dci_sz_cfg.nof_ul_bwp_rrc         = 0;
   dci_sz_cfg.nof_ul_time_domain_res = active_bwp.ul.td_mapper().pusch_td_resources(ss_info.get_ul_dci_format()).size();
   dci_sz_cfg.report_trigger_size    = 0;
-  if (opt_csi_meas_cfg != nullptr and opt_csi_meas_cfg->report_trigger_size.has_value()) {
-    dci_sz_cfg.report_trigger_size = opt_csi_meas_cfg->report_trigger_size.value();
+  if (ue_cell_cfg.has_csi_cfg()) {
+    dci_sz_cfg.report_trigger_size = ue_cell_cfg.cell_cfg_common.csi_report_trigger_size;
   }
   dci_sz_cfg.frequency_hopping_configured = false;
   dci_sz_cfg.pusch_tx_scheme              = std::nullopt;
   dci_sz_cfg.ptrs_uplink_configured       = false;
   dci_sz_cfg.dynamic_beta_offsets         = false;
-  dci_sz_cfg.transform_precoding_enabled  = false;
-  dci_sz_cfg.pusch_res_allocation_type    = resource_allocation::resource_allocation_type_1;
-  if (init_bwp.ul.ded() != nullptr) {
-    const std::optional<pusch_config>& opt_pusch_cfg    = init_bwp.ul.ded()->pusch_cfg;
-    const std::optional<srs_config>&   opt_srs_cfg      = init_bwp.ul.ded()->srs_cfg;
-    const pusch_serving_cell_config*   opt_pusch_sc_cfg = ue_cell_cfg.pusch_serving_cell_cfg();
-    if (opt_pusch_cfg.has_value()) {
-      dci_sz_cfg.pusch_tx_scheme = opt_pusch_cfg->tx_cfg;
-      if (opt_pusch_cfg.value().trans_precoder != pusch_config::transform_precoder::not_set) {
-        dci_sz_cfg.transform_precoding_enabled =
-            opt_pusch_cfg.value().trans_precoder == pusch_config::transform_precoder::enabled;
-      } else if (opt_rach_cfg.has_value()) {
-        dci_sz_cfg.transform_precoding_enabled = opt_rach_cfg.value().msg3_transform_precoder;
+  dci_sz_cfg.pusch_res_allocation_type    = resource_allocation::type_1;
+  const cell_pusch_res_config& cell_pusch = ue_cell_cfg.cell_cfg_common.bwp_res[init_bwp.id].ul().pusch;
+  const ue_pusch_config*       ue_pusch   = init_bwp.ul.ue_cfg() != nullptr ? &init_bwp.ul.ue_cfg()->pusch : nullptr;
+  // Without dedicated configuration, the UE uses the transform precoding of the msg3.
+  dci_sz_cfg.transform_precoding_enabled = ue_pusch != nullptr
+                                               ? cell_pusch.transform_precoding_enabled
+                                               : (opt_rach_cfg.has_value() and opt_rach_cfg->msg3_transform_precoder);
+  if (ue_pusch != nullptr) {
+    dci_sz_cfg.pusch_tx_scheme = ue_pusch->tx_cfg;
+    switch (ue_pusch->res_alloc) {
+      case resource_allocation::type_0: {
+        dci_sz_cfg.pusch_res_allocation_type = resource_allocation::type_0;
+        // TODO: Once rbg-Size is declared in PUSCH-Config, use the value from config.
+        dci_sz_cfg.nof_ul_rb_groups = get_nof_rbgs(active_ul_bwp.crbs, rbg_size::config1);
+        break;
       }
-      if ((opt_pusch_cfg.value().pusch_mapping_type_a_dmrs.has_value() and
-           opt_pusch_cfg.value().pusch_mapping_type_a_dmrs.value().ptrs.has_value()) or
-          (opt_pusch_cfg.value().pusch_mapping_type_b_dmrs.has_value() and
-           opt_pusch_cfg.value().pusch_mapping_type_b_dmrs.value().ptrs.has_value())) {
-        dci_sz_cfg.ptrs_uplink_configured = true;
+      case resource_allocation::type_1: {
+        dci_sz_cfg.pusch_res_allocation_type = resource_allocation::type_1;
+        break;
       }
-      if (opt_pusch_cfg.value().uci_cfg.has_value() and
-          opt_pusch_cfg.value().uci_cfg.value().beta_offsets_cfg.has_value() and
-          std::holds_alternative<uci_on_pusch::beta_offsets_dynamic>(
-              opt_pusch_cfg.value().uci_cfg.value().beta_offsets_cfg.value())) {
-        dci_sz_cfg.dynamic_beta_offsets = true;
-      }
-      switch (opt_pusch_cfg.value().res_alloc) {
-        case pusch_config::resource_allocation::resource_allocation_type_0: {
-          dci_sz_cfg.pusch_res_allocation_type = resource_allocation::resource_allocation_type_0;
-          // TODO: Once rbg-Size is declared in PUSCH-Config, use the value from config.
-          dci_sz_cfg.nof_ul_rb_groups = static_cast<unsigned>(get_nominal_rbg_size(active_ul_bwp.crbs.length(), true));
-          break;
-        }
-        case pusch_config::resource_allocation::resource_allocation_type_1: {
-          dci_sz_cfg.pusch_res_allocation_type = resource_allocation::resource_allocation_type_1;
-          break;
-        }
-        case pusch_config::resource_allocation::dynamic_switch: {
-          dci_sz_cfg.pusch_res_allocation_type = resource_allocation::dynamic_switch;
-          // TODO: Once rbg-Size is defined in PUSCH-Config, use the value from config.
-          dci_sz_cfg.nof_ul_rb_groups = static_cast<unsigned>(get_nominal_rbg_size(active_ul_bwp.crbs.length(), true));
-          break;
-        }
-      }
-      if (opt_pusch_cfg.value().pusch_mapping_type_a_dmrs.has_value()) {
-        dci_sz_cfg.pusch_dmrs_A_type    = opt_pusch_cfg.value().pusch_mapping_type_a_dmrs.value().is_dmrs_type2
-                                              ? dmrs_config_type::type2
-                                              : dmrs_config_type::type1;
-        dci_sz_cfg.pusch_dmrs_A_max_len = opt_pusch_cfg.value().pusch_mapping_type_a_dmrs.value().is_max_length_len2
-                                              ? dmrs_max_length::len2
-                                              : dmrs_max_length::len1;
-      }
-      if (opt_pusch_cfg.value().pusch_mapping_type_b_dmrs.has_value()) {
-        dci_sz_cfg.pusch_dmrs_B_type    = opt_pusch_cfg.value().pusch_mapping_type_b_dmrs.value().is_dmrs_type2
-                                              ? dmrs_config_type::type2
-                                              : dmrs_config_type::type1;
-        dci_sz_cfg.pusch_dmrs_B_max_len = opt_pusch_cfg.value().pusch_mapping_type_b_dmrs.value().is_max_length_len2
-                                              ? dmrs_max_length::len2
-                                              : dmrs_max_length::len1;
-      }
-      if (opt_pusch_cfg->harq_process_num_size_dci_0_1.has_value()) {
-        if (opt_pusch_cfg->harq_process_num_size_dci_0_1.value() == pusch_config::harq_process_num_dci_0_1_size::n5) {
-          dci_sz_cfg.ul_harq_process_number_field_size = 5;
-        }
+      case resource_allocation::dynamic_switch: {
+        dci_sz_cfg.pusch_res_allocation_type = resource_allocation::dynamic_switch;
+        // TODO: Once rbg-Size is defined in PUSCH-Config, use the value from config.
+        dci_sz_cfg.nof_ul_rb_groups = get_nof_rbgs(active_ul_bwp.crbs, rbg_size::config1);
+        break;
       }
     }
+    dci_sz_cfg.pusch_dmrs_A_type                 = dmrs_config_type::type1;
+    dci_sz_cfg.pusch_dmrs_A_max_len              = cell_pusch.dmrs_max_len;
+    dci_sz_cfg.ul_harq_process_number_field_size = static_cast<unsigned>(ue_pusch->dci_harq_field_size);
+  }
+  if (init_bwp.ul.ded() != nullptr) {
+    const std::optional<srs_config>& opt_srs_cfg = init_bwp.ul.ded()->srs_cfg;
     if (opt_srs_cfg.has_value()) {
       // Deduce the SRS usage from the selected PUSCH transmission scheme.
       const srs_usage usage = (dci_sz_cfg.pusch_tx_scheme.has_value() &&
@@ -250,14 +234,7 @@ static dci_size_config get_dci_size_config(const ue_cell_configuration& ue_cell_
       }
       dci_sz_cfg.nof_srs_resources = srs_res_set->srs_res_id_list.size();
     }
-    if (opt_pusch_sc_cfg != nullptr and opt_pusch_sc_cfg->cbg_tx.has_value()) {
-      dci_sz_cfg.max_cbg_tb_pusch = static_cast<unsigned>(opt_pusch_sc_cfg->cbg_tx.value().max_cgb_per_tb);
-    }
-    dci_sz_cfg.pusch_max_layers = 1;
-    if (opt_pusch_cfg->tx_cfg.has_value() and
-        std::holds_alternative<tx_scheme_codebook>(opt_pusch_cfg.value().tx_cfg.value())) {
-      dci_sz_cfg.pusch_max_layers = std::get<tx_scheme_codebook>(opt_pusch_cfg->tx_cfg.value()).max_rank.value();
-    }
+    dci_sz_cfg.pusch_max_layers = ue_pusch != nullptr ? ue_pusch->tx_cfg.max_rank.value() : 1;
   }
   if (dci_sz_cfg.pdsch_harq_ack_cb == pdsch_harq_ack_codebook::dynamic) {
     // TODO: Set value based on config.
@@ -275,83 +252,39 @@ static dci_size_config get_dci_size_config(const ue_cell_configuration& ue_cell_
   dci_sz_cfg.rm_pattern_group1      = false;
   dci_sz_cfg.rm_pattern_group2      = false;
   dci_sz_cfg.pdsch_two_codewords    = false;
-  dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_1;
-  if (opt_pdsch_cfg != nullptr) {
-    dci_sz_cfg.dynamic_prb_bundling =
-        std::holds_alternative<prb_bundling::dynamic_bundling>(opt_pdsch_cfg->prb_bndlg.bundling);
-    dci_sz_cfg.pdsch_two_codewords = opt_pdsch_cfg->is_max_cw_sched_by_dci_is_two;
-    switch (opt_pdsch_cfg->res_alloc) {
-      case pdsch_config::resource_allocation::resource_allocation_type_0: {
-        dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_0;
-        dci_sz_cfg.nof_dl_rb_groups          = static_cast<unsigned>(
-            get_nominal_rbg_size(active_dl_bwp.crbs.length(), opt_pdsch_cfg->rbg_sz == rbg_size::config1));
+  dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::type_1;
+  if (ue_pdsch != nullptr) {
+    switch (ue_pdsch->res_alloc) {
+      case resource_allocation::type_0: {
+        dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::type_0;
+        dci_sz_cfg.nof_dl_rb_groups          = get_nof_rbgs(active_dl_bwp.crbs, cell_pdsch.rbg_sz);
         break;
       }
-      case pdsch_config::resource_allocation::resource_allocation_type_1: {
-        dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::resource_allocation_type_1;
+      case resource_allocation::type_1: {
+        dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::type_1;
         // NOTE: dci_sz_cfg.interleaved_vrb_prb_mapping is expected to be set (true or false depends on
-        // opt_pdsch_cfg) in case of \ref  resource_allocation_type_1.
-        dci_sz_cfg.interleaved_vrb_prb_mapping =
-            opt_pdsch_cfg->vrb_to_prb_interleaving != vrb_to_prb::mapping_type::non_interleaved;
+        // ue_pdsch) in case of \ref resource_allocation::type_1.
+        dci_sz_cfg.interleaved_vrb_prb_mapping = ue_pdsch->interleaving != vrb_to_prb::mapping_type::non_interleaved;
         break;
       }
-      case pdsch_config::resource_allocation::dynamic_switch: {
+      case resource_allocation::dynamic_switch: {
         dci_sz_cfg.pdsch_res_allocation_type = resource_allocation::dynamic_switch;
-        dci_sz_cfg.nof_dl_rb_groups          = static_cast<unsigned>(
-            get_nominal_rbg_size(active_dl_bwp.crbs.length(), opt_pdsch_cfg->rbg_sz == rbg_size::config1));
+        dci_sz_cfg.nof_dl_rb_groups          = get_nof_rbgs(active_dl_bwp.crbs, cell_pdsch.rbg_sz);
         // NOTE: dci_sz_cfg.interleaved_vrb_prb_mapping is expected to be set (true or false depends on
-        // opt_pdsch_cfg) in case of \ref dynamic_switch.
-        dci_sz_cfg.interleaved_vrb_prb_mapping =
-            opt_pdsch_cfg->vrb_to_prb_interleaving != vrb_to_prb::mapping_type::non_interleaved;
+        // ue_pdsch) in case of \ref dynamic_switch.
+        dci_sz_cfg.interleaved_vrb_prb_mapping = ue_pdsch->interleaving != vrb_to_prb::mapping_type::non_interleaved;
         break;
       }
     }
-    if (opt_pdsch_cfg->pdsch_mapping_type_a_dmrs.has_value()) {
-      dci_sz_cfg.pdsch_dmrs_A_type    = opt_pdsch_cfg->pdsch_mapping_type_a_dmrs.value().is_dmrs_type2
-                                            ? dmrs_config_type::type2
-                                            : dmrs_config_type::type1;
-      dci_sz_cfg.pdsch_dmrs_A_max_len = opt_pdsch_cfg->pdsch_mapping_type_a_dmrs.value().is_max_length_len2
-                                            ? dmrs_max_length::len2
-                                            : dmrs_max_length::len1;
-    }
-    if (opt_pdsch_cfg->pdsch_mapping_type_b_dmrs.has_value()) {
-      dci_sz_cfg.pdsch_dmrs_B_type    = opt_pdsch_cfg->pdsch_mapping_type_b_dmrs.value().is_dmrs_type2
-                                            ? dmrs_config_type::type2
-                                            : dmrs_config_type::type1;
-      dci_sz_cfg.pdsch_dmrs_B_max_len = opt_pdsch_cfg->pdsch_mapping_type_b_dmrs.value().is_max_length_len2
-                                            ? dmrs_max_length::len2
-                                            : dmrs_max_length::len1;
-    }
-    if (opt_pdsch_cfg->harq_process_num_size_dci_1_1.has_value()) {
-      if (opt_pdsch_cfg->harq_process_num_size_dci_1_1.value() == pdsch_config::harq_process_num_dci_1_1_size::n5) {
-        dci_sz_cfg.dl_harq_process_number_field_size = 5;
-      }
-    }
+    dci_sz_cfg.pdsch_dmrs_A_type                 = dmrs_config_type::type1;
+    dci_sz_cfg.pdsch_dmrs_A_max_len              = cell_pdsch.dmrs_max_len;
+    dci_sz_cfg.dl_harq_process_number_field_size = static_cast<unsigned>(ue_pdsch->dci_harq_field_size);
   }
   dci_sz_cfg.multiple_scells     = is_ue_configured_multiple_serving_cells;
   dci_sz_cfg.pdsch_tci           = false;
   dci_sz_cfg.cbg_flush_indicator = false;
-  if (opt_pdsch_serving_cell_cfg != nullptr) {
-    dci_sz_cfg.cbg_flush_indicator = false;
-    if (opt_pdsch_serving_cell_cfg->code_block_group_tx.has_value()) {
-      dci_sz_cfg.cbg_flush_indicator =
-          opt_pdsch_serving_cell_cfg->code_block_group_tx.value().code_block_group_flush_indicator;
-      dci_sz_cfg.max_cbg_tb_pdsch =
-          static_cast<unsigned>(opt_pdsch_serving_cell_cfg->code_block_group_tx.value().max_cbg_per_tb);
-    }
-  }
 
   return dci_sz_cfg;
-}
-
-/// Find the number of DL ports for a given UE serving cell configuration.
-static unsigned compute_nof_dl_ports(const csi_meas_config& csi_meas)
-{
-  unsigned max_ports = 1;
-  for (const auto& nzp : csi_meas.nzp_csi_rs_res_list) {
-    max_ports = std::max(max_ports, nzp.res_mapping.nof_ports);
-  }
-  return max_ports;
 }
 
 static units::bits get_dl_dci_size(const search_space_info& ss_info)
@@ -605,18 +538,50 @@ static void assert_dci_size_config(search_space_id ss_id, const dci_size_config&
                error_msg);
 }
 
+/// Computes the TBS for limited buffer rate matching of the UE PDSCHs, as per TS 38.212, Section 5.4.2.1.
+static units::bytes compute_pdsch_tbs_lbrm(const ue_cell_configuration& ue_cell_cfg)
+{
+  // [Implementation-defined] Without maxMIMO-Layers, the UE derives TBS_LBRM from the maximum number of PDSCH layers it
+  // supports, which the scheduler does not know.
+  const ue_downlink_bwp_config* ue_dl_bwp = ue_cell_cfg.init_bwp().dl.ue_cfg();
+  if (ue_dl_bwp == nullptr or not ue_dl_bwp->pdsch.max_nof_layers.has_value()) {
+    return tbs_lbrm_default;
+  }
+
+  // The maximum modulation order is given by the MCS table of the DL BWPs, and the number of PRBs by their size.
+  modulation_scheme max_modulation = modulation_scheme::QAM64;
+  unsigned          max_nof_prbs   = 0;
+  for (const sched_bwp_config& bwp : ue_cell_cfg.bwps()) {
+    max_nof_prbs = std::max(max_nof_prbs, bwp.dl.cfg().crbs.length());
+
+    const ue_downlink_bwp_config* bwp_ue_dl = bwp.dl.ue_cfg();
+    if (bwp_ue_dl == nullptr) {
+      continue;
+    }
+    if (bwp_ue_dl->pdsch.mcs_table == pdsch_mcs_table::qam1024) {
+      // Note: TS 38.212, Section 5.4.2.1 assumes 256-QAM instead for a UE that reports pdsch-1024QAM-2MIMO-FR1-r17 and
+      // is configured with more than two layers. The DU does not configure the qam1024 MCS table.
+      max_modulation = modulation_scheme::QAM1024;
+    } else if (bwp_ue_dl->pdsch.mcs_table == pdsch_mcs_table::qam256) {
+      max_modulation = std::max(max_modulation, modulation_scheme::QAM256);
+    }
+  }
+
+  return tbs_calculator_dlsch_lbrm(*ue_dl_bwp->pdsch.max_nof_layers, max_modulation, max_nof_prbs);
+}
+
 ue_cell_configuration::ue_cell_configuration(rnti_t                                crnti_,
                                              const cell_configuration&             cell_cfg_common_,
                                              const ue_cell_config_ptr&             ue_cell_params_,
                                              const std::optional<meas_gap_config>& meas_gap_cfg_,
                                              bool                                  multi_cells_configured_) :
-  crnti(crnti_),
-  cell_cfg_common(cell_cfg_common_),
-  multi_cells_configured(multi_cells_configured_),
-  nof_dl_ports(ue_cell_params_->csi_meas_cfg.has_value() ? compute_nof_dl_ports(*ue_cell_params_->csi_meas_cfg) : 1)
+  crnti(crnti_), cell_cfg_common(cell_cfg_common_), multi_cells_configured(multi_cells_configured_)
 {
   // Apply UE-dedicated Config.
   reconfigure(ue_cell_params_, meas_gap_cfg_);
+  if (has_csi_cfg()) {
+    nof_dl_ports = cell_cfg_common.params.dl_carrier.nof_ant;
+  }
 }
 
 ue_cell_configuration::ue_cell_configuration(const ue_cell_configuration& other) :
@@ -660,6 +625,8 @@ void ue_cell_configuration::reconfigure(const ue_cell_config_ptr&             ue
   for (const sched_bwp_config& bwp : cell_ded->bwps.unsorted()) {
     generate_crnti_monitored_pdcch_candidates(search_spaces, bwp, crnti);
   }
+
+  pdsch_tbs_lbrm_value = compute_pdsch_tbs_lbrm(*this);
 }
 
 void ue_cell_configuration::set_rrm_config(const sched_ue_resource_alloc_config& ue_res_alloc_cfg_)
@@ -676,9 +643,10 @@ void ue_cell_configuration::configure_bwp_cfg(bwp_id_t bwpid, const sched_bwp_co
     search_spaces.emplace(ss_cfg->id());
     search_space_info& ss = search_spaces[ss_cfg->id()];
 
-    ss.cfg     = &ss_cfg->cfg();
-    ss.coreset = &ss_cfg->cs();
-    ss.bwp     = &cell_ded->bwps[bwpid];
+    ss.cfg        = &ss_cfg->cfg();
+    ss.coreset    = &ss_cfg->cs();
+    ss.bwp        = &cell_ded->bwps[bwpid];
+    ss.cell_pdsch = &cell_cfg_common.bwp_res[bwpid].dl().pdsch;
     // DL
     ss.update_pdsch_time_domain_list(*this);
     ss.dl_crb_lims = pdsch_helper::get_ra_crb_limits(
@@ -693,10 +661,9 @@ void ue_cell_configuration::configure_bwp_cfg(bwp_id_t bwpid, const sched_bwp_co
   }
 }
 
-bool ue_cell_configuration::is_cfg_dedicated_complete() const
+bool ue_cell_configuration::has_dedicated_cfg() const
 {
-  const auto& bwp = init_bwp();
-  return bwp.dl.has_ded_cfg() and bwp.ul.ded() != nullptr and bwp.ul.ded()->pucch_cfg.has_value();
+  return init_bwp().ul.ue_cfg() != nullptr;
 }
 
 bool ue_cell_configuration::is_ul_enabled(slot_point                               ul_slot,
@@ -706,9 +673,10 @@ bool ue_cell_configuration::is_ul_enabled(slot_point                            
     return false;
   }
   if (meas_gap_cfg.has_value()) {
-    // The UE uplink is advanced by T_TA with respect to the downlink timing the gap is anchored to, so the gap has to
-    // be tested at the shifted position. In an NTN cell the shift is tens of slots; ignoring it makes us grant in
-    // slots where the UE drops the transmission (TS 38.321, Sections 5.4.2.2 and 5.4.4).
+    // The gap is anchored to the UE downlink timing (TS 38.133, Section 9.1.2), while the UE uplink runs T_TA ahead of
+    // it (TS 38.211, Section 4.3.1) and reaches the gNB k_mac later still. The grant is placed on the gNB DL clock, so
+    // it is converted back to the slot the UE transmits in before the gap is tested. In an NTN cell both terms are tens
+    // of slots; ignoring either grants in slots where the UE drops the transmission (TS 38.321, Section 5.14).
     //
     // The cell reference location estimate is preferred, as it is recomputed as the satellite moves. A UE report only
     // refreshes while tar-Config is configured (TS 38.321, Section 5.4.8); without it the UE reports once at random
@@ -716,27 +684,11 @@ bool ue_cell_configuration::is_ul_enabled(slot_point                            
     // cell that has no estimate at all, i.e. one with no reference location.
     const std::optional<std::chrono::microseconds> ul_ta =
         cell_cfg_common.ntn_ref_location_ul_ta.has_value() ? cell_cfg_common.ntn_ref_location_ul_ta : reported_ul_ta;
-    if (is_inside_ul_meas_gap(meas_gap_cfg.value(), ul_slot, ul_ta)) {
+    if (is_inside_ul_meas_gap(meas_gap_cfg.value(), cell_cfg_common.dl_to_ue_ul_slot(ul_slot), ul_ta)) {
       return false;
     }
   }
   return true;
-}
-
-bool ue_cell_configuration::is_cg_slot(slot_point slot) const
-{
-  // TODO: support type 2.
-  if (init_bwp().ul.cg_cfg() != nullptr) {
-    const auto& cg_cfg = init_bwp().ul.cg_cfg();
-    if (cg_cfg->rrc_configured_ul_grant_cfg.has_value()) {
-      const auto& rrc_cg_cfg = cg_cfg->rrc_configured_ul_grant_cfg.value();
-      if (slot.count() % static_cast<unsigned>(cg_cfg->periodicity) == rrc_cg_cfg.time_domain_offset) {
-        return true;
-      }
-    }
-  }
-
-  return false;
 }
 
 //
@@ -777,14 +729,17 @@ void ue_configuration::update(const cell_common_configuration_list& common_cells
   // Update DRX config.
   ue_drx_cfg = cfg_req.drx_cfg;
 
+  ue_specific_koffset_supported = cfg_req.ue_specific_koffset_supported;
+  rach_less_ho_cfg              = cfg_req.rach_less_ho;
+
   // Update UE dedicated cell configs.
   if (cfg_req.cells.has_value()) {
     // Check if any cell has been removed.
     for (const std::unique_ptr<ue_cell_configuration>& ue_cell : du_cells) {
       if (std::none_of(cfg_req.cells->begin(),
                        cfg_req.cells->end(),
-                       [cell_idx = ue_cell->cell_cfg_common.cell_index](const ue_cell_config& ded_cell) {
-                         return ded_cell.serv_cell_cfg.cell_index == cell_idx;
+                       [cell_idx = ue_cell->cell_cfg_common.cell_index](const sched_ue_cell_config& cell) {
+                         return cell.cell_index == cell_idx;
                        })) {
         // Handle cell deletion.
         du_cells.erase(ue_cell->cell_cfg_common.cell_index);
@@ -793,8 +748,7 @@ void ue_configuration::update(const cell_common_configuration_list& common_cells
 
     // Check for cells that have been added/modified.
     for (unsigned i = 0, e = cfg_req.cells->size(); i != e; ++i) {
-      const serving_cell_config& ded_cell   = cfg_req.cells.value()[i].serv_cell_cfg;
-      const du_cell_index_t      cell_index = ded_cell.cell_index;
+      const du_cell_index_t cell_index = cfg_req.cells.value()[i].cell_index;
 
       if (not du_cells.contains(cell_index)) {
         // New Cell.
@@ -810,7 +764,7 @@ void ue_configuration::update(const cell_common_configuration_list& common_cells
     // Update UE cell to DU cell indexing
     ue_cell_to_du_cell_index.resize(cfg_req.cells.value().size());
     for (unsigned i = 0, e = cfg_req.cells->size(); i != e; ++i) {
-      ue_cell_to_du_cell_index[i] = cfg_req.cells.value()[i].serv_cell_cfg.cell_index;
+      ue_cell_to_du_cell_index[i] = cfg_req.cells.value()[i].cell_index;
     }
   }
 
@@ -828,7 +782,6 @@ bool ue_configuration::is_ue_cfg_complete() const
   if (lc_list->size() == 1 and lc_list.value().contains(lcid_t::LCID_SRB0)) {
     return false;
   }
-  return std::any_of(du_cells.begin(), du_cells.end(), [](const auto& ue_cell_cfg) {
-    return ue_cell_cfg->is_cfg_dedicated_complete();
-  });
+  return std::any_of(
+      du_cells.begin(), du_cells.end(), [](const auto& ue_cell_cfg) { return ue_cell_cfg->has_dedicated_cfg(); });
 }

@@ -1,21 +1,25 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "adapters/f1_gateways.h"
 #include "adapters/f1c_test_mode_adapter.h"
+#include "apps/helpers/config/config_file_cli11_utils.h"
 #include "apps/helpers/config/config_yaml_schema.h"
 #include "apps/helpers/e2/e2_config_translators.h"
 #include "apps/helpers/f1/f1_gateway_helpers.h"
 #include "apps/helpers/metrics/metrics_helpers.h"
+#include "apps/helpers/network/udp_gateway_metrics.h"
 #include "apps/services/app_execution_metrics/executor_metrics_manager.h"
 #include "apps/services/app_resource_usage/app_resource_usage.h"
+#include "apps/services/application_capabilities.h"
 #include "apps/services/application_message_banners.h"
 #include "apps/services/application_tracer.h"
 #include "apps/services/buffer_pool/buffer_pool_manager.h"
 #include "apps/services/cmdline/cmdline_command_dispatcher.h"
+#include "apps/services/metrics/metrics_channel.h"
 #include "apps/services/metrics/metrics_manager.h"
-#include "apps/services/metrics/metrics_notifier_proxy.h"
 #include "apps/services/remote_control/remote_server.h"
 #include "apps/services/worker_manager/worker_manager.h"
 #include "apps/units/flexible_o_du/flexible_o_du_application_unit.h"
@@ -61,19 +65,15 @@ using namespace ocudu;
 /// \file
 /// \brief Application of a distributed unit (DU) that is split from the CU-CP and CU-UP via the F1 interface.
 
-static std::string config_file;
-
 /// Flag that indicates if the application is running or being shutdown.
 static std::atomic<bool> is_app_running = {true};
-/// Maximum number of configuration files allowed to be concatenated in the command line.
-static constexpr unsigned MAX_CONFIG_FILES = 10;
 
 static void populate_cli11_generic_args(CLI::App& app)
 {
   fmt::memory_buffer buffer;
   format_to(std::back_inserter(buffer), "OCUDU 5G DU version {} ({})", get_version(), get_build_hash());
   app.set_version_flag("-v,--version", ocudu::to_c_str(buffer));
-  app.set_config("-c,", config_file, "Read config from file", false)->expected(1, MAX_CONFIG_FILES);
+  app_helpers::add_config_file_option(app);
 }
 
 /// Function to call when the application is interrupted.
@@ -150,6 +150,9 @@ static void register_app_logs(const du_appconfig& du_cfg, flexible_o_du_applicat
 
 int main(int argc, char** argv)
 {
+  // Threads inherit the capabilities of their creator, so this runs before any thread exists.
+  app_services::raise_permitted_capabilities();
+
   // Set the application error handler.
   set_error_handler(app_error_report_handler);
 
@@ -273,7 +276,7 @@ int main(int argc, char** argv)
   // Create manager of timers for DU, which will be driven by the PHY slot ticks.
   timer_manager app_timers{256};
 
-  app_services::metrics_notifier_proxy_impl    metrics_notifier_forwarder;
+  app_services::metrics_channel_collection     app_metrics;
   std::unique_ptr<app_services::remote_server> remote_control_server =
       app_services::create_remote_server(du_cfg.remote_control_config);
   app_services::remote_server_metrics_gateway* remote_server_gateway =
@@ -281,8 +284,7 @@ int main(int argc, char** argv)
 
   // Instantiate executor metrics service.
   app_services::executor_metrics_service_and_metrics exec_metrics_service = build_executor_metrics_service(
-      metrics_notifier_forwarder, app_timers, du_cfg.metrics_cfg.executors_metrics_cfg, remote_server_gateway);
-  std::vector<app_services::metrics_config> app_metrics = std::move(exec_metrics_service.metrics);
+      app_metrics, app_timers, du_cfg.metrics_cfg.executors_metrics_cfg, remote_server_gateway);
 
   // Instantiate worker manager.
   worker_manager_config worker_manager_cfg;
@@ -294,8 +296,8 @@ int main(int argc, char** argv)
   worker_manager workers{worker_manager_cfg};
 
   // Create IO broker.
-  const auto&                main_pool_cpu_mask = du_cfg.expert_execution_cfg.affinities.main_pool_cpu_cfg.mask;
-  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5, main_pool_cpu_mask);
+  io_broker_config           io_broker_cfg(os_thread_realtime_priority::min() + 5,
+                                 du_cfg.expert_execution_cfg.affinities.io_broker_cpus);
   std::unique_ptr<io_broker> epoll_broker = create_io_broker(io_broker_type::epoll, io_broker_cfg);
 
   // Create a IO timer source.
@@ -307,12 +309,13 @@ int main(int argc, char** argv)
   auto on_pcap_close_init = make_scope_exit([&gnb_logger]() { gnb_logger.info("Closing PCAP files..."); });
 
   // Initiate schedtrace, if enabled.
+  schedtrace::tracer_handle schedtrace_backend;
   if (o_du_app_unit->get_o_du_high_unit_config().du_high_cfg.config.tracer.schedtrace.enabled) {
     auto& schedtrace_cfg = o_du_app_unit->get_o_du_high_unit_config().du_high_cfg.config.tracer.schedtrace;
-    schedtrace::init_tracer(schedtrace_cfg.path,
-                            std::chrono::milliseconds{schedtrace_cfg.flush_period_ms},
-                            app_timers,
-                            workers.get_trace_executor());
+    schedtrace_backend   = schedtrace::init(schedtrace_cfg.path,
+                                          std::chrono::milliseconds{schedtrace_cfg.flush_period_ms},
+                                          app_timers,
+                                          workers.get_trace_executor());
   }
 
   // The F1-C TNL connection belongs to the application, so the DU-high is told from here whether its setup is to be
@@ -379,6 +382,18 @@ int main(int argc, char** argv)
                                          .peer_port = du_cfg.f1u_cfg.f1u_sockets.peer_port},
       ocudu::f1u_du_split_gateway_dependencies{});
 
+  if (const du_high_unit_metrics_config& du_metrics_cfg =
+          o_du_app_unit->get_o_du_high_unit_config().du_high_cfg.config.metrics;
+      du_metrics_cfg.layers_cfg.enable_udp_f1u) {
+    app_helpers::add_udp_gateway_metrics(
+        app_metrics,
+        "F1-U",
+        [&f1u_conn = *du_f1u_conn]() { return f1u_conn.get_socket_metrics(); },
+        app_timers,
+        du_metrics_cfg.common_metrics_cfg,
+        remote_server_gateway);
+  }
+
   // Instantiate E2AP client gateway.
   std::unique_ptr<e2_connection_client> e2_gw = create_e2_gateway_client(
       generate_e2_client_gateway_config(o_du_app_unit->get_o_du_high_unit_config().e2_cfg.base_cfg,
@@ -388,32 +403,25 @@ int main(int argc, char** argv)
                                         E2_DU_PPID));
 
   // Create app-level resource usage service and metrics.
-  auto app_resource_usage_service = app_services::build_app_resource_usage_service(metrics_notifier_forwarder,
-                                                                                   du_cfg.metrics_cfg.rusage_config,
-                                                                                   ocudulog::fetch_basic_logger("GNB"),
-                                                                                   remote_server_gateway);
-
-  for (auto& metric : app_resource_usage_service.metrics) {
-    app_metrics.push_back(std::move(metric));
-  }
+  auto app_resource_usage_service = app_services::build_app_resource_usage_service(
+      app_metrics, du_cfg.metrics_cfg.rusage_config, ocudulog::fetch_basic_logger("GNB"), remote_server_gateway);
 
   buffer_pool_service.add_metrics_to_metrics_service(
-      app_metrics, du_cfg.buffer_pool_config.metrics_config, metrics_notifier_forwarder, remote_server_gateway);
+      app_metrics, du_cfg.buffer_pool_config.metrics_config, remote_server_gateway);
 
-  o_du_unit_dependencies du_dependencies;
-  du_dependencies.workers                = &workers;
-  du_dependencies.f1c_client_handler     = f1c_gw.get();
-  du_dependencies.f1u_teid_allocator     = du_f1u_teid_allocator.get();
-  du_dependencies.f1u_gw                 = du_f1u_conn.get();
-  du_dependencies.timer_ctrl             = time_ctrl.get();
-  du_dependencies.mac_p                  = du_pcaps.mac.get();
-  du_dependencies.rlc_p                  = du_pcaps.rlc.get();
-  du_dependencies.e2_client_handler      = e2_gw.get();
-  du_dependencies.metrics_notifier       = &metrics_notifier_forwarder;
-  du_dependencies.remote_metrics_gateway = remote_server_gateway;
-  du_dependencies.fapi_logger            = &ocudulog::fetch_basic_logger("FAPI");
+  o_du_unit_dependencies odu_dependencies{.workers                = workers,
+                                          .f1c_client_handler     = *f1c_gw,
+                                          .f1u_teid_allocator     = *du_f1u_teid_allocator,
+                                          .f1u_gw                 = *du_f1u_conn,
+                                          .timer_ctrl             = *time_ctrl,
+                                          .mac_p                  = *du_pcaps.mac,
+                                          .rlc_p                  = *du_pcaps.rlc,
+                                          .e2_client_handler      = *e2_gw,
+                                          .fapi_logger            = ocudulog::fetch_basic_logger("FAPI"),
+                                          .du_logger              = du_logger,
+                                          .remote_metrics_gateway = remote_server_gateway};
 
-  auto du_inst_and_cmds = o_du_app_unit->create_flexible_o_du_unit(du_dependencies);
+  auto du_inst_and_cmds = o_du_app_unit->create_flexible_o_du_unit(odu_dependencies);
 
   // Move app-units metrics to the application metrics.
   std::move(du_inst_and_cmds.metrics.begin(), du_inst_and_cmds.metrics.end(), std::back_inserter(app_metrics));
@@ -422,12 +430,9 @@ int main(int argc, char** argv)
   app_services::metrics_manager metrics_mngr(
       ocudulog::fetch_basic_logger("GNB"),
       workers.get_metrics_executor(),
-      app_metrics,
+      std::move(app_metrics),
       app_timers,
       std::chrono::milliseconds(du_cfg.metrics_cfg.metrics_service_cfg.app_usage_report_period));
-
-  // Connect the forwarder to the metrics manager.
-  metrics_notifier_forwarder.connect(metrics_mngr);
 
   odu::du& du_inst = *du_inst_and_cmds.unit;
 
@@ -467,14 +472,19 @@ int main(int argc, char** argv)
       std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
   }
+  // Reject remote commands
+  if (remote_control_server) {
+    remote_control_server->get_operation_controller().reject_commands();
+  }
+
+  // Stop DU activity
+  du_inst.get_operation_controller().stop();
+
   metrics_mngr.stop();
 
   if (remote_control_server) {
     remote_control_server->get_operation_controller().stop();
   }
-
-  // Stop DU activity.
-  du_inst.get_operation_controller().stop();
 
   return 0;
 }

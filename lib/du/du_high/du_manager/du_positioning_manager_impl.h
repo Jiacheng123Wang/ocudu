@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,6 +26,8 @@ public:
 
   async_task<du_positioning_meas_response>
   request_positioning_measurement(const du_positioning_meas_request& req) override;
+
+  async_task<du_e_cid_meas_response> request_e_cid_measurement(const du_e_cid_meas_request& req) override;
 
 private:
   void update_trp_info();

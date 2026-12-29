@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,7 +7,7 @@
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
 #include "tests/test_doubles/utils/test_rng.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/f1ap/f1ap_pdu_contents_ue.h"
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
@@ -30,7 +31,7 @@ protected:
     test_ue                = run_f1ap_ue_create(ue_index);
   }
 
-  void start_procedure(const f1ap_message& msg)
+  void start_procedure(const f1ap_message& msg, bool du_ue_cfg_success = true)
   {
     const auto& ue_ctx_setup = *msg.pdu.init_msg().value.ue_context_setup_request();
 
@@ -59,12 +60,17 @@ protected:
       f1ap_du_cfg_handler.next_ue_context_creation_response.crnti  = to_rnti(0x4601);
     }
 
+    // Create the SRB2 F1-C bearer in the test UE.
+    f1c_test_bearer& srb2 = test_ue->f1c_bearers.emplace(srb_id_to_uint(srb_id_t::srb2));
+    srb2.srb_id           = srb_id_t::srb2;
+
     this->f1ap_du_cfg_handler.next_ue_cfg_req.ue_index = test_ue->ue_index;
     this->f1ap_du_cfg_handler.next_ue_cfg_req.f1c_bearers_to_add.resize(1);
-    this->f1ap_du_cfg_handler.next_ue_cfg_req.f1c_bearers_to_add[0].srb_id = srb_id_t::srb2;
+    this->f1ap_du_cfg_handler.next_ue_cfg_req.f1c_bearers_to_add[0].srb_id          = srb_id_t::srb2;
+    this->f1ap_du_cfg_handler.next_ue_cfg_req.f1c_bearers_to_add[0].rx_sdu_notifier = &srb2.rx_sdu_notifier;
 
     auto& du_to_f1_resp          = this->f1ap_du_cfg_handler.next_ue_context_update_response;
-    du_to_f1_resp.result         = true;
+    du_to_f1_resp.result         = du_ue_cfg_success;
     du_to_f1_resp.cell_group_cfg = byte_buffer::create({0x1, 0x2, 0x3}).value();
     if (ue_ctx_setup.drbs_to_be_setup_list_present) {
       for (const auto& drb : ue_ctx_setup.drbs_to_be_setup_list) {
@@ -162,6 +168,80 @@ TEST_F(f1ap_du_ue_context_setup_test, when_f1ap_receives_request_then_f1ap_respo
             this->f1ap_du_cfg_handler.next_ue_context_update_response.drbs_setup[0].dluptnl_info_list[0].gtp_teid);
   ASSERT_EQ(resp->du_to_cu_rrc_info.cell_group_cfg,
             this->f1ap_du_cfg_handler.next_ue_context_update_response.cell_group_cfg);
+}
+
+TEST_F(f1ap_du_ue_context_setup_test, when_request_has_invalid_srb_ids_then_srbs_are_reported_as_failed)
+{
+  du_creates_f1_logical_connection();
+  f1ap_message msg =
+      test_helpers::generate_ue_context_setup_request(gnb_cu_ue_f1ap_id_t{0},
+                                                      gnb_du_ue_f1ap_id_t{0},
+                                                      1,
+                                                      {drb_id_t::drb1},
+                                                      config_helpers::make_default_du_cell_config().nr_cgi);
+  // The SRB ID IE is extensible, so SRB IDs beyond SRB3 are decoded. SRB0 is never setup over F1AP.
+  auto& srb_list = msg.pdu.init_msg().value.ue_context_setup_request()->srbs_to_be_setup_list;
+  for (uint8_t invalid_srb_id : {4, 0}) {
+    srb_list.push_back({});
+    srb_list.back().load_info_obj(ASN1_F1AP_ID_SRBS_TO_BE_SETUP_ITEM);
+    srb_list.back()->srbs_to_be_setup_item().srb_id = invalid_srb_id;
+  }
+  start_procedure(msg);
+
+  // The DU is only asked to set up the valid SRB.
+  ASSERT_TRUE(this->f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  const f1ap_ue_context_update_request& req = *this->f1ap_du_cfg_handler.last_ue_context_update_req;
+  ASSERT_EQ(req.srbs_to_setup.size(), 1);
+  ASSERT_EQ(req.srbs_to_setup[0], srb_id_t::srb2);
+
+  this->f1c_gw.clear_tx_pdus();
+  on_rrc_container_transmitted(1);
+
+  // The response reports the invalid SRB as failed to be setup.
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::successful_outcome);
+  const ue_context_setup_resp_s& resp =
+      this->f1c_gw.last_tx_pdu().pdu.successful_outcome().value.ue_context_setup_resp();
+  ASSERT_TRUE(resp->srbs_setup_list_present);
+  ASSERT_EQ(resp->srbs_setup_list.size(), 1);
+  ASSERT_EQ(resp->srbs_setup_list[0]->srbs_setup_item().srb_id, 2);
+  ASSERT_TRUE(resp->srbs_failed_to_be_setup_list_present);
+  ASSERT_EQ(resp->srbs_failed_to_be_setup_list.size(), 2);
+  ASSERT_EQ(resp->srbs_failed_to_be_setup_list[0]->srbs_failed_to_be_setup_item().srb_id, 4);
+  ASSERT_EQ(resp->srbs_failed_to_be_setup_list[1]->srbs_failed_to_be_setup_item().srb_id, 0);
+}
+
+TEST_F(f1ap_du_ue_context_setup_test, when_drb_has_invalid_ul_up_tnl_info_then_drb_is_reported_as_failed)
+{
+  du_creates_f1_logical_connection();
+  f1ap_message msg =
+      test_helpers::generate_ue_context_setup_request(gnb_cu_ue_f1ap_id_t{0},
+                                                      gnb_du_ue_f1ap_id_t{0},
+                                                      1,
+                                                      {drb_id_t::drb1},
+                                                      config_helpers::make_default_du_cell_config().nr_cgi);
+  // The UP TNL Information may carry the choice extension instead of a GTP tunnel.
+  msg.pdu.init_msg()
+      .value.ue_context_setup_request()
+      ->drbs_to_be_setup_list[0]
+      ->drbs_to_be_setup_item()
+      .ul_up_tnl_info_to_be_setup_list[0]
+      .ul_up_tnl_info.set_choice_ext();
+  start_procedure(msg);
+
+  // The DU is not asked to set up the DRB.
+  ASSERT_TRUE(this->f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  ASSERT_TRUE(this->f1ap_du_cfg_handler.last_ue_context_update_req->drbs_to_setup.empty());
+
+  this->f1c_gw.clear_tx_pdus();
+  on_rrc_container_transmitted(1);
+
+  // The response reports the DRB as failed to be setup.
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::successful_outcome);
+  const ue_context_setup_resp_s& resp =
+      this->f1c_gw.last_tx_pdu().pdu.successful_outcome().value.ue_context_setup_resp();
+  ASSERT_TRUE(resp->drbs_failed_to_be_setup_list_present);
+  ASSERT_EQ(resp->drbs_failed_to_be_setup_list.size(), 1);
+  ASSERT_EQ(resp->drbs_failed_to_be_setup_list[0]->drbs_failed_to_be_setup_item().drb_id, 1);
 }
 
 TEST_F(f1ap_du_ue_context_setup_test, when_f1ap_receives_request_then_the_rrc_container_is_sent_dl_via_srb1)
@@ -262,6 +342,257 @@ TEST_F(
             this->f1ap_du_cfg_handler.next_ue_context_update_response.drbs_setup[0].dluptnl_info_list[0].gtp_teid);
 }
 
+TEST_F(f1ap_du_ue_context_setup_test,
+       when_du_fails_to_configure_ue_created_by_procedure_then_failure_is_sent_and_ue_is_removed)
+{
+  f1ap_message msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {drb_id_t::drb1}, config_helpers::make_default_du_cell_config().nr_cgi);
+
+  start_procedure(msg, false);
+
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.type().value,
+            f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::ue_context_setup_fail);
+  ASSERT_TRUE(this->f1ap_du_cfg_handler.last_ue_delete_req.has_value());
+  ASSERT_EQ(this->f1ap_du_cfg_handler.last_ue_delete_req->ue_index, test_ue->ue_index);
+}
+
+TEST_F(f1ap_du_ue_context_setup_test, when_du_fails_to_configure_existing_ue_then_failure_is_sent_and_ue_is_not_removed)
+{
+  du_creates_f1_logical_connection();
+  f1ap_message msg =
+      test_helpers::generate_ue_context_setup_request(gnb_cu_ue_f1ap_id_t{0},
+                                                      gnb_du_ue_f1ap_id_t{0},
+                                                      1,
+                                                      {drb_id_t::drb1},
+                                                      config_helpers::make_default_du_cell_config().nr_cgi);
+
+  start_procedure(msg, false);
+
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  ASSERT_FALSE(this->f1ap_du_cfg_handler.last_ue_delete_req.has_value());
+}
+
+TEST_F(f1ap_du_ue_context_setup_test,
+       when_du_fails_after_partly_configuring_existing_ue_then_release_is_requested_after_failure)
+{
+  du_creates_f1_logical_connection();
+  f1ap_message msg =
+      test_helpers::generate_ue_context_setup_request(gnb_cu_ue_f1ap_id_t{0},
+                                                      gnb_du_ue_f1ap_id_t{0},
+                                                      1,
+                                                      {drb_id_t::drb1},
+                                                      config_helpers::make_default_du_cell_config().nr_cgi);
+  this->f1ap_du_cfg_handler.next_ue_context_update_response.ue_release_required = true;
+  this->f1c_gw.clear_tx_pdus();
+
+  start_procedure(msg, false);
+
+  // The failure goes first, then the release request, and the UE is not removed by the DU itself.
+  std::optional<f1ap_message> fail = this->f1c_gw.pop_tx_pdu();
+  ASSERT_TRUE(fail.has_value());
+  ASSERT_EQ(fail->pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  std::optional<f1ap_message> rel_req = this->f1c_gw.pop_tx_pdu();
+  ASSERT_TRUE(rel_req.has_value());
+  ASSERT_EQ(rel_req->pdu.type().value, f1ap_pdu_c::types_opts::init_msg);
+  ASSERT_EQ(rel_req->pdu.init_msg().value.type().value,
+            f1ap_elem_procs_o::init_msg_c::types_opts::ue_context_release_request);
+  EXPECT_EQ(rel_req->pdu.init_msg().value.ue_context_release_request()->cause.radio_network().value,
+            asn1::f1ap::cause_radio_network_opts::unspecified);
+  ASSERT_FALSE(this->f1ap_du_cfg_handler.last_ue_delete_req.has_value());
+}
+
+/// Verifies that an invalid SpCell is rejected before a new UE context is created.
+TEST_F(f1ap_du_ue_context_setup_test, invalid_sp_cell_without_ue_context_returns_setup_failure)
+{
+  auto msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  msg.pdu.init_msg().value.ue_context_setup_request()->sp_cell_id.plmn_id.from_number(0xffffff);
+  f1c_gw.clear_tx_pdus();
+
+  f1ap->handle_message(msg);
+
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_creation_req.has_value());
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  ASSERT_TRUE(f1c_gw.tx_pdus_sent());
+  ASSERT_EQ(f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  const auto& failure = *f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.ue_context_setup_fail();
+  EXPECT_FALSE(failure.gnb_du_ue_f1ap_id_present);
+  EXPECT_EQ(failure.gnb_cu_ue_f1ap_id, 0);
+  ASSERT_EQ(failure.cause.type().value, cause_c::types_opts::radio_network);
+  EXPECT_EQ(failure.cause.radio_network().value, cause_radio_network_opts::cell_not_available);
+}
+
+/// Verifies that a valid but unserved SpCell is rejected before creating a UE context.
+TEST_F(f1ap_du_ue_context_setup_test, unknown_sp_cell_without_ue_context_returns_setup_failure)
+{
+  auto msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  auto& sp_cell = msg.pdu.init_msg().value.ue_context_setup_request()->sp_cell_id;
+  sp_cell.nr_cell_id.from_number(sp_cell.nr_cell_id.to_number() + 1);
+  f1c_gw.clear_tx_pdus();
+
+  f1ap->handle_message(msg);
+
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_creation_req.has_value());
+  ASSERT_TRUE(f1c_gw.tx_pdus_sent());
+  ASSERT_EQ(f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  const auto& failure = *f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.ue_context_setup_fail();
+  EXPECT_FALSE(failure.gnb_du_ue_f1ap_id_present);
+  ASSERT_EQ(failure.cause.type().value, cause_c::types_opts::radio_network);
+  EXPECT_EQ(failure.cause.radio_network().value, cause_radio_network_opts::cell_not_available);
+}
+
+/// Verifies that a failed UE allocation reports the default cause without a UE context.
+TEST_F(f1ap_du_ue_context_setup_test, ue_creation_failure_returns_setup_failure)
+{
+  f1ap_du_cfg_handler.next_ue_context_creation_response.result = false;
+  auto msg                                                     = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  f1c_gw.clear_tx_pdus();
+
+  f1ap->handle_message(msg);
+
+  ASSERT_TRUE(f1ap_du_cfg_handler.last_ue_context_creation_req.has_value());
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  ASSERT_TRUE(f1c_gw.tx_pdus_sent());
+  ASSERT_EQ(f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  const auto& failure = *f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.ue_context_setup_fail();
+  EXPECT_FALSE(failure.gnb_du_ue_f1ap_id_present);
+  ASSERT_EQ(failure.cause.type().value, cause_c::types_opts::radio_network);
+  EXPECT_EQ(failure.cause.radio_network().value, cause_radio_network_opts::no_radio_res_available);
+}
+
+/// Verifies that explicitly invalidating an association also invalidates its queued setup requests.
+TEST_F(f1ap_du_ue_context_setup_test, queued_setup_is_discarded_on_disconnect)
+{
+  manual_event_flag task_done;
+  f1ap_du_cfg_handler.schedule_async_task(launch_async([&task_done](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT(task_done);
+    CORO_RETURN();
+  }));
+  auto msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  msg.pdu.init_msg().value.ue_context_setup_request()->sp_cell_id.plmn_id.from_number(0xffffff);
+  f1ap->handle_message(msg);
+  f1c_gw.clear_tx_pdus();
+
+  async_task<void> disconnection = f1ap->disconnect_from_cu_cp();
+  task_done.set();
+
+  EXPECT_FALSE(f1c_gw.tx_pdus_sent());
+  EXPECT_TRUE(f1ap_du_cfg_handler.task_loop.empty());
+}
+
+/// Verifies that queued setup requests cannot use a notifier from a previous association.
+TEST_F(f1ap_du_ue_context_setup_test, queued_setup_is_discarded_after_reconnection)
+{
+  manual_event_flag task_done;
+  f1ap_du_cfg_handler.schedule_async_task(launch_async([&task_done](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT(task_done);
+    CORO_RETURN();
+  }));
+  auto msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  msg.pdu.init_msg().value.ue_context_setup_request()->sp_cell_id.plmn_id.from_number(0xffffff);
+  f1ap->handle_message(msg);
+
+  f1c_gw.lose_connection();
+  ctrl_worker.run_pending_tasks();
+  run_f1_setup_procedure();
+  f1c_gw.clear_tx_pdus();
+  task_done.set();
+
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_creation_req.has_value());
+  EXPECT_FALSE(f1c_gw.tx_pdus_sent());
+  EXPECT_TRUE(f1ap_du_cfg_handler.task_loop.empty());
+}
+
+/// Verifies that a pending creation failure cannot use the notifier replaced during reconnection.
+TEST_F(f1ap_du_ue_context_setup_test, pending_creation_failure_is_discarded_after_reconnection)
+{
+  f1ap_du_cfg_handler.hold_ue_creation                         = true;
+  f1ap_du_cfg_handler.next_ue_context_creation_response.result = false;
+  auto msg                                                     = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, std::nullopt, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  f1ap->handle_message(msg);
+  ASSERT_TRUE(f1ap_du_cfg_handler.last_ue_context_creation_req.has_value());
+
+  f1c_gw.lose_connection();
+  ctrl_worker.run_pending_tasks();
+  run_f1_setup_procedure();
+  f1c_gw.clear_tx_pdus();
+  f1ap_du_cfg_handler.ue_creation_ready.set();
+
+  EXPECT_FALSE(f1c_gw.tx_pdus_sent());
+  EXPECT_FALSE(f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  EXPECT_TRUE(f1ap_du_cfg_handler.task_loop.empty());
+}
+
+/// Verifies that a configuration result cannot continue a setup on a replacement association.
+TEST_F(f1ap_du_ue_context_setup_test, pending_configuration_is_discarded_after_reconnection)
+{
+  du_creates_f1_logical_connection();
+  f1ap_du_cfg_handler.hold_ue_configuration = true;
+  auto msg                                  = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0}, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  start_procedure(msg, false);
+  ASSERT_TRUE(f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+
+  f1c_gw.lose_connection();
+  ctrl_worker.run_pending_tasks();
+  run_f1_setup_procedure();
+  f1c_gw.clear_tx_pdus();
+  f1ap_du_cfg_handler.ue_configuration_ready.set();
+
+  EXPECT_FALSE(f1c_gw.tx_pdus_sent());
+  EXPECT_TRUE(f1ap_du_cfg_handler.task_loop.empty());
+}
+
+/// Verifies that an RRC delivery timeout cannot send a setup failure on a replacement association.
+TEST_F(f1ap_du_ue_context_setup_test, pending_rrc_delivery_is_discarded_after_reconnection)
+{
+  du_creates_f1_logical_connection();
+  auto msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0}, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  start_procedure(msg);
+
+  f1c_gw.lose_connection();
+  ctrl_worker.run_pending_tasks();
+  run_f1_setup_procedure();
+  f1c_gw.clear_tx_pdus();
+  for (unsigned i = 0; i != 200; ++i) {
+    tick();
+  }
+
+  EXPECT_FALSE(f1c_gw.tx_pdus_sent());
+  EXPECT_TRUE(f1ap_du_cfg_handler.task_loop.empty());
+}
+
+/// Verifies that an invalid SpCell PLMN produces a cell-not-available setup failure.
+TEST_F(f1ap_du_ue_context_setup_test, invalid_sp_cell_plmn_returns_setup_failure)
+{
+  du_creates_f1_logical_connection();
+  f1ap_message msg = test_helpers::generate_ue_context_setup_request(
+      gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0}, 1, {}, config_helpers::make_default_du_cell_config().nr_cgi);
+  msg.pdu.init_msg().value.ue_context_setup_request()->sp_cell_id.plmn_id.from_number(0xffffff);
+
+  start_procedure(msg);
+
+  EXPECT_FALSE(this->f1ap_du_cfg_handler.last_ue_context_update_req.has_value());
+  ASSERT_TRUE(this->f1c_gw.tx_pdus_sent());
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.type().value, f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  EXPECT_EQ(this->f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.type().value,
+            f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::ue_context_setup_fail);
+  ASSERT_EQ(this->f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.ue_context_setup_fail()->cause.type().value,
+            asn1::f1ap::cause_c::types_opts::radio_network);
+  EXPECT_EQ(
+      this->f1c_gw.last_tx_pdu().pdu.unsuccessful_outcome().value.ue_context_setup_fail()->cause.radio_network().value,
+      asn1::f1ap::cause_radio_network_opts::cell_not_available);
+}
+
 TEST_F(f1ap_du_ue_context_setup_test, when_f1ap_receives_request_without_pdcp_sn_length_drb_setup_fails)
 {
   f1ap_message msg = test_helpers::generate_ue_context_setup_request(
@@ -312,7 +643,7 @@ TEST_F(f1ap_du_ue_context_setup_test, when_ue_caps_arrive_in_ho_prep_info_then_u
     cap.ue_cap_rat_container.from_bytes(dummy_cap); // dummy capability bytes
     ho_prep.crit_exts.c1().ho_prep_info().ue_cap_rat_list.push_back(cap);
     asn1::bit_ref bref{ho_prep_bytes};
-    ASSERT_EQ(ho_prep.pack(bref), asn1::OCUDUASN_SUCCESS);
+    ASSERT_EQ(asn1::pack(bref, ho_prep), asn1::OCUDUASN_SUCCESS);
   }
 
   // Inject the HandoverPreparationInformation into the F1AP message.
@@ -343,7 +674,7 @@ TEST_F(f1ap_du_test, f1ap_handles_precanned_ue_context_setup_request_correctly)
 
     byte_buffer    buf = byte_buffer::create(msg).value();
     asn1::cbit_ref bref(buf);
-    ASSERT_EQ(ue_ctxt_setup_req.pdu.unpack(bref), asn1::OCUDUASN_SUCCESS);
+    ASSERT_EQ(asn1::unpack(ue_ctxt_setup_req.pdu, bref), asn1::OCUDUASN_SUCCESS);
   }
 
   // Test Preamble.

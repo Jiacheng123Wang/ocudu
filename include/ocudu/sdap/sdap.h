@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "ocudu/ran/cu_types.h"
 #include "ocudu/ran/rb_id.h"
 #include "ocudu/sdap/sdap_config.h"
+#include <optional>
 
 namespace ocudu {
 
@@ -45,6 +47,9 @@ public:
 
   /// This callback is invoked on each generated PDU.
   virtual void on_new_pdu(byte_buffer pdu) = 0;
+
+  /// Notify the lower layers that forwarding must stop.
+  virtual void on_stop_dl_forwarding() = 0;
 };
 
 /// This interface represents the entry point of the transmitting side of a SDAP entity.
@@ -55,6 +60,9 @@ public:
 
   /// Handle the incoming SDU.
   virtual void handle_sdu(byte_buffer sdu, qos_flow_id_t qos_flow_id) = 0;
+
+  /// Handles an end-marker for the mapped DRB or all TX mappings in the session if the QFI is absent.
+  virtual void handle_end_marker_received(std::optional<qos_flow_id_t> qfi) = 0;
 };
 
 /// Interface for the SDAP entity.
@@ -69,7 +77,7 @@ public:
   virtual sdap_tx_sdu_handler& get_sdap_tx_sdu_handler()                = 0;
 
   virtual bool is_mapped(qos_flow_id_t qfi) = 0;
-  virtual void
+  virtual bool
   add_mapping(qos_flow_id_t qfi, drb_id_t drb_id, sdap_config sdap_cfg, sdap_tx_pdu_notifier& tx_pdu_notifier) = 0;
   virtual void remove_mapping(drb_id_t drb_id)                                                                 = 0;
 };

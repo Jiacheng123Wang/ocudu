@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -118,7 +119,7 @@ TEST(csi_report_config_helpers, typeii_ri_restriction_is_translated)
   }
 }
 
-// As per TS38.214 Section 5.2.2.2.3, four CSI-RS ports only support two beams.
+// As per TS 38.214 Section 5.2.2.2.3, four CSI-RS ports only support two beams.
 TEST(csi_report_config_helpers, typeii_four_port_rejects_more_than_two_beams)
 {
   for (unsigned nof_beams : {3, 4}) {

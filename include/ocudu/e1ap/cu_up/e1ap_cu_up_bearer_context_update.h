@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,6 +21,8 @@ struct e1ap_bearer_context_setup_request {
   slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_res_to_setup_item> pdu_session_res_to_setup_list;
   activity_notification_level_t                                           activity_notif_level;
   std::optional<std::chrono::seconds>                                     ue_inactivity_timer;
+  /// Set when the source forwards over a direct path (TS 37.483 section 9.3.1.98).
+  std::optional<bool> direct_forwarding_path_available;
 };
 
 /// \brief Response to a bearer context setup request including UE index for E1AP map.
@@ -82,6 +85,7 @@ struct e1ap_bearer_context_release_command {
 struct e1ap_reset {
   enum { full, partial } type = e1ap_reset::full;
   std::vector<cu_up_ue_index_t> ues;
+  cu_up_e1_index_t              e1_index;
 };
 } // namespace ocuup
 } // namespace ocudu

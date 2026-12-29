@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -111,9 +112,12 @@ float ue_link_adaptation_controller::get_effective_snr() const
 
 std::optional<sch_mcs_index> ue_link_adaptation_controller::calculate_dl_mcs(pdsch_mcs_table mcs_table) const
 {
+  // The configured range is not bound to the given table, which may reserve its highest indexes for retransmissions.
+  const sch_mcs_index max_mcs = get_max_mcs_dl(mcs_table);
+  const sch_mcs_index min_mcs = std::min(cell_cfg.expert_cfg.ue.dl_mcs.start(), max_mcs);
   if (cell_cfg.expert_cfg.ue.dl_mcs.length() == 0) {
     // Fixed MCS.
-    return cell_cfg.expert_cfg.ue.dl_mcs.start();
+    return min_mcs;
   }
 
   // Derive MCS using the combination of CQI + outer loop link adaptation.
@@ -136,7 +140,7 @@ std::optional<sch_mcs_index> ue_link_adaptation_controller::calculate_dl_mcs(pds
   sch_mcs_index mcs{static_cast<uint8_t>(std::floor(mcs_lb * (1 - coeff) + mcs_ub * coeff))};
 
   // Ensures that the MCS is within the configured range.
-  mcs = std::min(std::max(mcs, cell_cfg.expert_cfg.ue.dl_mcs.start()), cell_cfg.expert_cfg.ue.dl_mcs.stop());
+  mcs = std::min(std::max(mcs, min_mcs), std::min(cell_cfg.expert_cfg.ue.dl_mcs.stop(), max_mcs));
   // [Instrumentation] Log the DL MCS decision inputs: wideband CQI (which may be stale if the UE stopped reporting
   // valid CSI), OLLA offset and the resulting MCS.
   logger->debug("LA DL MCS: mcs={} wideband_cqi={} eff_cqi={:.1f} olla={:+.1f}dB table={}",
@@ -151,14 +155,17 @@ std::optional<sch_mcs_index> ue_link_adaptation_controller::calculate_dl_mcs(pds
 sch_mcs_index ue_link_adaptation_controller::calculate_ul_mcs(pusch_mcs_table mcs_table,
                                                               bool            use_transform_precoder) const
 {
+  // The limits are derived from the given table, as it may differ from the one of the last UL transmission.
+  const sch_mcs_index max_mcs = get_max_mcs_ul(mcs_table, use_transform_precoder);
+  const sch_mcs_index min_mcs = std::min(cell_cfg.expert_cfg.ue.ul_mcs.start(), max_mcs);
   if (cell_cfg.expert_cfg.ue.ul_mcs.length() == 0) {
     // Fixed MCS.
-    return cell_cfg.expert_cfg.ue.ul_mcs.start();
+    return min_mcs;
   }
 
   // Derive MCS using the combination of estimated UL SNR + outer loop link adaptation.
   sch_mcs_index mcs = map_snr_to_mcs_ul(get_effective_snr(), mcs_table, use_transform_precoder);
-  mcs               = std::min(std::max(mcs, ul_mcs_lims.start()), ul_mcs_lims.stop());
+  mcs               = std::min(std::max(mcs, min_mcs), std::min(cell_cfg.expert_cfg.ue.ul_mcs.stop(), max_mcs));
 
   // [Instrumentation] Log the UL MCS decision inputs: last measured PUSCH SNR (which may be stale if the UE stopped
   // transmitting), OLLA offset and the resulting MCS. This explains aggressive grants (e.g., 64QAM) after a UE goes
@@ -277,8 +284,8 @@ void ue_link_adaptation_controller::update_dl_mcs_lims(pdsch_mcs_table mcs_table
   }
 
   last_dl_mcs_table           = mcs_table;
-  const sch_mcs_index max_mcs = map_cqi_to_mcs(cqi_value::max(), mcs_table).value();
-  dl_mcs_lims                 = interval<sch_mcs_index, true>{cell_cfg.expert_cfg.ue.dl_mcs.start(),
+  const sch_mcs_index max_mcs = get_max_mcs_dl(mcs_table);
+  dl_mcs_lims                 = interval<sch_mcs_index, true>{std::min(cell_cfg.expert_cfg.ue.dl_mcs.start(), max_mcs),
                                                               std::min(cell_cfg.expert_cfg.ue.dl_mcs.stop(), max_mcs)};
 }
 
@@ -291,7 +298,7 @@ void ue_link_adaptation_controller::update_ul_mcs_lims(pusch_mcs_table mcs_table
   last_ul_mcs_table       = mcs_table;
   last_transform_precoder = transform_precoder;
 
-  ul_mcs_lims = interval<sch_mcs_index, true>{
-      cell_cfg.expert_cfg.ue.ul_mcs.start(),
-      std::min(cell_cfg.expert_cfg.ue.ul_mcs.stop(), get_max_mcs_ul(mcs_table, transform_precoder))};
+  const sch_mcs_index max_mcs = get_max_mcs_ul(mcs_table, transform_precoder);
+  ul_mcs_lims                 = interval<sch_mcs_index, true>{std::min(cell_cfg.expert_cfg.ue.ul_mcs.start(), max_mcs),
+                                                              std::min(cell_cfg.expert_cfg.ue.ul_mcs.stop(), max_mcs)};
 }

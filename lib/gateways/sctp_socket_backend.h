@@ -128,7 +128,8 @@ int send_eof(int                       fd,
              const struct sockaddr*    dest_addr,
              socklen_t                 dest_addrlen,
              uint32_t                  ppid /* network byte order */,
-             unsigned                  stream_no);
+             unsigned                  stream_no,
+             uint16_t                  snd_flags);
 
 // Association handling (server).
 

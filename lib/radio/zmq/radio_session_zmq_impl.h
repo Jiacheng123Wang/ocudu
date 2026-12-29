@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
 #include "radio_zmq_baseband_gateway.h"
+#include "ocudu/radio/capabilities/radio_rx_gain_control.h"
+#include "ocudu/radio/capabilities/radio_tx_gain_control.h"
 #include "ocudu/radio/radio_session.h"
 #include "ocudu/support/executors/task_executor.h"
 #include <zmq.h>
@@ -11,7 +14,10 @@
 namespace ocudu {
 
 /// Describes a ZeroMQ radio based session.
-class radio_session_zmq_impl : public radio_session, public radio_management_plane
+class radio_session_zmq_impl : public radio_session,
+                               public radio_capabilities_registry,
+                               private radio_tx_gain_control,
+                               private radio_rx_gain_control
 {
   /// Radio session logger.
   ocudulog::basic_logger& logger;
@@ -27,6 +33,7 @@ class radio_session_zmq_impl : public radio_session, public radio_management_pla
 
 public:
   /// \brief Default constructor.
+  ///
   /// \param[in] config Provides the required parameters to start a ZMQ radio based session.
   /// \param[in] async_task_executor Provides a task executor to perform asynchronous tasks.
   /// \param[in] notification_handler Provides a radio event notification handler.
@@ -42,7 +49,7 @@ public:
   bool is_successful() const { return successful; }
 
   // See the radio_session interface for documentation.
-  radio_management_plane& get_management_plane() override { return *this; }
+  radio_capabilities_registry& get_capabilities_registry() override { return *this; }
 
   // See the radio_session interface for documentation.
   baseband_gateway& get_baseband_gateway(unsigned stream_id) override
@@ -63,17 +70,24 @@ public:
   // See the radio_session interface for documentation.
   void stop() override;
 
-  // See the radio_management_plane interface for documentation.
+private:
+  // See the radio_tx_gain_control interface for documentation.
   bool set_tx_gain(unsigned port_id, double gain_dB) override;
 
-  // See the radio_management_plane interface for documentation.
+  // See the radio_rx_gain_control interface for documentation.
   bool set_rx_gain(unsigned port_id, double gain_dB) override;
 
-  // See the radio_management_plane interface for documentation.
-  bool set_tx_freq(unsigned stream_id, double center_freq_Hz) override;
-
-  // See the radio_management_plane interface for documentation.
-  bool set_rx_freq(unsigned stream_id, double center_freq_Hz) override;
+  // See the radio_capabilities_registry interface for documentation.
+  void* query(radio_capability_key key) override
+  {
+    if (key == get_radio_capability_key<radio_tx_gain_control>()) {
+      return static_cast<radio_tx_gain_control*>(this);
+    }
+    if (key == get_radio_capability_key<radio_rx_gain_control>()) {
+      return static_cast<radio_rx_gain_control*>(this);
+    }
+    return nullptr;
+  }
 };
 
 } // namespace ocudu

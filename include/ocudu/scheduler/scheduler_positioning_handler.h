@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,9 @@
 #include <optional>
 
 namespace ocudu {
+
+/// [Implementation-defined] Maximum number of positioning measurements that run at the same time in a DU and in a cell.
+constexpr unsigned MAX_NOF_CONCURRENT_POSITIONING_MEASUREMENTS = 32;
 
 /// \brief Request for positioning measurements to the scheduler.
 struct positioning_measurement_request {
@@ -55,6 +59,8 @@ public:
   virtual ~scheduler_cell_positioning_handler() = default;
 
   /// \brief  Handles a new positioning measurement request for a specific cell.
+  ///
+  /// Discards, with a log and no answer, a request that the scheduler cannot serve.
   /// \param req Request containing the SRS resources to measure.
   virtual void handle_positioning_measurement_request(const positioning_measurement_request::cell_info& req) = 0;
 

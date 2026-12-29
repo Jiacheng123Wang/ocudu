@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -34,8 +35,8 @@ ngap_repository::ngap_repository(const ngap_repository_config& cfg_, const ngap_
 
 ngap_interface* ngap_repository::add_ngap(cu_cp_amf_index_t amf_index)
 {
-  n2_connection_client&             n2_gw  = *n2_gws[static_cast<uint16_t>(amf_index)];
-  cu_cp_configuration::ngap_config& config = cfg.ngaps[static_cast<uint16_t>(amf_index)];
+  n2_connection_client&                   n2_gw  = *n2_gws[static_cast<uint16_t>(amf_index)];
+  cu_cp_configuration::amf_configuration& config = cfg.ngaps[static_cast<uint16_t>(amf_index)];
 
   // Create NGAP object
   auto it = ngap_db.insert(std::make_pair(amf_index, ngap_context{}));
@@ -51,7 +52,7 @@ ngap_interface* ngap_repository::add_ngap(cu_cp_amf_index_t amf_index)
                                               cfg.procedure_timeout,
                                               cfg.request_pdu_session_timeout};
   std::unique_ptr<ngap_interface> ngap_entity =
-      create_ngap(ngap_cfg, ngap_ctxt.ngap_to_cu_cp_notifier, n2_gw, timers, cu_cp_executor);
+      create_ngap(ngap_cfg, ngap_ctxt.ngap_to_cu_cp_notifier, n2_gw, ran_ue_ids, timers, cu_cp_executor);
 
   if (ngap_entity == nullptr) {
     logger.error("Failed to create NGAP");
@@ -61,29 +62,6 @@ ngap_interface* ngap_repository::add_ngap(cu_cp_amf_index_t amf_index)
   ngap_ctxt.ngap = std::move(ngap_entity);
 
   return ngap_ctxt.ngap.get();
-}
-
-void ngap_repository::update_plmn_lookup(cu_cp_amf_index_t amf_index)
-{
-  auto ngap = ngap_db.find(amf_index);
-  if (ngap == ngap_db.end()) {
-    logger.error("NGAP not found for AMF index {}", amf_index);
-    return;
-  }
-
-  std::vector<plmn_identity> supported_plmns = ngap->second.ngap->get_ngap_context().get_supported_plmns();
-  for (auto plmn : supported_plmns) {
-    plmn_to_amf_index.emplace(plmn, amf_index);
-  }
-}
-
-ngap_interface* ngap_repository::find_ngap(const plmn_identity& plmn)
-{
-  if (plmn_to_amf_index.find(plmn) == plmn_to_amf_index.end()) {
-    return nullptr;
-  }
-
-  return ngap_db.at(plmn_to_amf_index.at(plmn)).ngap.get();
 }
 
 ngap_interface* ngap_repository::find_ngap(const cu_cp_amf_index_t& amf_index)
@@ -140,8 +118,23 @@ std::vector<guami_t> ngap_repository::get_served_guamis() const
 {
   std::vector<guami_t> served_guamis;
   for (const auto& ngap : ngap_db) {
-    const auto& ngap_served_guamis = ngap.second.ngap->get_ngap_context().served_guami_list;
-    served_guamis.insert(served_guamis.end(), ngap_served_guamis.begin(), ngap_served_guamis.end());
+    for (const auto& served_guami : ngap.second.ngap->get_ngap_context().served_guami_list) {
+      served_guamis.push_back(served_guami.guami);
+    }
   }
   return served_guamis;
+}
+
+std::optional<cu_cp_amf_index_t> ngap_repository::find_amf_index(const guami_t& guami) const
+{
+  for (const auto& ngap : ngap_db) {
+    for (const auto& served_guami_item : ngap.second.ngap->get_ngap_context().served_guami_list) {
+      const guami_t& served_guami = served_guami_item.guami;
+      if (served_guami.plmn == guami.plmn and served_guami.amf_region_id == guami.amf_region_id and
+          served_guami.amf_set_id == guami.amf_set_id and served_guami.amf_pointer == guami.amf_pointer) {
+        return ngap.first;
+      }
+    }
+  }
+  return std::nullopt;
 }

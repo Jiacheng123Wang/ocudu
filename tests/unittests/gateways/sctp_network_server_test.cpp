@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "sctp_server_test_helpers.h"
@@ -351,6 +352,52 @@ TEST_F(sctp_network_server_test, when_association_handler_closes_connection_then
   trigger_broker();
 }
 
+TEST_F(sctp_network_server_test, when_association_handler_aborts_connection_then_association_is_removed)
+{
+  server = create_sctp_network_server(server_cfg);
+  ASSERT_TRUE(server->listen());
+  ASSERT_TRUE(connect_client());
+  int assoc_fd = broker.get_last_registered_fd();
+  // Client receives SCTP COMM UP
+  auto result = client.receive();
+
+  // Server-side association handler aborts the association.
+  assoc_factory.association_senders.back()->abort_association();
+
+  // Ensure the client sees the association aborted, without a graceful shutdown.
+  result = client.receive();
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->has_notification());
+  ASSERT_EQ(result->sctp_notification(), SCTP_ASSOC_CHANGE);
+  ASSERT_EQ(result->sctp_assoc_change().sac_state, SCTP_COMM_LOST);
+
+  // The server removes the association without waiting for the client.
+  ASSERT_FALSE(assoc_factory.association_destroyed);
+  trigger_broker(assoc_fd); // SCTP_COMM_LOST
+  ASSERT_TRUE(assoc_factory.association_destroyed);
+}
+
+TEST_F(sctp_network_server_test, when_association_handler_creation_fails_then_server_keeps_accepting_clients)
+{
+  server = create_sctp_network_server(server_cfg);
+  ASSERT_TRUE(server->listen());
+  uint16_t port = server->get_listen_port().value();
+
+  // The association of the first client is rejected.
+  assoc_factory.reject_associations = true;
+  ASSERT_TRUE(connect_client());
+  ASSERT_FALSE(assoc_factory.association_created);
+  ASSERT_EQ(assoc_factory.association_count(), 0);
+
+  // A second client is accepted once associations are no longer rejected.
+  assoc_factory.reject_associations = false;
+  dummy_sctp_client client2;
+  ASSERT_TRUE(client2.connect(server_cfg.sctp.ppid, server_cfg.sctp.bind_addresses[0], port));
+  trigger_broker();
+  ASSERT_TRUE(assoc_factory.association_created);
+  ASSERT_EQ(assoc_factory.association_count(), 1);
+}
+
 TEST_F(sctp_network_server_test, when_multiple_clients_connect_then_multiple_association_handlers_are_created)
 {
   server = create_sctp_network_server(server_cfg);
@@ -423,6 +470,41 @@ TEST_F(sctp_network_server_test, when_multiple_clients_connect_then_multiple_ass
   trigger_broker(assoc_fd2); // < Client2: SCTP SHUTDOWN COMP
   ASSERT_TRUE(assoc_factory.association_destroyed) << "Client 2 shutdown was not processed";
 #endif
+}
+
+TEST_F(sctp_network_server_test, when_io_error_occurs_on_an_association_then_only_that_association_is_removed)
+{
+  server = create_sctp_network_server(server_cfg);
+  ASSERT_TRUE(server->listen());
+  uint16_t port = server->get_listen_port().value();
+
+  // Two clients connect.
+  ASSERT_TRUE(connect_client());
+  int               assoc_fd1 = broker.get_last_registered_fd();
+  dummy_sctp_client client2;
+  ASSERT_TRUE(client2.connect(server_cfg.sctp.ppid, server_cfg.sctp.bind_addresses[0], port));
+  trigger_broker();
+  int assoc_fd2 = broker.get_last_registered_fd();
+  ASSERT_NE(assoc_fd1, assoc_fd2);
+
+  // An IO error occurs on the association of client 1, e.g. because the client aborted it.
+  assoc_factory.association_destroyed = false;
+  broker.handle_error(assoc_fd1, io_broker::error_code::hang_up);
+  ASSERT_TRUE(assoc_factory.association_destroyed) << "The association of client 1 was not removed";
+
+  // The listener and the association of client 2 stay.
+  ASSERT_TRUE(broker.is_socket_registered(server->get_socket_fd()));
+  ASSERT_TRUE(broker.is_socket_registered(assoc_fd2));
+
+  // A new client can still connect.
+  assoc_factory.association_created = false;
+  dummy_sctp_client client3;
+  ASSERT_TRUE(client3.connect(server_cfg.sctp.ppid, server_cfg.sctp.bind_addresses[0], port));
+  trigger_broker();
+  ASSERT_TRUE(assoc_factory.association_created) << "The server did not accept a new client";
+
+  client2.close();
+  client3.close();
 }
 
 // IPv6 tests

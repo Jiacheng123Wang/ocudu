@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,7 @@ using namespace ocudu;
 using namespace ocucp;
 
 /// Maximum number of pending procedures per UE.
-static constexpr size_t number_of_pending_ue_procedures = 64;
+static constexpr size_t NUMBER_OF_PENDING_UE_PROCEDURES = 64;
 
 unique_timer ue_task_scheduler_impl::create_timer()
 {
@@ -29,10 +30,12 @@ task_executor& ue_task_scheduler_impl::get_executor()
 
 void ue_task_scheduler_impl::stop()
 {
-  if (parent != nullptr) {
-    parent->rem_ue_task_loop(ue_sched->first);
-    parent = nullptr;
+  if (parent == nullptr) {
+    return;
   }
+
+  parent->rem_ue_task_loop(ue_sched->first);
+  parent = nullptr;
 }
 
 ue_task_scheduler_manager::ue_task_scheduler_manager(timer_manager&          timers_,
@@ -58,7 +61,7 @@ ue_task_scheduler_impl ue_task_scheduler_manager::create_ue_task_sched(cu_cp_ue_
     logger.error("ue={}: UE task scheduler already exists", ue_idx);
     return {};
   }
-  auto ret = ue_ctrl_loop.emplace(ue_idx, std::make_unique<fifo_async_task_scheduler>(number_of_pending_ue_procedures));
+  auto ret = ue_ctrl_loop.emplace(ue_idx, std::make_unique<fifo_async_task_scheduler>(NUMBER_OF_PENDING_UE_PROCEDURES));
   return ue_task_scheduler_impl{*this, *ret.first};
 }
 
@@ -82,6 +85,13 @@ void ue_task_scheduler_manager::handle_ue_async_task(cu_cp_ue_index_t ue_index, 
 async_task<bool> ue_task_scheduler_manager::dispatch_and_await_task_completion(cu_cp_ue_index_t ue_index,
                                                                                unique_task      task)
 {
+  if (ue_ctrl_loop.find(ue_index) == ue_ctrl_loop.end()) {
+    logger.debug("ue={}: UE task scheduler not found. UE was already removed", ue_index);
+    return launch_async([](coro_context<async_task<bool>>& ctx) {
+      CORO_BEGIN(ctx);
+      CORO_RETURN(false);
+    });
+  }
   return when_completed_on_task_sched(*ue_ctrl_loop.at(ue_index), std::move(task));
 }
 
@@ -89,28 +99,32 @@ unique_timer ue_task_scheduler_manager::make_unique_timer()
 {
   return timers.create_unique_timer(exec);
 }
-timer_manager& ue_task_scheduler_manager::get_timer_manager()
+timer_manager& ue_task_scheduler_manager::get_timer_manager() const
 {
   return timers;
 }
 
 void ue_task_scheduler_manager::rem_ue_task_loop(cu_cp_ue_index_t ue_idx)
 {
-  auto it = ue_ctrl_loop.find(ue_idx);
+  const auto it = ue_ctrl_loop.find(ue_idx);
   if (it == ue_ctrl_loop.end()) {
     logger.warning("ue={}: UE task scheduler not found", ue_idx);
     return;
   }
 
+  // Discard the pending UE tasks and stop the task loop now. The pending tasks refer to UE contexts that are removed
+  // together with the UE, so none of them may start after this point. Stopping the loop from the removal task loop
+  // instead is not enough, since that loop may still be waiting for the running task of a UE removed earlier.
+  eager_async_task<void> ue_task_loop = it->second->request_stop();
+
   // Given that it might be a UE coroutine that calls the removal of the UE object, we defer the destruction of the UE
-  // task scheduler to a separate task loop.
-  //  eager_async_task<void> ue_task_loop = it->second.request_stop();
+  // task scheduler until the task it is running has completed.
   bool ret =
-      ues_to_rem.schedule(launch_async([ue_sched = std::move(it->second)](coro_context<async_task<void>>& ctx) mutable {
+      ues_to_rem.schedule(launch_async([ue_sched = std::move(it->second), ue_task_loop = std::move(ue_task_loop)](
+                                           coro_context<async_task<void>>& ctx) mutable {
         CORO_BEGIN(ctx);
 
-        // Cancel pending UE tasks and stop the task loop.
-        CORO_AWAIT(ue_sched->request_stop());
+        CORO_AWAIT(ue_task_loop);
 
         CORO_RETURN();
       }));

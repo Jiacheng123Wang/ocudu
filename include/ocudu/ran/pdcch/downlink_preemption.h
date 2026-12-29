@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,7 +13,7 @@ namespace ocudu {
 
 /// \brief UE configuration to monitor PDCCH for INT_RNTI (interruption).
 ///
-/// The identifiers are inspired by TS38.331 Section as 6.3.2 (see field \e DownlinkPreemption).
+/// The identifiers are inspired by TS 38.331 Section as 6.3.2 (see field \e DownlinkPreemption).
 struct downlink_preemption {
   /// \brief Set selection for DL-preemption indication.
   /// \remark See TS 38.213, clause 11.2.

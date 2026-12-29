@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,8 +17,9 @@ gtpu_tunnel_pdcp_rx_impl::gtpu_tunnel_pdcp_rx_impl(cu_up_ue_index_t             
   long_pdcp_pdu_number_packer(logger.get_basic_logger())
 {
   logger.log_info("GTP-U PDCP RX configured. {}", cfg);
-  ocudu_assert(
-      cfg_.lif == gtpu_logical_interface::xnu, "GTP-U PDCP RX node not correctly initialized. lif={}", cfg_.lif);
+  ocudu_assert(cfg_.lif == gtpu_logical_interface::xnu or cfg_.lif == gtpu_logical_interface::ngu,
+               "GTP-U PDCP RX node not correctly initialized. lif={}",
+               cfg_.lif);
   ocudu_assert(cfg_.pdcp_sn_len == pdcp_sn_size::size12bits || cfg_.pdcp_sn_len == pdcp_sn_size::size18bits,
                "GTP-U PDCP RX node not correctly initialized. pdcp_sn_len={}",
                cfg_.pdcp_sn_len);
@@ -34,10 +36,16 @@ void gtpu_tunnel_pdcp_rx_impl::handle_pdu(gtpu_dissected_pdu&& pdu, const sockad
     return;
   }
 
-  size_t      pdu_len              = pdu.buf.length();
-  gtpu_teid_t teid                 = pdu.hdr.teid;
-  uint32_t    pdcp_pdu_number      = 0;
-  bool        have_pdcp_pdu_number = false;
+  // Handle End-Marker if received.
+  if (pdu.hdr.message_type == GTPU_MSG_END_MARKER) {
+    logger.log_info("Received GTP-U end marker");
+    lower_dn.on_end_marker_received();
+    return;
+  }
+
+  size_t   pdu_len              = pdu.buf.length();
+  uint32_t pdcp_pdu_number      = 0;
+  bool     have_pdcp_pdu_number = false;
   for (auto ext_hdr : pdu.hdr.ext_list) {
     switch (ext_hdr.extension_header_type) {
       case gtpu_extension_header_type::pdcp_pdu_number:
@@ -75,17 +83,14 @@ void gtpu_tunnel_pdcp_rx_impl::handle_pdu(gtpu_dissected_pdu&& pdu, const sockad
                            pdu_len);
     }
   }
-  if (!have_pdcp_pdu_number) {
-    logger.log_warning("Incomplete PDU at Xn-U interface: missing PDCP PDU number. pdu_len={} teid={}", pdu_len, teid);
-    // TS 38.300 Sec. 9.2.3.2.3: The SN of forwarded PDCP SDUs is carried in the "PDCP PDU number"
-    // field of the GTP-U extension header.
-    return;
-  }
 
   logger.log_debug(pdu.buf.begin(), pdu.buf.end(), "RX PDU. pdu_len={}", pdu_len);
 
   byte_buffer            rx_sdu      = gtpu_extract_msg(std::move(pdu)); // header is invalidated after extraction.
-  gtpu_pdcp_rx_tpdu_info rx_sdu_info = {std::move(rx_sdu), pdcp_pdu_number};
+  gtpu_pdcp_rx_tpdu_info rx_sdu_info = {
+      std::move(rx_sdu),
+      have_pdcp_pdu_number ? std::optional<uint32_t>{pdcp_pdu_number} : std::nullopt,
+  };
   deliver_sdu(rx_sdu_info);
 }
 

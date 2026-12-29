@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,6 +31,7 @@ make_test_cell_config_pool(const pucch_resource_builder_params& ded_resources   
   auto       sched_req  = sched_config_helper::make_default_sched_cell_configuration_request(cell_params);
   sched_req.ran.init_bwp.pucch.resources                                                 = ded_resources;
   sched_req.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().pucch_resource_common = pucch_resource_common;
+  sched_req.rrm = make_cell_rrm_config(sched_req.ran);
   return std::make_unique<du_cell_config_pool>(expert_cfg, sched_req);
 }
 
@@ -142,10 +144,11 @@ TEST(pucch_collision_manager_test, alloc_fails_if_slot_incompatible_with_resourc
 
   auto        cfg_pool = make_test_cell_config_pool(pucch_resource_builder_params{}, 11, cell_params);
   const auto& cell_cfg = cfg_pool->cell_cfg();
-  const auto& ded_res  = cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated;
+  const auto& ded_res  = cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated.resources;
 
   pucch_collision_manager      col_manager(cell_cfg);
-  cell_slot_resource_allocator slot_alloc(cell_cfg);
+  sched_result_grid            results(sched_result_grid_config{1});
+  cell_slot_resource_allocator slot_alloc(results, 0, cell_cfg);
 
   const slot_point special_slot{subcarrier_spacing::kHz30, 3};
   col_manager.slot_indication(special_slot);
@@ -166,9 +169,10 @@ protected:
     cell_cfg(cfg_pool->cell_cfg()),
     bwp_cfg(cell_cfg.params.ul_cfg_common.init_ul_bwp.generic_params),
     common_res(cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.common),
-    ded_res(cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated),
+    ded_res(cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated.resources),
     col_manager(cell_cfg),
-    slot_alloc(cell_cfg),
+    results(sched_result_grid_config{1}),
+    slot_alloc(results, 0, cell_cfg),
     sl(0, 0)
   {
     col_manager.slot_indication(sl);
@@ -194,6 +198,7 @@ protected:
   const std::vector<pucch_resource>&                                                      ded_res;
 
   pucch_collision_manager      col_manager;
+  sched_result_grid            results;
   cell_slot_resource_allocator slot_alloc;
   slot_point                   sl;
 
@@ -261,30 +266,81 @@ TEST_F(pucch_collision_manager_rg_test, alloc_fails_if_resource_in_use_by_anothe
   ASSERT_EQ(pucch_alloc_failure::RESOURCE_IN_USE, col_manager.alloc(slot_alloc, ded_res[0], other_rnti).error());
 }
 
-TEST_F(pucch_collision_manager_rg_test, alloc_succeeds_if_pucch_collision_is_with_same_rntis_own_resource)
-{
-  // Note: Common Res 0 collides with the first dedicated resource as both start at the edges of the BWP. A UE is
-  // allowed to hold both simultaneously (e.g. common + dedicated HARQ-ACK), since only one is ever transmitted.
-
-  // First common, then dedicated.
-  ASSERT_TRUE(col_manager.alloc(slot_alloc, common_res[0], rnti).has_value());
-  ASSERT_TRUE(col_manager.alloc(slot_alloc, ded_res[0], rnti).has_value());
-
-  run_slot();
-
-  // First dedicated, then common.
-  ASSERT_TRUE(col_manager.alloc(slot_alloc, ded_res[0], rnti).has_value());
-  ASSERT_TRUE(col_manager.alloc(slot_alloc, common_res[0], rnti).has_value());
-}
-
-TEST_F(pucch_collision_manager_rg_test, alloc_fails_if_pucch_collision_is_with_another_rntis_resource)
+TEST_F(pucch_collision_manager_rg_test, dedicated_resources_do_not_collide_with_common_resources)
 {
   static constexpr rnti_t other_rnti = to_rnti(0x4602);
 
-  // Note: Common Res 0 collides with the first dedicated resource as both start at the edges of the BWP.
-  ASSERT_TRUE(col_manager.alloc(slot_alloc, common_res[0], rnti).has_value());
-  ASSERT_FALSE(col_manager.alloc(slot_alloc, ded_res[0], other_rnti).has_value());
-  ASSERT_EQ(pucch_alloc_failure::PUCCH_COLLISION, col_manager.alloc(slot_alloc, ded_res[0], other_rnti).error());
+  for (const auto& cmn : common_res) {
+    ASSERT_TRUE(col_manager.alloc(slot_alloc, cmn, rnti).has_value());
+  }
+  for (const auto& res : ded_res) {
+    ASSERT_TRUE(col_manager.alloc(slot_alloc, res, other_rnti).has_value());
+  }
+}
+
+/// Fixture with PUCCH F0 + F2, where each SR_F2 resource collides with its SR resource.
+class pucch_collision_manager_f0_f2_test : public ::testing::Test
+{
+protected:
+  pucch_collision_manager_f0_f2_test() :
+    cfg_pool(make_test_cell_config_pool(ded_params, 0)),
+    cell_cfg(cfg_pool->cell_cfg()),
+    ded_res(cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated.resources),
+    sr_res(
+        ded_res[cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated.get_sr(pucch_sr_resource_id(0)).res_id.ded_id()]),
+    sr_f2_res(
+        ded_res
+            [cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch.dedicated.get_sr(pucch_sr_resource_id(0)).alt_res_id->ded_id()]),
+    col_manager(cell_cfg),
+    results(sched_result_grid_config{1}),
+    slot_alloc(results, 0, cell_cfg),
+    sl(0, 0)
+  {
+    col_manager.slot_indication(sl);
+    slot_alloc.slot_indication(sl);
+  }
+
+  void run_slot()
+  {
+    ++sl;
+    col_manager.slot_indication(sl);
+    slot_alloc.slot_indication(sl);
+  }
+
+  const pucch_resource_builder_params  ded_params{.f0_or_f1_params = pucch_f0_params{}};
+  std::unique_ptr<du_cell_config_pool> cfg_pool;
+  const cell_configuration&            cell_cfg;
+  const std::vector<pucch_resource>&   ded_res;
+  const pucch_resource&                sr_res;
+  const pucch_resource&                sr_f2_res;
+
+  pucch_collision_manager      col_manager;
+  sched_result_grid            results;
+  cell_slot_resource_allocator slot_alloc;
+  slot_point                   sl;
+
+  static constexpr rnti_t rnti = to_rnti(0x4601);
+};
+
+TEST_F(pucch_collision_manager_f0_f2_test, alloc_succeeds_if_pucch_collision_is_with_same_rntis_own_resource)
+{
+  // A UE is allowed to hold colliding resources simultaneously, since only one is ever transmitted.
+  ASSERT_TRUE(col_manager.alloc(slot_alloc, sr_res, rnti).has_value());
+  ASSERT_TRUE(col_manager.alloc(slot_alloc, sr_f2_res, rnti).has_value());
+
+  run_slot();
+
+  ASSERT_TRUE(col_manager.alloc(slot_alloc, sr_f2_res, rnti).has_value());
+  ASSERT_TRUE(col_manager.alloc(slot_alloc, sr_res, rnti).has_value());
+}
+
+TEST_F(pucch_collision_manager_f0_f2_test, alloc_fails_if_pucch_collision_is_with_another_rntis_resource)
+{
+  static constexpr rnti_t other_rnti = to_rnti(0x4602);
+
+  ASSERT_TRUE(col_manager.alloc(slot_alloc, sr_res, rnti).has_value());
+  ASSERT_FALSE(col_manager.alloc(slot_alloc, sr_f2_res, other_rnti).has_value());
+  ASSERT_EQ(pucch_alloc_failure::PUCCH_COLLISION, col_manager.alloc(slot_alloc, sr_f2_res, other_rnti).error());
 }
 
 TEST_F(pucch_collision_manager_rg_test, free_clears_grants_in_ul_res_grid)

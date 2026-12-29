@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,7 @@
 #include "ocudu/phy/support/rb_allocation.h"
 #include "ocudu/phy/support/re_pattern.h"
 #include "ocudu/phy/support/resource_grid_writer.h"
+#include "ocudu/phy/upper/dmrs_mapping.h"
 #include "ocudu/ran/dmrs/dmrs.h"
 #include "ocudu/ran/pdsch/pdsch_context.h"
 #include "ocudu/ran/precoding_beamforming_configuration.h"
@@ -122,6 +124,10 @@ public:
     bool n_scid;
     /// Number of DMRS CDM groups without data.
     unsigned nof_cdm_groups_without_data;
+    /// \brief DM-RS ports used by the transmission, as per TS38.212 Tables 7.3.1.2.2-1 to 7.3.1.2.2-4.
+    ///
+    /// The number of selected ports must be equal to the number of layers of the precoding configuration.
+    dmrs_port_mask dmrs_ports;
     /// Frequency domain allocation.
     rb_allocation freq_alloc;
     /// Time domain allocation start symbol index (0...12).
@@ -136,7 +142,7 @@ public:
     // ...
     /// \brief Transport block size for limited buffer rate match.
     ///
-    /// Parameter \f$TBS_{LBRM}\f$ from 3GPP TS38.212 Section 5.4.2.1, for computing the size of the circular buffer.
+    /// Parameter \f$TBS_{LBRM}\f$ from TS38.212 Section 5.4.2.1, for computing the size of the circular buffer.
     /// \remark Use <tt> tbs_lbrm_default </tt> for maximum length.
     /// \remark Zero is reserved.
     units::bytes tbs_lbrm;
@@ -183,7 +189,7 @@ public:
 
   /// \brief Validates PDSCH processor configuration parameters.
   /// \return A success if the parameters contained in \c pdu are supported, an error message otherwise.
-  virtual error_type<std::string> is_valid(const pdsch_processor::pdu_t& pdu) const = 0;
+  virtual error_type<std::string> is_valid(const pdsch_processor::pdu_t& pdu, unsigned cell_bandwidth_prbs) const = 0;
 };
 
 } // namespace ocudu

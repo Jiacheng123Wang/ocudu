@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -28,6 +29,7 @@ add_library(ocudu_upper_phy
         upper_phy_error_handler_impl.cpp
         upper_phy_factories.cpp
         upper_phy_impl.cpp
+        upper_phy_operation_controller_impl.cpp
         upper_phy_rx_results_notifier_wrapper.cpp
         upper_phy_rx_symbol_handler_impl.cpp)
 target_link_libraries(ocudu_upper_phy

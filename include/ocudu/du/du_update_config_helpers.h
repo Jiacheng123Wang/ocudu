@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,9 +26,11 @@ namespace config_helpers {
 ///
 /// \param user_params parameters passed by the user for the generation the PUCCH resource list.
 /// \param bwp_size size of the BWP in RBs.
+/// \param dedicated_pucch_rb_start Number of PRBs at each BWP edge reserved before the dedicated PUCCH resources.
 /// \return The largest (internal) BWP PRB interval without PUCCH resources.
 prb_interval find_largest_prb_interval_without_pucch(const pucch_resource_builder_params& user_params,
-                                                     unsigned                             bwp_size);
+                                                     unsigned                             bwp_size,
+                                                     unsigned                             dedicated_pucch_rb_start);
 
 /// \brief Compute the PRACH frequency start as a function of the PUCCH guardbands.
 ///
@@ -36,10 +39,13 @@ prb_interval find_largest_prb_interval_without_pucch(const pucch_resource_builde
 ///
 /// \param user_params parameters passed by the user for the generation the PUCCH resource list.
 /// \param bwp_size size of the BWP in RBs.
-/// \param is_long_prach whether the PRACH uses long preambles.
+/// \param dedicated_pucch_rb_start Number of PRBs at each BWP edge reserved before the dedicated PUCCH resources.
+/// \param nof_prach_guardband_rbs Number of RBs the scheduler reserves as guardband on each side of the PRACH.
 /// \return PRACH frequency start.
-unsigned
-compute_prach_frequency_start(const pucch_resource_builder_params& user_params, unsigned bwp_size, bool is_long_prach);
+unsigned compute_prach_frequency_start(const pucch_resource_builder_params& user_params,
+                                       unsigned                             bwp_size,
+                                       unsigned                             dedicated_pucch_rb_start,
+                                       unsigned                             nof_prach_guardband_rbs);
 
 /// \brief Compute the number of PUCCH resources that are used for SR and CSI.
 ///

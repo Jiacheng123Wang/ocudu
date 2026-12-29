@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -144,6 +145,17 @@ static YAML::Node build_cu_cp_mobility_ncells_section(const cu_cp_unit_neighbor_
   return node;
 }
 
+static YAML::Node build_cu_cp_mobility_eutra_cells_section(const cu_cp_unit_eutra_cell_config_item& config)
+{
+  YAML::Node node;
+
+  node["eutra_cell_id"] = config.eutra_cell_id;
+  node["dl_earfcn"]     = config.dl_earfcn;
+  node["band"]          = config.band;
+
+  return node;
+}
+
 static YAML::Node build_cu_cp_mobility_cells_section(const cu_cp_unit_cell_config_item& config)
 {
   YAML::Node node;
@@ -195,6 +207,11 @@ static YAML::Node build_cu_cp_mobility_cells_section(const cu_cp_unit_cell_confi
 
   for (const auto& ncell : config.ncells) {
     node["ncells"].push_back(build_cu_cp_mobility_ncells_section(ncell));
+  }
+  for (const auto& eutra_ncell : config.eutra_ncells) {
+    YAML::Node eutra_ncell_node;
+    eutra_ncell_node["eutra_cell_id"] = eutra_ncell.eutra_cell_id;
+    node["eutra_ncells"].push_back(eutra_ncell_node);
   }
 
   return node;
@@ -338,6 +355,9 @@ static YAML::Node build_cu_cp_mobility_section(const cu_cp_unit_mobility_config&
   for (const auto& cell : config.cells) {
     node["cells"].push_back(build_cu_cp_mobility_cells_section(cell));
   }
+  for (const auto& eutra_cell : config.eutra_cells) {
+    node["eutra_cells"].push_back(build_cu_cp_mobility_eutra_cells_section(eutra_cell));
+  }
   for (const auto& report : config.report_configs) {
     node["report_configs"].push_back(build_cu_cp_mobility_report_section(report));
   }
@@ -352,10 +372,7 @@ static YAML::Node build_cu_cp_rrc_section(const cu_cp_unit_rrc_config& config)
   node["force_reestablishment_fallback"] = config.force_reestablishment_fallback;
   node["force_resume_fallback"]          = config.force_resume_fallback;
   node["rrc_procedure_guard_time_ms"]    = config.rrc_procedure_guard_time_ms;
-  /// Only set rrc_reject_wait_time_s when provided.
-  if (config.rrc_reject_wait_time_s.has_value()) {
-    node["rrc_reject_wait_time_s"] = config.rrc_reject_wait_time_s.value();
-  }
+  node["rrc_reject_wait_time_s"]         = config.rrc_reject_wait_time_s;
 
   return node;
 }
@@ -393,7 +410,8 @@ static void fill_cu_cp_section(YAML::Node node, const cu_cp_unit_config& config)
   if (!config.xnap_config.gateways.empty()) {
     node["xnap"] = build_cu_cp_xnap_section(config.xnap_config);
   }
-  node["mobility"] = build_cu_cp_mobility_section(config.mobility_config);
+  node["mobility"]                = build_cu_cp_mobility_section(config.mobility_config);
+  node["eps_fallback"]["enabled"] = config.eps_fallback_config.enabled;
   for (const auto& cell_mapping : config.ntn_location_mapping) {
     node["ntn_location_mapping"].push_back(build_cu_cp_ntn_location_mapping_section(cell_mapping));
   }
@@ -466,11 +484,12 @@ static void fill_cu_cp_am_section(YAML::Node node, const cu_cp_unit_rlc_am_confi
     tx_node["queue-size"]         = config.tx.queue_size;
   }
   {
-    YAML::Node rx_node           = node["rx"];
-    rx_node["sn"]                = config.rx.sn_field_length;
-    rx_node["t-reassembly"]      = config.rx.t_reassembly;
-    rx_node["t-status-prohibit"] = config.rx.t_status_prohibit;
-    rx_node["max_sn_per_status"] = config.rx.max_sn_per_status;
+    YAML::Node rx_node                 = node["rx"];
+    rx_node["sn"]                      = config.rx.sn_field_length;
+    rx_node["t-reassembly"]            = config.rx.t_reassembly;
+    rx_node["t-status-prohibit"]       = config.rx.t_status_prohibit;
+    rx_node["max_sn_per_status"]       = config.rx.max_sn_per_status;
+    rx_node["max_nof_stored_segments"] = config.rx.max_nof_stored_segments;
   }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -44,10 +45,6 @@ struct cu_cp_inter_cu_handover_request {
   byte_buffer                                                           rrc_handover_preparation_information;
   std::optional<location_report_request>                                location_report_request_type;
   bool                                                                  is_conditional_handover = false;
-  /// Source DRB-to-QoS-flow mapping, when known (TS 38.413 Section 9.3.1.29 for NG, TS 38.423 Section 9.2.1.17 for
-  /// Xn). Used to prefer the source's DRB ID at the target during admission, since DRB IDs are otherwise allocated
-  /// independently by each RAN node.
-  std::vector<cu_cp_pdu_session_res_info_item> pdu_session_res_info_list;
 
   void from_ngap_handover_request(const ngap_handover_request& ng_handover_request)
   {
@@ -64,7 +61,22 @@ struct cu_cp_inter_cu_handover_request {
     rrc_handover_preparation_information =
         ng_handover_request.source_to_target_transparent_container.rrc_container.copy();
     location_report_request_type = ng_handover_request.location_report_request_type;
-    pdu_session_res_info_list    = ng_handover_request.source_to_target_transparent_container.pdu_session_res_info_list;
+    // Fold the forwarding proposal of the source into the PDU sessions, so that both handover types report it in the
+    // same place (TS 38.413 Section 9.3.1.29). The AMF may leave out a PDU session the source reported, so only the
+    // sessions to set up are filled.
+    for (const auto& pdu_session_res_info :
+         ng_handover_request.source_to_target_transparent_container.pdu_session_res_info_list) {
+      if (not pdu_session_res_setup_list.contains(pdu_session_res_info.pdu_session_id)) {
+        continue;
+      }
+      cu_cp_data_forwarding_info_from_source forwarding_info;
+      for (const auto& qos_flow_info : pdu_session_res_info.qos_flow_info_list) {
+        forwarding_info.qos_flows_to_be_forwarded.push_back({qos_flow_info.qos_flow_id, qos_flow_info.dl_forwarding});
+      }
+      forwarding_info.drbs_to_qos_flows_map_list = pdu_session_res_info.drbs_to_qos_flows_map_list;
+      pdu_session_res_setup_list[pdu_session_res_info.pdu_session_id].data_forwarding_info_from_source =
+          std::move(forwarding_info);
+    }
 
     // Fill NG handover specific fields.
     handov_type                            = ng_handover_request.handov_type;
@@ -94,7 +106,10 @@ struct cu_cp_inter_cu_handover_request {
     rrc_handover_preparation_information =
         xnap_request.ue_context_info_ho_request.rrc_handover_preparation_information.copy();
     location_report_request_type = xnap_request.ue_context_info_ho_request.location_report_info;
-    pdu_session_res_info_list    = xnap_request.ue_context_info_ho_request.pdu_session_res_info_list;
+    // Over Xn the source forwards straight to the target, without a 5GC in the path.
+    for (auto& pdu_session_res_setup_item : pdu_session_res_setup_list) {
+      pdu_session_res_setup_item.direct_forwarding_path_available = true;
+    }
 
     // Fill XNAP handover specific fields.
     amf_ue_id               = xnap_request.ue_context_info_ho_request.amf_ue_id;
@@ -148,6 +163,9 @@ private:
   f1ap_ue_context_setup_request            ue_context_setup_request;
   e1ap_bearer_context_modification_request bearer_context_modification_request;
   rrc_reconfiguration_procedure_request    rrc_reconfig_args;
+
+  // Measurement configuration of the UE at the source, from the AS-Config.
+  std::optional<rrc_meas_cfg> source_meas_cfg;
 
   // (sub-)routine results.
   std::optional<rrc_meas_cfg>               meas_cfg;

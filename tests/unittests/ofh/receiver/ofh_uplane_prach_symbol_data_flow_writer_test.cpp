@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "../../../../lib/ofh/receiver/ofh_uplane_prach_symbol_data_flow_writer.h"
@@ -6,11 +7,61 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ofh/serdes/ofh_uplane_message_decoder_properties.h"
+#include "ocudu/phy/support/support_factories.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
 using namespace ofh;
 using namespace ofh::testing;
+
+namespace {
+
+/// PRACH buffer with several time-domain occasions that records the occasions of the last writable symbol requested.
+class prach_buffer_occasion_spy : public prach_buffer
+{
+  static_vector<cbf16_t, prach_constants::SHORT_SEQUENCE_LENGTH> buffer;
+
+public:
+  static constexpr unsigned nof_td_occasions = 2;
+
+  unsigned last_td_occasion = std::numeric_limits<unsigned>::max();
+  unsigned last_fd_occasion = std::numeric_limits<unsigned>::max();
+
+  prach_buffer_occasion_spy() : buffer(prach_constants::SHORT_SEQUENCE_LENGTH) {}
+
+  unsigned get_max_nof_ports() const override { return 1; }
+
+  unsigned get_max_nof_td_occasions() const override { return nof_td_occasions; }
+
+  unsigned get_max_nof_fd_occasions() const override { return 1; }
+
+  unsigned get_max_nof_symbols() const override { return prach_constants::SHORT_SEQUENCE_MAX_NOF_SYMBOLS; }
+
+  unsigned get_sequence_length() const override { return buffer.size(); }
+
+  span<const cbf16_t> get_buffer() const override { return buffer; }
+
+  unsigned get_symbol_offset(unsigned, unsigned, unsigned, unsigned) const override { return 0; }
+
+  span<cbf16_t> get_symbol(unsigned, unsigned i_td_occasion, unsigned i_fd_occasion, unsigned) override
+  {
+    last_td_occasion = i_td_occasion;
+    last_fd_occasion = i_fd_occasion;
+    return buffer;
+  }
+
+  span<const cbf16_t> get_symbol(unsigned, unsigned, unsigned, unsigned) const override { return buffer; }
+};
+
+/// Creates a pool holding one PRACH buffer of the given format, with one port and one occasion.
+std::unique_ptr<prach_buffer_pool> create_single_occasion_prach_buffer_pool(prach_format_type format)
+{
+  std::vector<std::unique_ptr<prach_buffer>> buffers;
+  buffers.push_back(is_long_preamble(format) ? create_prach_buffer_long(1, 1) : create_prach_buffer_short(1, 1, 1));
+  return std::make_unique<prach_buffer_pool>(buffers);
+}
+
+} // namespace
 
 class ofh_uplane_prach_symbol_data_flow_writer_fixture : public ::testing::TestWithParam<prach_format_type>
 {
@@ -26,30 +77,58 @@ protected:
   uplane_message_decoder_results                        results;
   std::shared_ptr<prach_context_repository>             repo = std::make_shared<prach_context_repository>(1);
   uplane_prach_symbol_data_flow_writer                  writer;
+  /// PRACH buffer of the context stored in the repository.
+  shared_prach_buffer stored_buffer;
+
+  /// Stores a context with a buffer from the given pool, requesting the given symbols.
+  void add_context(prach_buffer_pool& pool, unsigned start_symbol, unsigned nof_symbols_)
+  {
+    // Release the previous buffer first, as the pool holds a single one.
+    stored_buffer = {};
+    stored_buffer = pool.get();
+    repo->add(buffer_context,
+              stored_buffer.clone(),
+              ocudulog::fetch_basic_logger("TEST"),
+              make_prach_occasion_mappings(start_symbol, nof_symbols_));
+    repo->process_pending_contexts();
+  }
+
+  /// Returns the REs of the given symbol of the stored PRACH buffer that hold received data.
+  bounded_bitset<prach_constants::LONG_SEQUENCE_LENGTH> get_written_res(unsigned i_symbol) const
+  {
+    span<const cbf16_t>                                   symbol = stored_buffer->get_symbol(0, 0, 0, i_symbol);
+    bounded_bitset<prach_constants::LONG_SEQUENCE_LENGTH> written(symbol.size());
+    for (unsigned i_re = 0, e = symbol.size(); i_re != e; ++i_re) {
+      if (symbol[i_re] != cbf16_t(0, 0)) {
+        written.set(i_re);
+      }
+    }
+    return written;
+  }
 
 public:
   ofh_uplane_prach_symbol_data_flow_writer_fixture() :
     slot(0, 0, 1),
-    prach_pool(create_prach_buffer_pool(format)),
+    prach_pool(create_single_occasion_prach_buffer_pool(format)),
     preamble_length(is_long_preamble(format) ? 839 : 139),
     nof_symbols(get_preamble_duration(format) == 0 ? 1U : get_preamble_duration(format)),
     writer(prach_eaxc, 0, ocudulog::fetch_basic_logger("TEST"), repo)
   {
-    buffer_context.slot   = slot;
-    buffer_context.format = format;
-    buffer_context.ports.push_back(0);
-    buffer_context.nof_td_occasions = 1;
-    buffer_context.nof_fd_occasions = 1;
-    buffer_context.pusch_scs        = ocudu::subcarrier_spacing::kHz30;
-    buffer_context.start_symbol     = 0;
+    buffer_context = prach_buffer_context{.ports            = {0},
+                                          .slot             = slot,
+                                          .start_symbol     = 0,
+                                          .format           = format,
+                                          .nof_td_occasions = 1,
+                                          .nof_fd_occasions = 1,
+                                          .pusch_scs        = ocudu::subcarrier_spacing::kHz30};
 
-    repo->add(buffer_context, prach_pool->get(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-    repo->process_pending_contexts();
+    add_context(*prach_pool, 0, nof_symbols);
 
+    // Received samples are non-zero, so that the written REs stand out in the zeroed PRACH buffer.
     results.params.slot      = slot;
     results.params.symbol_id = 0;
     auto& section            = results.sections.emplace_back();
-    section.iq_samples.resize(MAX_NOF_SUBCARRIERS);
+    section.iq_samples.resize(MAX_NOF_SUBCARRIERS, cbf16_t(1, 1));
   }
 };
 
@@ -61,23 +140,18 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, empty_context_does_not_
 {
   repo->clear(slot);
 
-  writer.write_to_prach_buffer(prach_eaxc[0], results);
-
-  ASSERT_TRUE(repo->get(slot).empty());
+  ASSERT_FALSE(writer.write_to_prach_buffer(prach_eaxc[0], results));
+  ASSERT_TRUE(get_written_res(0).none());
 }
 
 TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, no_eaxc_found_does_not_write)
 {
   unsigned eaxc = 0;
 
-  const prach_context& context = repo->get(slot);
-
   writer.write_to_prach_buffer(eaxc, results);
 
-  ASSERT_FALSE(context.empty());
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.none(); }));
+    ASSERT_TRUE(get_written_res(i).none()) << "symbol=" << i;
   }
 }
 
@@ -89,12 +163,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_outside_pr
 
   writer.write_to_prach_buffer(prach_eaxc[0], results);
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.none(); }));
+    ASSERT_TRUE(get_written_res(i).none()) << "symbol=" << i;
   }
 }
 
@@ -104,8 +174,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_before_pra
   buffer_context.pusch_scs = subcarrier_spacing::kHz60;
   buffer_context.format    = prach_format_type::zero;
   unsigned nof_symbols_    = 1U;
-  repo->add(buffer_context, prach_pool->get(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-  repo->process_pending_contexts();
+  custom_prach_pool        = create_single_occasion_prach_buffer_pool(buffer_context.format);
+  add_context(*custom_prach_pool, 0, nof_symbols_);
 
   auto& section     = results.sections.back();
   section.nof_prbs  = 11;
@@ -113,12 +183,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_before_pra
 
   writer.write_to_prach_buffer(prach_eaxc[0], results);
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols_; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.none(); }));
+    ASSERT_TRUE(get_written_res(i).none()) << "symbol=" << i;
   }
 }
 
@@ -128,8 +194,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, prbs_at_the_beginning_w
   buffer_context.pusch_scs = subcarrier_spacing::kHz60;
   buffer_context.format    = prach_format_type::zero;
   unsigned nof_symbols_    = 1U;
-  repo->add(buffer_context, prach_pool->get(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-  repo->process_pending_contexts();
+  custom_prach_pool        = create_single_occasion_prach_buffer_pool(buffer_context.format);
+  add_context(*custom_prach_pool, 0, nof_symbols_);
 
   auto& section     = results.sections.back();
   section.nof_prbs  = 1;
@@ -137,12 +203,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, prbs_at_the_beginning_w
 
   writer.write_to_prach_buffer(prach_eaxc[0], results);
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols_; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.all(0, 10); }));
+    ASSERT_TRUE(get_written_res(i).all(0, 10)) << "symbol=" << i;
   }
 }
 
@@ -154,11 +216,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, 60kHz_long_format_one_m
   preamble_length          = 839;
   nof_symbols              = 1U;
 
-  custom_prach_pool = create_prach_buffer_pool(nof_symbols, buffer_context.format);
-  auto buffer       = custom_prach_pool->get();
-
-  repo->add(buffer_context, buffer.clone(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-  repo->process_pending_contexts();
+  custom_prach_pool = create_single_occasion_prach_buffer_pool(buffer_context.format);
+  add_context(*custom_prach_pool, 0, nof_symbols);
 
   auto& section     = results.sections.back();
   section.nof_prbs  = 81;
@@ -166,11 +225,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, 60kHz_long_format_one_m
 
   writer.write_to_prach_buffer(prach_eaxc[0], results);
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.all(); }));
+    ASSERT_TRUE(get_written_res(i).all()) << "symbol=" << i;
   }
 }
 
@@ -182,10 +238,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, 60kHz_long_format_one_m
   preamble_length          = 839;
   nof_symbols              = 1U;
 
-  custom_prach_pool = create_prach_buffer_pool(nof_symbols, buffer_context.format);
-
-  repo->add(buffer_context, custom_prach_pool->get(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-  repo->process_pending_contexts();
+  custom_prach_pool = create_single_occasion_prach_buffer_pool(buffer_context.format);
+  add_context(*custom_prach_pool, 0, nof_symbols);
 
   auto& section     = results.sections.back();
   section.nof_prbs  = 96;
@@ -193,12 +247,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, 60kHz_long_format_one_m
 
   writer.write_to_prach_buffer(prach_eaxc[0], results);
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.all(); }));
+    ASSERT_TRUE(get_written_res(i).all()) << "symbol=" << i;
   }
 }
 
@@ -213,12 +263,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_in_one_pac
     writer.write_to_prach_buffer(prach_eaxc[0], results);
   }
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.all(); }));
+    ASSERT_TRUE(get_written_res(i).all()) << "symbol=" << i;
   }
 }
 
@@ -226,13 +272,9 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_with_start
 {
   repo->clear(slot);
 
-  custom_prach_pool = create_prach_buffer_pool(nof_symbols, format);
-  auto buffer       = custom_prach_pool->get();
-
   // Offset the start symbol.
   buffer_context.start_symbol = 2;
-  repo->add(buffer_context, buffer.clone(), ocudulog::fetch_basic_logger("TEST"), std::nullopt);
-  repo->process_pending_contexts();
+  add_context(*prach_pool, buffer_context.start_symbol, nof_symbols);
 
   auto& section     = results.sections.back();
   section.nof_prbs  = (format == prach_format_type::zero) ? 72 : 12;
@@ -242,14 +284,9 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, decoded_prbs_with_start
     results.params.symbol_id = symbol_id + buffer_context.start_symbol;
     writer.write_to_prach_buffer(prach_eaxc[0], results);
   }
-  ASSERT_TRUE(static_cast<prach_buffer_dummy&>(*buffer).correct_symbols_requested());
-
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
 
   for (unsigned i = 0; i != nof_symbols; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [](const auto& port) { return port.all(); }));
+    ASSERT_TRUE(get_written_res(i).all()) << "symbol=" << i;
   }
 }
 
@@ -267,14 +304,8 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, prach_in_three_message_
     writer.write_to_prach_buffer(prach_eaxc[0], results_cp);
   }
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols_; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [&](const auto& port) {
-      return port.all(0, (format == prach_format_type::zero) ? 286U : 45U);
-    }));
+    ASSERT_TRUE(get_written_res(i).all(0, (format == prach_format_type::zero) ? 286U : 45U)) << "symbol=" << i;
   }
 }
 
@@ -292,15 +323,10 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, prach_in_three_message_
     writer.write_to_prach_buffer(prach_eaxc[0], results_cp);
   }
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols_; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [&](const auto& port) {
-      return port.all((format == prach_format_type::zero) ? 287U : 46U,
-                      (format == prach_format_type::zero) ? 574U : 93U);
-    }));
+    ASSERT_TRUE(get_written_res(i).all((format == prach_format_type::zero) ? 287U : 46U,
+                                       (format == prach_format_type::zero) ? 574U : 93U))
+        << "symbol=" << i;
   }
 }
 
@@ -318,14 +344,125 @@ TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, prach_in_three_message_
     writer.write_to_prach_buffer(prach_eaxc[0], results_cp);
   }
 
-  const prach_context& context = repo->get(slot);
-  ASSERT_FALSE(context.empty());
-
   for (unsigned i = 0; i != nof_symbols_; ++i) {
-    const auto& sym_data = context.get_symbol_re_written(i);
-    ASSERT_TRUE(std::all_of(sym_data.begin(), sym_data.end(), [&](const auto& port) {
-      return port.all((format == prach_format_type::zero) ? 575U : 94U,
-                      (format == prach_format_type::zero) ? 838U : 138U);
-    }));
+    ASSERT_TRUE(get_written_res(i).all((format == prach_format_type::zero) ? 575U : 94U,
+                                       (format == prach_format_type::zero) ? 838U : 138U))
+        << "symbol=" << i;
   }
+}
+
+TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, symbol_outside_of_prach_occasion_does_not_write)
+{
+  repo->clear(slot);
+
+  // Start the PRACH occasion after the first symbol of the slot, so that symbols on both sides of it are valid
+  // User-Plane symbol indices.
+  buffer_context.start_symbol = 1;
+  add_context(*prach_pool, buffer_context.start_symbol, nof_symbols);
+
+  auto& section     = results.sections.back();
+  section.nof_prbs  = (format == prach_format_type::zero) ? 72 : 12;
+  section.start_prb = 0;
+
+  // The symbol right after the PRACH occasion is outside of it for every format.
+  std::vector<unsigned> invalid_symbols = {buffer_context.start_symbol + nof_symbols};
+  // For short preambles, so is the symbol before the occasion. For long preambles, some RUs always set the symbol index
+  // to zero, so that symbol is accepted.
+  if (!is_long_preamble(format)) {
+    invalid_symbols.push_back(buffer_context.start_symbol - 1);
+  }
+
+  for (unsigned symbol_id : invalid_symbols) {
+    results.params.symbol_id = symbol_id;
+    ASSERT_FALSE(writer.write_to_prach_buffer(prach_eaxc[0], results)) << "symbol=" << symbol_id;
+  }
+
+  for (unsigned i = 0; i != nof_symbols; ++i) {
+    ASSERT_TRUE(get_written_res(i).none()) << "symbol=" << i;
+  }
+}
+
+TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, long_preamble_symbol_zero_is_written_to_first_symbol)
+{
+  if (!is_long_preamble(format)) {
+    GTEST_SKIP() << "Only RUs sending long preambles set the symbol index to zero";
+  }
+
+  repo->clear(slot);
+
+  buffer_context.start_symbol = 1;
+  add_context(*prach_pool, buffer_context.start_symbol, nof_symbols);
+
+  auto& section            = results.sections.back();
+  section.nof_prbs         = 72;
+  section.start_prb        = 0;
+  results.params.symbol_id = 0;
+  ASSERT_TRUE(writer.write_to_prach_buffer(prach_eaxc[0], results));
+
+  ASSERT_TRUE(get_written_res(0).all());
+}
+
+TEST_P(ofh_uplane_prach_symbol_data_flow_writer_fixture, write_not_fitting_the_stored_context_does_not_write)
+{
+  static_vector<cbf16_t, prach_constants::LONG_SEQUENCE_LENGTH> samples(preamble_length, cbf16_t(1, 1));
+
+  // The PRACH buffer of the slot is popped, as the closed reception window handler does, before the write.
+  repo->clear(slot);
+  ASSERT_FALSE(repo->write_iq(slot, 0, 0, 0, samples));
+
+  add_context(*prach_pool, 0, nof_symbols);
+  const unsigned nof_ports = repo->get_reception_info(slot).nof_ports;
+
+  // Port that does not fit in the PRACH buffer.
+  ASSERT_FALSE(repo->write_iq(slot, nof_ports, 0, 0, samples));
+
+  // IQ data that does not fit in the PRACH symbol from the given start RE.
+  ASSERT_FALSE(repo->write_iq(slot, 0, 0, 1, samples));
+
+  for (unsigned i = 0; i != nof_symbols; ++i) {
+    ASSERT_TRUE(get_written_res(i).none()) << "symbol=" << i;
+  }
+}
+
+TEST(ofh_uplane_prach_symbol_data_flow_writer, short_preamble_symbol_is_written_to_its_td_occasion)
+{
+  std::vector<std::unique_ptr<prach_buffer>> buffers;
+  auto                                       spy_ptr = std::make_unique<prach_buffer_occasion_spy>();
+  prach_buffer_occasion_spy&                 spy     = *spy_ptr;
+  buffers.push_back(std::move(spy_ptr));
+  // The pool outlives the repository, which holds one of its buffers.
+  prach_buffer_pool pool(buffers);
+
+  const static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC> prach_eaxc = {4};
+  const slot_point                                      slot(0, 0, 1);
+  auto                                                  repo = std::make_shared<prach_context_repository>(1);
+  uplane_prach_symbol_data_flow_writer writer(prach_eaxc, 0, ocudulog::fetch_basic_logger("TEST"), repo);
+
+  const prach_buffer_context buffer_context{.ports            = {0},
+                                            .slot             = slot,
+                                            .start_symbol     = 0,
+                                            .format           = prach_format_type::A1,
+                                            .nof_td_occasions = prach_buffer_occasion_spy::nof_td_occasions,
+                                            .nof_fd_occasions = 1,
+                                            .pusch_scs        = subcarrier_spacing::kHz30};
+  repo->add(buffer_context, pool.get(), ocudulog::fetch_basic_logger("TEST"), make_prach_occasion_mappings(0, 2, 2, 2));
+  repo->process_pending_contexts();
+
+  uplane_message_decoder_results results;
+  results.params.slot      = slot;
+  results.params.symbol_id = 0;
+  auto& section            = results.sections.emplace_back();
+  section.iq_samples.resize(MAX_NOF_SUBCARRIERS);
+  section.nof_prbs  = 12;
+  section.start_prb = 0;
+
+  ASSERT_TRUE(writer.write_to_prach_buffer(prach_eaxc[0], results));
+  ASSERT_EQ(spy.last_td_occasion, 0);
+  ASSERT_EQ(spy.last_fd_occasion, 0);
+
+  // Format A1 occupies two symbols per occasion, so symbol 2 is the first symbol of occasion 1.
+  results.params.symbol_id = 2;
+  ASSERT_TRUE(writer.write_to_prach_buffer(prach_eaxc[0], results));
+  ASSERT_EQ(spy.last_td_occasion, 1);
+  ASSERT_EQ(spy.last_fd_occasion, 0);
 }

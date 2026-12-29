@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,7 +19,7 @@
 #include "ocudu/pcap/rlc_pcap.h"
 #include "ocudu/ran/gnb_du_id.h"
 #include "ocudu/rlc/rlc_metrics.h"
-#include "ocudu/rlc/rlc_window_seg_pools.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
 #include <map>
 #include <optional>
@@ -28,6 +29,7 @@ namespace ocudu {
 class timer_manager;
 class mac_metrics_notifier;
 class scheduler_metrics_notifier;
+class phy_cell_operation_controller;
 
 namespace ocudu_ntn {
 class ntn_doppler_compensation_handler;
@@ -62,6 +64,8 @@ struct du_manager_params {
     /// Whether a failed F1-C TNL connection is retried indefinitely on startup, instead of closing the application
     /// after a single attempt. The reconnection that follows a lost F1-C connection is retried either way.
     bool retry_tnl_connection = false;
+    /// Time to wait for the CU-CP response to an F1 Setup Request.
+    std::chrono::milliseconds f1_setup_response_timeout{3000};
   };
 
   struct f1u_config_params {
@@ -83,12 +87,18 @@ struct du_manager_params {
     std::size_t                                  srb_rx_window_seg_pool_size = rlc_srb_rx_window_seg_pool_size;
     std::size_t                                  srb_tx_window_seg_size      = rlc_srb_tx_window_seg_size;
     std::size_t                                  srb_tx_window_seg_pool_size = rlc_srb_tx_window_seg_pool_size;
+    std::size_t                                  pdu_recycler_size           = rlc_pdu_recycler_size;
   };
 
   struct mac_config_params {
     /// Interface to configure the MAC layer.
     mac_manager&            mgr;
     scheduler_expert_config sched_cfg;
+    /// \brief Per-cell PHY operation controllers, indexed by du_cell_index: exactly one non-null entry per cell.
+    ///
+    /// Forwarded by du_setup_procedure into mac_cell_creation_request.phy_cell_op_controller when adding cells, so
+    /// MAC cell start/stop drives the PHY operation controller. The setup aborts when a cell has no controller.
+    std::vector<phy_cell_operation_controller*> phy_cell_op_controllers;
   };
 
   struct metrics_config_params {

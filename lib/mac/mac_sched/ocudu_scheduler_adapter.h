@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "../mac_ctrl/mac_scheduler_configurator.h"
 #include "../rnti_manager.h"
+#include "cg_dtx_detector.h"
 #include "mac_rach_handler.h"
 #include "mac_scheduler_adapter.h"
 #include "positioning_handler.h"
@@ -72,6 +74,8 @@ public:
 
   void handle_ul_ta_report_indication(const mac_ta_report_ce_info& ta_report) override;
 
+  void handle_cg_confirmation_indication(const mac_cg_confirmation_ce_info& cg_conf) override;
+
   void handle_crnti_ce_indication(du_ue_index_t old_ue_index, du_cell_index_t cell_index) override;
 
   std::optional<rnti_t> handle_msga_ccch_sdu(du_cell_index_t        cell_index,
@@ -85,7 +89,7 @@ public:
 
   void handle_paging_information(const paging_information& msg) override;
 
-  const sched_result& slot_indication(slot_point_extended slot_tx, du_cell_index_t cell_idx) override;
+  sched_slot_result_reader slot_indication(slot_point_extended slot_tx, du_cell_index_t cell_idx) override;
 
   void handle_error_indication(slot_point                         slot_tx,
                                du_cell_index_t                    cell_idx,
@@ -132,6 +136,8 @@ private:
   private:
     const du_cell_index_t    cell_idx = INVALID_DU_CELL_INDEX;
     ocudu_scheduler_adapter& parent;
+    /// Detector of configured grant PUSCH DTXs, or nullptr if the cell has no configured grants.
+    const cg_dtx_detector* cg_dtx;
 
     // Handler of RACH indications for this cell.
     mac_cell_rach_handler_impl& rach_handler;
@@ -152,7 +158,11 @@ private:
   rnti_manager& rnti_mng;
 
   /// Detector of UE RLFs.
-  rlf_detector            rlf_handler;
+  rlf_detector rlf_handler;
+  /// Detector of configured grant PUSCH DTXs, or nullptr if no cell has configured grants.
+  std::unique_ptr<cg_dtx_detector> cg_dtx;
+  /// SINR threshold, in dB, below which a CRC KO of a configured grant PUSCH is a DTX.
+  const float             cg_pusch_sinr_threshold_dB;
   task_executor&          ctrl_exec;
   timer_manager&          timers;
   ocudulog::basic_logger& logger;

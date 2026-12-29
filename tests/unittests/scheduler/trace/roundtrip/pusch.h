@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,15 +20,17 @@ struct test_values<vrb_alloc> {
   static std::vector<vrb_alloc> get()
   {
     constexpr uint16_t max_vrb = std::numeric_limits<uint16_t>::max();
-    rbg_bitmap         rbgs(4);
-    rbgs.from_uint64(0b1001);
-    return {vrb_alloc(vrb_interval{0, 0}), vrb_alloc(vrb_interval{0, max_vrb}), vrb_alloc(rbgs)};
+    vrb_bitmap         vrbs(MAX_NOF_PRBS);
+    vrbs.set(0);
+    vrbs.fill(70, 140);
+    vrbs.set(MAX_NOF_PRBS - 1);
+    return {vrb_alloc(vrb_interval{0, 0}), vrb_alloc(vrb_interval{0, max_vrb}), vrb_alloc(vrbs)};
   }
 };
 
 // The wire carries intra_slot_freq_hopping and pusch_second_hop_prb together, as the optional
 // fbs::VrbAlloc::vrb_second_hop_start, and only for a type-1 (contiguous VRB) allocation -- intra-slot frequency
-// hopping is only defined for resource allocation type 1, as per TS38.214 Section 6.3. Hence both are compare-only:
+// hopping is only defined for resource allocation type 1, as per TS 38.214 Section 6.3. Hence both are compare-only:
 // a sweep would set each in isolation (a second hop PRB with hopping disabled is not encoded) and would carry
 // hopping enabled forward into the type-0 instance test_values<vrb_alloc> ends on. test_values<pusch_information>
 // below appends the valid combinations instead.
@@ -54,7 +57,7 @@ struct test_values<pusch_information> {
   static std::vector<pusch_information> get()
   {
     pusch_information base{};
-    base.bwp_cfg                          = &test_helper::make_test_schedtrace_cell_cfg().init_ul_bwp;
+    base.bwp_cfg                          = &test_helper::make_test_schedtrace_cell_cfg().init_ul_bwp.generic_params;
     std::vector<pusch_information> values = field_variations_from(base);
 
     // Intra-slot frequency hopping, at both extremes of the second hop PRB the wire can represent. Type-1 only, see
@@ -86,7 +89,7 @@ struct roundtrip_traits<ul_sched_info> {
   {
     return roundtrip_via<fbs::Pusch>(pusch, convert_pusch_to_fb, [](ul_sched_info& out, const fbs::Pusch& fb) {
       const cell_configuration& cell_cfg = test_helper::make_test_schedtrace_cell_cfg();
-      convert_fb_to_pusch(out, fb, &cell_cfg.init_ul_bwp);
+      convert_fb_to_pusch(out, fb, &cell_cfg.init_ul_bwp.generic_params);
     });
   }
 };

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,7 +7,7 @@
 
 namespace ocudu {
 
-/// Labels for the frequency ranges described in TS38.104 Table 5.1-1.
+/// Labels for the frequency ranges described in TS 38.104 Table 5.1-1.
 enum class frequency_range {
   /// Frequency range 1, from 410 to 7125 MHz.
   FR1 = 0,

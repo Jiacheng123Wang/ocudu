@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "lib/rlc/rlc_rx_am_entity.h"
 #include "tests/test_doubles/pdcp/pdcp_pdu_generator.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/rlc/rlc_window_seg_pool_factory.h"
 #include "ocudu/rlc/rlc_window_seg_pools.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include "ocudu/support/test_utils.h"
 #include <gtest/gtest.h>
+#include <limits>
 #include <list>
 #include <queue>
 #include <utility>
@@ -19,12 +22,12 @@ using namespace ocudu;
 rlc_rx_am_config cfg_12bit = {/*sn_field_length=*/rlc_am_sn_size::size12bits,
                               /*t_reassembly=*/35,
                               /*t_status_prohibit=*/8,
-                              /*max_sn_per_status=*/{}};
+                              /*max_sn_per_status=*/rlc_rx_am_max_sn_per_status_sn12};
 
 rlc_rx_am_config cfg_18bit = {/*sn_field_length=*/rlc_am_sn_size::size18bits,
                               /*t_reassembly=*/35,
                               /*t_status_prohibit=*/8,
-                              /*max_sn_per_status=*/{}};
+                              /*max_sn_per_status=*/rlc_rx_am_max_sn_per_status_sn18};
 
 rlc_rx_am_config cfg_12bit_status_limit = {/*sn_field_length=*/rlc_am_sn_size::size12bits,
                                            /*t_reassembly=*/35,
@@ -38,6 +41,7 @@ rlc_rx_am_config cfg_18bit_status_limit = {/*sn_field_length=*/rlc_am_sn_size::s
 
 /// Mocking class of the surrounding layers invoked by the RLC AM Rx entity.
 class rlc_rx_am_test_frame : public rlc_rx_upper_layer_data_notifier,
+                             public rlc_rx_upper_layer_control_notifier,
                              public rlc_tx_am_status_handler,
                              public rlc_tx_am_status_notifier,
                              public rlc_metrics_notifier
@@ -49,6 +53,8 @@ public:
   rlc_am_status_pdu             status;
   uint32_t                      status_trigger_counter = 0;
 
+  bool protocol_failure_triggered = false;
+
   rlc_rx_am_test_frame(rlc_am_sn_size sn_size_) : sn_size(sn_size_), status(sn_size_) {}
 
   // rlc_rx_upper_layer_data_notifier interface
@@ -57,6 +63,9 @@ public:
     sdu_queue.push(std::move(sdu));
     sdu_counter++;
   }
+
+  // rlc_rx_upper_layer_control_notifier interface
+  void on_protocol_failure(rb_id_t rb_id) override { protocol_failure_triggered = true; }
 
   // rlc_tx_am_status_handler interface
   void on_status_pdu(rlc_am_status_pdu status_) override { this->status = std::move(status_); }
@@ -86,6 +95,12 @@ ocudu::log_sink_spy& test_spy = []() -> ocudu::log_sink_spy& {
 class rlc_rx_am_test : public ::testing::Test, public ::testing::WithParamInterface<rlc_rx_am_config>
 {
 protected:
+  virtual void init_config()
+  {
+    config  = GetParam();
+    sn_size = config.sn_field_length;
+  }
+
   void SetUp() override
   {
     // init test's logger
@@ -98,6 +113,8 @@ protected:
     // init RLC logger
     ocudulog::fetch_basic_logger("RLC", false).set_level(ocudulog::basic_levels::debug);
     ocudulog::fetch_basic_logger("RLC", false).set_hex_dump_max_size(100);
+
+    init_config();
 
     logger.info("Creating RLC Rx AM entity ({})", config);
 
@@ -112,6 +129,7 @@ protected:
                                              du_ue_index_t::MIN_DU_UE_INDEX,
                                              srb_id_t::srb0,
                                              config,
+                                             *tester,
                                              *tester,
                                              *metrics_coll,
                                              pcap,
@@ -158,7 +176,8 @@ protected:
                    uint32_t                         sn,
                    uint32_t                         sdu_size,
                    uint32_t                         segment_size,
-                   uint8_t                          first_byte = 0) const
+                   uint8_t                          first_byte = 0,
+                   bool                             poll       = false) const
   {
     ASSERT_GT(sdu_size, 0) << "Invalid argument: Cannot create PDUs with zero-sized SDU";
     ASSERT_GT(segment_size, 0) << "Invalid argument: Cannot create PDUs with zero-sized SDU segments";
@@ -170,7 +189,7 @@ protected:
 
     rlc_am_pdu_header hdr = {};
     hdr.dc                = rlc_dc_field::data;
-    hdr.p                 = 0;
+    hdr.p                 = poll ? 1 : 0;
     hdr.si                = rlc_si_field::full_sdu;
     hdr.sn_size           = config.sn_field_length;
     hdr.sn                = sn;
@@ -215,6 +234,23 @@ protected:
     } while (rest.length() > 0);
   }
 
+  /// Creates an AMD PDU with a fixed-pattern payload.
+  byte_buffer_slice
+  make_data_pdu(uint32_t sn, rlc_si_field si, uint16_t so, size_t payload_len, bool poll = false) const
+  {
+    rlc_am_pdu_header hdr = {};
+    hdr.dc                = rlc_dc_field::data;
+    hdr.p                 = poll ? 1 : 0;
+    hdr.si                = si;
+    hdr.sn_size           = sn_size;
+    hdr.sn                = sn;
+    hdr.so                = so;
+
+    std::vector<uint8_t> buf(rlc_am_pdu_header_max_size(sn_size) + payload_len, 0xab);
+    size_t               hdr_len = rlc_am_write_data_pdu_header(buf, hdr);
+    return byte_buffer_slice::create(span<const uint8_t>(buf).first(hdr_len + payload_len)).value();
+  }
+
   /// \brief Injects RLC AMD PDUs with full SDUs into the RLC AM entity starting from Sequence number sn_state
   /// \param[inout] sn_state Reference to the sequence number for the first SDU. Will be incremented for each SDU
   /// \param[in] n_sdus Number of SDUs
@@ -251,6 +287,7 @@ protected:
       // write PDU into lower end
       byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_buf)).value();
       rlc->handle_pdu(std::move(pdu));
+      ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
       if (not reverse_sdus) {
         // According to 5.2.3.2.3, when transmitting in order:
@@ -267,6 +304,7 @@ protected:
 
       // check status report
       rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+      EXPECT_TRUE(status_report.is_valid());
       EXPECT_EQ(status_report.ack_sn, expected_sn_state);
       EXPECT_EQ(status_report.get_nacks().size(), 0);
       EXPECT_EQ(status_report.get_packed_size(), 3);
@@ -335,6 +373,7 @@ protected:
         byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_buf)).value();
         rlc->handle_pdu(std::move(pdu));
       }
+      ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
       if (not reverse_sdus) {
         // According to 5.2.3.2.3, when transmitting in order:
@@ -351,6 +390,7 @@ protected:
 
       // check status report
       rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+      EXPECT_TRUE(status_report.is_valid());
       EXPECT_EQ(status_report.ack_sn, expected_sn_state);
       EXPECT_EQ(status_report.get_nacks().size(), 0);
       EXPECT_EQ(status_report.get_packed_size(), 3);
@@ -376,13 +416,6 @@ protected:
                                    uint32_t  skip_a1        = 0,
                                    uint32_t  skip_a2        = 0)
   {
-    // check status report
-    rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-    EXPECT_EQ(status_report.ack_sn, sn_state);
-    EXPECT_EQ(status_report.get_nacks().size(), 0);
-    EXPECT_EQ(status_report.get_packed_size(), 3);
-    EXPECT_EQ(rlc->get_status_pdu_length(), 3);
-
     // Create SDU and PDUs with SDU segments
     std::list<std::vector<uint8_t>> pdu_list_a = {};
     std::list<std::vector<uint8_t>> pdu_list_b = {};
@@ -435,9 +468,9 @@ protected:
   std::unique_ptr<rlc_drb_rx_window_seg_pool, rlc_pool_deleter> pool =
       make_rlc_drb_rx_window_seg_pool(rlc_drb_rx_window_seg_pool_size, rlc_drb_rx_window_seg_size);
 
-  ocudulog::basic_logger&                       logger  = ocudulog::fetch_basic_logger("TEST", false);
-  rlc_rx_am_config                              config  = GetParam();
-  rlc_am_sn_size                                sn_size = config.sn_field_length;
+  ocudulog::basic_logger&                       logger = ocudulog::fetch_basic_logger("TEST", false);
+  rlc_rx_am_config                              config;
+  rlc_am_sn_size                                sn_size;
   timer_manager                                 timers;
   manual_task_worker                            ue_worker{128};
   std::unique_ptr<rlc_rx_am_test_frame>         tester;
@@ -466,6 +499,18 @@ private:
   rlc_rx_am_window_seg_pool_dummy dummy_pool = {};
 };
 
+class rlc_rx_am_test_concurrent_tx : public rlc_rx_am_test
+{
+protected:
+  void init_config() override
+  {
+    rlc_rx_am_test::init_config();
+    config.t_status_prohibit = 0;
+    logger.set_level(ocudulog::basic_levels::info);
+    ocudulog::fetch_basic_logger("RLC", false).set_level(ocudulog::basic_levels::warning);
+  }
+};
+
 /// Test the instantiation of a new entity
 TEST_P(rlc_rx_am_test, create_new_entity)
 {
@@ -478,12 +523,13 @@ TEST_P(rlc_rx_am_test, create_new_entity)
 /// Verify the status report from a freshly created instance
 TEST_P(rlc_rx_am_test, read_initial_status)
 {
-  EXPECT_FALSE(rlc->status_report_required());
+  EXPECT_FALSE(rlc->status_report_required()); // No status required at this stage, nothing commited yet.
   rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-  EXPECT_EQ(status_report.ack_sn, 0);
+  EXPECT_FALSE(status_report.is_valid());
+  EXPECT_EQ(status_report.ack_sn, INVALID_RLC_SN);
   EXPECT_EQ(status_report.get_nacks().size(), 0);
   EXPECT_EQ(status_report.get_packed_size(), 3);
-  EXPECT_EQ(rlc->get_status_pdu_length(), 3);
+  EXPECT_EQ(rlc->get_status_pdu_length(), 0);
 
   EXPECT_EQ(tester->status_trigger_counter, 0);
 }
@@ -628,6 +674,59 @@ TEST_P(rlc_rx_am_test, rx_data_pdu_without_payload)
   EXPECT_EQ(tester->status_trigger_counter, 0);
 }
 
+/// Checks segment rejection and valid reassembly at the 16-bit offset limit.
+TEST_P(rlc_rx_am_test, rx_segment_offset_bounds)
+{
+  constexpr uint16_t max_so = std::numeric_limits<uint16_t>::max();
+
+  // The final segment exceeds the offset limit by one byte.
+  rlc->handle_pdu(make_data_pdu(0, rlc_si_field::last_segment, max_so, 2, true));
+  EXPECT_EQ(rlc->get_metrics().num_malformed_pdus, 1);
+
+  // Only a final segment may occupy byte 65535.
+  rlc->handle_pdu(make_data_pdu(1, rlc_si_field::middle_segment, max_so, 1, true));
+  EXPECT_EQ(rlc->get_metrics().num_malformed_pdus, 2);
+
+  rlc->handle_pdu(make_data_pdu(2, rlc_si_field::first_segment, 0, static_cast<size_t>(max_so) + 1, true));
+  EXPECT_EQ(rlc->get_metrics().num_malformed_pdus, 3);
+
+  // Dropping a malformed PDU also discards its poll request.
+  EXPECT_FALSE(rlc->status_report_required());
+  EXPECT_EQ(tester->status_trigger_counter, 0);
+
+  // The final byte completes a 65536-byte SDU.
+  rlc->handle_pdu(make_data_pdu(3, rlc_si_field::first_segment, 0, max_so));
+  rlc->handle_pdu(make_data_pdu(3, rlc_si_field::last_segment, max_so, 1));
+  EXPECT_EQ(rlc->get_metrics().num_malformed_pdus, 3);
+  ASSERT_EQ(tester->sdu_counter, 1);
+  EXPECT_EQ(tester->sdu_queue.front().length(), static_cast<size_t>(max_so) + 1);
+}
+
+/// Checks the STATUS NACK range after invalid overlapping segments are dropped.
+TEST_P(rlc_rx_am_test, rx_overlapping_segments_past_max_so_do_not_wrap_status_nack)
+{
+  rlc->handle_pdu(make_data_pdu(0, rlc_si_field::first_segment, 0, 200));
+
+  // Both overlapping segments exceed the offset limit and must be discarded before trimming.
+  rlc->handle_pdu(make_data_pdu(0, rlc_si_field::middle_segment, 65000, 600));
+  rlc->handle_pdu(make_data_pdu(0, rlc_si_field::middle_segment, 65500, 200, true));
+  EXPECT_EQ(rlc->get_metrics().num_malformed_pdus, 2);
+  EXPECT_FALSE(rlc->status_report_required());
+  EXPECT_EQ(tester->status_trigger_counter, 0);
+
+  // Timer expiry makes the missing bytes of SN 0 reportable.
+  rlc->handle_pdu(make_data_pdu(1, rlc_si_field::full_sdu, 0, 10, true));
+  tick_all(config.t_reassembly + 1);
+
+  rlc_am_status_pdu& status = rlc->get_status_pdu();
+  EXPECT_EQ(status.ack_sn, 2);
+  ASSERT_EQ(status.get_nacks().size(), 1);
+  EXPECT_EQ(status.get_nacks()[0].nack_sn, 0);
+  EXPECT_TRUE(status.get_nacks()[0].has_so);
+  EXPECT_EQ(status.get_nacks()[0].so_start, 200);
+  EXPECT_EQ(status.get_nacks()[0].so_end, rlc_am_status_nack::so_end_of_sdu);
+}
+
 /// Verify proper handling of polling bit for valid PDUs inside the Rx window: The status-required state shall change
 /// and the included SDU shall be forwarded to upper layer
 TEST_P(rlc_rx_am_test, rx_polling_bit_sn_inside_rx_window)
@@ -640,15 +739,13 @@ TEST_P(rlc_rx_am_test, rx_polling_bit_sn_inside_rx_window)
   // Create SDU and PDU with full SDU
   std::list<std::vector<uint8_t>> pdu_list = {};
   byte_buffer                     sdu;
-  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state));
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
   sn_state++;
-
-  // Change polling bit in first byte of PDU (header)
-  *(pdu_list.front().begin()) |= 0b01000000; // set P = 1;
 
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_list.front())).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit of PDU was properly considered
   EXPECT_TRUE(rlc->status_report_required());
@@ -659,6 +756,133 @@ TEST_P(rlc_rx_am_test, rx_polling_bit_sn_inside_rx_window)
   EXPECT_EQ(tester->sdu_queue.front().length(), sdu_size);
   EXPECT_EQ(tester->sdu_queue.front(), sdu);
   tester->sdu_queue.pop();
+}
+
+/// Verify that reading the status report again never returns an older report than a previous read. The RX entity
+/// publishes a new report before setting the status-required state, so the TX entity can read twice for a single
+/// published report when it pulls between both steps.
+TEST_P(rlc_rx_am_test, status_report_never_older_than_previous_read)
+{
+  uint32_t sdu_size      = 4;
+  auto     rx_polled_pdu = [&](uint32_t sn) {
+    std::list<std::vector<uint8_t>> pdu_list = {};
+    byte_buffer                     sdu;
+    ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn, sdu_size, sdu_size, sn, true));
+    rlc->handle_pdu(byte_buffer_slice::create(std::move(pdu_list.front())).value());
+    ue_worker.run_pending_tasks(); // Update of status report is deferred.
+  };
+
+  ASSERT_NO_FATAL_FAILURE(rx_polled_pdu(0));
+  ASSERT_TRUE(rlc->status_report_required());
+  EXPECT_EQ(rlc->get_status_pdu().ack_sn, 1);
+
+  // t-StatusProhibit is running now, but the TX entity may still read the report (see above)
+  ASSERT_NO_FATAL_FAILURE(rx_polled_pdu(1));
+  EXPECT_EQ(rlc->get_status_pdu().ack_sn, 2);
+
+  // No new report has been published: the latest one must be returned, not the one from the first read.
+  EXPECT_EQ(rlc->get_status_pdu().ack_sn, 2);
+}
+
+/// Verifies that successive get_status_pdu() calls return a monotonically non-decreasing ACK_SN under the
+/// orderings that arise when the RX and TX entities run on separate executors: (1) TX reads after every
+/// polled PDU, (2) TX reads after a burst of polled PDUs, and (3) TX observes status_report_required()
+/// between two consecutive handle_pdu() calls. The SPSC triple buffer produces identical call sequences
+/// whether the two sides run on separate OS threads or are stepped explicitly from one thread.
+TEST_P(rlc_rx_am_test_concurrent_tx, status_report_never_older_with_concurrent_tx)
+{
+  const uint32_t mod        = cardinality(to_number(sn_size));
+  uint32_t       total_rx   = 0;
+  uint32_t       prev_ack   = 0;
+  bool           first_read = true;
+  uint32_t       nof_older  = 0;
+  uint32_t       nof_reads  = 0;
+
+  const uint32_t sdu_size = 4;
+
+  auto rx = [&](uint32_t sn) {
+    std::list<std::vector<uint8_t>> pdu_list;
+    byte_buffer                     sdu;
+    ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn % mod, sdu_size, sdu_size, sn % mod, /*poll=*/true));
+    rlc->handle_pdu(byte_buffer_slice::create(std::move(pdu_list.front())).value());
+    tester->sdu_queue = {};
+    ue_worker.run_pending_tasks();
+    ++total_rx;
+  };
+
+  // Unwraps ack_sn relative to total_rx and checks monotonicity, matching the unwrapping in the TX entity.
+  auto tx_check = [&](uint32_t ack_sn) {
+    // Maps ack_sn from modular [0, mod) space into absolute [0, total_rx] space,
+    // mirroring the same unwrapping the TX entity applies.
+    const uint32_t ack = total_rx - (total_rx + mod - ack_sn) % mod;
+    if (!first_read && ack < prev_ack) {
+      ++nof_older;
+    }
+    prev_ack   = ack;
+    first_read = false;
+    ++nof_reads;
+  };
+
+  auto tx_read = [&]() {
+    if (rlc->status_report_required()) {
+      tx_check(rlc->get_status_pdu().ack_sn);
+    }
+  };
+
+  // Pattern 1: fast reader — TX reads after every polled PDU.
+  for (uint32_t n = 0; n < 5; ++n) {
+    ASSERT_NO_FATAL_FAILURE(rx(n));
+    tx_read();
+  }
+
+  // Pattern 2: slow reader — TX reads after a burst of polled PDUs.
+  for (uint32_t n = 5; n < 9; ++n) {
+    ASSERT_NO_FATAL_FAILURE(rx(n));
+  }
+  tx_read();
+
+  // Pattern 3: TX observes status_report_required(), RX advances, then TX reads get_status_pdu().
+  // Exercises the window in which the TX executor checks status between two handle_pdu() calls on the RX executor.
+  ASSERT_NO_FATAL_FAILURE(rx(9));
+  const bool status_seen = rlc->status_report_required();
+  ASSERT_NO_FATAL_FAILURE(rx(10));
+  ASSERT_NO_FATAL_FAILURE(rx(11));
+  if (status_seen) {
+    tx_check(rlc->get_status_pdu().ack_sn);
+  }
+
+  logger.info("Read {} status reports, {} older than the previous one", nof_reads, nof_older);
+  EXPECT_GT(nof_reads, 0u) << "No status reports were read; invariant was never verified";
+  EXPECT_EQ(nof_older, 0u);
+}
+
+/// Verifies that status_report_required() returns false after get_status_pdu() and reset(), with no prohibit
+/// timer (t_status_prohibit=0). After reset(), the front buffer holds id=0 and ack_sn=INVALID_RLC_SN;
+/// is_valid() must guard against treating an invalid report as a pending one.
+TEST_P(rlc_rx_am_test_concurrent_tx, status_report_not_required_after_reset)
+{
+  EXPECT_FALSE(rlc->status_report_required());
+
+  uint32_t sdu_size = 4;
+
+  // Receive a polled PDU to trigger a status report.
+  std::list<std::vector<uint8_t>> pdu_list = {};
+  byte_buffer                     sdu;
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, 0, sdu_size, sdu_size, 0, /*poll=*/true));
+  rlc->handle_pdu(byte_buffer_slice::create(std::move(pdu_list.front())).value());
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
+
+  ASSERT_TRUE(rlc->status_report_required());
+
+  // Simulate pull_pdu(): consume the report then reset it via make_scope_exit.
+  {
+    rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
+    status_report.reset();
+  }
+
+  // No new status was requested; the reset front buffer must not be mistaken for a pending report.
+  EXPECT_FALSE(rlc->status_report_required());
 }
 
 /// Verify proper handling of polling bit for PDUs outside the Rx window: The status-required state shall still change
@@ -673,15 +897,13 @@ TEST_P(rlc_rx_am_test, rx_polling_bit_sn_outside_rx_window)
   // Create SDU and PDU with full SDU
   std::list<std::vector<uint8_t>> pdu_list = {};
   byte_buffer                     sdu;
-  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state));
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
   sn_state++;
-
-  // Change polling bit in first byte of PDU (header)
-  *(pdu_list.front().begin()) |= 0b01000000; // set P = 1;
 
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_list.front())).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit was considered, despite out-of-window SN
   EXPECT_TRUE(rlc->status_report_required());
@@ -709,6 +931,7 @@ TEST_P(rlc_rx_am_test, rx_sdu_duplicate_with_one_polling_bit)
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(pdu_list.front()).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit has not changed
   EXPECT_FALSE(rlc->status_report_required());
@@ -726,10 +949,12 @@ TEST_P(rlc_rx_am_test, rx_sdu_duplicate_with_one_polling_bit)
   // Push into RLC
   pdu = byte_buffer_slice::create(pdu_list.front()).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit was considered, despite duplicate SN
   EXPECT_TRUE(rlc->status_report_required());
   auto& status = rlc->get_status_pdu();
+  EXPECT_TRUE(status.is_valid());
   EXPECT_EQ(status.ack_sn, 0);
   EXPECT_EQ(tester->status_trigger_counter, 1);
 
@@ -749,19 +974,18 @@ TEST_P(rlc_rx_am_test, rx_sdu_duplicate_two_polling_bits)
   // Create SDU and PDU with full SDU
   std::list<std::vector<uint8_t>> pdu_list = {};
   byte_buffer                     sdu;
-  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state));
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
   sn_state++;
-
-  // Set polling bit of PDUs
-  *(pdu_list.front().begin()) |= 0b01000000; // set P = 1;
 
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(pdu_list.front()).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit has not changed
   EXPECT_TRUE(rlc->status_report_required());
   auto& status1 = rlc->get_status_pdu();
+  EXPECT_TRUE(status1.is_valid());
   EXPECT_EQ(status1.ack_sn, 1);
   EXPECT_EQ(tester->status_trigger_counter, 1);
 
@@ -777,15 +1001,55 @@ TEST_P(rlc_rx_am_test, rx_sdu_duplicate_two_polling_bits)
   // Push into RLC
   pdu = byte_buffer_slice::create(pdu_list.front()).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   // Check if polling bit was considered, despite duplicate SN
   EXPECT_TRUE(rlc->status_report_required());
   auto& status2 = rlc->get_status_pdu();
+  EXPECT_TRUE(status2.is_valid());
   EXPECT_EQ(status2.ack_sn, 1); // Check the status report is not stale.
   EXPECT_EQ(tester->status_trigger_counter, 2);
 
   // Check if duplicate SDU was properly ignored
   ASSERT_EQ(tester->sdu_queue.size(), 0);
+}
+
+/// Verify that the status report is updated only once for a batch of PDUs (e.g. all PDUs of the same transport block),
+/// regardless of the number of PDUs with polling bit.
+TEST_P(rlc_rx_am_test, rx_batch_of_polling_bits_updates_status_report_once)
+{
+  EXPECT_FALSE(rlc->status_report_required());
+
+  uint32_t sn_state = 0;
+  uint32_t sdu_size = 4;
+  uint32_t n_pdus   = 10;
+
+  // Create SDU and PDU with full SDU
+  std::list<std::vector<uint8_t>> pdu_list = {};
+  byte_buffer                     sdu;
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
+
+  // Push PDU and its duplicates into RLC
+  for (uint32_t i = 0; i < n_pdus; i++) {
+    byte_buffer_slice pdu = byte_buffer_slice::create(pdu_list.front()).value();
+    rlc->handle_pdu(std::move(pdu));
+  }
+
+  // The update of the status report is still pending
+  EXPECT_FALSE(rlc->status_report_required());
+  EXPECT_EQ(tester->status_trigger_counter, 0);
+
+  // Only one update is queued for execution
+  EXPECT_TRUE(ue_worker.try_run_next());
+  EXPECT_FALSE(ue_worker.has_pending_tasks());
+
+  // Check if polling bits were considered
+  EXPECT_TRUE(rlc->status_report_required());
+  EXPECT_EQ(rlc->get_status_pdu().ack_sn, 1);
+  EXPECT_EQ(tester->status_trigger_counter, 1);
+
+  // Check if duplicate SDUs were properly ignored
+  ASSERT_EQ(tester->sdu_queue.size(), 1);
 }
 
 /// Verify handling of PDUs with SDU segment duplicates:
@@ -799,13 +1063,6 @@ TEST_P(rlc_rx_am_test, rx_duplicate_segments)
   uint32_t sn_state     = 0;
   uint32_t sdu_size     = 10;
   uint32_t segment_size = 1;
-
-  // check status report
-  rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-  EXPECT_EQ(status_report.ack_sn, sn_state);
-  EXPECT_EQ(status_report.get_nacks().size(), 0);
-  EXPECT_EQ(status_report.get_packed_size(), 3);
-  EXPECT_EQ(rlc->get_status_pdu_length(), 3);
 
   // Create SDU and PDUs with SDU segments
   std::list<std::vector<uint8_t>> pdu_list = {};
@@ -924,6 +1181,129 @@ TEST_P(rlc_rx_am_test, rx_partially_overlapping_segments_4_3)
   rx_overlapping_sdu_segments(sn_state, sdu_size, segment_size_a, segment_size_b, 2, 2);
 }
 
+/// Verify that a buffered SDU segment does not keep the lower layer PDU that carried it alive.
+/// This test receives a 10-byte SDU in 1-byte segments, each as a slice of a lower layer PDU that spans many segments
+/// of the byte_buffer pool. While the SDU is incomplete, the pool shall only hold a copy of each SDU segment. The
+/// content of the final SDU is checked against the original.
+TEST_P(rlc_rx_am_test, rx_sdu_segments_do_not_hold_lower_layer_pdus)
+{
+  uint32_t sn_state     = 0;
+  uint32_t sdu_size     = 10;
+  uint32_t segment_size = 1;
+
+  // Create SDU and PDUs with SDU segments
+  std::list<std::vector<uint8_t>> pdu_list = {};
+  byte_buffer                     sdu;
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, segment_size, sn_state));
+
+  const size_t pool_size_before = get_byte_buffer_segment_pool_current_size_approx();
+
+  // Push all PDUs except the last one, each one as a slice of a large lower layer PDU
+  const std::vector<uint8_t> padding(16 * byte_buffer_segment_pool_default_segment_size(), 0xff);
+  for (auto pdu_it = pdu_list.begin(); pdu_it != std::prev(pdu_list.end()); ++pdu_it) {
+    byte_buffer lower_layer_pdu = byte_buffer::create(*pdu_it).value();
+    ASSERT_TRUE(lower_layer_pdu.append(padding));
+    rlc->handle_pdu(byte_buffer_slice{std::move(lower_layer_pdu), 0, pdu_it->size()});
+  }
+
+  // Check that nothing was forwarded to upper layer
+  EXPECT_EQ(tester->sdu_queue.size(), 0);
+
+  // Check that the pool only holds a copy of each SDU segment (one pool segment each), not the lower layer PDUs
+  EXPECT_EQ(pool_size_before - get_byte_buffer_segment_pool_current_size_approx(), pdu_list.size() - 1);
+
+  // Push the last PDU; check that the SDU has been assembled correctly
+  byte_buffer_slice pdu = byte_buffer_slice::create(pdu_list.back()).value();
+  rlc->handle_pdu(std::move(pdu));
+  ASSERT_EQ(tester->sdu_queue.size(), 1);
+  EXPECT_EQ(tester->sdu_queue.front().length(), sdu_size);
+  EXPECT_EQ(tester->sdu_queue.front(), sdu);
+  tester->sdu_queue.pop();
+
+  // Check that all pool segments are released
+  EXPECT_EQ(get_byte_buffer_segment_pool_current_size_approx(), pool_size_before);
+}
+
+/// Verify that the number of buffered SDU segments is limited:
+///   - Incomplete SDUs may hold up to max_nof_stored_segments segments in total
+///   - Further segments of any SDU shall be discarded while the limit is reached
+///   - Buffered segments are released when an SDU is completed by a full SDU or by its missing segments
+TEST_P(rlc_rx_am_test, rx_sdu_segments_beyond_limit_are_discarded)
+{
+  const uint32_t limit            = rlc_rx_max_nof_stored_segments;
+  const uint32_t segments_per_sdu = 32; // middle segments of each SDU
+  const uint32_t sdu_size         = segments_per_sdu + 2;
+  const uint32_t segment_size     = 1;
+  ASSERT_EQ(limit % segments_per_sdu, 0);
+  const uint32_t n_sdus = limit / segments_per_sdu;
+
+  // Receive the middle segments of as many SDUs as needed to reach the limit
+  std::vector<std::list<std::vector<uint8_t>>> pdu_lists(n_sdus);
+  std::vector<byte_buffer>                     sdus(n_sdus);
+  for (uint32_t sn = 0; sn < n_sdus; sn++) {
+    ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_lists[sn], sdus[sn], sn, sdu_size, segment_size, sn));
+    for (auto pdu_it = std::next(pdu_lists[sn].begin()); pdu_it != std::prev(pdu_lists[sn].end()); ++pdu_it) {
+      byte_buffer_slice pdu = byte_buffer_slice::create(*pdu_it).value();
+      rlc->handle_pdu(std::move(pdu));
+    }
+  }
+  EXPECT_EQ(tester->sdu_queue.size(), 0);
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 0);
+
+  // Further segments of these SDUs shall be discarded
+  rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[0].front()).value());
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 1);
+  rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[0].back()).value());
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 2);
+  EXPECT_EQ(tester->sdu_queue.size(), 0);
+
+  // Segments of another SDU shall be discarded as well
+  std::list<std::vector<uint8_t>> other_pdu_list = {};
+  byte_buffer                     other_sdu;
+  ASSERT_NO_FATAL_FAILURE(create_pdus(other_pdu_list, other_sdu, n_sdus, 4, segment_size, n_sdus));
+  rlc->handle_pdu(byte_buffer_slice::create(other_pdu_list.front()).value());
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 3);
+  EXPECT_EQ(tester->sdu_queue.size(), 0);
+
+  // Receive the first SDU as full SDU. It shall be delivered and its segments shall be released.
+  std::list<std::vector<uint8_t>> full_pdu_list = {};
+  byte_buffer                     full_sdu;
+  ASSERT_NO_FATAL_FAILURE(create_pdus(full_pdu_list, full_sdu, 0, sdu_size, sdu_size, 0));
+  ASSERT_EQ(full_pdu_list.size(), 1);
+  rlc->handle_pdu(byte_buffer_slice::create(full_pdu_list.front()).value());
+  ASSERT_EQ(tester->sdu_queue.size(), 1);
+  EXPECT_EQ(tester->sdu_queue.front(), sdus[0]);
+  tester->sdu_queue.pop();
+
+  // The missing segments of the second SDU shall be accepted now. It shall be delivered and its segments released.
+  rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[1].front()).value());
+  EXPECT_EQ(tester->sdu_queue.size(), 0);
+  rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[1].back()).value());
+  ASSERT_EQ(tester->sdu_queue.size(), 1);
+  EXPECT_EQ(tester->sdu_queue.front(), sdus[1]);
+  tester->sdu_queue.pop();
+
+  // The segments of the other SDU shall be accepted as well
+  for (const std::vector<uint8_t>& pdu_buf : other_pdu_list) {
+    byte_buffer_slice pdu = byte_buffer_slice::create(pdu_buf).value();
+    rlc->handle_pdu(std::move(pdu));
+  }
+  ASSERT_EQ(tester->sdu_queue.size(), 1);
+  EXPECT_EQ(tester->sdu_queue.front(), other_sdu);
+  tester->sdu_queue.pop();
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 3);
+
+  // The remaining SDUs shall still be completed by their missing segments
+  for (uint32_t sn = 2; sn < n_sdus; sn++) {
+    rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[sn].front()).value());
+    rlc->handle_pdu(byte_buffer_slice::create(pdu_lists[sn].back()).value());
+    ASSERT_EQ(tester->sdu_queue.size(), 1);
+    EXPECT_EQ(tester->sdu_queue.front(), sdus[sn]);
+    tester->sdu_queue.pop();
+  }
+  EXPECT_EQ(rlc->get_metrics().num_lost_pdus, 3);
+}
+
 /// Verify status prohibit timer:
 /// - Read status report which resets status prohibit timer
 /// - Rx a PDU with polling bit set
@@ -937,23 +1317,15 @@ TEST_P(rlc_rx_am_test, status_prohibit_timer)
   uint32_t sdu_size = 4;
 
   {
-    // check status report, reset status_prohibit_timer
-    rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    rlc->get_status_pdu();         // Read status report to restart status_prohibit_timer.
     ue_worker.run_pending_tasks(); // Starting t-StatusProhibit is now defered.
-    EXPECT_EQ(status_report.ack_sn, sn_state);
-    EXPECT_EQ(status_report.get_nacks().size(), 0);
-    EXPECT_EQ(status_report.get_packed_size(), 3);
-    EXPECT_EQ(rlc->get_status_pdu_length(), 3);
   }
 
   // Create SDU and PDU with full SDU
   std::list<std::vector<uint8_t>> pdu_list = {};
   byte_buffer                     sdu;
-  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state));
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
   sn_state++;
-
-  // Change polling bit in first byte of PDU (header)
-  *(pdu_list.front().begin()) |= 0b01000000; // set P = 1;
 
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_list.front())).value();
@@ -979,6 +1351,7 @@ TEST_P(rlc_rx_am_test, status_prohibit_timer)
   {
     // check status report, reset status_prohibit_timer
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
     EXPECT_EQ(status_report.ack_sn, sn_state);
     EXPECT_EQ(status_report.get_nacks().size(), 0);
     EXPECT_EQ(status_report.get_packed_size(), 3);
@@ -999,15 +1372,6 @@ TEST_P(rlc_rx_am_test, reassembly_timer)
   uint32_t sn_state     = 0;
   uint32_t sdu_size     = 10;
   uint32_t segment_size = 1;
-
-  {
-    // check status report
-    rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-    EXPECT_EQ(status_report.ack_sn, sn_state);
-    EXPECT_EQ(status_report.get_nacks().size(), 0);
-    EXPECT_EQ(status_report.get_packed_size(), 3);
-    EXPECT_EQ(rlc->get_status_pdu_length(), 3);
-  }
 
   // Create SDU and PDUs with SDU segments
   std::list<std::vector<uint8_t>> pdu_list = {};
@@ -1043,6 +1407,7 @@ TEST_P(rlc_rx_am_test, reassembly_timer)
     uint32_t nack_size = sn_size == rlc_am_sn_size::size12bits ? rlc_am_nr_status_pdu_sizeof_nack_sn_ext_12bit_sn
                                                                : rlc_am_nr_status_pdu_sizeof_nack_sn_ext_18bit_sn;
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
     EXPECT_EQ(status_report.ack_sn, sn_state);
     EXPECT_EQ(status_report.get_packed_size(),
               rlc_am_nr_status_pdu_sizeof_header_ack_sn + nack_size + rlc_am_nr_status_pdu_sizeof_nack_so);
@@ -1211,12 +1576,13 @@ TEST_P(rlc_rx_am_test, status_report)
   uint32_t segment_size = 1;
 
   {
-    // check status report
+    EXPECT_FALSE(rlc->status_report_required()); // No status required at this stage, nothing commited yet.
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-    EXPECT_EQ(status_report.ack_sn, sn_state);
+    EXPECT_FALSE(status_report.is_valid());
+    EXPECT_EQ(status_report.ack_sn, INVALID_RLC_SN);
     EXPECT_EQ(status_report.get_nacks().size(), 0);
     EXPECT_EQ(status_report.get_packed_size(), 3);
-    EXPECT_EQ(rlc->get_status_pdu_length(), 3);
+    EXPECT_EQ(rlc->get_status_pdu_length(), 0);
   }
 
   // Create SDU and PDUs with SDU segments
@@ -1277,6 +1643,7 @@ TEST_P(rlc_rx_am_test, status_report)
   {
     // Check status report
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
     EXPECT_EQ(status_report.ack_sn, 4);
     EXPECT_EQ(status_report.get_packed_size(),
               rlc_am_nr_status_pdu_sizeof_header_ack_sn + 3 * (nack_size + rlc_am_nr_status_pdu_sizeof_nack_so));
@@ -1299,15 +1666,13 @@ TEST_P(rlc_rx_am_test, status_report)
 
   // Create SDU and PDU with full SDU (set poll bit)
   pdu_list.clear();
-  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state));
+  ASSERT_NO_FATAL_FAILURE(create_pdus(pdu_list, sdu, sn_state, sdu_size, sdu_size, sn_state, true));
   sn_state++;
-
-  // Change polling bit in first byte of PDU (header)
-  *(pdu_list.front().begin()) |= 0b01000000; // set P = 1;
 
   // Push into RLC
   byte_buffer_slice pdu = byte_buffer_slice::create(std::move(pdu_list.front())).value();
   rlc->handle_pdu(std::move(pdu));
+  ue_worker.run_pending_tasks(); // Update of status report is deferred.
 
   EXPECT_FALSE(rlc->status_report_required()); // status prohibit timer is not yet expired, regardless we read status
   EXPECT_EQ(tester->status_trigger_counter, 1);
@@ -1315,6 +1680,7 @@ TEST_P(rlc_rx_am_test, status_report)
   {
     // Check status report
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
     EXPECT_EQ(status_report.ack_sn, 4);
     EXPECT_EQ(status_report.get_packed_size(),
               rlc_am_nr_status_pdu_sizeof_header_ack_sn + 3 * (nack_size + rlc_am_nr_status_pdu_sizeof_nack_so));
@@ -1345,6 +1711,7 @@ TEST_P(rlc_rx_am_test, status_report)
   {
     // Check status report
     rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+    EXPECT_TRUE(status_report.is_valid());
     EXPECT_EQ(status_report.ack_sn, 12);
     EXPECT_EQ(status_report.get_packed_size(),
               rlc_am_nr_status_pdu_sizeof_header_ack_sn + 3 * (nack_size + rlc_am_nr_status_pdu_sizeof_nack_so) +
@@ -1385,21 +1752,7 @@ TEST_P(rlc_rx_am_test_with_limit, status_report_large_window)
   uint32_t sdu_size     = 10;
   uint32_t segment_size = 7;
 
-  uint32_t sn_max;
-  if (config.max_sn_per_status.has_value()) {
-    sn_max = config.max_sn_per_status.value();
-  } else {
-    sn_max = window_size(to_number(config.sn_field_length));
-  }
-
-  {
-    // check status report
-    rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-    EXPECT_EQ(status_report.ack_sn, sn_state);
-    EXPECT_EQ(status_report.get_nacks().size(), 0);
-    EXPECT_EQ(status_report.get_packed_size(), 3);
-    EXPECT_EQ(rlc->get_status_pdu_length(), 3);
-  }
+  uint32_t sn_max = config.max_sn_per_status;
 
   {
     // Create SDU and PDUs with SDU segments
@@ -1452,6 +1805,7 @@ TEST_P(rlc_rx_am_test_with_limit, status_report_large_window)
 
   // Check status report
   rlc_am_status_pdu& status_report = rlc->get_status_pdu();
+  EXPECT_TRUE(status_report.is_valid());
   EXPECT_EQ(status_report.ack_sn, sn_start + sn_max);
   constexpr uint32_t max_nack_range  = 255;
   uint32_t           nof_nack_ranges = ((sn_max + max_nack_range - 1) / max_nack_range); // round up
@@ -1546,13 +1900,6 @@ TEST_P(rlc_rx_am_test_no_window_segments, rx_data_pdu)
   EXPECT_EQ(test_spy.get_warning_counter(), 2);
   EXPECT_EQ(test_spy.get_error_counter(), 0);
 
-  // Check status report.
-  rlc_am_status_pdu& status_report = rlc->get_status_pdu();
-  EXPECT_EQ(status_report.ack_sn, 0);
-  EXPECT_EQ(status_report.get_nacks().size(), 0);
-  EXPECT_EQ(status_report.get_packed_size(), 3);
-  EXPECT_EQ(rlc->get_status_pdu_length(), 3);
-
   EXPECT_EQ(tester->sdu_queue.size(), 0);
   EXPECT_EQ(tester->status_trigger_counter, 0);
 }
@@ -1574,6 +1921,11 @@ INSTANTIATE_TEST_SUITE_P(rlc_rx_am_test_each_sn_size,
 
 INSTANTIATE_TEST_SUITE_P(rlc_rx_am_test_each_sn_size_no_window_segments,
                          rlc_rx_am_test_no_window_segments,
+                         ::testing::Values(cfg_12bit, cfg_18bit),
+                         test_param_info_to_string);
+
+INSTANTIATE_TEST_SUITE_P(rlc_rx_am_test_each_sn_size_concurrent_tx,
+                         rlc_rx_am_test_concurrent_tx,
                          ::testing::Values(cfg_12bit, cfg_18bit),
                          test_param_info_to_string);
 

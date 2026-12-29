@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -79,6 +80,14 @@ public:
   uint64_t nof_on_time_messages() const { return statistics.nof_on_time_messages(); }
   uint64_t nof_early_messages() const { return statistics.nof_early_messages(); }
   uint64_t nof_late_messages() const { return statistics.nof_late_messages(); }
+};
+
+/// Uplink reception window checkers.
+struct uplink_rx_window_checkers {
+  /// Uplink data U-Plane window checker.
+  rx_window_checker data;
+  /// PRACH U-Plane window checker.
+  rx_window_checker prach;
 };
 
 } // namespace ofh

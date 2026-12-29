@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,9 @@
 #include "lib/cu_cp/du_processor/du_processor.h"
 #include "lib/cu_cp/ue_manager/ue_manager_impl.h"
 #include "ocudu/asn1/f1ap/f1ap.h"
+#include "ocudu/asn1/rrc_nr/dl_dcch_msg.h"
+#include "ocudu/asn1/rrc_nr/ul_dcch_msg.h"
+#include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
 #include "ocudu/cu_cp/cu_cp_ref_time_report_notifier.h"
 #include "ocudu/ran/cause/f1ap_cause.h"
 #include "ocudu/ran/cu_cp_types.h"
@@ -28,8 +32,29 @@ byte_buffer generate_container_with_cell_group_config();
 /// \brief Generate RRC Container with RRC Setup Complete message.
 byte_buffer generate_rrc_setup_complete();
 
+// Generate the SRB1 PDCP PDUs that a test UE sends during the attach.
+byte_buffer generate_authentication_response_pdu();
+byte_buffer generate_nas_security_mode_complete_pdu();
+byte_buffer generate_rrc_security_mode_complete_pdu();
+byte_buffer generate_registration_complete_pdu();
+byte_buffer generate_pdu_session_establishment_request_pdu();
+
+// Generate the NAS PDU of the Configuration Update Command that the AMF sends after the registration.
+byte_buffer generate_configuration_update_command_nas_pdu();
+
+// Generate an UL-DCCH PDU on SRB1, with the PDCP header and the MAC-I of the attached test UE.
+byte_buffer generate_protected_ul_dcch_pdu(const asn1::rrc_nr::ul_dcch_msg_s& msg, uint8_t count);
+
+// Generate an UL-DCCH PDU on SRB1, with the PDCP header and the MAC-I computed with the given integrity key.
+byte_buffer generate_protected_ul_dcch_pdu(const asn1::rrc_nr::ul_dcch_msg_s& msg,
+                                           uint8_t                            count,
+                                           const security::sec_128_key&       k_128_int);
+
 // Generate RRC Reconfiguration Complete PDU.
 byte_buffer generate_rrc_reconfiguration_complete_pdu(unsigned transaction_id, uint8_t count);
+
+// Decode the RRCRelease in the RRC container of an F1AP UE Context Release Command.
+std::optional<asn1::rrc_nr::rrc_release_ies_s> decode_rrc_release(const f1ap_message& ue_context_release_command);
 
 // Extract RRC timers from F1 Setup Request.
 rrc_timers_t get_timers(const asn1::f1ap::f1_setup_request_s& f1_setup_req);
@@ -51,8 +76,11 @@ public:
   {
     logger.info("Received a cell config update request for nci={}", nci);
 
-    return true;
+    return accept_cell_config_update;
   }
+
+  /// Whether the cell measurement manager accepts the configuration of a cell.
+  bool accept_cell_config_update = true;
 
   std::vector<nr_cell_identity> on_du_cells_reported(cu_cp_du_index_t             du_index,
                                                      span<const du_reported_cell> cells) override
@@ -68,6 +96,8 @@ public:
 
   void on_du_cells_removed(span<const nr_cell_identity> cells) override {}
 
+  bool on_ue_resume_admission_request(cu_cp_ue_index_t ue_index, resume_cause_t resume_cause) override { return true; }
+
   void on_rrc_ue_created(cu_cp_ue_index_t ue_index, rrc_ue_interface& rrc_ue) override
   {
     logger.info("ue={}: Received a RRC UE creation notification", ue_index);
@@ -81,6 +111,19 @@ public:
   {
     return make_byte_buffer("deadbeef").value();
   }
+
+  void on_e_cid_measurement_report(const e_cid_measurement_report_t& report) override
+  {
+    last_e_cid_measurement_report = report;
+  }
+
+  void on_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind) override
+  {
+    last_e_cid_measurement_failure_indication = ind;
+  }
+
+  std::optional<e_cid_measurement_report_t>             last_e_cid_measurement_report;
+  std::optional<e_cid_measurement_failure_indication_t> last_e_cid_measurement_failure_indication;
 
   async_task<void> on_ue_removal_required(cu_cp_ue_index_t ue_index) override
   {
@@ -102,6 +145,8 @@ public:
       CORO_RETURN();
     });
   }
+
+  bool on_cho_source_radio_link_failure(const cu_cp_ue_context_release_request& request) override { return false; }
 
   async_task<void> on_ue_release_required(const cu_cp_ue_context_release_request& request) override
   {
@@ -173,9 +218,17 @@ public:
                 request.source_ue_index);
   }
 
-  void handle_handover_ue_context_push(cu_cp_ue_index_t source_ue_index, cu_cp_ue_index_t target_ue_index) override
+  async_task<bool> handle_handover_ue_context_push(cu_cp_ue_index_t source_ue_index,
+                                                   cu_cp_ue_index_t target_ue_index) override
   {
     logger.info("source_ue={} target_ue={}: Received handover ue context push", source_ue_index, target_ue_index);
+    return launch_no_op_task(true);
+  }
+
+  bool handle_handover_target_ue_amf_binding(cu_cp_ue_index_t source_ue_index,
+                                             cu_cp_ue_index_t target_ue_index) override
+  {
+    return true;
   }
 
   void initialize_handover_ue_release_timer(cu_cp_ue_index_t                        ue_index,
@@ -183,12 +236,15 @@ public:
                                             const cu_cp_ue_context_release_request& ue_context_release_request) override
   {
     logger.info("ue={}: Initializing UE release timer", ue_index);
+    last_handover_ue_release_timer_ue_index = ue_index;
   }
 
   void initialize_rna_update_timer(cu_cp_ue_index_t ue_index) override
   {
     logger.info("ue={}: Initializing RNA update timer", ue_index);
   }
+
+  bool handle_cho_source_radio_link_failure(const cu_cp_ue_context_release_request& request) override { return false; }
 
   void initialize_cho_execution_timer(cu_cp_ue_index_t source_ue_index, std::chrono::milliseconds timeout) override
   {
@@ -200,7 +256,8 @@ public:
     return launch_no_op_task();
   }
 
-  unsigned last_transaction_id = 99999;
+  unsigned                        last_transaction_id = 99999;
+  std::optional<cu_cp_ue_index_t> last_handover_ue_release_timer_ue_index;
 
 private:
   ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("TEST");
@@ -477,6 +534,8 @@ struct ue_context_outcome_t {
   std::list<unsigned> drb_failed_list;  // List of DRB IDs that failed to be setup.
   std::list<unsigned> drb_removed_list; // List of DRB IDs that were removed.
   byte_buffer         cell_group_cfg = make_byte_buffer("5800b24223c853a0120c7c080408c008").value();
+  /// Whether a failed outcome comes from a UE CONTEXT MODIFICATION FAILURE rather than from a timeout.
+  bool failure_received = true;
 };
 
 struct dummy_f1ap_ue_context_manager : public f1ap_ue_context_manager {
@@ -520,6 +579,9 @@ public:
       CORO_BEGIN(ctx);
 
       res.success = ue_context_modification_outcome.outcome;
+      if (not res.success and ue_context_modification_outcome.failure_received) {
+        res.cause = cause_misc_t::unspecified;
+      }
       for (const auto& drb_id : ue_context_modification_outcome.drb_success_list) {
         // Add only the most relevant items.
         f1ap_drb_setupmod drb_item;
@@ -607,8 +669,10 @@ public:
 
   bool next_ue_setup_response = true;
 
-  rrc_ue_reestablishment_context_response
-  handle_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti, cu_cp_ue_index_t ue_index) override
+  rrc_ue_reestablishment_context_response handle_rrc_reestablishment_request(pci_t            old_pci,
+                                                                             rnti_t           old_c_rnti,
+                                                                             reest_cause_t    reest_cause,
+                                                                             cu_cp_ue_index_t ue_index) override
   {
     logger.info("ue={} old_pci={} old_c-rnti={}: Received RRC Reestablishment Request", ue_index, old_pci, old_c_rnti);
     return reest_context;
@@ -628,10 +692,11 @@ public:
     return launch_no_op_task(true);
   }
 
-  async_task<bool> handle_rrc_reestablishment_context_modification_required(cu_cp_ue_index_t ue_index) override
+  async_task<rrc_procedure_outcome>
+  handle_rrc_reestablishment_context_modification_required(cu_cp_ue_index_t ue_index) override
   {
     logger.info("ue={}: Received Reestablishment Context Modification Required");
-    return launch_no_op_task(true);
+    return launch_no_op_task(rrc_procedure_outcome::success);
   }
 
   void handle_rrc_reestablishment_failure(const cu_cp_ue_context_release_request& request) override
@@ -685,7 +750,10 @@ public:
   // RRC NGAP Message handler.
   void        handle_dl_nas_transport_message(byte_buffer nas_pdu) override {}
   byte_buffer get_packed_ue_radio_access_cap_info() const override { return byte_buffer{}; }
-  byte_buffer get_packed_handover_preparation_message() override { return byte_buffer{}; }
+  byte_buffer get_packed_handover_preparation_message(const byte_buffer& /*master_cell_group*/) override
+  {
+    return byte_buffer{};
+  }
 
   // RRC UE Control Message handler.
 
@@ -720,12 +788,14 @@ public:
     return mac_i_valid;
   }
 
-  async_task<bool> handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg) override
+  async_task<rrc_procedure_outcome>
+  handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg) override
   {
     logger.info("Received a new RRC reconfiguration request");
     last_radio_bearer_cfg = msg.radio_bearer_cfg;
 
-    return launch_no_op_task(rrc_reconfiguration_outcome);
+    return launch_no_op_task(rrc_reconfiguration_outcome ? rrc_procedure_outcome::success
+                                                         : rrc_procedure_outcome::failure);
   }
 
   rrc_ue_handover_reconfiguration_context
@@ -743,13 +813,18 @@ public:
     return {test_transaction_id, byte_buffer{}};
   }
 
-  async_task<bool> handle_handover_reconfiguration_complete_expected(uint8_t                   transaction_id_,
-                                                                     std::chrono::milliseconds timeout_ms,
-                                                                     bool release_on_cancel = true) override
+  async_task<error_type<protocol_transaction_failure>>
+  handle_handover_reconfiguration_complete_expected(uint8_t                   transaction_id_,
+                                                    std::chrono::milliseconds timeout_ms,
+                                                    bool                      release_on_cancel = true) override
   {
     logger.info("Awaiting a RRC Reconfiguration Complete (transaction_id={})", transaction_id_);
     last_transaction_id = transaction_id_;
-    return launch_no_op_task(rrc_reconfiguration_outcome);
+    if (not rrc_reconfiguration_outcome) {
+      return launch_no_op_task(
+          error_type<protocol_transaction_failure>{make_unexpected(protocol_transaction_failure::timeout)});
+    }
+    return launch_no_op_task(error_type<protocol_transaction_failure>{});
   }
 
   bool store_ue_capabilities(byte_buffer ue_capabilities) override
@@ -774,10 +849,10 @@ public:
   void request_coarse_ue_location() override {}
 
   rrc_ue_release_context
-  get_rrc_ue_release_context(bool                                          requires_rrc_msg,
-                             std::optional<std::chrono::seconds>           release_wait_time,
-                             std::optional<rrc_inactivity_context>         inactivity_context = std::nullopt,
-                             std::optional<cu_cp_release_redirect_nr_info> redirect_nr_info   = std::nullopt) override
+  get_rrc_ue_release_context(bool                                       requires_rrc_msg,
+                             std::optional<std::chrono::seconds>        release_wait_time,
+                             std::optional<rrc_inactivity_context>      inactivity_context = std::nullopt,
+                             std::optional<cu_cp_release_redirect_info> redirect_info      = std::nullopt) override
   {
     logger.info("Received a new request to get RRC UE release context");
     rrc_ue_release_context release_context;
@@ -810,13 +885,15 @@ public:
 
   std::optional<rrc_meas_cfg> get_meas_config() override { return std::nullopt; }
 
+  std::optional<byte_buffer> get_packed_location_meas_info() const override { return std::nullopt; }
+
   std::optional<uint8_t> get_serving_cell_mo() override
   {
     logger.info("Received a new request to get serving cell measurement object");
     return {};
   }
 
-  byte_buffer handle_rrc_handover_command(byte_buffer cmd) override { return byte_buffer{}; }
+  rrc_ue_handover_command_context handle_rrc_handover_command(byte_buffer cmd) override { return {}; }
 
   byte_buffer get_rrc_handover_command(const rrc_reconfiguration_procedure_request& request,
                                        unsigned                                     transaction_id_) override
@@ -849,7 +926,10 @@ public:
     logger.info("Received a new request to cancel RRC UE handover reconfiguration transaction");
   }
 
-  void cancel_all_transactions() override { logger.info("Cancelling all ongoing RRC UE transactions"); }
+  void cancel_all_transactions(protocol_transaction_failure cause = protocol_transaction_failure::cancel) override
+  {
+    logger.info("Cancelling all ongoing RRC UE transactions");
+  }
 
   // RRC UE Setup proc notifier.
   void on_new_dl_ccch(const asn1::rrc_nr::dl_ccch_msg_s& dl_ccch_msg) override {}
@@ -886,16 +966,21 @@ public:
   }
 
   // RRC UE capability handler.
+  rrc_ue_capabilities_t        decoded_capabilities;
+  const rrc_ue_capabilities_t& get_capabilities() const override { return decoded_capabilities; }
+
   bool is_rrc_inactive_supported() const override { return rrc_inactive_supported; }
   bool is_conditional_handover_supported() const override { return true; }
   bool is_conditional_handover_two_trigger_events_supported() const override { return true; }
   bool is_conditional_handover_event_a4_supported() const override { return true; }
   bool is_conditional_handover_location_based_supported() const override { return true; }
   bool is_conditional_handover_time_based_supported() const override { return true; }
+  bool is_eutra_band_supported(uint16_t band) const override { return true; }
 
   // RRC UE Reestablishment proc notifier.
   void on_new_as_security_context(bool security_mode_active) override {}
   void on_as_security_activated() override {}
+  void on_ul_nas_pdu(byte_buffer nas_pdu) override {}
 
   // Interface functions.
   rrc_ue_controller&              get_controller() override { return *this; }
@@ -944,15 +1029,20 @@ public:
     return launch_no_op_task(true);
   }
 
-  cu_cp_ue_index_t handle_ue_index_allocation_request(const nr_cell_global_id_t& cgi,
-                                                      const plmn_identity&       plmn) override
+  expected<cu_cp_ue_index_t, xnap_cause_t> handle_ue_index_allocation_request_for_guami(const nr_cell_global_id_t& cgi,
+                                                                                        const guami_t& guami) override
+  {
+    return make_unexpected(xnap_cause_misc_t::not_enough_user_plane_processing_res);
+  }
+
+  cu_cp_ue_index_t handle_ue_index_allocation_request_for_amf(const nr_cell_global_id_t& cgi,
+                                                              const plmn_identity&       plmn,
+                                                              cu_cp_amf_index_t          amf_index) override
   {
     return cu_cp_ue_index_t::invalid;
   }
 
-  bool handle_handover_request(cu_cp_ue_index_t                  ue_index,
-                               const plmn_identity&              selected_plmn,
-                               const security::security_context& sec_ctxt) override
+  bool handle_handover_request(cu_cp_ue_index_t ue_index, const security::security_context& sec_ctxt) override
   {
     ocudu_assert(ue_mng.find_ue(ue_index) != nullptr, "UE must be present");
     logger.info("Received a handover request");
@@ -985,6 +1075,8 @@ public:
                 ue_index,
                 xnap_ho_target_execution_ctxt.has_value() ? "Xn-C" : "NG");
   }
+
+  void handle_transmission_of_xnap_handover_request() override { logger.info("Sent a handover request message"); }
 
   void handle_handover_cancel_received(cu_cp_ue_index_t ue_index) override
   {

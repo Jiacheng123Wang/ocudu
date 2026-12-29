@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -100,8 +101,6 @@ void e1ap_cu_cp_impl::handle_cu_up_e1_setup_response(const cu_up_e1_setup_respon
 
     // Set values handled by E1.
     setup_fail->transaction_id = current_transaction_id;
-    setup_fail->cause.set_radio_network();
-    setup_fail->cause.radio_network() = asn1::e1ap::cause_radio_network_opts::options::no_radio_res_available;
 
     // Send response.
     pdu_notifier.on_new_message(e1ap_msg);
@@ -245,7 +244,13 @@ void e1ap_cu_cp_impl::handle_initiating_message(const asn1::e1ap::init_msg_s& ms
     case init_types::gnb_cu_up_e1_setup_request: {
       current_transaction_id     = msg.value.gnb_cu_up_e1_setup_request()->transaction_id;
       cu_up_e1_setup_request req = {};
-      fill_e1ap_cu_up_e1_setup_request(req, msg.value.gnb_cu_up_e1_setup_request());
+      if (auto result = fill_e1ap_cu_up_e1_setup_request(req, msg.value.gnb_cu_up_e1_setup_request());
+          not result.has_value()) {
+        logger.warning("Rejecting GNB-CU-UP-E1SetupRequest. Cause: {}", result.error());
+        handle_cu_up_e1_setup_response(
+            cu_up_e1_setup_response{.success = false, .cause = cause_protocol_t::semantic_error});
+        break;
+      }
       cu_up_processor_notifier.on_cu_up_e1_setup_request_received(req);
     } break;
     case init_types::bearer_context_release_request: {
@@ -475,8 +480,7 @@ void e1ap_cu_cp_impl::cancel_ue_tasks(cu_cp_ue_index_t ue_index)
     return;
   }
 
-  auto& u = ue_ctxt_list[ue_index];
-  u.bearer_ev_mng.cancel_all();
+  ue_ctxt_list.cancel_ue_transactions(ue_index);
 }
 
 void e1ap_cu_cp_impl::update_ue_context(cu_cp_ue_index_t ue_index, cu_cp_ue_index_t old_ue_index)

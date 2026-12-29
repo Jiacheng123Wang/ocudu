@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@ ue::ue(const ue_configuration&       cfg,
        ue_logical_channel_repository lch_repo,
        ue_drx_controller&            drx_ctrl,
        ue_ta_report_tracker&         ta_report_tracker_,
+       ue_koffset_tracker&           koffset_tracker_,
        ue_ta_manager                 ta_mgr_,
        const ue_cell_lookup&         ue_cells_) :
   ue_index(cfg.ue_index),
@@ -21,6 +23,7 @@ ue::ue(const ue_configuration&       cfg,
   lc_ch_mgr(std::move(lch_repo)),
   drx(drx_ctrl),
   ta_report(ta_report_tracker_),
+  koffset(koffset_tracker_),
   ta_mgr(std::move(ta_mgr_)),
   cells(ue_cells_)
 {
@@ -30,6 +33,18 @@ void ue::slot_indication(slot_point sl_tx)
 {
   last_sl_tx = sl_tx;
   drx.slot_indication(sl_tx);
+  // Only an NTN cell signals a Differential Koffset, so elsewhere the tracker holds nothing to update.
+  if (cell_cfg_common.ntn_cs_koffset != 0 and koffset.is_active()) {
+    // A HARQ process discarded on timeout reports nothing, so a value no process holds any more is given up here
+    // rather than on a feedback that never comes. An acknowledged value outlives its process, which is freed at once.
+    if (koffset.has_unacknowledged_ce() and not get_pcell().holds_differential_koffset_ce()) {
+      koffset.handle_ce_dropped();
+    }
+
+    // Uplink the UE was already granted. A larger Differential Koffset moves its uplink earlier, so the UE is not
+    // scheduled again until these transmissions are behind it.
+    koffset.slot_indication(sl_tx, get_pcell().harqs.last_ul_slot());
+  }
 }
 
 void ue::deactivate()
@@ -94,7 +109,9 @@ units::bytes ue::pending_ul_newtx_bytes() const
   static constexpr unsigned SR_GRANT_BYTES = 512;
 
   // Sum the last BSRs.
-  units::bytes pending_bytes{lc_ch_mgr.ul_pending_bytes()};
+  // In fallback, only the SRB LCG is served.
+  units::bytes pending_bytes{get_pcell().is_in_fallback_mode() ? lc_ch_mgr.fallback_ul_pending_bytes()
+                                                               : lc_ch_mgr.ul_pending_bytes()};
 
   // Subtract the bytes already allocated in UL HARQs.
   for (const ue_cell* ue_cc : cells.ue_cells) {

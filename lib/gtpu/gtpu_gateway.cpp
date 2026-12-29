@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -76,6 +77,15 @@ public:
     }
   }
 
+  std::optional<udp_socket_metrics> get_metrics() const override
+  {
+    udp_socket_metrics metrics;
+    udp_gw->get_bind_address(metrics.bind_address);
+    metrics.bind_port = udp_gw->get_bind_port().value_or(0);
+    metrics.counters  = udp_gw->get_metrics();
+    return metrics;
+  }
+
 private:
   network_gateway_data_notifier_with_src_addr& data_notifier;
   ocudulog::basic_logger&                      logger = ocudulog::fetch_basic_logger("CU-UP");
@@ -143,6 +153,8 @@ public:
   {
     // Do nothing.
   }
+
+  std::optional<udp_socket_metrics> get_metrics() const override { return std::nullopt; }
 };
 
 /// Implementation of the NG-U gateway for the case a local UPF stub is used.
@@ -160,4 +172,16 @@ public:
 std::unique_ptr<gtpu_gateway> ocudu::create_no_core_gtpu_gateway()
 {
   return std::make_unique<no_core_ngu_gateway>();
+}
+
+std::vector<udp_socket_metrics>
+ocudu::get_udp_socket_metrics(span<const std::unique_ptr<gtpu_tnl_pdu_session>> sessions)
+{
+  std::vector<udp_socket_metrics> metrics;
+  for (const auto& session : sessions) {
+    if (std::optional<udp_socket_metrics> session_metrics = session->get_metrics()) {
+      metrics.push_back(std::move(*session_metrics));
+    }
+  }
+  return metrics;
 }

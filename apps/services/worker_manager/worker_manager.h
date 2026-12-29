@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,10 +18,6 @@
 #include "ocudu/support/executors/task_executor.h"
 
 namespace ocudu {
-
-namespace app_services {
-class metrics_notifier;
-}
 
 /// Mapper of PCAP executors for the APP.
 class gnb_pcap_executor_mapper : public du_pcap_executor_mapper,
@@ -87,10 +84,25 @@ struct worker_manager {
   cu_cp_pcap_executor_mapper& get_cu_cp_pcap_executors() { return *pcap_exec_mapper; }
   cu_up_pcap_executor_mapper& get_cu_up_pcap_executors() { return *pcap_exec_mapper; }
 
+  /// Returns the executor that runs the FAPI dummy clock loop.
+  task_executor& get_fapi_dummy_clock_executor() const
+  {
+    ocudu_assert(fapi_dummy_clock_exec != nullptr, "FAPI dummy clock executor is not available.");
+    return *fapi_dummy_clock_exec;
+  }
+
+  /// Returns the sequential executor of each FAPI dummy sector, indexed by sector.
+  const std::vector<task_executor*>& get_fapi_dummy_sector_executors() const { return fapi_dummy_sector_execs; }
+
   task_executor& get_cmd_line_executor() const { return *non_rt_medium_prio_exec; }
   task_executor& get_timer_source_executor() const { return *timer_source_exec; }
   task_executor& get_metrics_executor() const { return *metrics_exec; }
-  task_executor& get_trace_executor() const { return *non_rt_low_prio_exec; }
+  task_executor& get_fapi_ctrl_executor() const
+  {
+    ocudu_assert(fapi_ctrl_exec != nullptr, "FAPI control executor is not available.");
+    return *fapi_ctrl_exec;
+  }
+  task_executor& get_trace_executor() const { return *non_rt_medium_prio_exec; }
 
 private:
   ocudulog::basic_logger& app_logger;
@@ -116,10 +128,19 @@ private:
   /// Serialized Executor used for timer ticking.
   task_executor* timer_source_exec = nullptr;
 
+  /// Serialized executor used for the FAPI control procedures.
+  task_executor* fapi_ctrl_exec = nullptr;
+
   std::unique_ptr<gnb_pcap_executor_mapper> pcap_exec_mapper;
 
   /// Dummy RU executor mapper.
   std::unique_ptr<ru_dummy_executor_mapper> dummy_exec_mapper;
+
+  /// FAPI dummy clock executor.
+  task_executor* fapi_dummy_clock_exec = nullptr;
+
+  /// FAPI dummy sector executors, indexed by sector.
+  std::vector<task_executor*> fapi_dummy_sector_execs;
 
   /// SDR RU executor mapper.
   std::unique_ptr<ru_sdr_executor_mapper> sdr_exec_mapper;
@@ -184,6 +205,9 @@ private:
 
   /// Helper method that creates the Radio Unit dummy executors.
   void create_ru_dummy_executors();
+
+  /// Helper method that creates the FAPI dummy executors.
+  void create_fapi_dummy_executors(const worker_manager_config::fapi_dummy_config& config);
 
   /// Helper method that creates the lower PHY executors.
   void create_lower_phy_executors(const worker_manager_config::ru_sdr_config& config);

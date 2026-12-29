@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,8 +7,6 @@
 #include "pdxch_processor_modulator_notifier.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_pool.h"
-#include "ocudu/phy/lower/amplitude_controller/amplitude_controller.h"
-#include "ocudu/phy/lower/amplitude_controller/amplitude_controller_factories.h"
 #include "ocudu/phy/lower/modulation/modulation_factories.h"
 #include "ocudu/phy/lower/modulation/ofdm_modulator.h"
 #include "ocudu/phy/lower/sampling_rate.h"
@@ -79,10 +78,10 @@ static std::optional<sampling_rate> parse_sampling_rate(const std::string& value
 class modulator_completion_notifier : public pdxch_processor_modulator_notifier
 {
 public:
-  void on_modulation_completion(pdxch_processor_baseband::slot_result result, resource_grid_context) override
+  void on_modulation_completion(baseband_gateway_buffer_ptr buffer, const resource_grid_context&) override
   {
     // Return the buffer to the pool before unblocking the benchmark, as the pool may be destroyed right after.
-    result.buffer.reset();
+    buffer.reset();
     sync_token.reset();
   }
 
@@ -120,13 +119,12 @@ private:
   std::unique_ptr<resource_grid> grid_owned;
 };
 
-static void benchmark_pdxch_modulator(benchmarker&                                  perf_meas,
-                                      cyclic_prefix                                 cp,
-                                      sampling_rate                                 srate,
-                                      antenna_topology                              topology,
-                                      task_executor&                                executor,
-                                      std::shared_ptr<ofdm_modulator_factory>       ofdm_mod_factory,
-                                      std::shared_ptr<amplitude_controller_factory> amp_factory)
+static void benchmark_pdxch_modulator(benchmarker&                            perf_meas,
+                                      cyclic_prefix                           cp,
+                                      sampling_rate                           srate,
+                                      antenna_topology                        topology,
+                                      task_executor&                          executor,
+                                      std::shared_ptr<ofdm_modulator_factory> ofdm_mod_factory)
 {
   // Create completion notifier.
   modulator_completion_notifier notifier;
@@ -135,9 +133,9 @@ static void benchmark_pdxch_modulator(benchmarker&                              
   beam_weights_codebook codebook = generate_beam_weights_codebook(topology);
 
   // Maximum bandwidth that fits in the DFT.
-  unsigned dft_size = srate.get_dft_size(scs);
-  unsigned max_rb   = (dft_size - 1) / NOF_SUBCARRIERS_PER_RB;
-  unsigned bw_rb    = std::min(max_rb, 275U);
+  unsigned    dft_size = srate.get_dft_size(scs);
+  std::size_t max_rb   = (dft_size - 1) / NOF_SUBCARRIERS_PER_RB;
+  unsigned    bw_rb    = std::min(max_rb, MAX_NOF_PRBS);
 
   // OFDM modulator.
   ofdm_modulator_configuration ofdm_config{
@@ -151,12 +149,8 @@ static void benchmark_pdxch_modulator(benchmarker&                              
   std::unique_ptr<ofdm_symbol_modulator> modulator = ofdm_mod_factory->create_ofdm_symbol_modulator(ofdm_config);
   report_fatal_error_if_not(modulator, "Failed to create OFDM symbol modulator.");
 
-  // Amplitude controller.
-  std::unique_ptr<amplitude_controller> amp_ctrl = amp_factory->create();
-  report_fatal_error_if_not(amp_ctrl, "Failed to create amplitude controller.");
-
   // Create the actual baseband modulator.
-  pdxch_baseband_modulator modulator_obj(scs, cp, srate, executor, *modulator, *amp_ctrl, codebook, notifier);
+  pdxch_baseband_modulator modulator_obj(scs, cp, srate, executor, *modulator, codebook, notifier);
 
   // Compute number of samples per slot, assuming that it is the first slot in the subframe.
   static constexpr unsigned i_slot_sf        = 0;
@@ -266,7 +260,13 @@ int main(int argc, char** argv)
             "Usage: {} [-R repetitions] [-T threads] [-C <scs>] [-D <dft_type>] [-r <rates>] [-t <topologies>] [-h]\n",
             argv[0]);
         fmt::print("  -C <scs>         : subcarrier spacing (15, 30, 60, 120, 240), default 30\n");
-        fmt::print("  -D <dft_type>    : DFT library (fftw_slow, fftz, generic), default auto\n");
+        fmt::print("  -D <dft_type>    : DFT library (auto, hwy, hwy:<arch>, fftw, fftw_fast, fftw_slow, fftz,\n"
+                   "                     generic), default auto.\n"
+                   "                     Highway architectures that this CPU supports: {}\n",
+                   [] {
+                     std::string architectures = get_dft_processor_hwy_architectures();
+                     return architectures.empty() ? std::string("none") : architectures;
+                   }());
         fmt::print("  -r <rates>       : sampling rates in MHz, comma-separated (default 122.88,245.76,491.52)\n");
         fmt::print("  -t <topologies>  : antenna topologies, comma-separated (default "
                    "one_port,two_port,four_ports,eight_ports)\n");
@@ -282,22 +282,8 @@ int main(int argc, char** argv)
   report_fatal_error_if_not(worker_pool, "Failed to create worker pool.");
   std::unique_ptr<task_executor> executor = make_task_worker_pool_executor_ptr(*worker_pool);
 
-  // Select the DFT factory. Pick the selected one by "dft_type", if none is specified ("auto"), use the factory picked
-  // by default.
-  std::shared_ptr<dft_processor_factory> dft_factory;
-  if (dft_type == "fftw") {
-    dft_factory = create_dft_processor_factory_fftw_fast();
-  } else if (dft_type == "fftw_slow") {
-    dft_factory = create_dft_processor_factory_fftw_slow();
-  } else if (dft_type == "fftz") {
-    dft_factory = create_dft_processor_factory_fftz();
-  } else if (dft_type == "generic") {
-    dft_factory = create_dft_processor_factory_generic();
-  } else if (dft_type == "auto") {
-    dft_factory = create_dft_processor_factory();
-  } else {
-    report_fatal_error("Unkown DFT factory type: {}", dft_type);
-  }
+  // Select the DFT factory.
+  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory(dft_type);
   report_fatal_error_if_not(dft_factory, "Failed to create DFT factory ({})", dft_type);
 
   ofdm_factory_generic_configuration      ofdm_cfg         = {.dft_factory = dft_factory};
@@ -308,15 +294,11 @@ int main(int argc, char** argv)
   ofdm_mod_factory = create_ofdm_modulator_pool_factory(std::move(ofdm_mod_factory), nof_threads);
   report_fatal_error_if_not(ofdm_mod_factory, "Failed to create OFDM modulator pool factory.");
 
-  std::shared_ptr<amplitude_controller_factory> amp_factory = create_amplitude_controller_scaling_factory(0.0F);
-  report_fatal_error_if_not(amp_factory, "Failed to create amplitude controller factory.");
-
   benchmarker perf_meas("pdxch_modulator", nof_repetitions);
 
   for (const auto topology : topologies) {
     for (const sampling_rate rate : rates) {
-      benchmark_pdxch_modulator(
-          perf_meas, cyclic_prefix::NORMAL, rate, topology, *executor, ofdm_mod_factory, amp_factory);
+      benchmark_pdxch_modulator(perf_meas, cyclic_prefix::NORMAL, rate, topology, *executor, ofdm_mod_factory);
     }
   }
 

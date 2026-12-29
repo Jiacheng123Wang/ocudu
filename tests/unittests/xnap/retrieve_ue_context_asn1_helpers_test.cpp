@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,18 +19,18 @@ static void pack_and_unpack(T& pdu)
 {
   byte_buffer   packed;
   asn1::bit_ref packer{packed};
-  ASSERT_EQ(pdu.pack(packer), asn1::OCUDUASN_SUCCESS) << "Failed to pack the XNAP PDU";
+  ASSERT_EQ(asn1::pack(packer, pdu), asn1::OCUDUASN_SUCCESS) << "Failed to pack the XNAP PDU";
 
   pdu = {};
   asn1::cbit_ref unpacker{packed};
-  ASSERT_EQ(pdu.unpack(unpacker), asn1::OCUDUASN_SUCCESS) << "Failed to unpack the XNAP PDU";
+  ASSERT_EQ(asn1::unpack(pdu, unpacker), asn1::OCUDUASN_SUCCESS) << "Failed to unpack the XNAP PDU";
 }
 
 /// Builds an ASN.1 Retrieve UE Context Request carrying an RRC Reestablishment UE Context ID, as a peer sends it.
 static asn1::xnap::retrieve_ue_context_request_s make_asn1_reest_request()
 {
   asn1::xnap::retrieve_ue_context_request_s asn1_request;
-  asn1_request->new_ng_ra_nnode_ue_xn_ap_id = 5;
+  asn1_request->new_ng_ran_node_ue_xnap_id = 5;
 
   auto& asn1_reest_id = asn1_request->ue_context_id.set_rrrc_reest();
   asn1_reest_id.c_rnti.from_number(to_underlying(to_rnti(0x4601)));
@@ -129,8 +130,8 @@ TEST(retrieve_ue_context_asn1_helpers_test, reestablishment_request_survives_a_c
   xnap_message msg;
   msg.pdu.set_init_msg();
   msg.pdu.init_msg().load_info_obj(ASN1_XNAP_ID_RETRIEVE_UE_CONTEXT);
-  auto& asn1_request                        = msg.pdu.init_msg().value.retrieve_ue_context_request();
-  asn1_request->new_ng_ra_nnode_ue_xn_ap_id = 5;
+  auto& asn1_request                       = msg.pdu.init_msg().value.retrieve_ue_context_request();
+  asn1_request->new_ng_ran_node_ue_xnap_id = 5;
   retrieve_ue_context_request_to_asn1(asn1_request, request);
   ASSERT_NO_FATAL_FAILURE(pack_and_unpack(msg.pdu));
 
@@ -160,8 +161,8 @@ TEST(retrieve_ue_context_asn1_helpers_test, resume_request_survives_a_conversion
   xnap_message msg;
   msg.pdu.set_init_msg();
   msg.pdu.init_msg().load_info_obj(ASN1_XNAP_ID_RETRIEVE_UE_CONTEXT);
-  auto& asn1_request                        = msg.pdu.init_msg().value.retrieve_ue_context_request();
-  asn1_request->new_ng_ra_nnode_ue_xn_ap_id = 5;
+  auto& asn1_request                       = msg.pdu.init_msg().value.retrieve_ue_context_request();
+  asn1_request->new_ng_ran_node_ue_xnap_id = 5;
   retrieve_ue_context_request_to_asn1(asn1_request, request);
   ASSERT_NO_FATAL_FAILURE(pack_and_unpack(msg.pdu));
 
@@ -214,9 +215,9 @@ TEST(retrieve_ue_context_asn1_helpers_test, response_survives_a_conversion_round
   xnap_message msg;
   msg.pdu.set_successful_outcome();
   msg.pdu.successful_outcome().load_info_obj(ASN1_XNAP_ID_RETRIEVE_UE_CONTEXT);
-  auto& asn1_response                        = msg.pdu.successful_outcome().value.retrieve_ue_context_resp();
-  asn1_response->new_ng_ra_nnode_ue_xn_ap_id = 5;
-  asn1_response->old_ng_ra_nnode_ue_xn_ap_id = 6;
+  auto& asn1_response                       = msg.pdu.successful_outcome().value.retrieve_ue_context_resp();
+  asn1_response->new_ng_ran_node_ue_xnap_id = 5;
+  asn1_response->old_ng_ran_node_ue_xnap_id = 6;
   retrieve_ue_context_response_to_asn1(asn1_response, response);
   ASSERT_NO_FATAL_FAILURE(pack_and_unpack(msg.pdu));
 

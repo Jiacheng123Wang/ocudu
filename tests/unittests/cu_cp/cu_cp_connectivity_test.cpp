@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -54,7 +55,7 @@ TEST_F(cu_cp_connectivity_test, when_cu_cp_starts_then_it_initiates_ng_setup_pro
   get_amf().enqueue_next_tx_pdu(ng_setup_resp);
 
   // This call is blocking. When it returns, the CU-CP should have finished its attempt at AMF connection.
-  ASSERT_TRUE(get_cu_cp().start());
+  get_cu_cp().start();
 
   ngap_message ngap_pdu;
   ASSERT_TRUE(get_amf().try_pop_rx_pdu(ngap_pdu)) << "CU-CP did not send the NG Setup Request to the AMF";
@@ -71,7 +72,7 @@ TEST_F(cu_cp_connectivity_test, when_ng_setup_fails_then_cu_cp_is_not_in_amf_con
   get_amf().enqueue_next_tx_pdu(ng_setup_fail);
 
   // This call is blocking. When it returns, the CU-CP should have finished its attempt at AMF connection.
-  ASSERT_FALSE(get_cu_cp().start());
+  get_cu_cp().start();
 
   ngap_message ngap_pdu;
   ASSERT_TRUE(get_amf().try_pop_rx_pdu(ngap_pdu)) << "CU-CP did not send the NG Setup Request to the AMF";
@@ -81,13 +82,57 @@ TEST_F(cu_cp_connectivity_test, when_ng_setup_fails_then_cu_cp_is_not_in_amf_con
   ASSERT_FALSE(get_cu_cp().get_ng_handler().amfs_are_connected());
 }
 
+TEST_F(cu_cp_connectivity_test, when_ng_setup_fails_then_cu_cp_retries_it_until_it_succeeds)
+{
+  // The AMF rejects the first two NG Setups.
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_failure());
+  get_cu_cp().start();
+  ngap_message ngap_pdu;
+  ASSERT_TRUE(get_amf().try_pop_rx_pdu(ngap_pdu)) << "CU-CP did not send the NG Setup Request to the AMF";
+  ASSERT_FALSE(get_cu_cp().get_ng_handler().amfs_are_connected());
+
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_failure());
+  ASSERT_TRUE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{1100}))
+      << "CU-CP did not retry the NG Setup over a new TNL association";
+  ASSERT_TRUE(is_pdu_type(ngap_pdu, asn1::ngap::ngap_elem_procs_o::init_msg_c::types::ng_setup_request));
+
+  // The retries are spaced by the reconnection retry time.
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_response());
+  ASSERT_TRUE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{1100}))
+      << "CU-CP did not retry the NG Setup after the reconnection retry time";
+  ASSERT_TRUE(tick_until(
+      std::chrono::milliseconds{100}, [this]() { return get_cu_cp().get_ng_handler().amfs_are_connected(); }, false));
+}
+
+TEST_F(cu_cp_connectivity_test, when_ng_setup_fails_with_time_to_wait_then_cu_cp_waits_for_it_before_retrying)
+{
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_failure());
+  get_cu_cp().start();
+  ngap_message ngap_pdu;
+  ASSERT_TRUE(get_amf().try_pop_rx_pdu(ngap_pdu)) << "CU-CP did not send the NG Setup Request to the AMF";
+
+  // The AMF commands a Time to Wait longer than the reconnection retry time. The NGAP retries once over the same TNL
+  // association, before the CU-CP reconnects.
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_failure_with_time_to_wait(asn1::ngap::time_to_wait_opts::v2s));
+  ASSERT_TRUE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{1100}));
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_failure_with_time_to_wait(asn1::ngap::time_to_wait_opts::v2s));
+  ASSERT_TRUE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{2100}));
+
+  get_amf().enqueue_next_tx_pdu(generate_ng_setup_response());
+  ASSERT_FALSE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{1900}))
+      << "CU-CP did not wait for the Time to Wait before reconnecting";
+  ASSERT_TRUE(wait_for_ngap_tx_pdu(ngap_pdu, std::chrono::milliseconds{200}));
+  ASSERT_TRUE(tick_until(
+      std::chrono::milliseconds{100}, [this]() { return get_cu_cp().get_ng_handler().amfs_are_connected(); }, false));
+}
+
 TEST_F(cu_cp_connectivity_test, when_amf_is_not_reachable_on_startup_then_cu_cp_starts_and_connects_once_amf_is_up)
 {
   // Simulate an AMF that is not reachable yet.
   get_amf().drop_connection();
 
   // The CU-CP must start, even though the N2 TNL connection could not be established.
-  ASSERT_TRUE(get_cu_cp().start());
+  get_cu_cp().start();
   ASSERT_FALSE(get_cu_cp().get_ng_handler().amfs_are_connected());
 
   ngap_message ngap_pdu;
@@ -147,7 +192,7 @@ TEST_F(cu_cp_connectivity_test, when_amf_connection_is_lost_then_connected_ues_a
     asn1::rrc_nr::dl_ccch_msg_s ccch;
     {
       asn1::cbit_ref bref{ue_rel->rrc_container};
-      ASSERT_EQ(ccch.unpack(bref), asn1::OCUDUASN_SUCCESS);
+      ASSERT_EQ(asn1::unpack(ccch, bref), asn1::OCUDUASN_SUCCESS);
     }
     ASSERT_EQ(ccch.msg.c1().type().value, asn1::rrc_nr::dl_ccch_msg_type_c::c1_c_::types_opts::rrc_reject);
 
@@ -189,7 +234,7 @@ TEST_F(cu_cp_connectivity_test, when_amf_connection_is_lost_then_connected_ues_a
     asn1::rrc_nr::dl_ccch_msg_s ccch;
     {
       asn1::cbit_ref bref{ue_rel->rrc_container};
-      ASSERT_EQ(ccch.unpack(bref), asn1::OCUDUASN_SUCCESS);
+      ASSERT_EQ(asn1::unpack(ccch, bref), asn1::OCUDUASN_SUCCESS);
     }
     ASSERT_EQ(ccch.msg.c1().type().value, asn1::rrc_nr::dl_ccch_msg_type_c::c1_c_::types_opts::rrc_reject);
 
@@ -639,6 +684,40 @@ TEST_F(
   ASSERT_TRUE(ret.has_value());
 }
 
+TEST_F(cu_cp_connectivity_test, when_du_does_not_complete_f1_setup_in_time_then_cu_cp_closes_du_connection)
+{
+  // A DU connects, but sends no F1 Setup Request.
+  auto ret = connect_new_du();
+  ASSERT_TRUE(ret.has_value());
+  ASSERT_EQ(this->get_cu_cp().get_metrics_handler().request_metrics_report().dus.size(), 1);
+
+  // The CU-CP closes the connection once the F1 Setup timeout expires, so that it does not hold a DU slot.
+  ASSERT_TRUE(tick_until(
+      std::chrono::milliseconds{11000},
+      [this]() { return this->get_cu_cp().get_metrics_handler().request_metrics_report().dus.empty(); },
+      false));
+
+  // The connection is aborted, so that the DU cannot delay the release of the slot.
+  ASSERT_TRUE(get_du(*ret).connection_aborted());
+}
+
+TEST_F(cu_cp_connectivity_test, when_du_completes_f1_setup_then_cu_cp_keeps_du_connection)
+{
+  run_ng_setup();
+
+  // A DU connects and completes the F1 Setup.
+  auto ret = connect_new_du();
+  ASSERT_TRUE(ret.has_value());
+  ASSERT_TRUE(run_f1_setup(*ret));
+
+  // The connection outlives the F1 Setup timeout.
+  ASSERT_FALSE(tick_until(
+      std::chrono::milliseconds{11000},
+      [this]() { return this->get_cu_cp().get_metrics_handler().request_metrics_report().dus.empty(); },
+      false));
+  ASSERT_FALSE(get_du(*ret).connection_aborted());
+}
+
 TEST_F(cu_cp_connectivity_test, when_ng_setup_is_not_successful_then_f1_setup_is_accepted_with_no_cell_activated)
 {
   OCUDU_TEST_REQUIREMENTS("MVP-ARCH-INTF-9");
@@ -648,7 +727,7 @@ TEST_F(cu_cp_connectivity_test, when_ng_setup_is_not_successful_then_f1_setup_is
   get_amf().enqueue_next_tx_pdu(ng_setup_fail);
 
   // This call is blocking. When it returns, the CU-CP should have finished its attempt at AMF connection.
-  ASSERT_FALSE(get_cu_cp().start());
+  get_cu_cp().start();
 
   // Establish TNL connection between DU and CU-CP and start F1 setup procedure.
   auto ret = connect_new_du();
@@ -671,7 +750,7 @@ TEST_F(cu_cp_connectivity_test, when_amf_connects_after_f1_setup_then_the_cells_
 
   // Simulate an AMF that is not reachable yet.
   get_amf().drop_connection();
-  ASSERT_TRUE(get_cu_cp().start());
+  get_cu_cp().start();
 
   // Establish TNL connection between DU and CU-CP and start F1 setup procedure.
   auto ret = connect_new_du();
@@ -775,6 +854,28 @@ TEST_F(cu_cp_connectivity_test, when_du_connection_is_lost_then_connected_ues_ar
   }
 }
 
+TEST_F(cu_cp_connectivity_test, when_du_sends_f1ap_message_after_cu_cp_is_stopped_then_message_is_discarded)
+{
+  // Run NG setup to completion.
+  run_ng_setup();
+
+  // Setup DU.
+  auto ret = connect_new_du();
+  ASSERT_TRUE(ret.has_value());
+  unsigned du_idx = ret.value();
+  ASSERT_TRUE(this->run_f1_setup(du_idx));
+
+  // The CU-CP stop disconnects the DU, while the F1-C TNL association is still up.
+  get_cu_cp().stop();
+
+  // The DU keeps sending F1AP PDUs while it tears down.
+  get_du(du_idx).push_ul_pdu(test_helpers::generate_f1_setup_request());
+  run_on_cu_cp_worker([]() {});
+
+  f1ap_message f1ap_pdu;
+  ASSERT_FALSE(get_du(du_idx).try_pop_dl_pdu(f1ap_pdu));
+}
+
 //----------------------------------------------------------------------------------//
 // CU-UP connection handling                                                        //
 //----------------------------------------------------------------------------------//
@@ -846,6 +947,67 @@ TEST_F(
   // A new CU-UP can now be created.
   auto ret = connect_new_cu_up();
   ASSERT_TRUE(ret.has_value());
+}
+
+TEST_F(cu_cp_connectivity_test, when_cu_up_does_not_complete_e1_setup_in_time_then_cu_cp_closes_cu_up_connection)
+{
+  run_ng_setup();
+
+  // A CU-UP connects, but sends no E1 Setup Request.
+  auto ret = connect_new_cu_up();
+  ASSERT_TRUE(ret.has_value());
+  unsigned cu_up_idx = *ret;
+
+  // Let the E1 Setup timeout expire.
+  tick_until(std::chrono::milliseconds{11000}, []() { return false; }, false);
+
+  // The CU-CP aborted the connection, so a late E1 Setup Request is not answered.
+  ASSERT_TRUE(get_cu_up(cu_up_idx).connection_aborted());
+  get_cu_up(cu_up_idx).push_tx_pdu(generate_valid_cu_up_e1_setup_request());
+  e1ap_message e1ap_pdu;
+  ASSERT_FALSE(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu, std::chrono::milliseconds{100}));
+}
+
+TEST_F(cu_cp_connectivity_test, when_cu_up_completes_e1_setup_then_cu_cp_keeps_cu_up_connection)
+{
+  run_ng_setup();
+
+  // A CU-UP connects and completes the E1 Setup.
+  auto ret = connect_new_cu_up();
+  ASSERT_TRUE(ret.has_value());
+  unsigned cu_up_idx = *ret;
+  ASSERT_TRUE(run_e1_setup(cu_up_idx));
+
+  // Let the E1 Setup timeout expire.
+  tick_until(std::chrono::milliseconds{11000}, []() { return false; }, false);
+
+  // The connection is still up: an E1AP message from the CU-UP is answered.
+  ASSERT_FALSE(get_cu_up(cu_up_idx).connection_aborted());
+  get_cu_up(cu_up_idx).push_tx_pdu(generate_valid_cu_up_e1_setup_request());
+  e1ap_message e1ap_pdu;
+  ASSERT_TRUE(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu, std::chrono::milliseconds{1000}));
+}
+
+TEST_F(cu_cp_connectivity_test, when_cu_up_sends_e1ap_message_after_cu_cp_is_stopped_then_message_is_discarded)
+{
+  // Run NG setup to completion.
+  run_ng_setup();
+
+  // Setup CU-UP.
+  auto ret = connect_new_cu_up();
+  ASSERT_TRUE(ret.has_value());
+  unsigned cu_up_idx = ret.value();
+  ASSERT_TRUE(this->run_e1_setup(cu_up_idx));
+
+  // The CU-CP stop disconnects the CU-UP, while the E1 TNL association is still up.
+  get_cu_cp().stop();
+
+  // The CU-UP keeps sending E1AP PDUs while it tears down.
+  get_cu_up(cu_up_idx).push_tx_pdu(generate_valid_cu_up_e1_setup_request());
+  run_on_cu_cp_worker([]() {});
+
+  e1ap_message e1ap_pdu;
+  ASSERT_FALSE(get_cu_up(cu_up_idx).try_pop_rx_pdu(e1ap_pdu));
 }
 
 TEST_F(cu_cp_connectivity_test,
@@ -945,6 +1107,36 @@ TEST_F(cu_cp_connectivity_test,
 //  UE connection handling                                                          //
 //----------------------------------------------------------------------------------//
 
+TEST_F(cu_cp_connectivity_test, when_cu_up_has_not_completed_e1_setup_then_it_is_not_selected_for_ues)
+{
+  // Run NG setup to completion.
+  run_ng_setup();
+
+  // Setup DU.
+  auto ret = connect_new_du();
+  ASSERT_TRUE(ret.has_value());
+  unsigned du_idx = ret.value();
+  ASSERT_TRUE(this->run_f1_setup(du_idx));
+
+  // A CU-UP connects first but does not complete the E1 Setup. It has no UEs, like the second one.
+  ret = connect_new_cu_up();
+  ASSERT_TRUE(ret.has_value());
+  unsigned no_setup_cu_up_idx = ret.value();
+
+  // A second CU-UP connects and completes the E1 Setup.
+  ret = connect_new_cu_up();
+  ASSERT_TRUE(ret.has_value());
+  unsigned cu_up_idx = ret.value();
+  ASSERT_TRUE(this->run_e1_setup(cu_up_idx));
+
+  // The UE is served by the CU-UP that completed the E1 Setup.
+  ASSERT_TRUE(
+      attach_ue(du_idx, cu_up_idx, gnb_du_ue_f1ap_id_t(0), to_rnti(0x4601), amf_ue_id_t(0), gnb_cu_up_ue_e1ap_id_t(0)));
+  e1ap_message e1ap_pdu;
+  ASSERT_FALSE(this->get_cu_up(no_setup_cu_up_idx).try_pop_rx_pdu(e1ap_pdu))
+      << "The CU-UP without E1 Setup must not receive a Bearer Context Setup Request";
+}
+
 TEST_F(cu_cp_connectivity_test, when_ng_f1_e1_are_setup_then_ues_can_attach)
 {
   OCUDU_TEST_REQUIREMENTS("MVP-ARCH-INTF-9", "MVP-ARCH-INTF-11");
@@ -1030,9 +1222,10 @@ TEST_F(cu_cp_connectivity_test, when_e1_is_not_setup_then_new_ues_are_rejected)
   asn1::rrc_nr::dl_ccch_msg_s ccch;
   {
     asn1::cbit_ref bref{ue_rel->rrc_container};
-    ASSERT_EQ(ccch.unpack(bref), asn1::OCUDUASN_SUCCESS);
+    ASSERT_EQ(asn1::unpack(ccch, bref), asn1::OCUDUASN_SUCCESS);
   }
   ASSERT_EQ(ccch.msg.c1().type().value, asn1::rrc_nr::dl_ccch_msg_type_c::c1_c_::types_opts::rrc_reject);
+  ASSERT_TRUE(ccch.msg.c1().rrc_reject().crit_exts.rrc_reject().wait_time_present);
 
   // TEST: UE is not destroyed in CU-CP until UE Context Release Complete is received.
   auto report = this->get_cu_cp().get_metrics_handler().request_metrics_report();

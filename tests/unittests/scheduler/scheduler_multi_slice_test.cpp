@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,7 @@
 #include "tests/unittests/scheduler/test_utils/scheduler_test_simulator.h"
 #include "ocudu/adt/ranges/transform.h"
 #include "ocudu/ran/du_types.h"
+#include "ocudu/scheduler/config/pucch_guardbands.h"
 #include "ocudu/scheduler/scheduler_feedback_handler.h"
 #include <gtest/gtest.h>
 
@@ -164,7 +166,7 @@ TEST_F(single_slice_limited_max_rbs_scheduler_test, multi_ue_limited_to_max_rbs_
   slice_reconfig_req.cell_index = cell_cfg().cell_index;
   du_cell_slice_reconfig_request::rrm_policy_config rrm_policy_cfg{.rrc_member = get_rrm_policy(1, 1),
                                                                    .rbs        = {new_min_rbs, new_max_rbs}};
-  slice_reconfig_req.rrm_policies.emplace_back(rrm_policy_cfg);
+  slice_reconfig_req.policies_to_modify.emplace_back(rrm_policy_cfg);
   sched->handle_slice_reconfiguration_request(slice_reconfig_req);
 
   test_logger.info("Slice reconfiguration applied");
@@ -267,10 +269,10 @@ TEST_F(multi_slice_with_prio_slice_scheduler_test, multi_ue_limited_to_max_rbs_r
   slice_reconfig_req.cell_index = cell_cfg().cell_index;
   du_cell_slice_reconfig_request::rrm_policy_config rrm_policy_cfg_sl_1{
       .rrc_member = get_rrm_policy(1, 1), .rbs = {new_min_slice1_rbs, new_max_slice1_rbs}};
-  slice_reconfig_req.rrm_policies.emplace_back(rrm_policy_cfg_sl_1);
+  slice_reconfig_req.policies_to_modify.emplace_back(rrm_policy_cfg_sl_1);
   du_cell_slice_reconfig_request::rrm_policy_config rrm_policy_cfg_sl_2{.rrc_member = get_rrm_policy(1, 2),
                                                                         .rbs        = {0, new_max_slice2_rbs}};
-  slice_reconfig_req.rrm_policies.emplace_back(rrm_policy_cfg_sl_2);
+  slice_reconfig_req.policies_to_modify.emplace_back(rrm_policy_cfg_sl_2);
   sched->handle_slice_reconfiguration_request(slice_reconfig_req);
 
   test_logger.info("Slice reconfiguration applied");
@@ -352,6 +354,66 @@ protected:
   }
 };
 
+// Tests that the PRBs used are reported per slice for the slices of the RRM policy config, which the scheduler
+// registers when it is constructed and which the grants refer to through their RAN slice ID, for DL and UL.
+TEST_F(multi_slice_dedicated_ul_rbs_test, prbs_used_are_reported_for_each_configured_slice)
+{
+  // UE0 in the 75% slice (sst=1,sd=1), UE1 in the 25% slice (sst=2,sd=42).
+  rnti_t rnti_75 = this->add_ue_to_slice(0, nssai_75());
+  rnti_t rnti_25 = this->add_ue_to_slice(1, nssai_25());
+  push_bsr_for_ue(to_du_ue_index(0), rnti_75);
+  push_bsr_for_ue(to_du_ue_index(1), rnti_25);
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{to_du_ue_index(0), LCID_MIN_DRB, 10000000});
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{to_du_ue_index(1), LCID_MIN_DRB, 10000000});
+
+  for (unsigned i = 0; i != 500; ++i) {
+    run_slot();
+  }
+  this->request_metrics_on_next_slot();
+  run_slot();
+  ASSERT_TRUE(this->last_metrics().has_value());
+  const scheduler_cell_metrics& metrics = *this->last_metrics();
+
+  auto find_ue = [&metrics](rnti_t rnti) {
+    return std::find_if(metrics.ue_metrics.begin(), metrics.ue_metrics.end(), [rnti](const scheduler_ue_metrics& u) {
+      return u.rnti == rnti;
+    });
+  };
+  auto find_slice = [&metrics](const rrm_policy_member& member) {
+    return std::find_if(metrics.slice_metrics.begin(),
+                        metrics.slice_metrics.end(),
+                        [&member](const scheduler_slice_metrics& s) { return s.member == member; });
+  };
+  auto ue_75    = find_ue(rnti_75);
+  auto ue_25    = find_ue(rnti_25);
+  auto slice_75 = find_slice(get_rrm_policy(1, 1));
+  auto slice_25 = find_slice(get_rrm_policy(2, 42));
+  ASSERT_NE(ue_75, metrics.ue_metrics.end());
+  ASSERT_NE(ue_25, metrics.ue_metrics.end());
+  ASSERT_NE(slice_75, metrics.slice_metrics.end()) << "Configured slice sst=1,sd=1 is not reported";
+  ASSERT_NE(slice_25, metrics.slice_metrics.end()) << "Configured slice sst=2,sd=42 is not reported";
+
+  // Each UE has traffic of its slice only, so the PRBs of a slice are the PRBs of its UE.
+  ASSERT_GT(ue_75->tot_pdsch_prbs_used, 0U);
+  ASSERT_GT(ue_75->tot_pusch_prbs_used, 0U);
+  ASSERT_GT(ue_25->tot_pdsch_prbs_used, 0U);
+  ASSERT_GT(ue_25->tot_pusch_prbs_used, 0U);
+  ASSERT_EQ(slice_75->tot_pdsch_prbs_used, ue_75->tot_pdsch_prbs_used);
+  ASSERT_EQ(slice_75->tot_pusch_prbs_used, ue_75->tot_pusch_prbs_used);
+  ASSERT_EQ(slice_25->tot_pdsch_prbs_used, ue_25->tot_pdsch_prbs_used);
+  ASSERT_EQ(slice_25->tot_pusch_prbs_used, ue_25->tot_pusch_prbs_used);
+
+  // The sum over the slices is the sum over the UEs.
+  unsigned slices_dl = 0;
+  unsigned slices_ul = 0;
+  for (const scheduler_slice_metrics& s : metrics.slice_metrics) {
+    slices_dl += s.tot_pdsch_prbs_used;
+    slices_ul += s.tot_pusch_prbs_used;
+  }
+  ASSERT_EQ(slices_dl, ue_75->tot_pdsch_prbs_used + ue_25->tot_pdsch_prbs_used);
+  ASSERT_EQ(slices_ul, ue_75->tot_pusch_prbs_used + ue_25->tot_pusch_prbs_used);
+}
+
 // Tests that UL dedicated PRB ratios are respected when two slices together cover 100% of the cell bandwidth.
 // Regression test for: slicing: dedicated UL proportion not following config and DL (issue #383).
 // Slice config mirrors the original bug report:
@@ -380,7 +442,7 @@ TEST_F(multi_slice_dedicated_ul_rbs_test, ul_dedicated_rbs_ratio_is_respected)
 
   for (unsigned i = 0; i < nof_test_slots; ++i) {
     run_slot();
-    const sched_result* res = last_sched_result();
+    const sched_result_copy* res = last_sched_result();
 
     // UL: count per-slice PRBs and total PRBs in each UL slot.
     if (not res->ul.puschs.empty()) {
@@ -410,7 +472,13 @@ TEST_F(multi_slice_dedicated_ul_rbs_test, ul_dedicated_rbs_ratio_is_respected)
   }
 
   const double avg_ul_prbs_per_slot = ul_slots > 0 ? static_cast<double>(ul_rbs_total) / ul_slots : 0.0;
-  const auto   cell_ul_prbs         = static_cast<double>(slice_75_rbs + slice_25_rbs);
+  // The dedicated PUCCH resources sit between the common PUCCH PRBs and the rest of the band, so the contiguous PUSCH
+  // allocations cannot reach the common PUCCH PRBs.
+  const auto& ul_bwp = cell_cfg(to_du_cell_index(0)).params.ul_cfg_common.init_ul_bwp;
+  const auto  cell_ul_prbs =
+      static_cast<double>(compute_available_crbs_without_common_pucch(ul_bwp.generic_params.crbs,
+                                                                      ul_bwp.pucch_cfg_common->pucch_resource_common)
+                              .length());
 
   test_logger.info("UL RBs: 75%={} 25%={} total={} ul_slots={} avg_prbs/ul_slot={:.1f} (cell={})",
                    ul_rbs_75,
@@ -471,7 +539,7 @@ TEST_F(multi_slice_dedicated_ul_rbs_test, ul_retx_does_not_overflow_slice_rb_bud
 
   for (unsigned i = 0; i != 3000; ++i) {
     run_slot();
-    const sched_result* res = last_sched_result();
+    const sched_result_copy* res = last_sched_result();
     if (not res->ul.puschs.empty()) {
       // Unconditionally NACK every UL transmission to keep forcing retransmissions across all UEs.
       ul_crc_indication crc_ind = test_helper::create_crc_indication(last_result_slot(), res->ul.puschs, false);

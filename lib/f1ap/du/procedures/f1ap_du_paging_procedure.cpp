@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@
 #include "ocudu/f1ap/du/f1ap_du.h"
 #include "ocudu/ran/paging_information.h"
 #include "ocudu/ran/pcch/paging_helper.h"
+#include <algorithm>
 
 using namespace ocudu;
 using namespace odu;
@@ -82,6 +84,15 @@ bool odu::handle_paging_request(const paging_s&          msg,
       logger.error("Cell with PLMN={} and NCI={} not handled by DU", paging_cell_cgi.plmn_id, paging_cell_cgi.nci);
       continue;
     }
+    // Each served cell is listed at most once, so that the list holds at most the cells of the DU.
+    if (std::find(info.paging_cells.begin(), info.paging_cells.end(), cell_same_cgi->cell_index) !=
+        info.paging_cells.end()) {
+      logger.warning("ue_id={}: Ignoring repeated cell with PLMN={} and NCI={} in paging cell list",
+                     info.ue_identity,
+                     paging_cell_cgi.plmn_id,
+                     paging_cell_cgi.nci);
+      continue;
+    }
     info.paging_cells.push_back(cell_same_cgi->cell_index);
   }
 
@@ -96,13 +107,20 @@ bool odu::handle_paging_request(const paging_s&          msg,
     auto& edrx = info.edrx.emplace();
 
     // Convert number of HSFNs to radio frames.
-    edrx.cycle_idle = radio_frames{
-        static_cast<int64_t>(std::round(msg->nr_paginge_drx_info.nrpaging_e_drx_cycle_idle.to_number() * NOF_SFNS))};
+    edrx.cycle_idle =
+        paging_helper::edrx_cycle_to_radio_frames(msg->nr_paginge_drx_info.nrpaging_e_drx_cycle_idle.to_number());
 
     if (msg->nr_paginge_drx_info.nrpaging_time_win_present) {
       // The PTW length is given in multiples of 1.28 seconds.
-      auto ptw     = msg->nr_paginge_drx_info.nrpaging_time_win.to_number() * std::chrono::milliseconds{1280};
-      edrx.ptw_len = std::chrono::duration_cast<radio_frames>(ptw);
+      edrx.ptw_len = paging_helper::edrx_ptw_to_radio_frames(msg->nr_paginge_drx_info.nrpaging_time_win.to_number());
+    }
+
+    if (not paging_helper::is_edrx_ptw_valid(edrx.cycle_idle, edrx.ptw_len)) {
+      logger.error(
+          "ue_id={}: Discarding Paging message. Cause: eDRX cycle of {} radio frames requires a paging time window",
+          info.ue_identity,
+          edrx.cycle_idle.count());
+      return false;
     }
 
     // Compute UE_ID and UE_ID_H as per TS 38.304, 7.1 and 7.4.

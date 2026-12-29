@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -73,6 +74,10 @@ enum class pdcp_security_direction { uplink, downlink };
 /// Reordering timeout for serialization of TX PDUs after parallelized crypto operations.
 constexpr uint32_t pdcp_tx_crypto_reordering_timeout_ms = 40;
 
+/// Timeout for t-DataForwarding: maximum time to wait for stop_target_dl_forwarding() after the first NG-U SDU arrives
+/// while the entity is in forwarding mode. Triggers an automatic flush if the external stop signal never arrives.
+constexpr std::chrono::milliseconds pdcp_tx_data_forwarding_timeout{1000};
+
 /// The PDCP cannot re-use COUNTs, see TS 38.331, section 5.3.1.2.
 /// To avoid this, we define two thresholds, one where we accept messages but notify the RRC and another where we no
 /// longer accept messages. Here, we define some default values for this, both for TX and RX.
@@ -90,8 +95,9 @@ struct pdcp_custom_config_base {
 };
 
 struct pdcp_custom_config_tx : public pdcp_custom_config_base {
-  bool warn_on_drop = false;
-  bool test_mode    = false;
+  bool                      warn_on_drop = false;
+  bool                      test_mode    = false;
+  std::chrono::milliseconds data_forwarding_timeout{pdcp_tx_data_forwarding_timeout};
 };
 
 struct pdcp_custom_config_rx : public pdcp_custom_config_base {

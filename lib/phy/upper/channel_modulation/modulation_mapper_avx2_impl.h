@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,6 +26,9 @@ private:
 
   /// Implements the modulation algorithm for 256-QAM.
   float modulate_qam256(span<ci8_t> symbols, const bit_buffer& input);
+
+  /// Implements the modulation algorithm for 1024-QAM.
+  float modulate_qam1024(span<ci8_t> symbols, const bit_buffer& input);
 
   /// Modulation mapper based on LUT for modulations that are not implemented with AVX2.
   modulation_mapper_lut_impl lut_modulator;

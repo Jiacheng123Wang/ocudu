@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -39,5 +40,5 @@ if (OPENSSL_HAS_DTLS_SCTP)
 	target_compile_definitions(ocudu_gateway PRIVATE OCUDU_HAVE_OPENSSL_DTLS=1)
 	target_link_libraries(ocudu_gateway ocudu_support ocudulog OpenSSL::SSL OpenSSL::Crypto ${SCTP_LIBRARIES})
 else ()
-	target_link_libraries(ocudu_gateway ocudu_support ocudulog ${SCTP_LIBRARIES})
+	target_link_libraries(ocudu_gateway ocudu_support ocudu_instrumentation ocudulog ${SCTP_LIBRARIES})
 endif()

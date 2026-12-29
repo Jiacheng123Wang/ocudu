@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -43,15 +44,15 @@ void measurement_procedure::operator()(coro_context<async_task<void>>& ctx)
 
   // NOTE: create_measurement_context() must run first, as it allocates the RAN Meas ID that
   // prepare_du_measurement_information_requests() stamps onto every per-DU request.
-  if (!create_measurement_context() or !prepare_du_measurement_information_requests()) {
-    logger.warning("\"{}\" failed", name());
-    // Send failure to CU-CP.
-    send_ul_nrppa_pdu(logger,
-                      cu_cp_notifier,
-                      create_measurement_failure(nrppa_cause_protocol_t::msg_not_compatible_with_receiver_state),
-                      "MeasResponse",
-                      "MeasFailure",
-                      amf_index);
+  if (!create_measurement_context()) {
+    send_measurement_failure();
+    CORO_EARLY_RETURN();
+  }
+
+  if (!prepare_du_measurement_information_requests()) {
+    // Release the measurement context, as no DU response will ever complete it.
+    meas_ctxt_list.remove_measurement_context(meas_request.lmf_meas_id);
+    send_measurement_failure();
     CORO_EARLY_RETURN();
   }
 
@@ -74,8 +75,27 @@ void measurement_procedure::operator()(coro_context<async_task<void>>& ctx)
   CORO_RETURN();
 }
 
+void measurement_procedure::send_measurement_failure()
+{
+  logger.warning("\"{}\" failed", name());
+  // Send failure to CU-CP.
+  send_ul_nrppa_pdu(logger,
+                    cu_cp_notifier,
+                    create_measurement_failure(nrppa_cause_protocol_t::msg_not_compatible_with_receiver_state),
+                    "MeasResponse",
+                    "MeasFailure",
+                    amf_index);
+}
+
 bool measurement_procedure::create_measurement_context()
 {
+  // Reject a request whose LMF Meas ID is in use by an ongoing measurement. Its context is left as it is.
+  if (meas_ctxt_list.contains(meas_request.lmf_meas_id)) {
+    logger.warning("lmf_meas_id={}: Measurement with the same LMF meas ID is ongoing",
+                   fmt::underlying(meas_request.lmf_meas_id));
+    return false;
+  }
+
   // Allocate RAN MEAS ID.
   expected<ran_meas_id_t, std::string> ret = meas_ctxt_list.allocate_ran_meas_id();
   if (!ret.has_value()) {
@@ -243,6 +263,16 @@ static inline asn1::nrppa::trp_meas_quality_c trp_meas_qualitiy_to_asn1(const tr
   return asn1_trp_meas_quality;
 }
 
+static asn1::nrppa::lcs_to_gcs_translation_s
+lcs_to_gcs_translation_to_asn1(const lcs_to_gcs_translation_t& lcs_to_gcs_translation)
+{
+  asn1::nrppa::lcs_to_gcs_translation_s asn1_lcs_to_gcs_translation;
+  asn1_lcs_to_gcs_translation.alpha = lcs_to_gcs_translation.alpha;
+  asn1_lcs_to_gcs_translation.beta  = lcs_to_gcs_translation.beta;
+  asn1_lcs_to_gcs_translation.gamma = lcs_to_gcs_translation.gamma;
+  return asn1_lcs_to_gcs_translation;
+}
+
 static inline asn1::nrppa::multiple_ul_ao_a_item_c
 multiple_ul_aoa_item_to_asn1(const multiple_ul_aoa_item_t& multiple_ul_aoa_item)
 {
@@ -374,9 +404,16 @@ asn1::nrppa::nr_ppa_pdu_c measurement_procedure::create_measurement_response()
           }
           if (ul_aoa.lcs_to_gcs_translation.has_value()) {
             asn1_ul_aoa.lcs_to_gcs_translation_present = true;
-            asn1_ul_aoa.lcs_to_gcs_translation.alpha   = ul_aoa.lcs_to_gcs_translation->alpha;
-            asn1_ul_aoa.lcs_to_gcs_translation.beta    = ul_aoa.lcs_to_gcs_translation->beta;
-            asn1_ul_aoa.lcs_to_gcs_translation.gamma   = ul_aoa.lcs_to_gcs_translation->gamma;
+            asn1_ul_aoa.lcs_to_gcs_translation = lcs_to_gcs_translation_to_asn1(ul_aoa.lcs_to_gcs_translation.value());
+          }
+        } else if (const auto* zoa = std::get_if<zoa_t>(&trp_meas_result_item.measured_results_value)) {
+          auto& asn1_ext = asn1_trp_meas_result_item.measured_results_value.set_choice_ext();
+          asn1_ext->set(asn1::nrppa::trp_measured_results_value_ext_ies_o::value_c::types_opts::zo_a);
+          asn1::nrppa::zo_a_s& asn1_zoa = asn1_ext->zo_a();
+          asn1_zoa.zenith_ao_a          = zoa->zenith_aoa;
+          if (zoa->lcs_to_gcs_translation.has_value()) {
+            asn1_zoa.lcs_to_gcs_translation_present = true;
+            asn1_zoa.lcs_to_gcs_translation = lcs_to_gcs_translation_to_asn1(zoa->lcs_to_gcs_translation.value());
           }
         } else if (std::holds_alternative<uint8_t>(trp_meas_result_item.measured_results_value)) {
           asn1_trp_meas_result_item.measured_results_value.set_ul_srs_rsrp() =
@@ -529,10 +566,11 @@ asn1::nrppa::nr_ppa_pdu_c measurement_procedure::create_measurement_response()
       }
 
       if (trp_measurement_response_item.cgi_nr.has_value()) {
-        asn1::protocol_ext_field_s<asn1::nrppa::trp_meas_resp_item_ext_ies_o> asn1_ie_exts_container;
-        asn1_ie_exts_container->cell_id().nr_cell_id.from_number(trp_measurement_response_item.cgi_nr->nci.value());
-        asn1_ie_exts_container->cell_id().plmn_id = trp_measurement_response_item.cgi_nr->plmn_id.to_bytes();
-        asn1_trp_meas_resp_item.ie_exts.push_back(asn1_ie_exts_container);
+        asn1_trp_meas_resp_item.ie_exts_present         = true;
+        asn1_trp_meas_resp_item.ie_exts.cell_id_present = true;
+        asn1_trp_meas_resp_item.ie_exts.cell_id.nr_cell_id.from_number(
+            trp_measurement_response_item.cgi_nr->nci.value());
+        asn1_trp_meas_resp_item.ie_exts.cell_id.plmn_id = trp_measurement_response_item.cgi_nr->plmn_id.to_bytes();
       }
 
       asn1_meas_resp->trp_meas_resp_list.push_back(asn1_trp_meas_resp_item);

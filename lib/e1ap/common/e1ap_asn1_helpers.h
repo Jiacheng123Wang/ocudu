@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,13 +7,16 @@
 
 #include "e1ap_asn1_converters.h"
 #include "ocudu/asn1/e1ap/e1ap_pdu_contents.h"
-#include "ocudu/ran/bcd_helper.h"
 #include "ocudu/ran/qos/qos_prio_level.h"
+#include "fmt/format.h"
+#include <string>
 
 namespace ocudu {
 
-inline void fill_e1ap_cu_up_e1_setup_request(cu_up_e1_setup_request&                         req,
-                                             const asn1::e1ap::gnb_cu_up_e1_setup_request_s& asn1_req)
+/// \brief Fills the common type CU-UP E1 setup request from the ASN.1 message.
+/// \return An error that describes the invalid IE, if the conversion fails.
+inline error_type<std::string>
+fill_e1ap_cu_up_e1_setup_request(cu_up_e1_setup_request& req, const asn1::e1ap::gnb_cu_up_e1_setup_request_s& asn1_req)
 {
   req.gnb_cu_up_id = asn1_req->gnb_cu_up_id;
 
@@ -38,10 +42,13 @@ inline void fill_e1ap_cu_up_e1_setup_request(cu_up_e1_setup_request&            
     }
 
     for (const auto& asn1_nr_cgi_support_item : asn1_plmn_item.nr_cgi_support_list) {
-      nr_cgi_support_item_t nr_cgi_support;
-      nr_cgi_support.nr_cgi = e1ap_asn1_to_cgi(asn1_nr_cgi_support_item.nr_cgi);
-
-      plmn.nr_cgi_support_list.push_back(nr_cgi_support);
+      expected<nr_cell_global_id_t> nr_cgi = e1ap_asn1_to_cgi(asn1_nr_cgi_support_item.nr_cgi);
+      if (not nr_cgi.has_value()) {
+        return make_unexpected(fmt::format("Invalid NR CGI in NR CGI support list. plmn={} nci={:#x}",
+                                           asn1_nr_cgi_support_item.nr_cgi.plmn_id.to_string(),
+                                           asn1_nr_cgi_support_item.nr_cgi.nr_cell_id.to_number()));
+      }
+      plmn.nr_cgi_support_list.push_back(nr_cgi_support_item_t{nr_cgi.value()});
     }
 
     if (asn1_plmn_item.qos_params_support_list_present) {
@@ -54,7 +61,7 @@ inline void fill_e1ap_cu_up_e1_setup_request(cu_up_e1_setup_request&            
 
         if (asn1_qos_support_item.non_dyn_5qi_descriptor.qos_prio_level_present) {
           qos_support_item.non_dyn_5qi_desc.qos_prio_level =
-              qos_prio_level_t{asn1_qos_support_item.non_dyn_5qi_descriptor.qos_prio_level};
+              qos_prio_level_t{static_cast<uint8_t>(asn1_qos_support_item.non_dyn_5qi_descriptor.qos_prio_level)};
         }
         if (asn1_qos_support_item.non_dyn_5qi_descriptor.averaging_win_present) {
           qos_support_item.non_dyn_5qi_desc.averaging_win = asn1_qos_support_item.non_dyn_5qi_descriptor.averaging_win;
@@ -74,6 +81,8 @@ inline void fill_e1ap_cu_up_e1_setup_request(cu_up_e1_setup_request&            
   if (asn1_req->gnb_cu_up_capacity_present) {
     req.gnb_cu_up_capacity = asn1_req->gnb_cu_up_capacity;
   }
+
+  return {};
 }
 
 } // namespace ocudu

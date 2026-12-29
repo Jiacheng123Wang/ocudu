@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "../../ue_manager/ue_manager_impl.h"
 #include "conditional_handover_reconfiguration_routine.h"
 #include "intra_cu_handover_routine.h"
+#include "mobility_helpers.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/xnap/xnap_handover.h"
 
@@ -50,7 +52,8 @@ std::vector<async_task<cu_cp_cho_candidate>> conditional_handover_coordinator_ro
     req.target_pci      = target.pci;
     req.cgi             = target.cgi;
     req.cho_preparation.emplace();
-    req.cho_preparation->cond_recfg_id = static_cast<cond_recfg_id_t>(i + 1);
+    req.cho_preparation->cond_recfg_id         = static_cast<cond_recfg_id_t>(i + 1);
+    req.cho_preparation->source_cell_group_cfg = source_cell_group_cfg.copy();
 
     const cu_cp_du_index_t target_du = target.du_index;
     byte_buffer            sib1 = du_db.get_du_processor(target_du).get_mobility_handler().get_packed_sib1(target.cgi);
@@ -77,6 +80,7 @@ std::vector<async_task<cu_cp_cho_candidate>> conditional_handover_coordinator_ro
       if (ho_result.success && ho_result.cho_preparation_result.has_value()) {
         cand.target_ue_index             = ho_result.cho_preparation_result->target_ue_index;
         cand.prepared_rrc_recfg          = std::move(ho_result.cho_preparation_result->packed_rrc_recfg);
+        cand.t304                        = get_t304_from_cho_rrc_recfg(cand.prepared_rrc_recfg);
         cand.rrc_reconfig_transaction_id = ho_result.cho_preparation_result->transaction_id;
         cand.bearer_context_mod_request.ng_ran_bearer_context_mod_request =
             std::move(ho_result.cho_preparation_result->ng_ran_bearer_context_mod_request);
@@ -102,20 +106,14 @@ std::vector<async_task<cu_cp_cho_candidate>> conditional_handover_coordinator_ro
     return tasks;
   }
 
-  ngap_interface* ngap = ngap_db.find_ngap(ue->get_ue_context().plmn);
+  ngap_interface* ngap = ngap_db.find_ngap(ue->get_ue_context().amf_index);
   if (ngap == nullptr) {
     logger.warning("ue={}: CHO inter-CU preparation skipped: NGAP not found", request.source_ue_index);
     return tasks;
   }
 
-  const ngap_context_t&  ngap_ctxt = ngap->get_ngap_context();
-  std::optional<guami_t> served_guami;
-  for (const auto& guami : ngap_ctxt.served_guami_list) {
-    if (guami.plmn == ue->get_ue_context().plmn) {
-      served_guami = guami;
-      break;
-    }
-  }
+  const ngap_context_t&  ngap_ctxt    = ngap->get_ngap_context();
+  std::optional<guami_t> served_guami = get_ue_guami(*ngap, ue->get_ue_index(), ue->get_ue_context().plmn);
   if (!served_guami.has_value()) {
     logger.warning("ue={}: CHO inter-CU preparation skipped: GUAMI not found for plmn={}",
                    request.source_ue_index,
@@ -159,7 +157,8 @@ std::vector<async_task<cu_cp_cho_candidate>> conditional_handover_coordinator_ro
         ue->get_ue_ambr(),
         ue->get_security_manager().get_handover_security_context(target.pci, target.ssb_arfcn->value()),
         ue->get_up_resource_manager().get_pdu_sessions_map(),
-        ue->get_rrc_ue()->get_rrc_ue_control_message_handler().get_packed_handover_preparation_message(),
+        ue->get_rrc_ue()->get_rrc_ue_control_message_handler().get_packed_handover_preparation_message(
+            source_cell_group_cfg),
         ue->get_location_manager().get_location_reporting_request());
 
     ho_request.is_conditional_handover = true;
@@ -177,9 +176,11 @@ std::vector<async_task<cu_cp_cho_candidate>> conditional_handover_coordinator_ro
       CORO_BEGIN(ctx);
       CORO_AWAIT_VALUE(resp, xnap->handle_handover_request_required(ho_request));
       if (resp.success) {
-        cand.prepared_rrc_recfg          = std::move(resp.packed_rrc_recfg);
-        cand.rrc_reconfig_transaction_id = resp.rrc_transaction_id;
-        cand.peer_xnap_ue_id             = resp.peer_xnap_ue_id;
+        cand.prepared_rrc_recfg               = std::move(resp.packed_rrc_recfg);
+        cand.t304                             = get_t304_from_cho_rrc_recfg(cand.prepared_rrc_recfg);
+        cand.rrc_reconfig_transaction_id      = resp.rrc_transaction_id;
+        cand.peer_xnap_ue_id                  = resp.peer_xnap_ue_id;
+        cand.data_forwarding_info_from_target = std::move(resp.data_forwarding_info_from_target);
       }
       CORO_RETURN(cand);
     }));
@@ -236,8 +237,20 @@ void conditional_handover_coordinator_routine::operator()(coro_context<async_tas
     }
   }
 
-  // Phase 1: CHO Preparation — launch all intra-CU and inter-CU candidates in parallel.
+  // Set the CHO state before the first suspension point, so that a new CHO trigger is rejected.
   source_ue->get_cho_context()->state = cu_cp_ue_cho_context::state_t::targets_preparation;
+
+  // Query the cell group configuration of the UE at the source DU once for all candidates. The candidates are prepared
+  // in parallel, and the F1AP allows only one UE Context Modification of a UE at a time.
+  CORO_AWAIT(query_ue_cell_group_config(source_cell_group_cfg,
+                                        du_db.get_du_processor(request.source_du_index).get_f1ap_handler(),
+                                        request.source_ue_index));
+  if (source_cell_group_cfg.empty()) {
+    logger.warning(
+        "ue={}: \"{}\" failed to get the cell group configuration of the source DU", request.source_ue_index, name());
+  }
+
+  // Phase 1: CHO Preparation — launch all intra-CU and inter-CU candidates in parallel.
   CORO_AWAIT_VALUE(all_candidates, when_all(build_all_prep_tasks()));
 
   // No need to re-fetch source UE here: this routine runs on the source UE's

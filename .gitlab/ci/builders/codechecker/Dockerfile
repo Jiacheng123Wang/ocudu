@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 ARG CODECHECKER_VERSION=6.28.2
@@ -24,7 +25,7 @@ RUN pip install --break-system-packages codechecker==${CODECHECKER_VERSION}
 ADD codechecker/static-analyzer.sh codechecker/validate_analysis.py codechecker/cppcheck_suppress_unspecified.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/static-analyzer.sh /usr/local/bin/validate_analysis.py /usr/local/bin/cppcheck_suppress_unspecified.py
 
-ADD install_dependencies.sh common.sh builder.sh add_junit_properties.py get_available_cores.sh /usr/local/bin/
+ADD install_dependencies.sh common.sh builder.sh dependency_runtime_paths.sh add_junit_properties.py get_available_cores.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/install_dependencies.sh /usr/local/bin/builder.sh /usr/local/bin/add_junit_properties.py /usr/local/bin/get_available_cores.sh
 
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && install_dependencies.sh \

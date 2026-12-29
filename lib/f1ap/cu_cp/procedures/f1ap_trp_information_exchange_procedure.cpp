@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -34,8 +35,9 @@ static trp_information_failure_t create_trp_info_failure(const f1ap_cause_t& cau
 
 /// \brief Creates common type TRP info response.
 /// \param[in] asn1_resp The ASN.1 TRP info response.
-/// \return The TRP info response PDU.
-static trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_resp_s& asn1_resp);
+/// \return The TRP info response PDU, or an error that describes the invalid IE.
+static expected<trp_information_response_t, std::string>
+create_trp_info_response(const asn1::f1ap::trp_info_resp_s& asn1_resp);
 
 /// \brief Convert the DL PRS muting pattern from ASN.1 to common type.
 static dl_prs_muting_pattern_t
@@ -99,8 +101,11 @@ expected<trp_information_response_t, trp_information_failure_t>
 f1ap_trp_information_exchange_procedure::handle_procedure_outcome()
 {
   if (transaction.aborted()) {
-    // Timeout or cancellation case.
-    logger.warning("\"{}\" failed. Cause: Timeout or cancellation", name());
+    if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
+      logger.warning("\"{}\" failed. Cause: Timeout", name());
+    } else {
+      logger.info("\"{}\" cancelled", name());
+    }
     return make_unexpected(create_trp_info_failure(f1ap_cause_radio_network_t::unspecified));
   }
 
@@ -112,8 +117,15 @@ f1ap_trp_information_exchange_procedure::handle_procedure_outcome()
     logger.warning(
         "\"{}\" failed. Cause: {}", name(), get_cause_str(du_pdu_response.error().value.trp_info_fail()->cause));
   } else {
-    procedure_outcome = create_trp_info_response(du_pdu_response.value().value.trp_info_resp());
-    logger.info("\"{}\" finished successfully", name());
+    expected<trp_information_response_t, std::string> resp =
+        create_trp_info_response(du_pdu_response.value().value.trp_info_resp());
+    if (not resp.has_value()) {
+      procedure_outcome = make_unexpected(create_trp_info_failure(f1ap_cause_radio_network_t::unspecified));
+      logger.warning("\"{}\" failed. Cause: {}", name(), resp.error());
+    } else {
+      procedure_outcome = std::move(resp.value());
+      logger.info("\"{}\" finished successfully", name());
+    }
   }
 
   // Send response to CU-CP.
@@ -128,7 +140,7 @@ trp_information_failure_t create_trp_info_failure(const f1ap_cause_t& cause)
   return fail;
 }
 
-trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_resp_s& asn1_resp)
+expected<trp_information_response_t, std::string> create_trp_info_response(const asn1::f1ap::trp_info_resp_s& asn1_resp)
 {
   trp_information_response_t resp;
 
@@ -148,10 +160,14 @@ trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_r
         trp_info_type_resp_item = asn1_trp_info_type_resp_item.pci_nr();
       } else if (asn1_trp_info_type_resp_item.type().value ==
                  asn1::f1ap::trp_info_type_resp_item_c::types_opts::options::ng_ran_cgi) {
-        nr_cell_global_id_t cgi = {};
-        cgi.nci = nr_cell_identity::create(asn1_trp_info_type_resp_item.ng_ran_cgi().nr_cell_id.to_number()).value();
-        cgi.plmn_id = plmn_identity::from_bytes(asn1_trp_info_type_resp_item.ng_ran_cgi().plmn_id.to_bytes()).value();
-        trp_info_type_resp_item = cgi;
+        const asn1::f1ap::nr_cgi_s&   asn1_cgi = asn1_trp_info_type_resp_item.ng_ran_cgi();
+        expected<nr_cell_global_id_t> cgi      = cgi_from_asn1(asn1_cgi);
+        if (not cgi.has_value()) {
+          return make_unexpected(fmt::format("Invalid NR CGI in TRP information. plmn={} nci={:#x}",
+                                             asn1_cgi.plmn_id.to_string(),
+                                             asn1_cgi.nr_cell_id.to_number()));
+        }
+        trp_info_type_resp_item = cgi.value();
       } else if (asn1_trp_info_type_resp_item.type().value ==
                  asn1::f1ap::trp_info_type_resp_item_c::types_opts::options::nr_arfcn) {
         trp_info_type_resp_item = asn1_trp_info_type_resp_item.nr_arfcn();
@@ -162,12 +178,11 @@ trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_r
         for (const auto& asn1_prs_res_set_item : asn1_prs_cfg.prs_res_set_list) {
           prs_resource_set_item_t prs_res_set_item;
           prs_res_set_item.prs_res_set_id = asn1_prs_res_set_item.prs_res_set_id;
-          prs_res_set_item.scs =
-              to_subcarrier_spacing(std::to_string(asn1_prs_res_set_item.subcarrier_spacing.to_number()));
-          prs_res_set_item.prs_bw    = asn1_prs_res_set_item.pr_sbw;
-          prs_res_set_item.start_prb = asn1_prs_res_set_item.start_prb;
-          prs_res_set_item.point_a   = asn1_prs_res_set_item.point_a;
-          prs_res_set_item.comb_size = asn1_prs_res_set_item.comb_size.to_number();
+          prs_res_set_item.scs            = khz_to_scs(asn1_prs_res_set_item.subcarrier_spacing.to_number());
+          prs_res_set_item.prs_bw         = asn1_prs_res_set_item.pr_sbw;
+          prs_res_set_item.start_prb      = asn1_prs_res_set_item.start_prb;
+          prs_res_set_item.point_a        = asn1_prs_res_set_item.point_a;
+          prs_res_set_item.comb_size      = asn1_prs_res_set_item.comb_size.to_number();
           if (asn1_prs_res_set_item.cp_type.value == asn1::f1ap::prs_res_set_item_s::cp_type_opts::options::normal) {
             prs_res_set_item.cp_type = cyclic_prefix::options::NORMAL;
           } else {
@@ -249,7 +264,7 @@ trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_r
           // Fill SSB configuration.
           ssb_info_item.ssb_cfg.ssb_freq = asn1_ssb_info_item.ssb_cfg.ssb_freq;
           ssb_info_item.ssb_cfg.ssb_subcarrier_spacing =
-              to_subcarrier_spacing(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing.to_string());
+              khz_to_scs(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing.to_number());
           ssb_info_item.ssb_cfg.ssb_tx_pwr = asn1_ssb_info_item.ssb_cfg.ssb_tx_pwr;
           ssb_info_item.ssb_cfg.ssb_period = ssb_periodicity(asn1_ssb_info_item.ssb_cfg.ssb_periodicity.to_number());
           ssb_info_item.ssb_cfg.ssb_sfn_offset = asn1_ssb_info_item.ssb_cfg.ssb_sfn_offset;
@@ -304,11 +319,8 @@ trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_r
             prs_angle_item.nr_prs_azimuth_fine   = asn1_prs_angle.nr_prs_azimuth_fine;
             prs_angle_item.nr_prs_elevation      = asn1_prs_angle.nr_prs_elevation;
             prs_angle_item.nr_prs_elevation_fine = asn1_prs_angle.nr_prs_elevation_fine;
-            for (const auto& asn1_prs_angle_ext_ies : asn1_prs_angle.ie_exts) {
-              if (asn1_prs_angle_ext_ies->type() ==
-                  asn1::f1ap::prs_angle_item_item_ext_ies_o::ext_c::types_opts::options::prs_res_id) {
-                prs_angle_item.prs_res_id = asn1_prs_angle_ext_ies->prs_res_id();
-              }
+            if (asn1_prs_angle.ie_exts_present and asn1_prs_angle.ie_exts.prs_res_id_present) {
+              prs_angle_item.prs_res_id = asn1_prs_angle.ie_exts.prs_res_id;
             }
             nr_prs_beam_info_item.prs_angle.push_back(prs_angle_item);
           }
@@ -427,7 +439,7 @@ trp_information_response_t create_trp_info_response(const asn1::f1ap::trp_info_r
           } else {
             trp_beam_ant_explicit_info_t                    trp_beam_ant_explicit_info;
             const asn1::f1ap::trp_beam_ant_explicit_info_s& asn1_trp_beam_ant_explicit_info =
-                asn1_trp_beam_ant_info.choice_trp_beam_ant_info_item.explicit_type();
+                asn1_trp_beam_ant_info.choice_trp_beam_ant_info_item.explicit_value();
 
             // Fill TRP beam ant angles.
             for (const auto& asn1_trp_beam_ant_angles_list_item : asn1_trp_beam_ant_explicit_info.trp_beam_ant_angles) {

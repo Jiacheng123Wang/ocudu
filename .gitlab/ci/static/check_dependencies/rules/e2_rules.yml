@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+# Forbidden and allowed include dependencies for the OCUDU C++ tree, checked by
+# check_dependency_rules.py against a tree from gen_dependency_tree.py.
+#
+# Every rule here is green on the tree it was ported against. Never land a
+# rule that is red without `exempt` entries carrying issue links.
+#
+
+version: 1
+rules:
+  - id: e2-allowed-includes
+    kind: allowed-edge
+    from:
+      - include/ocudu/e2/**
+      - lib/e2/**
+    allow:
+      - include/ocudu/adt/**
+      - include/ocudu/asn1/*.h
+      - include/ocudu/asn1/e2ap/**
+      - include/ocudu/asn1/e2sm/**
+      - include/ocudu/asn1/e2sm_ccc/**
+      - include/ocudu/cu_cp/**
+      - include/ocudu/du/du_high/**
+      - include/ocudu/e2/**
+      - include/ocudu/gateways/**
+      - include/ocudu/ocudulog/**
+      - include/ocudu/pcap/**
+      - include/ocudu/ran/**
+      - include/ocudu/security/**
+      - include/ocudu/support/**
+      - lib/e2/**
+    reason: Module E2 may only depend on the modules listed in allow; anything else breaks its layering boundary.

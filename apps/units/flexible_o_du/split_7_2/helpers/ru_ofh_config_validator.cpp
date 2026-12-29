@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -113,7 +114,21 @@ static bool validate_ru_ofh_unit_config(span<const ru_ofh_unit_cell_config>     
       return false;
     }
 
+    if (ofh_cell.cell.prach_Ta4.has_value() && ofh_cell.cell.prach_Ta4->Ta4_min > ofh_cell.cell.prach_Ta4->Ta4_max) {
+      fmt::println("PRACH Ta4 maximum value must be greater than or equal to the minimum value");
+
+      return false;
+    }
+
     if (ofh_cell.cell.dl_beamforming.has_value() && !validate_beamforming_config(*ofh_cell.cell.dl_beamforming)) {
+      return false;
+    }
+
+    // A beam grid maps the transmissions onto beam-ports beyond the antenna ports, which only Category B supports.
+    if (has_beam_grid(cell_cfg.tx_ant_topology) && !ofh_cell.cell.dl_beamforming.has_value()) {
+      fmt::println("Antenna topology '{}' defines a beam grid, which requires the downlink beamforming configuration",
+                   to_string(cell_cfg.tx_ant_topology));
+
       return false;
     }
 
@@ -216,6 +231,21 @@ static bool validate_ru_ofh_unit_config(span<const ru_ofh_unit_cell_config>     
     }
 
     if (!validate_scaling_params(ofh_cell.cell.iq_scaling_config)) {
+      return false;
+    }
+
+    if (ofh_cell.cell.is_prach_multiple_td_occasions_enabled && !ofh_cell.cell.is_prach_control_plane_enabled) {
+      fmt::print("prach_multiple_td_occasions requires is_prach_cp_enabled\n");
+      return false;
+    }
+
+    // Without the multiple occasions switch, Open Fronthaul delivers only the first PRACH time-domain occasion, which
+    // holds every SS/PBCH block only if they all fit in one occasion (TS 38.213 clause 8.1).
+    if (!ofh_cell.cell.is_prach_multiple_td_occasions_enabled && cell_cfg.nof_ssb_beams > 1 &&
+        ssb_per_rach_occ_to_float(cell_cfg.nof_ssb_per_ro) < cell_cfg.nof_ssb_beams &&
+        cell_cfg.nof_prach_td_occasions > 1) {
+      fmt::print("Time multiplexed PRACH occasions are not supported with multiple SSB candidates in Open Fronthaul. "
+                 "Enable prach_multiple_td_occasions if the RU supports it\n");
       return false;
     }
   }

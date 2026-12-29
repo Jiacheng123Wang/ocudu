@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,7 +21,8 @@ public:
     ocudu_assert(puxch_proc_factory, "Invalid PUxCH processor factory.");
   }
 
-  std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config) override
+  std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config,
+                                                     task_executor& demodulation_executor) override
   {
     // Prepare PUxCH processor configuration.
     puxch_processor_configuration puxch_proc_config = {.cp                = config.cp,
@@ -42,7 +44,9 @@ public:
                                                                   .metrics_enabled = config.metrics_enabled};
 
     return std::make_unique<lower_phy_uplink_processor_impl>(
-        prach_proc_factory->create(), puxch_proc_factory->create(puxch_proc_config), proc_config);
+        prach_proc_factory->create(),
+        puxch_proc_factory->create(puxch_proc_config, demodulation_executor),
+        proc_config);
   }
 
 private:

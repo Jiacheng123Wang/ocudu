@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -89,6 +90,11 @@ void du_mac_ntn_param_update_procedure::operator()(coro_context<async_task<du_nt
     cell_index = cell_mng.get_cell_index(current_cell_req->nr_cgi);
     if (cell_index == INVALID_DU_CELL_INDEX) {
       logger.warning("Skipping cell {} NTN update. Cause: Cell not found.", current_cell_req->nr_cgi.nci);
+      continue;
+    }
+
+    if (not cell_mng.is_cell_active(cell_index)) {
+      logger.debug("Skipping cell {} NTN update. Cause: Cell is not active.", current_cell_req->nr_cgi.nci);
       continue;
     }
 

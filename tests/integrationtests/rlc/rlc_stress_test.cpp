@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -52,9 +53,12 @@ stress_stack::stress_stack(const stress_test_args& args_, uint32_t id, rb_id_t r
   pdcp_msg.tx_upper_cn                  = rrc.get();
   pdcp_msg.rx_upper_dn                  = traffic_sink.get();
   pdcp_msg.rx_upper_cn                  = rrc.get();
-  pdcp_msg.ue_dl_timer_factory          = timer_factory{timers, *ue_executor};
-  pdcp_msg.ue_ul_timer_factory          = timer_factory{timers, *ue_executor};
   pdcp_msg.ue_ctrl_timer_factory        = timer_factory{timers, *ue_executor};
+  pdcp_msg.ue_dl_executor               = ue_executor.get();
+  pdcp_msg.ue_ul_executor               = ue_executor.get();
+  pdcp_msg.ue_ctrl_executor             = ue_executor.get();
+  pdcp_msg.crypto_executor              = ue_executor.get();
+  pdcp_msg.max_nof_crypto_workers       = 1;
   pdcp                                  = create_pdcp_entity(pdcp_msg);
   traffic_source->set_pdcp_tx_upper(&pdcp->get_tx_upper_data_interface());
   f1ap->set_pdcp_rx_lower(&pdcp->get_rx_lower_interface());
@@ -84,6 +88,7 @@ stress_stack::stress_stack(const stress_test_args& args_, uint32_t id, rb_id_t r
   rlc_msg.ue_index                    = static_cast<du_ue_index_t>(stack_id);
   rlc_msg.rb_id                       = rb_id;
   rlc_msg.rx_upper_dn                 = f1ap.get();
+  rlc_msg.rx_upper_cn                 = f1ap.get();
   rlc_msg.tx_upper_cn                 = f1ap.get();
   rlc_msg.tx_upper_dn                 = f1ap.get();
   rlc_msg.tx_lower_dn                 = mac.get();
@@ -97,6 +102,7 @@ stress_stack::stress_stack(const stress_test_args& args_, uint32_t id, rb_id_t r
   rlc_msg.drb_um_rx_pool              = &drb_rx_seg_pool->get_pool_of_type<rlc_rx_um_sdu_info>();
   rlc_msg.srb_am_rx_pool              = &srb_rx_seg_pool->get_pool_of_type<rlc_rx_am_sdu_info>();
   rlc_msg.srb_am_tx_pool              = &srb_tx_seg_pool->get_pool_of_type<rlc_tx_am_sdu_info>();
+  rlc_msg.pdu_recycler                = &pdu_recycler;
   rlc                                 = create_rlc_entity(rlc_msg);
   f1ap->set_rlc_tx_upper_data(rlc->get_tx_upper_layer_data_interface());
 

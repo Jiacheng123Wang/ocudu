@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,6 +13,7 @@
 #include "ocudu/ran/precoding/precoding_matrix_indicator.h"
 #include "ocudu/ran/pucch/pucch_constants.h"
 #include "ocudu/ran/slot_pdu_capacity_constants.h"
+#include "ocudu/scheduler/input/crc_inputs.h"
 #include "ocudu/scheduler/input/uci_inputs.h"
 #include "ocudu/scheduler/result/csi_rs_info.h"
 #include "ocudu/scheduler/result/pdcch_info.h"
@@ -20,6 +22,7 @@
 #include "ocudu/scheduler/result/sched_result.h"
 #include "ocudu/scheduler/result/srs_info.h"
 #include "ocudu/scheduler/scheduler_rach_handler.h"
+#include "ocudu/support/math/math_utils.h"
 
 using namespace ocudu;
 using namespace schedtrace;
@@ -67,9 +70,12 @@ static rb_alloc_offset convert_rbs_to_fb(flatbuffers::FlatBufferBuilder& fbb,
     return {fbs::RbAlloc::VrbAlloc,
             fbs::CreateVrbAlloc(fbb, vrbs.start(), static_cast<uint16_t>(vrbs.length()), vrb_second_hop_start).Union()};
   }
-  const rbg_bitmap& rbgs = rbs.type0();
-  return {fbs::RbAlloc::RbgAlloc,
-          fbs::CreateRbgAlloc(fbb, static_cast<uint8_t>(rbgs.size()), static_cast<uint32_t>(rbgs.to_uint64())).Union()};
+  const vrb_bitmap&                                   vrbs = rbs.type0();
+  std::array<uint64_t, divide_ceil(MAX_NOF_PRBS, 64)> words{};
+  vrbs.for_each(0, vrbs.size(), [&words](size_t i) { words[i / 64] |= uint64_t{1} << (i % 64); });
+  const auto bitmap = fbb.CreateVector(words.data(), divide_ceil(vrbs.size(), 64));
+  return {fbs::RbAlloc::VrbBitmapAlloc,
+          fbs::CreateVrbBitmapAlloc(fbb, static_cast<uint16_t>(vrbs.size()), bitmap).Union()};
 }
 
 /// Applies a flatbuffer RbAlloc union to a native resource allocation.
@@ -81,10 +87,14 @@ static void convert_fb_to_rbs(vrb_alloc& rbs, const RbsTable& ev)
       const auto& vrb = *ev.rbs_as_VrbAlloc();
       rbs             = vrb_interval{vrb.vrb_start(), static_cast<unsigned>(vrb.vrb_start()) + vrb.vrb_length()};
     } break;
-    case fbs::RbAlloc::RbgAlloc: {
-      const auto& rbg_alloc = *ev.rbs_as_RbgAlloc();
-      rbg_bitmap  bm(rbg_alloc.nof_rbgs());
-      bm.from_uint64(static_cast<uint64_t>(rbg_alloc.bitmap()));
+    case fbs::RbAlloc::VrbBitmapAlloc: {
+      const auto& vrb_alloc_fb = *ev.rbs_as_VrbBitmapAlloc();
+      vrb_bitmap  bm(vrb_alloc_fb.nof_vrbs());
+      for (unsigned i = 0, e = bm.size(); i != e; ++i) {
+        if ((vrb_alloc_fb.bitmap()->Get(i / 64) >> (i % 64)) & 1U) {
+          bm.set(i);
+        }
+      }
       rbs = bm;
     } break;
     default:
@@ -119,65 +129,323 @@ static ofdm_symbol_range make_symbols(const Table& ev)
   return ofdm_symbol_range{ev.sym_start(), static_cast<uint8_t>(ev.sym_start() + ev.sym_length())};
 }
 
+/// Converts a CRB interval to the respective flatbuffer struct.
+static fbs::CrbInterval convert_crbs_to_fb(const crb_interval& crbs)
+{
+  return {crbs.start(), static_cast<uint16_t>(crbs.length())};
+}
+
+/// Converts a flatbuffer CRB interval into the original CRB interval.
+static crb_interval convert_fb_to_crbs(const fbs::CrbInterval& fb)
+{
+  return crb_interval::start_and_len(fb.start(), fb.length());
+}
+
+/// Converts a CORESET configuration into its trace representation, resolving its CRBs.
+static cell_coreset make_cell_coreset(const coreset_configuration& cs_cfg, const bwp_configuration& dl_bwp)
+{
+  cell_coreset cs{cs_cfg.get_id(), {}, static_cast<uint8_t>(cs_cfg.duration()), cs_cfg.interleaved_mapping()};
+  if (cs_cfg.get_id() == to_coreset_id(0)) {
+    cs.crbs.push_back(cs_cfg.coreset0_crbs());
+    return cs;
+  }
+  // Each bit of frequencyDomainResources is a group of 6 RBs, counted from the start of the BWP.
+  for_each_interval(cs_cfg.freq_domain_resources(), [&cs, &dl_bwp](size_t start, size_t stop) {
+    cs.crbs.push_back(
+        crb_interval{dl_bwp.crbs.start() + static_cast<unsigned>(start) * pdcch_constants::NOF_RB_PER_FREQ_RESOURCE,
+                     dl_bwp.crbs.start() + static_cast<unsigned>(stop) * pdcch_constants::NOF_RB_PER_FREQ_RESOURCE});
+  });
+  return cs;
+}
+
+/// Converts a search space configuration into its trace representation.
+static cell_search_space make_cell_search_space(const search_space_configuration& ss_cfg)
+{
+  cell_search_space ss{ss_cfg.get_id(), ss_cfg.get_coreset_id(), ss_cfg.is_common_search_space(), {}};
+  const unsigned    nof_entries = ss_cfg.is_search_space0() ? MAX_NOF_SS0_SSB_CANDIDATES : 1;
+  for (unsigned ssb_idx = 0; ssb_idx != nof_entries; ++ssb_idx) {
+    ss.monitoring_symbols.push_back(ss_cfg.get_monitoring_symbols_within_slot(ssb_idx));
+  }
+  return ss;
+}
+
+/// Adds the CORESET to the DL BWP, unless one with the same ID is already present.
+static void add_cell_coreset(dl_bwp_configuration& dl_bwp, const coreset_configuration& cs_cfg)
+{
+  const auto same_id = [&cs_cfg](const cell_coreset& cs) { return cs.id == cs_cfg.get_id(); };
+  if (std::none_of(dl_bwp.coresets.begin(), dl_bwp.coresets.end(), same_id)) {
+    dl_bwp.coresets.push_back(make_cell_coreset(cs_cfg, dl_bwp.generic_params));
+  }
+}
+
+/// Adds the search space to the DL BWP, unless one with the same ID is already present.
+static void add_cell_search_space(dl_bwp_configuration& dl_bwp, const search_space_configuration& ss_cfg)
+{
+  const auto same_id = [&ss_cfg](const cell_search_space& ss) { return ss.id == ss_cfg.get_id(); };
+  if (std::none_of(dl_bwp.search_spaces.begin(), dl_bwp.search_spaces.end(), same_id)) {
+    dl_bwp.search_spaces.push_back(make_cell_search_space(ss_cfg));
+  }
+}
+
 flatbuffers::Offset<fbs::CellStartEvent> schedtrace::convert_cell_cfg_to_fb(flatbuffers::FlatBufferBuilder&  fbb,
                                                                             const ocudu::cell_configuration& cell_cfg)
 {
   schedtrace::cell_configuration trace_cfg;
-  trace_cfg.cell_index                   = cell_cfg.cell_index;
-  trace_cfg.init_ul_bwp                  = cell_cfg.init_bwp.ul.cfg();
-  trace_cfg.init_dl_bwp                  = cell_cfg.init_bwp.dl.cfg();
+  trace_cfg.pci = cell_cfg.params.pci;
+
+  dl_bwp_configuration& dl_bwp = trace_cfg.init_dl_bwp;
+  dl_bwp.generic_params        = cell_cfg.init_bwp.dl.cfg();
+  // Common CORESETs and search spaces first, so that they take the ID when a UE-dedicated one reuses it.
+  const pdcch_config_common& pdcch_common = cell_cfg.params.dl_cfg_common.init_dl_bwp.pdcch_common;
+  if (pdcch_common.coreset0.has_value()) {
+    add_cell_coreset(dl_bwp, *pdcch_common.coreset0);
+  }
+  if (pdcch_common.common_coreset.has_value()) {
+    add_cell_coreset(dl_bwp, *pdcch_common.common_coreset);
+  }
+  for (const search_space_configuration& ss_cfg : pdcch_common.search_spaces) {
+    add_cell_search_space(dl_bwp, ss_cfg);
+  }
+  for (const pdcch_config& ded_pdcch : cell_cfg.bwp_res[to_bwp_id(0)].dl().ded_pdcchs) {
+    for (const coreset_configuration& cs_cfg : ded_pdcch.coresets) {
+      add_cell_coreset(dl_bwp, cs_cfg);
+    }
+    for (const search_space_configuration& ss_cfg : ded_pdcch.search_spaces) {
+      add_cell_search_space(dl_bwp, ss_cfg);
+    }
+  }
+  dl_bwp.pdsch_vrb_to_prb = cell_cfg.params.init_bwp.pdsch.interleaving_bundle_size;
+
+  ul_bwp_configuration& ul_bwp           = trace_cfg.init_ul_bwp;
+  ul_bwp.generic_params                  = cell_cfg.init_bwp.ul.cfg();
   const cell_pucch_res_config& pucch_res = cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch;
   for (const pucch_resource& res : pucch_res.common) {
-    trace_cfg.pucch_resources.push_back(res);
+    ul_bwp.pucch_resources.push_back(res);
   }
-  for (const pucch_resource& res : pucch_res.dedicated) {
-    trace_cfg.pucch_resources.push_back(res);
+  for (const pucch_resource& res : pucch_res.dedicated.resources) {
+    ul_bwp.pucch_resources.push_back(res);
   }
+  if (const auto& rach_cfg = cell_cfg.params.ul_cfg_common.init_ul_bwp.rach_cfg_common; rach_cfg.has_value()) {
+    ul_bwp.prach = cell_prach_config{rach_cfg->rach_cfg_generic.prach_config_index,
+                                     rach_cfg->rach_cfg_generic.msg1_frequency_start,
+                                     rach_cfg->msg1_scs};
+  }
+
   return convert_cell_cfg_to_fb(fbb, trace_cfg);
+}
+
+/// Converts a trace-side DL BWP to the respective flatbuffer table.
+static flatbuffers::Offset<fbs::DlBwp> convert_dl_bwp_to_fb(flatbuffers::FlatBufferBuilder& fbb,
+                                                            const dl_bwp_configuration&     dl_bwp)
+{
+  std::vector<flatbuffers::Offset<fbs::Coreset>> coreset_offs;
+  coreset_offs.reserve(dl_bwp.coresets.size());
+  for (const cell_coreset& cs : dl_bwp.coresets) {
+    std::vector<fbs::CrbInterval> crbs;
+    crbs.reserve(cs.crbs.size());
+    for (const crb_interval& crb_range : cs.crbs) {
+      crbs.push_back(convert_crbs_to_fb(crb_range));
+    }
+    const auto crbs_vec = fbb.CreateVectorOfStructs(crbs);
+
+    flatbuffers::Offset<fbs::CoresetInterleaving> interleaving;
+    if (cs.interleaving.has_value()) {
+      interleaving = fbs::CreateCoresetInterleaving(
+          fbb, cs.interleaving->reg_bundle_sz, cs.interleaving->interleaver_sz, cs.interleaving->shift_index);
+    }
+    coreset_offs.push_back(fbs::CreateCoreset(fbb, cs.id, crbs_vec, cs.duration, interleaving));
+  }
+  const auto coresets_vec = fbb.CreateVector(coreset_offs);
+
+  std::vector<flatbuffers::Offset<fbs::SearchSpace>> ss_offs;
+  ss_offs.reserve(dl_bwp.search_spaces.size());
+  for (const cell_search_space& ss : dl_bwp.search_spaces) {
+    std::vector<uint16_t> symbols;
+    symbols.reserve(ss.monitoring_symbols.size());
+    for (const auto& symbol_bitmap : ss.monitoring_symbols) {
+      uint16_t mask = 0;
+      for (unsigned i_symb = 0; i_symb != symbol_bitmap.size(); ++i_symb) {
+        mask |= static_cast<uint16_t>(symbol_bitmap.test(i_symb)) << i_symb;
+      }
+      symbols.push_back(mask);
+    }
+    ss_offs.push_back(fbs::CreateSearchSpace(fbb, ss.id, ss.cs_id, ss.is_common, fbb.CreateVector(symbols)));
+  }
+  const auto ss_vec = fbb.CreateVector(ss_offs);
+
+  const fbs::BwpConfiguration generic_params = convert_bwp_cfg_to_fb(dl_bwp.generic_params);
+  return fbs::CreateDlBwp(fbb, &generic_params, coresets_vec, ss_vec, static_cast<uint8_t>(dl_bwp.pdsch_vrb_to_prb));
+}
+
+/// Converts a trace-side UL BWP to the respective flatbuffer table.
+static flatbuffers::Offset<fbs::UlBwp> convert_ul_bwp_to_fb(flatbuffers::FlatBufferBuilder& fbb,
+                                                            const ul_bwp_configuration&     ul_bwp)
+{
+  std::vector<flatbuffers::Offset<fbs::PucchResource>> pucch_res_offs;
+  pucch_res_offs.reserve(ul_bwp.pucch_resources.size());
+  for (const pucch_resource& res : ul_bwp.pucch_resources) {
+    pucch_res_offs.push_back(convert_pucch_resource_to_fb(fbb, res));
+  }
+  const auto pucch_res_vec = fbb.CreateVector(pucch_res_offs);
+
+  flatbuffers::Offset<fbs::PrachConfig> prach;
+  if (ul_bwp.prach.has_value()) {
+    prach = fbs::CreatePrachConfig(
+        fbb,
+        ul_bwp.prach->config_index,
+        ul_bwp.prach->frequency_start,
+        is_scs_valid(ul_bwp.prach->scs)
+            ? flatbuffers::Optional<fbs::SubcarrierSpacing>(static_cast<fbs::SubcarrierSpacing>(ul_bwp.prach->scs))
+            : flatbuffers::nullopt);
+  }
+
+  const fbs::BwpConfiguration generic_params = convert_bwp_cfg_to_fb(ul_bwp.generic_params);
+  return fbs::CreateUlBwp(fbb, &generic_params, pucch_res_vec, prach);
 }
 
 flatbuffers::Offset<fbs::CellStartEvent>
 schedtrace::convert_cell_cfg_to_fb(flatbuffers::FlatBufferBuilder& fbb, const schedtrace::cell_configuration& cell_cfg)
 {
-  const fbs::BwpConfiguration ul_bwp = convert_bwp_cfg_to_fb(cell_cfg.init_ul_bwp);
-  const fbs::BwpConfiguration dl_bwp = convert_bwp_cfg_to_fb(cell_cfg.init_dl_bwp);
-
-  std::vector<flatbuffers::Offset<fbs::PucchResource>> pucch_res_offs;
-  pucch_res_offs.reserve(cell_cfg.pucch_resources.size());
-  for (const pucch_resource& res : cell_cfg.pucch_resources) {
-    pucch_res_offs.push_back(convert_pucch_resource_to_fb(fbb, res));
-  }
-  const auto pucch_res_vec = fbb.CreateVector(pucch_res_offs);
-
-  return fbs::CreateCellStartEvent(fbb, static_cast<uint16_t>(cell_cfg.cell_index), &ul_bwp, &dl_bwp, pucch_res_vec);
+  const auto dl_bwp = convert_dl_bwp_to_fb(fbb, cell_cfg.init_dl_bwp);
+  const auto ul_bwp = convert_ul_bwp_to_fb(fbb, cell_cfg.init_ul_bwp);
+  return fbs::CreateCellStartEvent(fbb, cell_cfg.pci, dl_bwp, ul_bwp);
 }
 
-void schedtrace::convert_fb_to_cell_cfg(cell_configuration& cell_cfg, const fbs::CellStartEvent& start_event)
+/// Converts a flatbuffer DL BWP into the trace-side DL BWP.
+static void convert_fb_to_dl_bwp(dl_bwp_configuration& dl_bwp, const fbs::DlBwp& fb)
 {
-  cell_cfg.cell_index = static_cast<du_cell_index_t>(start_event.pci());
-  if (start_event.init_dl_bwp() != nullptr) {
-    convert_fb_to_bwp_cfg(cell_cfg.init_dl_bwp, *start_event.init_dl_bwp());
+  if (fb.generic_params() != nullptr) {
+    convert_fb_to_bwp_cfg(dl_bwp.generic_params, *fb.generic_params());
   }
-  if (start_event.init_ul_bwp() != nullptr) {
-    convert_fb_to_bwp_cfg(cell_cfg.init_ul_bwp, *start_event.init_ul_bwp());
+
+  dl_bwp.coresets.clear();
+  if (fb.coresets() != nullptr) {
+    for (const fbs::Coreset* fb_cs : *fb.coresets()) {
+      if (dl_bwp.coresets.full()) {
+        break;
+      }
+      cell_coreset cs{to_coreset_id(fb_cs->id()), {}, fb_cs->duration(), std::nullopt};
+      if (fb_cs->crbs() != nullptr) {
+        for (const fbs::CrbInterval* fb_crbs : *fb_cs->crbs()) {
+          if (cs.crbs.full()) {
+            break;
+          }
+          cs.crbs.push_back(convert_fb_to_crbs(*fb_crbs));
+        }
+      }
+      if (const fbs::CoresetInterleaving* fb_il = fb_cs->interleaving(); fb_il != nullptr) {
+        cs.interleaving = coreset_configuration::interleaved_mapping_type{
+            fb_il->reg_bundle_size(), fb_il->interleaver_size(), fb_il->shift_index()};
+      }
+      dl_bwp.coresets.push_back(cs);
+    }
+  }
+
+  dl_bwp.search_spaces.clear();
+  if (fb.search_spaces() != nullptr) {
+    for (const fbs::SearchSpace* fb_ss : *fb.search_spaces()) {
+      if (dl_bwp.search_spaces.full()) {
+        break;
+      }
+      cell_search_space ss{to_search_space_id(fb_ss->id()), to_coreset_id(fb_ss->coreset_id()), fb_ss->is_common(), {}};
+      if (fb_ss->monitoring_symbols() != nullptr) {
+        for (uint16_t mask : *fb_ss->monitoring_symbols()) {
+          if (ss.monitoring_symbols.full()) {
+            break;
+          }
+          search_space_configuration::monitoring_symbols_within_slot_t symbols(NOF_OFDM_SYM_PER_SLOT_NORMAL_CP);
+          for (unsigned i_symb = 0; i_symb != symbols.size(); ++i_symb) {
+            if ((mask >> i_symb) & 1U) {
+              symbols.set(i_symb);
+            }
+          }
+          ss.monitoring_symbols.push_back(symbols);
+        }
+      }
+      dl_bwp.search_spaces.push_back(ss);
+    }
+  }
+
+  dl_bwp.pdsch_vrb_to_prb = static_cast<vrb_to_prb::mapping_type>(fb.pdsch_vrb_to_prb_bundle_size());
+}
+
+/// Converts a flatbuffer UL BWP into the trace-side UL BWP.
+static void convert_fb_to_ul_bwp(ul_bwp_configuration& ul_bwp, const fbs::UlBwp& fb)
+{
+  if (fb.generic_params() != nullptr) {
+    convert_fb_to_bwp_cfg(ul_bwp.generic_params, *fb.generic_params());
   }
 
   // The PUCCH resource list contains first the common resources, followed by the dedicated ones. The resource ID is
   // derived from the position of the resource in the list.
-  cell_cfg.pucch_resources.clear();
-  if (start_event.pucch_resources() != nullptr) {
-    unsigned cell_res_idx = 0;
-    for (const fbs::PucchResource* fb_res : *start_event.pucch_resources()) {
-      pucch_res_id_t res_id =
-          cell_res_idx < pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES
-              ? pucch_res_id_t::make_cmn(cell_res_idx)
-              : pucch_res_id_t::make_ded(cell_res_idx - pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES, 0);
-      pucch_resource res;
-      convert_fb_to_pucch_resource(res, *fb_res, res_id);
-      cell_cfg.pucch_resources.push_back(res);
+  ul_bwp.pucch_resources.clear();
+  if (fb.pucch_resources() != nullptr) {
+    uint16_t cell_res_idx = 0;
+    for (const fbs::PucchResource* fb_res : *fb.pucch_resources()) {
+      pucch_resource res{.res_id = pucch_res_id_t::from_idx(cell_res_idx)};
+      convert_fb_to_pucch_resource(res, *fb_res, res.res_id);
+      ul_bwp.pucch_resources.push_back(res);
       ++cell_res_idx;
     }
   }
+
+  ul_bwp.prach.reset();
+  if (const fbs::PrachConfig* fb_prach = fb.prach(); fb_prach != nullptr) {
+    ul_bwp.prach =
+        cell_prach_config{fb_prach->config_index(),
+                          fb_prach->frequency_start(),
+                          fb_prach->scs().has_value() ? static_cast<subcarrier_spacing>(fb_prach->scs().value())
+                                                      : subcarrier_spacing::invalid};
+  }
+}
+
+void schedtrace::convert_fb_to_cell_cfg(cell_configuration& cell_cfg, const fbs::CellStartEvent& start_event)
+{
+  cell_cfg.pci = start_event.pci();
+  if (start_event.init_dl_bwp() != nullptr) {
+    convert_fb_to_dl_bwp(cell_cfg.init_dl_bwp, *start_event.init_dl_bwp());
+  }
+  if (start_event.init_ul_bwp() != nullptr) {
+    convert_fb_to_ul_bwp(cell_cfg.init_ul_bwp, *start_event.init_ul_bwp());
+  }
+}
+
+std::vector<coreset_configuration> schedtrace::make_coreset_cfgs(const dl_bwp_configuration& dl_bwp)
+{
+  std::vector<coreset_configuration> cfgs;
+  for (const cell_coreset& cs : dl_bwp.coresets) {
+    // CORESET#0 is only constructible from the MIB parameters, which the trace does not carry.
+    if (cs.id == to_coreset_id(0)) {
+      continue;
+    }
+    freq_resource_bitmap freq_res(pdcch_constants::MAX_NOF_FREQ_RESOURCES);
+    for (const crb_interval& crbs : cs.crbs) {
+      // Skip ranges that do not fit the bitmap, which only a corrupted trace contains.
+      if (crbs.start() < dl_bwp.generic_params.crbs.start()) {
+        continue;
+      }
+      const unsigned first_group =
+          (crbs.start() - dl_bwp.generic_params.crbs.start()) / pdcch_constants::NOF_RB_PER_FREQ_RESOURCE;
+      const unsigned last_group = first_group + crbs.length() / pdcch_constants::NOF_RB_PER_FREQ_RESOURCE;
+      if (last_group <= freq_res.size()) {
+        freq_res.fill(first_group, last_group);
+      }
+    }
+    cfgs.emplace_back(cs.id,
+                      freq_res,
+                      cs.duration,
+                      cs.interleaving,
+                      coreset_configuration::precoder_granularity_type::same_as_reg_bundle);
+  }
+  return cfgs;
+}
+
+/// Returns the CORESET with the given ID from \p coresets, or a stub CORESET if absent.
+static const coreset_configuration& find_coreset_cfg(span<const coreset_configuration> coresets, unsigned cs_id)
+{
+  const auto* it = std::find_if(
+      coresets.begin(), coresets.end(), [cs_id](const coreset_configuration& cs) { return cs.get_id() == cs_id; });
+  return it != coresets.end() ? *it : get_stub_coreset_cfg(cs_id);
 }
 
 flatbuffers::Offset<fbs::PucchResource> schedtrace::convert_pucch_resource_to_fb(flatbuffers::FlatBufferBuilder& fbb,
@@ -267,27 +535,20 @@ fbs::BwpConfiguration schedtrace::convert_bwp_cfg_to_fb(const bwp_configuration&
 {
   return fbs::BwpConfiguration(static_cast<fbs::CyclicPrefix>(bwp.cp.value),
                                static_cast<fbs::SubcarrierSpacing>(bwp.scs),
-                               bwp.crbs.start(),
-                               bwp.crbs.length());
+                               convert_crbs_to_fb(bwp.crbs));
 }
 
 void schedtrace::convert_fb_to_bwp_cfg(bwp_configuration& bwp, const fbs::BwpConfiguration& fb)
 {
   bwp.cp   = fb.cp() == fbs::CyclicPrefix::Normal ? cyclic_prefix::NORMAL : cyclic_prefix::EXTENDED;
   bwp.scs  = static_cast<subcarrier_spacing>(fb.scs());
-  bwp.crbs = crb_interval::start_and_len(fb.crb_start(), fb.crb_length());
+  bwp.crbs = convert_fb_to_crbs(fb.crbs());
 }
 
 flatbuffers::Offset<fbs::Pucch> schedtrace::convert_pucch_info_to_fb(flatbuffers::FlatBufferBuilder& fbb,
                                                                      const pucch_info&               pucch)
 {
-  uint16_t res_idx = 0;
-  if (pucch.res->res_id.is_cmn()) {
-    res_idx = static_cast<uint16_t>(pucch.res->res_id.cmn().r_pucch);
-  } else {
-    res_idx = static_cast<uint16_t>(pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES +
-                                    pucch.res->res_id.ded().cell_res_id);
-  }
+  const uint16_t            res_idx     = pucch.res->res_id.value();
   fbs::PucchTxParams        params_type = fbs::PucchTxParams::NONE;
   flatbuffers::Offset<void> params;
   if (const auto* f0 = std::get_if<pucch_info::f0_config>(&pucch.format_params)) {
@@ -450,6 +711,17 @@ flatbuffers::Offset<fbs::Pdsch> schedtrace::convert_pdsch_to_fb(flatbuffers::Fla
   }
   const auto cws_vec = nof_cws == 0 ? 0 : fbb.CreateVectorOfStructs(cws.data(), nof_cws);
 
+  static_vector<fbs::TaCmd, MAX_CODEWORDS_PER_PDSCH * MAX_LC_PER_TB> ta_cmds;
+  for (const dl_msg_tb_info& tb : pdsch.tb_list) {
+    for (const dl_msg_lc_info& lc : tb.lc_chs_to_sched) {
+      if (lc.lcid == lcid_dl_sch_t::TA_CMD and std::holds_alternative<ta_cmd_ce_payload>(lc.ce_payload)) {
+        const auto& ce = std::get<ta_cmd_ce_payload>(lc.ce_payload);
+        ta_cmds.emplace_back(static_cast<uint8_t>(ce.tag_id.value()), static_cast<uint8_t>(ce.ta_cmd));
+      }
+    }
+  }
+  const auto ta_cmds_vec = ta_cmds.empty() ? 0 : fbb.CreateVectorOfStructs(ta_cmds.data(), ta_cmds.size());
+
   return fbs::CreatePdsch(fbb,
                           to_underlying(pcfg.rnti),
                           rbs.type,
@@ -460,7 +732,8 @@ flatbuffers::Offset<fbs::Pdsch> schedtrace::convert_pdsch_to_fb(flatbuffers::Fla
                           static_cast<uint8_t>(pcfg.harq_id),
                           static_cast<uint16_t>(pdsch.context.ue_index),
                           pdsch.context.nof_retxs,
-                          pdsch.context.k1);
+                          pdsch.context.k1,
+                          ta_cmds_vec);
 }
 
 void schedtrace::convert_fb_to_pdsch(dl_msg_alloc& pdsch, const fbs::Pdsch& fb, const bwp_configuration* dl_bwp)
@@ -485,6 +758,20 @@ void schedtrace::convert_fb_to_pdsch(dl_msg_alloc& pdsch, const fbs::Pdsch& fb, 
   pdsch.context.ue_index  = to_du_ue_index(fb.ue_index());
   pdsch.context.nof_retxs = fb.nof_retxs();
   pdsch.context.k1        = fb.k1();
+  // Only the TA command MAC CEs of the PDSCH are part of the wire format. They are restored in the first TB.
+  if (fb.ta_cmds() != nullptr and fb.ta_cmds()->size() > 0) {
+    if (pdsch.tb_list.empty()) {
+      pdsch.tb_list.emplace_back();
+    }
+    for (const fbs::TaCmd* ta_ev : *fb.ta_cmds()) {
+      if (pdsch.tb_list[0].lc_chs_to_sched.full()) {
+        break;
+      }
+      const lcid_dl_sch_t lcid{lcid_dl_sch_t::TA_CMD};
+      pdsch.tb_list[0].lc_chs_to_sched.push_back(dl_msg_lc_info{
+          lcid, lcid.sizeof_ce(), ta_cmd_ce_payload{time_alignment_group::id_t{ta_ev->tag_id()}, ta_ev->ta_cmd()}});
+    }
+  }
 }
 
 flatbuffers::Offset<fbs::SibPdsch> schedtrace::convert_sib_pdsch_to_fb(flatbuffers::FlatBufferBuilder& fbb,
@@ -694,8 +981,7 @@ fbs::CsiRs schedtrace::convert_csi_rs_to_fb(const csi_rs_info& csi)
 {
   // to_uint64() asserts on an empty bitset.
   const uint16_t freq_domain = csi.freq_domain.size() == 0 ? 0 : static_cast<uint16_t>(csi.freq_domain.to_uint64());
-  return {csi.crbs.start(),
-          static_cast<uint16_t>(csi.crbs.length()),
+  return {convert_crbs_to_fb(csi.crbs),
           static_cast<uint8_t>(csi.type),
           csi.row,
           freq_domain,
@@ -712,7 +998,7 @@ fbs::CsiRs schedtrace::convert_csi_rs_to_fb(const csi_rs_info& csi)
 void schedtrace::convert_fb_to_csi_rs(csi_rs_info& csi, const fbs::CsiRs& fb, const bwp_configuration* dl_bwp)
 {
   csi.bwp_cfg     = dl_bwp;
-  csi.crbs        = crb_interval{fb.crb_start(), fb.crb_start() + fb.crb_length()};
+  csi.crbs        = convert_fb_to_crbs(fb.crbs());
   csi.type        = static_cast<csi_rs_type>(fb.type());
   csi.row         = fb.row();
   csi.freq_domain = bounded_bitset<12, false>(fb.freq_domain_nof_bits());
@@ -732,8 +1018,7 @@ void schedtrace::convert_fb_to_csi_rs(csi_rs_info& csi, const fbs::CsiRs& fb, co
 fbs::Ssb schedtrace::convert_ssb_to_fb(const ssb_information& ssb)
 {
   return {ssb.ssb_index,
-          ssb.crbs.start(),
-          static_cast<uint16_t>(ssb.crbs.length()),
+          convert_crbs_to_fb(ssb.crbs),
           static_cast<uint8_t>(ssb.symbols.start()),
           static_cast<uint8_t>(ssb.symbols.length())};
 }
@@ -741,7 +1026,7 @@ fbs::Ssb schedtrace::convert_ssb_to_fb(const ssb_information& ssb)
 void schedtrace::convert_fb_to_ssb(ssb_information& ssb, const fbs::Ssb& fb)
 {
   ssb.ssb_index = fb.ssb_index();
-  ssb.crbs      = crb_interval{fb.crb_start(), fb.crb_start() + fb.crb_length()};
+  ssb.crbs      = convert_fb_to_crbs(fb.crbs());
   ssb.symbols   = ofdm_symbol_range{fb.sym_start(), static_cast<uint8_t>(fb.sym_start() + fb.sym_length())};
 }
 
@@ -803,9 +1088,11 @@ fbs::DlPdcch schedtrace::convert_dl_pdcch_to_fb(const pdcch_dl_information& pdcc
           pucch_res_ind};
 }
 
-void schedtrace::convert_fb_to_dl_pdcch(pdcch_dl_information& pdcch, const fbs::DlPdcch& fb)
+void schedtrace::convert_fb_to_dl_pdcch(pdcch_dl_information&             pdcch,
+                                        const fbs::DlPdcch&               fb,
+                                        span<const coreset_configuration> coresets)
 {
-  pdcch.ctx.coreset_cfg   = &get_stub_coreset_cfg(fb.coreset_id());
+  pdcch.ctx.coreset_cfg   = &find_coreset_cfg(coresets, fb.coreset_id());
   pdcch.ctx.rnti          = to_rnti(fb.rnti());
   pdcch.ctx.context.ss_id = to_search_space_id(fb.ss_id());
   pdcch.ctx.cces.ncce     = fb.cce();
@@ -869,12 +1156,17 @@ fbs::UlPdcch schedtrace::convert_ul_pdcch_to_fb(const pdcch_ul_information& pdcc
       rv              = static_cast<uint8_t>(dci.redundancy_version);
       mcs             = static_cast<uint8_t>(dci.modulation_coding_scheme);
     } break;
-    case dci_ul_rnti_config_type::c_rnti_f0_1: {
-      const auto& dci = pdcch.dci.as_c_rnti_f0_1();
-      harq_id         = static_cast<uint8_t>(dci.harq_process_number);
-      ndi             = dci.new_data_indicator;
-      rv              = static_cast<uint8_t>(dci.redundancy_version);
-      mcs             = static_cast<uint8_t>(dci.modulation_coding_scheme);
+    case dci_ul_rnti_config_type::c_rnti_f0_1:
+    case dci_ul_rnti_config_type::cs_rnti_f0_1: {
+      // The CS-RNTI variant carries the same fields as the C-RNTI one; only the RNTI scrambling the CRC differs, and
+      // that is already conveyed by the DCI type stored alongside.
+      const dci_0_1_configuration& dci = pdcch.dci.type() == dci_ul_rnti_config_type::c_rnti_f0_1
+                                             ? pdcch.dci.as_c_rnti_f0_1()
+                                             : pdcch.dci.as_cs_rnti_f0_1();
+      harq_id                          = static_cast<uint8_t>(dci.harq_process_number);
+      ndi                              = dci.new_data_indicator;
+      rv                               = static_cast<uint8_t>(dci.redundancy_version);
+      mcs                              = static_cast<uint8_t>(dci.modulation_coding_scheme);
     } break;
   }
   return {to_underlying(pdcch.ctx.rnti),
@@ -889,14 +1181,17 @@ fbs::UlPdcch schedtrace::convert_ul_pdcch_to_fb(const pdcch_ul_information& pdcc
           mcs};
 }
 
-void schedtrace::convert_fb_to_ul_pdcch(pdcch_ul_information& pdcch, const fbs::UlPdcch& fb)
+void schedtrace::convert_fb_to_ul_pdcch(pdcch_ul_information&             pdcch,
+                                        const fbs::UlPdcch&               fb,
+                                        span<const coreset_configuration> coresets)
 {
-  pdcch.ctx.coreset_cfg   = &get_stub_coreset_cfg(fb.coreset_id());
+  pdcch.ctx.coreset_cfg   = &find_coreset_cfg(coresets, fb.coreset_id());
   pdcch.ctx.rnti          = to_rnti(fb.rnti());
   pdcch.ctx.context.ss_id = to_search_space_id(fb.ss_id());
   pdcch.ctx.cces.ncce     = fb.cce();
   pdcch.ctx.cces.aggr_lvl = static_cast<aggregation_level>(fb.aggr_lvl());
-  switch (static_cast<dci_ul_rnti_config_type>(fb.dci_type())) {
+  const auto dci_type     = static_cast<dci_ul_rnti_config_type>(fb.dci_type());
+  switch (dci_type) {
     case dci_ul_rnti_config_type::tc_rnti_f0_0: {
       auto& dci_cfg                    = pdcch.dci.set_tc_rnti_f0_0();
       dci_cfg.redundancy_version       = fb.rv();
@@ -909,8 +1204,10 @@ void schedtrace::convert_fb_to_ul_pdcch(pdcch_ul_information& pdcch, const fbs::
       dci_cfg.redundancy_version       = fb.rv();
       dci_cfg.modulation_coding_scheme = fb.mcs();
     } break;
-    case dci_ul_rnti_config_type::c_rnti_f0_1: {
-      auto& dci_cfg                    = pdcch.dci.set_c_rnti_f0_1();
+    case dci_ul_rnti_config_type::c_rnti_f0_1:
+    case dci_ul_rnti_config_type::cs_rnti_f0_1: {
+      dci_0_1_configuration& dci_cfg =
+          dci_type == dci_ul_rnti_config_type::c_rnti_f0_1 ? pdcch.dci.set_c_rnti_f0_1() : pdcch.dci.set_cs_rnti_f0_1();
       dci_cfg.harq_process_number      = fb.harq_id();
       dci_cfg.new_data_indicator       = fb.ndi();
       dci_cfg.redundancy_version       = fb.rv();
@@ -966,79 +1263,82 @@ void schedtrace::convert_fb_to_failed_attempts(failed_alloc_attempts& failed_att
 }
 
 flatbuffers::Offset<fbs::SlotDecision> schedtrace::convert_decision_to_fb(flatbuffers::FlatBufferBuilder& fbb,
-                                                                          const sched_result&             result)
+                                                                          sched_slot_result_reader        result)
 {
+  const auto dl = result.dl();
+  const auto ul = result.ul();
+
   static_vector<flatbuffers::Offset<fbs::SibPdsch>, MAX_SI_PDUS_PER_SLOT> sib_offs;
-  for (const auto& sib : result.dl.bc.sibs) {
+  for (const auto& sib : dl.sibs()) {
     sib_offs.push_back(convert_sib_pdsch_to_fb(fbb, sib));
   }
 
   static_vector<flatbuffers::Offset<fbs::RarPdsch>, MAX_RAR_PDUS_PER_SLOT> rar_offs;
-  for (const auto& rar : result.dl.rar_grants) {
+  for (const auto& rar : dl.rar_grants()) {
     rar_offs.push_back(convert_rar_pdsch_to_fb(fbb, rar));
   }
 
   static_vector<flatbuffers::Offset<fbs::PagingPdsch>, MAX_PAGING_PDUS_PER_SLOT> paging_offs;
-  for (const auto& pg : result.dl.paging_grants) {
+  for (const auto& pg : dl.paging_grants()) {
     paging_offs.push_back(convert_paging_pdsch_to_fb(fbb, pg));
   }
 
   static_vector<flatbuffers::Offset<fbs::Pdsch>, MAX_UE_PDUS_PER_SLOT> pdsch_offs;
-  for (const auto& pdsch_alloc : result.dl.ue_grants) {
+  for (const auto& pdsch_alloc : dl.ue_grants()) {
     pdsch_offs.push_back(convert_pdsch_to_fb(fbb, pdsch_alloc));
   }
 
   static_vector<flatbuffers::Offset<fbs::Pusch>, MAX_PUSCH_PDUS_PER_SLOT> pusch_offs;
-  for (const auto& pusch : result.ul.puschs) {
+  for (const auto& pusch : ul.puschs()) {
     pusch_offs.push_back(convert_pusch_to_fb(fbb, pusch));
   }
 
   static_vector<flatbuffers::Offset<fbs::Pucch>, MAX_PUCCH_PDUS_PER_SLOT> pucch_offs;
-  for (const auto& pucch : result.ul.pucchs) {
+  for (const auto& pucch : ul.pucchs()) {
     pucch_offs.push_back(convert_pucch_info_to_fb(fbb, pucch));
   }
 
   std::array<fbs::DlPdcch, MAX_DL_PDCCH_PDUS_PER_SLOT> dl_pdcchs;
   unsigned                                             nof_dl_pdcchs = 0;
-  for (const auto& pdcch : result.dl.dl_pdcchs) {
+  for (const auto& pdcch : dl.dl_pdcchs()) {
     dl_pdcchs[nof_dl_pdcchs++] = convert_dl_pdcch_to_fb(pdcch);
   }
 
   std::array<fbs::UlPdcch, MAX_UL_PDCCH_PDUS_PER_SLOT> ul_pdcchs;
   unsigned                                             nof_ul_pdcchs = 0;
-  for (const auto& pdcch : result.dl.ul_pdcchs) {
+  for (const auto& pdcch : dl.ul_pdcchs()) {
     ul_pdcchs[nof_ul_pdcchs++] = convert_ul_pdcch_to_fb(pdcch);
   }
 
   std::array<fbs::Ssb, MAX_SSB_PER_SLOT> ssbs;
   unsigned                               nof_ssbs = 0;
-  for (const auto& ssb : result.dl.bc.ssb_info) {
+  for (const auto& ssb : dl.ssb_info()) {
     ssbs[nof_ssbs++] = convert_ssb_to_fb(ssb);
   }
 
   std::array<fbs::CsiRs, MAX_CSI_RS_PDUS_PER_SLOT> csi_rss;
   unsigned                                         nof_csi_rss = 0;
-  for (const auto& csi : result.dl.csi_rs) {
+  for (const auto& csi : dl.csi_rs()) {
     csi_rss[nof_csi_rss++] = convert_csi_rs_to_fb(csi);
   }
 
   std::array<fbs::Prach, MAX_PRACH_OCCASIONS_PER_SLOT> prachs;
   unsigned                                             nof_prachs = 0;
-  for (const auto& prach : result.ul.prachs) {
+  for (const auto& prach : ul.prachs()) {
     prachs[nof_prachs++] = convert_prach_to_fb(prach);
   }
 
   std::array<fbs::Srs, MAX_SRS_PDUS_PER_SLOT> srss;
   unsigned                                    nof_srss = 0;
-  for (const auto& srs : result.ul.srss) {
+  for (const auto& srs : ul.srss()) {
     srss[nof_srss++] = convert_srs_to_fb(srs);
   }
 
-  const bool any_failed_attempts = result.failed_attempts.dl_pdcch != 0 || result.failed_attempts.ul_pdcch != 0 ||
-                                   result.failed_attempts.common_dl_pdcch != 0 ||
-                                   result.failed_attempts.common_ul_pdcch != 0 || result.failed_attempts.uci != 0 ||
-                                   result.failed_attempts.fallback_uci_allocs != 0;
-  const fbs::FailedAttempts failed_attempts = convert_failed_attempts_to_fb(result.failed_attempts);
+  const failed_alloc_attempts& attempts = result.failed_attempts();
+  const bool any_failed_attempts = attempts.dl_pdcch != 0 || attempts.ul_pdcch != 0 || attempts.common_dl_pdcch != 0 ||
+                                   attempts.common_ul_pdcch != 0 || attempts.uci != 0 ||
+                                   attempts.fallback_uci_allocs != 0;
+  const fbs::FailedAttempts failed_attempts = convert_failed_attempts_to_fb(attempts);
 
   // All child tables are built; create the vectors and then the decision table.
   const auto dl_pdcchs_vec = nof_dl_pdcchs == 0 ? 0 : fbb.CreateVectorOfStructs(dl_pdcchs.data(), nof_dl_pdcchs);
@@ -1070,91 +1370,93 @@ flatbuffers::Offset<fbs::SlotDecision> schedtrace::convert_decision_to_fb(flatbu
                                  any_failed_attempts ? &failed_attempts : nullptr);
 }
 
-void schedtrace::convert_fb_to_decision(sched_result&             result,
-                                        const fbs::SlotDecision&  decision,
-                                        const cell_configuration& cell_cfg)
+void schedtrace::convert_fb_to_decision(sched_slot_result_builder         result,
+                                        const fbs::SlotDecision&          decision,
+                                        const cell_configuration&         cell_cfg,
+                                        span<const coreset_configuration> coresets)
 {
   if (decision.sib_pdschs() != nullptr) {
     for (const fbs::SibPdsch* sib_ev : *decision.sib_pdschs()) {
       sib_information sib{};
-      convert_fb_to_sib_pdsch(sib, *sib_ev, &cell_cfg.init_dl_bwp);
-      result.dl.bc.sibs.push_back(sib);
+      convert_fb_to_sib_pdsch(sib, *sib_ev, &cell_cfg.init_dl_bwp.generic_params);
+      result.dl().sibs().emplace_back(sib);
     }
   }
 
   if (decision.rar_pdschs() != nullptr) {
     for (const fbs::RarPdsch* rar_ev : *decision.rar_pdschs()) {
       rar_information rar{};
-      convert_fb_to_rar_pdsch(rar, *rar_ev, &cell_cfg.init_dl_bwp);
-      result.dl.rar_grants.push_back(rar);
+      convert_fb_to_rar_pdsch(rar, *rar_ev, &cell_cfg.init_dl_bwp.generic_params);
+      result.dl().rar_grants().emplace_back(rar);
     }
   }
 
   if (decision.paging_pdschs() != nullptr) {
     for (const fbs::PagingPdsch* pg_ev : *decision.paging_pdschs()) {
       dl_paging_allocation pg{};
-      convert_fb_to_paging_pdsch(pg, *pg_ev, &cell_cfg.init_dl_bwp);
-      result.dl.paging_grants.push_back(pg);
+      convert_fb_to_paging_pdsch(pg, *pg_ev, &cell_cfg.init_dl_bwp.generic_params);
+      result.dl().paging_grants().emplace_back(pg);
     }
   }
 
   if (decision.ue_pdschs() != nullptr) {
     for (const fbs::Pdsch* pdsch_ev : *decision.ue_pdschs()) {
       dl_msg_alloc alloc{};
-      convert_fb_to_pdsch(alloc, *pdsch_ev, &cell_cfg.init_dl_bwp);
-      result.dl.ue_grants.push_back(alloc);
+      convert_fb_to_pdsch(alloc, *pdsch_ev, &cell_cfg.init_dl_bwp.generic_params);
+      result.dl().ue_grants().emplace_back(alloc);
     }
   }
 
   if (decision.puschs() != nullptr) {
     for (const fbs::Pusch* pusch_ev : *decision.puschs()) {
       ul_sched_info alloc{};
-      convert_fb_to_pusch(alloc, *pusch_ev, &cell_cfg.init_ul_bwp);
-      result.ul.puschs.push_back(alloc);
+      convert_fb_to_pusch(alloc, *pusch_ev, &cell_cfg.init_ul_bwp.generic_params);
+      result.ul().puschs().emplace_back(alloc);
     }
   }
 
   if (decision.pucchs() != nullptr) {
     for (const fbs::Pucch* pucch_ev : *decision.pucchs()) {
       pucch_info alloc{};
-      convert_fb_to_pucch_info(alloc, *pucch_ev, &cell_cfg.init_ul_bwp, cell_cfg.pucch_resources);
-      result.ul.pucchs.emplace(alloc);
+      convert_fb_to_pucch_info(
+          alloc, *pucch_ev, &cell_cfg.init_ul_bwp.generic_params, cell_cfg.init_ul_bwp.pucch_resources);
+      result.ul().pucchs().emplace(alloc);
     }
   }
 
   if (decision.dl_pdcchs() != nullptr) {
     for (const fbs::DlPdcch* pdcch_ev : *decision.dl_pdcchs()) {
       pdcch_dl_information pdcch{};
-      convert_fb_to_dl_pdcch(pdcch, *pdcch_ev);
-      result.dl.dl_pdcchs.push_back(pdcch);
+      convert_fb_to_dl_pdcch(pdcch, *pdcch_ev, coresets);
+      result.dl().dl_pdcchs().emplace_back(pdcch);
     }
   }
 
   if (decision.ul_pdcchs() != nullptr) {
     for (const fbs::UlPdcch* pdcch_ev : *decision.ul_pdcchs()) {
       pdcch_ul_information pdcch{};
-      convert_fb_to_ul_pdcch(pdcch, *pdcch_ev);
-      result.dl.ul_pdcchs.push_back(pdcch);
+      convert_fb_to_ul_pdcch(pdcch, *pdcch_ev, coresets);
+      result.dl().ul_pdcchs().emplace_back(pdcch);
     }
   }
 
   if (decision.failed_attempts() != nullptr) {
-    convert_fb_to_failed_attempts(result.failed_attempts, *decision.failed_attempts());
+    convert_fb_to_failed_attempts(result.failed_attempts(), *decision.failed_attempts());
   }
 
   if (decision.ssbs() != nullptr) {
     for (const fbs::Ssb* ssb_ev : *decision.ssbs()) {
       ssb_information ssb;
       convert_fb_to_ssb(ssb, *ssb_ev);
-      result.dl.bc.ssb_info.push_back(ssb);
+      result.dl().ssb_info().emplace_back(ssb);
     }
   }
 
   if (decision.csi_rs() != nullptr) {
     for (const fbs::CsiRs* csi_ev : *decision.csi_rs()) {
       csi_rs_info csi;
-      convert_fb_to_csi_rs(csi, *csi_ev, &cell_cfg.init_dl_bwp);
-      result.dl.csi_rs.push_back(csi);
+      convert_fb_to_csi_rs(csi, *csi_ev, &cell_cfg.init_dl_bwp.generic_params);
+      result.dl().csi_rs().emplace_back(csi);
     }
   }
 
@@ -1162,15 +1464,15 @@ void schedtrace::convert_fb_to_decision(sched_result&             result,
     for (const fbs::Prach* prach_ev : *decision.prachs()) {
       prach_occasion_info prach;
       convert_fb_to_prach(prach, *prach_ev);
-      result.ul.prachs.push_back(prach);
+      result.ul().prachs().emplace_back(prach);
     }
   }
 
   if (decision.srss() != nullptr) {
     for (const fbs::Srs* srs_ev : *decision.srss()) {
       srs_info srs;
-      convert_fb_to_srs(srs, *srs_ev, &cell_cfg.init_ul_bwp);
-      result.ul.srss.push_back(srs);
+      convert_fb_to_srs(srs, *srs_ev, &cell_cfg.init_ul_bwp.generic_params);
+      result.ul().srss().emplace_back(srs);
     }
   }
 }
@@ -1244,6 +1546,47 @@ void schedtrace::convert_fb_to_harq_ack_event(harq_ack_event&          event,
   event.h_id       = to_harq_id(input.harq_id());
   event.ack        = static_cast<mac_harq_ack_report_status>(input.status());
   event.tbs        = units::bytes{input.tbs()};
+}
+
+flatbuffers::Offset<fbs::CrcEvent> schedtrace::convert_ul_crc_event_to_fb(flatbuffers::FlatBufferBuilder& fbb,
+                                                                          const ul_crc_event&             event)
+{
+  fbs::CrcEventBuilder builder(fbb);
+  builder.add_slot_rx(event.sl_rx.count());
+  builder.add_ue_idx(static_cast<uint16_t>(event.ue_index));
+  builder.add_rnti(to_underlying(event.rnti));
+  builder.add_harq_id(static_cast<uint8_t>(event.h_id));
+  builder.add_status(static_cast<fbs::CrcStatus>(event.crc));
+  builder.add_tbs(static_cast<uint32_t>(event.tbs.value()));
+  if (event.ul_sinr_db.has_value()) {
+    builder.add_ul_sinr_db(*event.ul_sinr_db);
+  }
+  if (event.ul_rsrp_dbfs.has_value()) {
+    builder.add_ul_rsrp_dbfs(*event.ul_rsrp_dbfs);
+  }
+  if (event.time_advance_offset.has_value()) {
+    builder.add_time_advance(event.time_advance_offset->to_Tc());
+  }
+  return builder.Finish();
+}
+
+void schedtrace::convert_fb_to_ul_crc_event(ul_crc_event&        event,
+                                            const fbs::CrcEvent& input,
+                                            subcarrier_spacing   scs,
+                                            du_cell_index_t      cell_index)
+{
+  event.cell_index   = cell_index;
+  event.sl_rx        = slot_point(scs, input.slot_rx());
+  event.ue_index     = to_du_ue_index(input.ue_idx());
+  event.rnti         = to_rnti(input.rnti());
+  event.h_id         = to_harq_id(input.harq_id());
+  event.crc          = static_cast<ul_crc_status>(input.status());
+  event.tbs          = units::bytes{input.tbs()};
+  event.ul_sinr_db   = input.ul_sinr_db().has_value() ? std::optional<float>{*input.ul_sinr_db()} : std::nullopt;
+  event.ul_rsrp_dbfs = input.ul_rsrp_dbfs().has_value() ? std::optional<float>{*input.ul_rsrp_dbfs()} : std::nullopt;
+  event.time_advance_offset = input.time_advance().has_value()
+                                  ? std::optional<phy_time_unit>{phy_time_unit::from_units_of_Tc(*input.time_advance())}
+                                  : std::nullopt;
 }
 
 flatbuffers::Offset<fbs::SrEvent> schedtrace::convert_sr_event_to_fb(flatbuffers::FlatBufferBuilder& fbb,

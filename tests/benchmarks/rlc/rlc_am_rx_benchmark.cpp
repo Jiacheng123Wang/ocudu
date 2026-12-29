@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "lib/rlc/rlc_rx_am_entity.h"
 #include "lib/rlc/rlc_tx_am_entity.h"
 #include "tests/test_doubles/pdcp/pdcp_pdu_generator.h"
+#include "ocudu/adt/byte_buffer_recycler.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/rlc/rlc_window_seg_pool_factory.h"
 #include "ocudu/rlc/rlc_window_seg_pools.h"
 #include "ocudu/support/benchmark_utils.h"
@@ -63,6 +66,7 @@ public:
 
 /// Mocking class of the surrounding layers invoked by the RLC AM Rx entity.
 class rlc_rx_am_test_frame : public rlc_rx_upper_layer_data_notifier,
+                             public rlc_rx_upper_layer_control_notifier,
                              public rlc_tx_am_status_handler,
                              public rlc_tx_am_status_notifier,
                              public rlc_metrics_notifier
@@ -72,6 +76,9 @@ public:
 
   // rlc_rx_upper_layer_data_notifier interface
   void on_new_sdu(byte_buffer_chain sdu) override {}
+
+  // rlc_rx_upper_layer_control_notifier interface
+  void on_protocol_failure(rb_id_t rb_id) override {}
 
   // rlc_tx_am_status_handler interface
   void on_status_pdu(rlc_am_status_pdu status_) override {}
@@ -147,6 +154,7 @@ static std::vector<byte_buffer> generate_pdus(bench_params params, rx_order orde
 
   std::unique_ptr<rlc_drb_tx_window_seg_pool, rlc_pool_deleter> drb_tx_pool =
       make_rlc_drb_tx_window_seg_pool(rlc_drb_tx_window_seg_pool_size, rlc_drb_tx_window_seg_size);
+  byte_buffer_recycler recycler{ue_worker, rlc_pdu_recycler_size, ocudulog::fetch_basic_logger("RLC", false)};
 
   null_rlc_pcap pcap;
 
@@ -174,7 +182,8 @@ static std::vector<byte_buffer> generate_pdus(bench_params params, rx_order orde
                                               pcell_worker,
                                               ue_worker,
                                               timers,
-                                              drb_tx_pool->get_pool_of_type<rlc_tx_am_sdu_info>());
+                                              drb_tx_pool->get_pool_of_type<rlc_tx_am_sdu_info>(),
+                                              recycler);
 
   // Bind AM Rx/Tx interconnect
   rlc_tx->set_status_provider(tester.get());
@@ -257,6 +266,7 @@ static void benchmark_rx_pdu(const bench_params& params, rx_order order, timer_m
                                          drb_id_t::drb1,
                                          config,
                                          *tester,
+                                         *tester,
                                          *metrics_agg,
                                          pcap,
                                          ue_worker,
@@ -277,8 +287,9 @@ static void benchmark_rx_pdu(const bench_params& params, rx_order order, timer_m
   }
   ue_worker.run_pending_tasks();
 
-  auto measure = [&rlc_rx, &i, &pdus]() mutable {
+  auto measure = [&rlc_rx, &ue_worker, &i, &pdus]() mutable {
     rlc_rx->handle_pdu(std::move(pdus[i]));
+    ue_worker.run_pending_tasks(); // Update of status report is deferred.
     i++;
   };
   bm->new_measure("RX RLC AM PDU", 1500 * 8, measure);

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -15,6 +16,7 @@
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/ran/srs/srs_configuration.h"
 #include "ocudu/support/async/async_task.h"
+#include <chrono>
 
 namespace ocudu::odu {
 
@@ -65,9 +67,13 @@ struct du_trp_meas_request {
 };
 
 struct du_positioning_meas_request {
-  std::vector<du_trp_meas_request>       trp_meas_req_list;
-  std::vector<positioning_meas_quantity> pos_meas_quants;
-  std::vector<srs_carrier>               srs_carriers;
+  /// \brief Time in which the gNB-CU expects the measurement result, as per TS 38.473, Section 8.13.2.2.
+  ///
+  /// Empty when the gNB-CU did not include the Response Time IE.
+  std::optional<std::chrono::milliseconds> response_time;
+  std::vector<du_trp_meas_request>         trp_meas_req_list;
+  std::vector<positioning_meas_quantity>   pos_meas_quants;
+  std::vector<srs_carrier>                 srs_carriers;
 };
 
 struct pos_meas_result_ul_rtoa {
@@ -81,13 +87,24 @@ struct pos_meas_result_ul_rsrp {
 };
 
 struct pos_meas_result_ul_aoa {
-  /// Azimuth Angle of Arrival, in units of 0.1 degrees. Values {0,...,3599}, as per TS 38.473, Section 9.3.1.157.
+  /// Azimuth Angle of Arrival, in units of 0.1 degrees. Values {0,...,3599}, as per TS 38.473, Section 9.3.1.167.
   uint16_t azimuth_aoa;
-  /// Zenith Angle of Arrival, in units of 0.1 degrees. Values {0,...,1799}, as per TS 38.473, Section 9.3.1.157.
+  /// Zenith Angle of Arrival, in units of 0.1 degrees. Values {0,...,1799}, as per TS 38.473, Section 9.3.1.167.
   std::optional<uint16_t> zenith_aoa;
+  /// Orientation of the LCS of the angles, as per TS 38.473, Section 9.3.1.241. Empty when the angles are in the GCS.
+  std::optional<lcs_to_gcs_translation_t> lcs_to_gcs_translation;
 };
 
-using pos_meas_result_item = std::variant<pos_meas_result_ul_rtoa, pos_meas_result_ul_rsrp, pos_meas_result_ul_aoa>;
+/// Zenith Angle of Arrival Information, as per TS 38.473, Section 9.3.1.239.
+struct pos_meas_result_zoa {
+  /// Zenith Angle of Arrival, in units of 0.1 degrees. Values {0,...,1799}. The LCS z-axis is the linear array axis.
+  uint16_t zenith_aoa;
+  /// Orientation of the LCS of the angle, as per TS 38.473, Section 9.3.1.241. Empty when the angle is in the GCS.
+  std::optional<lcs_to_gcs_translation_t> lcs_to_gcs_translation;
+};
+
+using pos_meas_result_item =
+    std::variant<pos_meas_result_ul_rtoa, pos_meas_result_ul_rsrp, pos_meas_result_ul_aoa, pos_meas_result_zoa>;
 
 struct pos_meas_result {
   trp_id_t trp_id;
@@ -101,6 +118,31 @@ struct pos_meas_result {
 
 struct du_positioning_meas_response {
   std::vector<pos_meas_result> pos_meas_list;
+};
+
+/// E-CID measurement quantity, as per TS 38.473, Section 9.2.12.20.
+enum class e_cid_meas_quantity {
+  /// Serving cell information of the UE.
+  default_quantity,
+  /// UL Angle of Arrival measured on the SRS of the UE.
+  nr_angle_of_arrival
+};
+
+/// Request to measure the E-CID quantities of one UE, as per TS 38.473, Section 8.13.12.
+struct du_e_cid_meas_request {
+  du_ue_index_t ue_index;
+  /// Quantities to measure. The DU must produce all of them, as per TS 38.473, Section 8.13.12.3.
+  std::vector<e_cid_meas_quantity> quantities;
+};
+
+/// Result of an E-CID measurement request.
+struct du_e_cid_meas_response {
+  /// Set when the DU produced every requested quantity, as per TS 38.473, Section 8.13.12.3.
+  bool success = false;
+  /// Geographical coordinates of the serving cell antenna, as per TS 38.473, Section 8.13.14.2.
+  std::optional<geographical_coordinates_t> geo_coords;
+  /// UL Angle of Arrival measurements. Empty when the request does not include this quantity.
+  std::vector<pos_meas_result_ul_aoa> ul_aoa_results;
 };
 
 /// Interface used by F1AP-DU to request the DU for positioning services.
@@ -118,6 +160,9 @@ public:
   /// Request UE positioning measurement as per TS 38.473, Section 8.13.2.
   virtual async_task<du_positioning_meas_response>
   request_positioning_measurement(const du_positioning_meas_request& req) = 0;
+
+  /// Request an E-CID measurement for one UE as per TS 38.473, Section 8.13.12.
+  virtual async_task<du_e_cid_meas_response> request_e_cid_measurement(const du_e_cid_meas_request& req) = 0;
 };
 
 } // namespace ocudu::odu

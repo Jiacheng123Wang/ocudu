@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "../paging/paging_message_handler.h"
 #include "../task_schedulers/ngap_task_scheduler.h"
 #include "../ue_manager/cu_cp_ue_impl_interface.h"
+#include "../ue_security_manager/ue_security_manager_impl.h"
 #include "ocudu/cu_cp/ue_task_scheduler.h"
 #include "ocudu/ngap/ngap.h"
 #include "ocudu/ran/plmn_identity.h"
@@ -30,10 +32,10 @@ public:
     amf_task_sched = &amf_task_sched_;
   }
 
-  void on_paging_message(cu_cp_paging_message& msg) override
+  bool on_paging_message(cu_cp_paging_message& msg) override
   {
     ocudu_assert(paging_handler != nullptr, "CU-CP Paging handler must not be nullptr");
-    paging_handler->handle_paging_message(msg);
+    return paging_handler->handle_paging_message(msg);
   }
 
   async_task<cu_cp_handover_resource_allocation_response>
@@ -49,18 +51,28 @@ public:
     return cu_cp_handler->handle_new_ngap_ue(ue_index);
   }
 
+  cu_cp_ue_index_t on_ue_association_transfer_required(ran_ue_id_t ran_ue_id) override
+  {
+    ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
+    return cu_cp_handler->handle_ue_association_transfer(ran_ue_id, amf_index);
+  }
+
+  bool on_reroute_nas_request(const ngap_reroute_nas_request& request) override
+  {
+    ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
+    return cu_cp_handler->handle_reroute_nas_request(request, amf_index);
+  }
+
   bool schedule_async_task(cu_cp_ue_index_t ue_index, async_task<void> task) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
     return cu_cp_handler->schedule_ue_task(ue_index, std::move(task));
   }
 
-  bool on_handover_request_received(cu_cp_ue_index_t                  ue_index,
-                                    const plmn_identity&              selected_plmn,
-                                    const security::security_context& sec_ctxt) override
+  bool on_handover_request_received(cu_cp_ue_index_t ue_index, const security::security_context& sec_ctxt) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
-    return cu_cp_handler->handle_handover_request(ue_index, selected_plmn, sec_ctxt);
+    return cu_cp_handler->handle_handover_request(ue_index, sec_ctxt);
   }
 
   async_task<expected<ngap_init_context_setup_response, ngap_init_context_setup_failure>>
@@ -126,7 +138,7 @@ public:
   cu_cp_ue_index_t request_new_ue_index_allocation(nr_cell_global_id_t cgi, const plmn_identity& plmn) override
   {
     ocudu_assert(cu_cp_handler != nullptr, "CU-CP NGAP handler must not be nullptr");
-    return cu_cp_handler->handle_ue_index_allocation_request(cgi, plmn);
+    return cu_cp_handler->handle_ue_index_allocation_request_for_amf(cgi, plmn, amf_index);
   }
 
   void on_dl_ue_associated_nrppa_transport_pdu(cu_cp_ue_index_t ue_index, const byte_buffer& nrppa_pdu) override
@@ -251,10 +263,10 @@ public:
     return rrc_ue_handler->get_packed_ue_radio_access_cap_info();
   }
 
-  byte_buffer on_handover_preparation_message_required() override
+  byte_buffer on_handover_preparation_message_required(const byte_buffer& master_cell_group) override
   {
     ocudu_assert(rrc_ue_handler != nullptr, "RRC UE handler must not be nullptr");
-    return rrc_ue_handler->get_packed_handover_preparation_message();
+    return rrc_ue_handler->get_packed_handover_preparation_message(master_cell_group);
   }
 
 private:

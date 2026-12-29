@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,7 @@
 #include "tests/unittests/scheduler/test_utils/config_generators.h"
 #include "tests/unittests/scheduler/test_utils/indication_generators.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -60,7 +61,7 @@ protected:
     metrics.handle_ue_creation(test_ue_index, to_rnti(0x4601), pci_t{0});
   }
 
-  void run_slot(const sched_result& sched_res, std::chrono::microseconds latency = std::chrono::microseconds{0})
+  void run_slot(sched_slot_result_reader sched_res, std::chrono::microseconds latency = std::chrono::microseconds{0})
   {
     metrics.push_result(next_sl_tx, sched_res, latency);
     ++next_sl_tx;
@@ -111,6 +112,26 @@ TEST_F(scheduler_metrics_handler_tester, metrics_sent_with_defined_periodicity)
   }
 }
 
+TEST_F(scheduler_metrics_handler_tester, reports_nci_even_when_cells_share_pci)
+{
+  auto request            = sched_config_helper::make_default_sched_cell_configuration_request();
+  request.cell_index      = to_du_cell_index(1);
+  request.nci             = nr_cell_identity::create(gnb_id_t{411, 22}, 2).value();
+  const auto* second_cell = cfg_mng.add_cell(request);
+  ASSERT_NE(second_cell, nullptr);
+  ASSERT_EQ(cell_cfg.params.pci, second_cell->params.pci);
+
+  test_scheduler_cell_metrics_notifier notifier;
+  notifier.period_slots = 1;
+  cell_metrics_handler second_metrics(*second_cell,
+                                      sched_cell_configuration_request_message::metrics_config{&notifier});
+  sched_result         result;
+  second_metrics.push_result(next_sl_tx, result, std::chrono::microseconds{0});
+  EXPECT_EQ(request.nci, notifier.last_report.nci);
+  EXPECT_NE(cell_cfg.nci, notifier.last_report.nci);
+  EXPECT_EQ(second_cell->params.pci, notifier.last_report.pci);
+}
+
 TEST_F(scheduler_metrics_handler_tester, when_ue_metrics_disabled_then_only_cell_metrics_are_reported)
 {
   test_scheduler_cell_metrics_notifier cell_only_notif;
@@ -158,6 +179,45 @@ TEST_F(scheduler_metrics_handler_tester, when_no_events_took_place_then_metrics_
   ASSERT_EQ(ue_metrics.cqi_stats.get_nof_observations(), 0);
   ASSERT_EQ(ue_metrics.dl_ri_stats.get_nof_observations(), 0);
   ASSERT_EQ(ue_metrics.ul_ri_stats.get_nof_observations(), 0);
+}
+
+// The reported PH is the floor of the average of the last reported PH interval, for negative and positive intervals
+// alike: [-1, 0) dB is -1, not 0.
+TEST_F(scheduler_metrics_handler_tester, last_phr_is_the_floor_of_the_interval_average)
+{
+  get_next_metric();
+  const auto send_phr = [this](interval<int> ph) {
+    ul_phr_indication_message phr_ind{};
+    phr_ind.ue_index = test_ue_index;
+    phr_ind.rnti     = to_rnti(0x4601);
+    phr_ind.slot_rx  = next_sl_tx.without_hyper_sfn() - 1;
+    phr_ind.phr.set_se_phr({.serv_cell_id = SERVING_PCELL_IDX,
+                            .ph_type      = ph_field_type_t::type1,
+                            .ph           = ph,
+                            .p_cmax       = p_cmax_dbm_range{20, 21}});
+    metrics.handle_ul_phr_indication(phr_ind);
+  };
+
+  struct test_case {
+    interval<int> ph;
+    int           expected_last_phr;
+  };
+  const test_case test_cases[] = {{{4, 5}, 4},
+                                  {{0, 1}, 0},
+                                  {{-1, 0}, -1},
+                                  {{-6, -5}, -6},
+                                  {{-32, -31}, -32},
+                                  {{-32, -32}, -32},
+                                  {{22, 24}, 23},
+                                  {{36, 38}, 37},
+                                  {{38, 38}, 38}};
+  for (const test_case& tc : test_cases) {
+    send_phr(tc.ph);
+    get_next_metric();
+    const auto& result = metrics_notif.last_report.ue_metrics[0];
+    ASSERT_TRUE(result.last_phr.has_value());
+    EXPECT_EQ(*result.last_phr, tc.expected_last_phr) << "PH interval " << tc.ph.start() << " to " << tc.ph.stop();
+  }
 }
 
 TEST_F(scheduler_metrics_handler_tester, compute_nof_dl_oks_and_noks)
@@ -225,18 +285,20 @@ TEST_F(scheduler_metrics_handler_tester, compute_mcs)
   get_next_metric();
   metrics_notif.last_report = {};
 
-  sched_result res;
-  res.dl.nof_dl_symbols = 14;
-  res.ul.nof_ul_symbols = 14;
-  dl_msg_alloc& dl_msg  = res.dl.ue_grants.emplace_back();
-  dl_msg.pdsch_cfg.rnti = to_rnti(0x4601);
-  auto&          cw     = dl_msg.pdsch_cfg.codewords.emplace_back();
-  ul_sched_info& ul_msg = res.ul.puschs.emplace_back();
-  ul_msg.pusch_cfg.rnti = to_rnti(0x4601);
+  sched_result_grid results{sched_result_grid_config{1}};
+  results.reset_slot(0, 14, 14);
+  const auto    res    = results.get_reader(0);
+  dl_msg_alloc* dl_msg = results.get_builder(0).dl().ue_grants().emplace_back();
+  ASSERT_NE(dl_msg, nullptr);
+  dl_msg->pdsch_cfg.rnti = to_rnti(0x4601);
+  auto&          cw      = dl_msg->pdsch_cfg.codewords.emplace_back();
+  ul_sched_info* ul_msg  = results.get_builder(0).ul().puschs().emplace_back();
+  ASSERT_NE(ul_msg, nullptr);
+  ul_msg->pusch_cfg.rnti = to_rnti(0x4601);
 
   for (unsigned i = 0; i != report_period.count() and metrics_notif.last_report.nof_slots == 0; ++i) {
-    cw.mcs_index               = dl_mcs;
-    ul_msg.pusch_cfg.mcs_index = ul_mcs;
+    cw.mcs_index                = dl_mcs;
+    ul_msg->pusch_cfg.mcs_index = ul_mcs;
     run_slot(res);
   }
 
@@ -250,6 +312,123 @@ TEST_F(scheduler_metrics_handler_tester, compute_mcs)
   ASSERT_EQ(ue_metrics.rnti, to_rnti(0x4601));
   ASSERT_EQ(ue_metrics.dl_mcs, 0) << "DL MCS not reset";
   ASSERT_EQ(ue_metrics.ul_mcs, 0) << "UL MCS not reset";
+}
+
+namespace {
+
+/// RAN slices and PRBs of a DL and an UL grant of the test UE.
+struct slice_grants {
+  std::optional<uint8_t> dl_slice;
+  unsigned               dl_prbs;
+  std::optional<uint8_t> ul_slice;
+  unsigned               ul_prbs;
+};
+
+} // namespace
+
+TEST_F(scheduler_metrics_handler_tester, prbs_used_are_reported_per_slice)
+{
+  const rrm_policy_member member{plmn_identity::test_value(), s_nssai_t{slice_service_type{2}}};
+  metrics.handle_slice_creation(ran_slice_id_t{1}, std::nullopt);
+  metrics.handle_slice_creation(ran_slice_id_t{2}, member);
+
+  // Discard first report, as it may have not enough slots.
+  get_next_metric();
+  metrics_notif.last_report = {};
+
+  // Grants of the slice 2, of the slice 1, of no slice, and of a slice the handler does not know.
+  const std::array<slice_grants, 4> grants    = {slice_grants{2, 10, 1, 4},
+                                                 slice_grants{1, 3, 2, 5},
+                                                 slice_grants{std::nullopt, 7, std::nullopt, 7},
+                                                 slice_grants{9, 20, 9, 20}};
+  unsigned                          nof_slots = 0;
+  while (metrics_notif.last_report.nof_slots == 0) {
+    ASSERT_LT(nof_slots, 1000U);
+    sched_result_grid results{sched_result_grid_config{1}};
+    results.reset_slot(0, 14, 14);
+    for (const slice_grants& g : grants) {
+      dl_msg_alloc* dl_msg = results.get_builder(0).dl().ue_grants().emplace_back();
+      ASSERT_NE(dl_msg, nullptr);
+      dl_msg->pdsch_cfg.rnti       = to_rnti(0x4601);
+      dl_msg->pdsch_cfg.rbs        = vrb_interval{0, g.dl_prbs};
+      dl_msg->context.ran_slice_id = g.dl_slice;
+      ul_sched_info* ul_msg        = results.get_builder(0).ul().puschs().emplace_back();
+      ASSERT_NE(ul_msg, nullptr);
+      ul_msg->pusch_cfg.rnti       = to_rnti(0x4601);
+      ul_msg->pusch_cfg.rbs        = vrb_interval{0, g.ul_prbs};
+      ul_msg->context.ran_slice_id = g.ul_slice;
+    }
+    run_slot(results.get_reader(0));
+    ++nof_slots;
+  }
+
+  const auto& slice_metrics = metrics_notif.last_report.slice_metrics;
+  ASSERT_EQ(slice_metrics.size(), 2);
+  auto find = [&](unsigned id) {
+    return std::find_if(slice_metrics.begin(), slice_metrics.end(), [id](const scheduler_slice_metrics& m) {
+      return m.slice_id == id;
+    });
+  };
+  ASSERT_NE(find(1), slice_metrics.end());
+  ASSERT_NE(find(2), slice_metrics.end());
+  ASSERT_FALSE(find(1)->member.has_value());
+  ASSERT_EQ(find(1)->tot_pdsch_prbs_used, 3 * nof_slots);
+  ASSERT_EQ(find(1)->tot_pusch_prbs_used, 4 * nof_slots);
+  ASSERT_EQ(find(2)->member, member);
+  ASSERT_EQ(find(2)->tot_pdsch_prbs_used, 10 * nof_slots);
+  ASSERT_EQ(find(2)->tot_pusch_prbs_used, 5 * nof_slots);
+
+  // The counters are reset in every report.
+  this->get_next_metric();
+  ASSERT_EQ(metrics_notif.last_report.slice_metrics.size(), 2);
+  for (const scheduler_slice_metrics& m : metrics_notif.last_report.slice_metrics) {
+    ASSERT_EQ(m.tot_pdsch_prbs_used, 0);
+    ASSERT_EQ(m.tot_pusch_prbs_used, 0);
+  }
+}
+
+TEST_F(scheduler_metrics_handler_tester, when_a_slice_is_removed_then_it_is_reported_once_with_its_usage)
+{
+  const rrm_policy_member member{plmn_identity::test_value(), s_nssai_t{slice_service_type{2}}};
+  metrics.handle_slice_creation(ran_slice_id_t{2}, member);
+
+  // Discard first report, as it may have not enough slots.
+  get_next_metric();
+  metrics_notif.last_report = {};
+
+  sched_result_grid results{sched_result_grid_config{1}};
+  results.reset_slot(0, 14, 14);
+  dl_msg_alloc* dl_msg = results.get_builder(0).dl().ue_grants().emplace_back();
+  ASSERT_NE(dl_msg, nullptr);
+  dl_msg->pdsch_cfg.rnti       = to_rnti(0x4601);
+  dl_msg->pdsch_cfg.rbs        = vrb_interval{0, 6};
+  dl_msg->context.ran_slice_id = 2;
+  run_slot(results.get_reader(0));
+
+  // The slice is removed, and another one takes its ID in the same report period.
+  metrics.handle_slice_removal(ran_slice_id_t{2});
+  const rrm_policy_member other_member{plmn_identity::test_value(), s_nssai_t{slice_service_type{3}}};
+  metrics.handle_slice_creation(ran_slice_id_t{2}, other_member);
+
+  this->get_next_metric();
+  const auto& slice_metrics = metrics_notif.last_report.slice_metrics;
+  ASSERT_EQ(slice_metrics.size(), 2);
+  const auto removed = std::find_if(
+      slice_metrics.begin(), slice_metrics.end(), [&](const scheduler_slice_metrics& m) { return m.member == member; });
+  ASSERT_NE(removed, slice_metrics.end());
+  ASSERT_EQ(removed->slice_id, 2);
+  ASSERT_EQ(removed->tot_pdsch_prbs_used, 6);
+  const auto created = std::find_if(slice_metrics.begin(), slice_metrics.end(), [&](const scheduler_slice_metrics& m) {
+    return m.member == other_member;
+  });
+  ASSERT_NE(created, slice_metrics.end());
+  ASSERT_EQ(created->slice_id, 2);
+  ASSERT_EQ(created->tot_pdsch_prbs_used, 0);
+
+  // The removed slice is not reported again.
+  this->get_next_metric();
+  ASSERT_EQ(metrics_notif.last_report.slice_metrics.size(), 1);
+  ASSERT_EQ(metrics_notif.last_report.slice_metrics[0].member, other_member);
 }
 
 TEST_F(scheduler_metrics_handler_tester, compute_bitrate)
@@ -292,6 +471,36 @@ TEST_F(scheduler_metrics_handler_tester, compute_bitrate)
   ASSERT_EQ(ue_metrics.rnti, to_rnti(0x4601));
   ASSERT_EQ(ue_metrics.dl_brate_kbps, 0) << "NACKs should not count for bitrate";
   ASSERT_EQ(ue_metrics.ul_brate_kbps, 0) << "NACKs should not count for bitrate";
+}
+
+TEST_F(scheduler_metrics_handler_tester, when_report_spans_no_slots_then_bitrates_are_zero)
+{
+  this->get_next_metric();
+
+  // A report right after another spans no slots, e.g. when the cell is deactivated.
+  metrics_notif.last_report = {};
+  metrics.handle_dl_harq_ack(test_ue_index, true, units::bytes{100});
+  metrics.handle_cell_deactivation();
+
+  ASSERT_EQ(metrics_notif.last_report.nof_slots, 0);
+  ASSERT_EQ(metrics_notif.last_report.ue_metrics.size(), 1);
+  ASSERT_EQ(metrics_notif.last_report.ue_metrics[0].dl_brate_kbps, 0);
+  ASSERT_EQ(metrics_notif.last_report.ue_metrics[0].ul_brate_kbps, 0);
+}
+
+TEST_F(scheduler_metrics_handler_tester, when_report_spans_less_than_a_subframe_then_bitrates_use_its_duration)
+{
+  // One slot of 30 kHz SCS, i.e. half a subframe, with no periodic report in between.
+  next_sl_tx                   = slot_point_extended{subcarrier_spacing::kHz30, 0};
+  metrics_notif.next_sl_report = next_sl_tx + 1000;
+  metrics.handle_dl_harq_ack(test_ue_index, true, units::bytes{100});
+  run_slot(sched_result{});
+  metrics_notif.last_report = {};
+  metrics.handle_cell_deactivation();
+
+  ASSERT_EQ(metrics_notif.last_report.nof_slots, 1);
+  ASSERT_EQ(metrics_notif.last_report.ue_metrics.size(), 1);
+  ASSERT_EQ(metrics_notif.last_report.ue_metrics[0].dl_brate_kbps, 100 * 8 / 0.5);
 }
 
 TEST_F(scheduler_metrics_handler_tester, compute_latency_metric)

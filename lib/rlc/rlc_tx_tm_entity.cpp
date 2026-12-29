@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,7 +18,8 @@ rlc_tx_tm_entity::rlc_tx_tm_entity(gnb_du_id_t                          du_id,
                                    rlc_pcap&                            pcap_,
                                    task_executor&                       pcell_executor_,
                                    task_executor&                       ue_executor_,
-                                   timer_manager&                       timers) :
+                                   timer_manager&                       timers,
+                                   byte_buffer_recycler&                pdu_recycler_) :
   rlc_tx_entity(du_id,
                 ue_index,
                 rb_id_,
@@ -30,7 +32,8 @@ rlc_tx_tm_entity::rlc_tx_tm_entity(gnb_du_id_t                          du_id,
                 ue_executor_,
                 timers),
   cfg(config),
-  sdu_queue(cfg.queue_size, cfg.queue_size_bytes, logger),
+  pdu_recycler(pdu_recycler_),
+  sdu_queue(cfg.queue_size, cfg.queue_size_bytes, logger, pdu_recycler),
   pcap_context(ue_index, rb_id_, /* is_uplink */ false)
 {
   metrics_low.metrics_set_mode(rlc_mode::tm);
@@ -137,7 +140,7 @@ void rlc_tx_tm_entity::handle_changed_buffer_state()
     logger.log_debug("Triggering buffer state update to lower layer");
     // Redirect handling of status to pcell_executor
     if (not pcell_executor.defer([this]() { update_mac_buffer_state(); })) {
-      logger.log_error("Failed to enqueue buffer state update");
+      logger.log_warning("Failed to enqueue buffer state update");
       pending_buffer_state.clear(std::memory_order_seq_cst);
     }
   } else {

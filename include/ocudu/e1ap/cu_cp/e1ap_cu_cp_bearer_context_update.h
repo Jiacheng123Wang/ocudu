@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -21,6 +22,8 @@ struct e1ap_bearer_context_setup_request {
   std::optional<e1ap_bearer_context_status_change>                        bearer_context_status_change;
   std::optional<ran_ue_id_t>                                              ran_ue_id;
   std::optional<uint64_t>                                                 gnb_du_id;
+  /// Set when the source forwards over a direct path (TS 37.483 section 9.3.1.98).
+  std::optional<bool> direct_forwarding_path_available;
 };
 
 struct e1ap_bearer_context_setup_response {

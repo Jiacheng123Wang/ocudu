@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "ocudu/adt/expected.h"
 #include "ocudu/asn1/e2ap/e2ap.h"
+#include "ocudu/asn1/e2ap/e2ap_pdu_contents.h"
 #include "ocudu/support/async/protocol_transaction_manager.h"
 #include "ocudu/support/error_handling.h"
 
@@ -18,13 +20,8 @@ inline expected<uint8_t> get_transaction_id(const asn1::e2ap::init_msg_s& out)
   switch (out.value.type().value) {
     case e2ap_elem_procs_o::init_msg_c::types_opts::e2setup_request:
       return out.value.e2setup_request()->transaction_id;
-    case e2ap_elem_procs_o::init_msg_c::types_opts::e2_removal_request: {
-      const auto& ies = *out.value.e2_removal_request();
-      if (ies.size() > 0) {
-        return ies[0].value().transaction_id();
-      }
-      break;
-    }
+    case e2ap_elem_procs_o::init_msg_c::types_opts::e2_removal_request:
+      return out.value.e2_removal_request()->transaction_id;
     default:
       break;
   }

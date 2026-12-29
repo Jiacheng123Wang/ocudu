@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -208,6 +209,33 @@ TEST(cu_cp_config_translators_test, a3_conditional_trigger_carries_its_offset)
   EXPECT_FALSE(event.use_allowed_cell_list.has_value());
 }
 
+/// The E-UTRA neighbor cells of each cell reach the CU-CP in the configured order, only if EPS fallback is enabled.
+TEST(cu_cp_config_translators_test, eps_fallback_lists_the_eutra_neighbor_cells_of_each_cell_in_order)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  cu_cp_unit_config cfg;
+  cfg.mobility_config.eutra_cells.push_back({0x19b01, 3350, 7});
+  cfg.mobility_config.eutra_cells.push_back({0x19b02, 1300, 3});
+  cu_cp_unit_cell_config_item& cell = cfg.mobility_config.cells.emplace_back();
+  cell.nr_cell_id                   = 0x66c000;
+  cell.gnb_id_bit_length            = 22;
+  cell.eutra_ncells.push_back({0x19b02});
+  cell.eutra_ncells.push_back({0x19b01});
+
+  EXPECT_FALSE(generate_cu_cp_config(cfg).eps_fallback.has_value());
+
+  cfg.eps_fallback_config.enabled            = true;
+  const ocucp::cu_cp_configuration cu_cp_cfg = generate_cu_cp_config(cfg);
+  ASSERT_TRUE(cu_cp_cfg.eps_fallback.has_value());
+  const auto& eutra_ncells = cu_cp_cfg.eps_fallback->eutra_ncells.at(nr_cell_identity::create(0x66c000).value());
+  ASSERT_EQ(eutra_ncells.size(), 2);
+  EXPECT_EQ(eutra_ncells[0].dl_earfcn, 1300);
+  EXPECT_EQ(eutra_ncells[0].band, 3);
+  EXPECT_EQ(eutra_ncells[1].dl_earfcn, 3350);
+  EXPECT_EQ(eutra_ncells[1].band, 7);
+}
+
 /// The remaining report type reaches the CU-CP as a periodical configuration.
 TEST(cu_cp_config_translators_test, periodical_report_is_translated)
 {
@@ -309,18 +337,16 @@ TEST(cu_cp_config_translators_test, rrc_reject_wait_time_s_is_propagated_to_cu_c
 
   const ocucp::cu_cp_configuration out_cfg = generate_cu_cp_config(cfg);
 
-  ASSERT_TRUE(out_cfg.rrc.rrc_reject_wait_time.has_value())
-      << "rrc_reject_wait_time_s from the application config was not propagated to the CU-CP configuration";
-  EXPECT_EQ(out_cfg.rrc.rrc_reject_wait_time.value(), std::chrono::seconds{16});
+  EXPECT_EQ(out_cfg.rrc.rrc_reject_wait_time, std::chrono::seconds{16});
 }
 
-TEST(cu_cp_config_translators_test, unset_rrc_reject_wait_time_s_leaves_no_wait_time)
+TEST(cu_cp_config_translators_test, unset_rrc_reject_wait_time_s_gives_the_default_wait_time)
 {
-  cu_cp_unit_config cfg; // rrc_config.rrc_reject_wait_time_s is std::nullopt by default.
+  cu_cp_unit_config cfg;
 
   const ocucp::cu_cp_configuration out_cfg = generate_cu_cp_config(cfg);
 
-  EXPECT_FALSE(out_cfg.rrc.rrc_reject_wait_time.has_value());
+  EXPECT_EQ(out_cfg.rrc.rrc_reject_wait_time, std::chrono::seconds{1});
 }
 
 TEST(cu_cp_config_translators_test, satellite_rat_type_of_a_tracking_area_is_propagated_to_the_ngap_configuration)
@@ -333,8 +359,8 @@ TEST(cu_cp_config_translators_test, satellite_rat_type_of_a_tracking_area_is_pro
 
   const ocucp::cu_cp_configuration out_cfg = generate_cu_cp_config(cfg);
 
-  ASSERT_EQ(out_cfg.ngap.ngaps.size(), 1);
-  const auto& supported_tas = out_cfg.ngap.ngaps.front().supported_tas;
+  ASSERT_EQ(out_cfg.ngap.amfs.size(), 1);
+  const auto& supported_tas = out_cfg.ngap.amfs.front().supported_tas;
   ASSERT_EQ(supported_tas.size(), 2);
   ASSERT_EQ(supported_tas[0].satellite_rat, ocucp::satellite_rat_type::nr_leo);
   ASSERT_FALSE(supported_tas[1].satellite_rat.has_value()) << "A terrestrial tracking area must carry no satellite RAT";
@@ -349,8 +375,8 @@ TEST(cu_cp_config_translators_test, tracking_areas_carry_no_satellite_rat_type_w
 
   const ocucp::cu_cp_configuration out_cfg = generate_cu_cp_config(cfg);
 
-  ASSERT_EQ(out_cfg.ngap.ngaps.size(), 1);
-  const auto& supported_tas = out_cfg.ngap.ngaps.front().supported_tas;
+  ASSERT_EQ(out_cfg.ngap.amfs.size(), 1);
+  const auto& supported_tas = out_cfg.ngap.amfs.front().supported_tas;
   ASSERT_EQ(supported_tas.size(), 2);
   for (const auto& ta : supported_tas) {
     ASSERT_FALSE(ta.satellite_rat.has_value()) << "TAC " << ta.tac << " must carry no satellite RAT";

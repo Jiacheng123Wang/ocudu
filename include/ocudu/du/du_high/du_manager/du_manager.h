@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,11 +11,13 @@
 #include "ocudu/mac/mac_cell_manager.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/support/async/async_task.h"
+#include "ocudu/support/executors/task_executor.h"
 
 namespace ocudu {
 
 struct ul_ccch_indication_message;
 struct ul_crnti_ce_indication_message;
+struct ul_cfra_access_indication_message;
 struct mac_metric_report;
 struct scheduler_cell_metrics;
 
@@ -35,6 +38,9 @@ public:
 
   /// \brief Handle Msg3 C-RNTI CE detection.
   virtual void handle_crnti_ce_indication(const ul_crnti_ce_indication_message& msg) = 0;
+
+  /// Handles the first UL PDU of a UE that accessed the cell with a contention-free RA.
+  virtual void handle_cfra_access_indication(const ul_cfra_access_indication_message& msg) = 0;
 };
 
 /// Interface used to handle metric reports from the DU-high remaining layers.
@@ -117,13 +123,19 @@ class du_manager_controller
 public:
   virtual ~du_manager_controller() = default;
 
-  /// \brief Initiate the DU manager.
-  /// \remark This call is blocking and only returns once the DU finishes its setup.
-  virtual void start() = 0;
+  /// \brief Initiates the DU manager.
+  ///
+  /// The returned task completes once the DU cells are configured and, unless the F1-C connection is retried
+  /// indefinitely, once the F1 Setup completes. It must not be called before the previous start or stop task completes.
+  /// \param continuation_exec Executor on which the returned task completes. It must not be the DU manager executor.
+  virtual async_task<void> start(task_executor& continuation_exec) = 0;
 
-  /// \brief Stop the DU manager.
-  /// \remark This call is blocking and only returns once all tasks in the DU manager have completed.
-  virtual void stop() = 0;
+  /// \brief Stops the DU manager.
+  ///
+  /// The returned task completes once all tasks in the DU manager have completed. It must not be called before the
+  /// previous start or stop task completes. The DU manager must not be destroyed before it completes.
+  /// \param continuation_exec Executor on which the returned task completes. It must not be the DU manager executor.
+  virtual async_task<void> stop(task_executor& continuation_exec) = 0;
 };
 
 /// Interface that provides a handle to the DU manager.

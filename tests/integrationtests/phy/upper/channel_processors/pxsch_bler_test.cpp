@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pxsch_bler_test_channel_emulator.h"
 #include "pxsch_bler_test_factories.h"
 #include "pxsch_bler_test_parse.h"
-#include "ocudu/adt/bounded_integer.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/phy/support/resource_grid.h"
 #include "ocudu/phy/support/support_factories.h"
@@ -15,7 +15,6 @@
 #include "ocudu/phy/upper/unique_rx_buffer.h"
 #include "ocudu/ran/precoding/precoding_codebooks.h"
 #include "ocudu/ran/pusch/pusch_dmrs_symbol_mask.h"
-#include "ocudu/ran/pusch/pusch_mcs.h"
 #include "ocudu/ran/resource_allocation/rb_interval.h"
 #include "ocudu/ran/resource_block.h"
 #include "ocudu/ran/sch/sch_dmrs_power.h"
@@ -43,6 +42,8 @@ static constexpr unsigned            n_id                        = 0;
 static constexpr unsigned            scrambling_id               = 0;
 static constexpr bool                n_scid                      = false;
 static constexpr bool                use_early_stop              = true;
+/// [Implementation-defined] Number of HARQ processes, which sets the number of slots between retransmissions.
+static constexpr unsigned nof_harq_processes = 16;
 
 class pxsch_bler_test
 {
@@ -130,13 +131,14 @@ private:
     ocudulog::fetch_basic_logger("PHY", true).set_level(log_level);
 
     // Compute DM-RS symbol mask from higher-layer parameters.
-    dmrs_symbol_mask dmrs_symbols = pusch_dmrs_symbol_mask_mapping_type_A_single_get(
-        {.typeA_pos           = dmrs_typeA_pos,
-         .additional_position = cfg.dmrs_additional_pos,
-         .last_symbol         = static_cast<uint8_t>(start_symbol_index + nof_ofdm_symbols - 1)});
+    dmrs_symbol_mask dmrs_symbols = pusch_dmrs_symbol_mask_mapping_type_A_single_get({
+        .typeA_pos           = dmrs_typeA_pos,
+        .additional_position = cfg.dmrs_additional_pos,
+        .last_symbol         = static_cast<uint8_t>(start_symbol_index + nof_ofdm_symbols - 1),
+    });
 
     // Compute modulation and code scheme.
-    sch_mcs_description mcs_descr = pusch_mcs_get_config(cfg.mcs_table, cfg.mcs_index, false, false);
+    sch_mcs_description mcs_descr = pdsch_mcs_get_config(cfg.mcs_table, cfg.mcs_index);
 
     // Frequency allocation equal to bandwidth part.
     static prb_interval freq_allocation = {bwp_start_rb, cfg.bwp_size_rb};
@@ -159,8 +161,8 @@ private:
         rb_allocation::make_type1(freq_allocation.start(), freq_allocation.length(), std::nullopt);
 
     // Create PDSCH processor factory.
-    std::shared_ptr<pdsch_processor_factory> pdsch_proc_factory =
-        create_sw_pdsch_processor_factory(*executor, cfg.max_nof_threads + 1, "pxsch_bler_test", cfg.pxsch_type);
+    std::shared_ptr<pdsch_processor_factory> pdsch_proc_factory = create_sw_pdsch_processor_factory(
+        *executor, cfg.max_nof_threads + 1, fmt::format("pxsch_bler_test {}", cfg.eal_arguments), cfg.pxsch_type);
     report_fatal_error_if_not(pdsch_proc_factory, "Failed to create PDSCH processor factory.");
 
     // Create a PDSCH processor pool factory - creates a PDSCH processor for each retransmission.
@@ -176,7 +178,7 @@ private:
                                           cfg.pxsch_type,
                                           cfg.td_interpolation_strategy,
                                           cfg.fd_smoothing_strategy,
-                                          channel_equalizer_algorithm_type::zf,
+                                          cfg.equalizer_algorithm,
                                           cfg.channel_estimator_algo);
     report_fatal_error_if_not(pusch_proc_factory, "Failed to create PUSCH processor factory.");
 
@@ -185,7 +187,8 @@ private:
         .factory                = pusch_proc_factory,
         .uci_factory            = pusch_proc_factory,
         .nof_regular_processors = static_cast<unsigned>(cfg.rep_rv_sequence.size()),
-        .nof_uci_processors     = static_cast<unsigned>(cfg.rep_rv_sequence.size())};
+        .nof_uci_processors     = static_cast<unsigned>(cfg.rep_rv_sequence.size()),
+    };
     pusch_proc_factory = create_pusch_processor_pool(pusch_proc_pool_config);
     report_fatal_error_if_not(pusch_proc_factory, "Failed to create PUSCH processor pool factory.");
 
@@ -225,6 +228,10 @@ private:
     buffer_pool = create_rx_buffer_pool(buffer_pool_config);
     report_error_if_not(buffer_pool, "Failed to create buffer pool.");
 
+    // Each layer is mapped to a DM-RS port, starting at port 1000.
+    dmrs_port_mask dmrs_ports(DMRS_MAX_NPORTS);
+    dmrs_ports.fill(0, cfg.nof_layers);
+
     // Prepare PDSCH processor configuration.
     pdsch_config.reserve(cfg.rep_rv_sequence.size());
     for (unsigned i_rep = 0, rep_end = cfg.rep_rv_sequence.size(); i_rep != rep_end; ++i_rep) {
@@ -245,6 +252,7 @@ private:
           .scrambling_id    = scrambling_id,
           .n_scid           = n_scid,
           .nof_cdm_groups_without_data = nof_cdm_groups_without_data,
+          .dmrs_ports                  = dmrs_ports,
           .freq_alloc                  = freq_alloc,
           .start_symbol_index          = 0,
           .nof_symbols                 = nof_ofdm_symbols,
@@ -253,42 +261,46 @@ private:
           .ratio_pdsch_dmrs_to_sss_dB  = get_sch_to_dmrs_ratio_dB(nof_cdm_groups_without_data),
           .ratio_pdsch_data_to_sss_dB  = 0.0F,
           .precoding_and_beamforming =
-              precoding_beamforming_configuration::make_wideband(make_identity(cfg.nof_layers))});
+              precoding_beamforming_configuration::make_wideband(make_identity(cfg.nof_layers)),
+      });
 
       static_vector<uint8_t, MAX_PORTS> rx_ports(cfg.nof_rx_ports);
       std::iota(rx_ports.begin(), rx_ports.end(), 0U);
 
-      pusch_processor::dmrs_configuration dmrs_config = {.dmrs                        = dmrs,
-                                                         .scrambling_id               = scrambling_id,
-                                                         .n_scid                      = n_scid,
-                                                         .nof_cdm_groups_without_data = nof_cdm_groups_without_data};
+      pusch_processor::dmrs_configuration dmrs_config = {
+          .dmrs                        = dmrs,
+          .scrambling_id               = scrambling_id,
+          .n_scid                      = n_scid,
+          .nof_cdm_groups_without_data = nof_cdm_groups_without_data,
+      };
 
       pusch_processor::codeword_description cw_descr = {rep_rv, ldpc_base_graph, i_rep == 0, i_rep == rep_end - 1};
 
       // Prepare PUSCH processor configuration.
-      pusch_config.push_back(pusch_processor::pdu_t{
-          .harq_id            = INVALID_HARQ_ID,
+      pusch_config.push_back(pusch_processor::common_parameters{
           .slot               = slot_point(to_numerology_value(scs), 0) + cfg.ul_slot_offset,
           .slot_offset        = cfg.ul_slot_offset,
-          .rnti               = rnti,
           .bwp_size_rb        = cfg.bwp_size_rb,
           .bwp_start_rb       = bwp_start_rb,
           .cp                 = cp_prefix,
-          .mcs_descr          = mcs_descr,
-          .codeword           = cw_descr,
-          .uci                = {},
-          .n_id               = n_id,
-          .nof_tx_layers      = cfg.nof_layers,
           .rx_ports           = rx_ports,
           .dmrs_symbol_mask   = dmrs_symbols,
           .dmrs               = dmrs_config,
           .freq_alloc         = freq_alloc,
           .start_symbol_index = 0,
           .nof_symbols        = nof_ofdm_symbols,
-          .tbs_lbrm           = tbs_lbrm_default,
           .dc_position =
               cfg.enable_dc_position ? std::optional(cfg.bwp_size_rb * NOF_SUBCARRIERS_PER_RB / 2) : std::nullopt,
-          .n_rapid = std::nullopt});
+      });
+      pusch_grants.push_back(pusch_processor::ue_grant{
+          .context    = {.rnti = rnti, .harq_id = INVALID_HARQ_ID, .n_rapid = std::nullopt},
+          .mcs_descr  = mcs_descr,
+          .codeword   = cw_descr,
+          .uci        = {},
+          .n_id       = n_id,
+          .tbs_lbrm   = tbs_lbrm_default,
+          .dmrs_ports = dmrs_ports,
+      });
     }
 
     // Resize data to accomodate the transport block.
@@ -299,6 +311,8 @@ private:
                                                   cfg.channel_fading_distribution,
                                                   cfg.sinr_dB,
                                                   cfg.cfo_Hz,
+                                                  cfg.doppler_Hz,
+                                                  cfg.mimo_correlation,
                                                   cfg.nof_corrupted_re_per_ofdm_symbol,
                                                   cfg.nof_layers,
                                                   cfg.nof_rx_ports,
@@ -321,11 +335,14 @@ private:
     double data_bler       = static_cast<double>(data_error_count) / static_cast<double>(count);
     double mean_iterations = static_cast<double>(count_iterations) /
                              static_cast<double>(count * nof_codeblocks * cfg.rep_rv_sequence.size());
+    // Each transmission occupies a slot, so the throughput is relative to the transmissions, not the transport blocks.
+    double throughput_percent = 100.0 * (1.0 - crc_bler) / repetitions_stats.get_mean();
 
     fmt::print("\r[{:>5.1f}%] "
                "Iterations={{{:<2} {:<2} {:<3.1f}}}; "
                "Repetitions={{{:<2} {:<2} {:<3.1f}}}; "
                "BLER={:.10f}/{:.10f}; "
+               "Throughput={:.2f}%; "
                "SINR={{{:+.2f} {:+.2f} {:+.2f}}}; "
                "EVM={{{:.3f} {:.3f} {:.3f}}}; "
                "TA={{{:.2f} {:.2f} {:.2f}}}us; "
@@ -340,6 +357,7 @@ private:
                repetitions_stats.get_mean(),
                crc_bler,
                data_bler,
+               throughput_percent,
                sinr_stats.get_min(),
                sinr_stats.get_max(),
                sinr_stats.get_mean(),
@@ -382,13 +400,19 @@ private:
         tx_notifier.wait_for_completion();
       }
 
-      // Run channel emulator for retransmission.
+      // Run channel emulator for retransmission. Consecutive transport blocks occupy consecutive HARQ processes, so the
+      // retransmissions of a transport block are nof_harq_processes slots apart and every transmission gets a distinct
+      // slot.
       for (unsigned i_rep = 0, rep_end = cfg.rep_rv_sequence.size(); i_rep != rep_end; ++i_rep) {
-        emulator->run(rx_grids[i_rep]->get_writer(), tx_grids[i_rep]->get_reader());
+        uint64_t i_slot = static_cast<uint64_t>(n / nof_harq_processes) * nof_harq_processes * rep_end +
+                          i_rep * nof_harq_processes + n % nof_harq_processes;
+        emulator->run(rx_grids[i_rep]->get_writer(), tx_grids[i_rep]->get_reader(), i_slot);
       }
 
       // Process PUSCH.
       std::vector<pusch_processor_notifier_adaptor> rx_notifiers(cfg.rep_rv_sequence.size());
+      // The UE parameters must remain valid until the processing completes.
+      std::vector<pusch_processor::ue_specific_parameters> rx_ues(cfg.rep_rv_sequence.size());
       for (unsigned i_rep = 0, rep_end = cfg.rep_rv_sequence.size(); i_rep != rep_end; ++i_rep) {
         bool new_data = (i_rep == 0);
 
@@ -398,8 +422,11 @@ private:
         report_error_if_not(buffer, "Invalid buffer.");
 
         // Fork PUSCH reception.
-        receiver->process(
-            rx_data, std::move(buffer), rx_notifiers[i_rep], rx_grids[i_rep]->get_reader(), pusch_config[i_rep]);
+        rx_ues[i_rep] = {.grant = pusch_grants[i_rep], .rm_buffer = std::move(buffer), .data = rx_data};
+        receiver->process(rx_notifiers[i_rep],
+                          rx_grids[i_rep]->get_reader(),
+                          pusch_config[i_rep],
+                          span<pusch_processor::ue_specific_parameters>(&rx_ues[i_rep], 1));
       }
 
       // Wait for all PUSCH processing to complete.
@@ -483,8 +510,9 @@ private:
   std::vector<std::unique_ptr<pdsch_processor>> tx_processors;
   std::unique_ptr<rx_buffer_pool_controller>    buffer_pool;
 
-  std::vector<pdsch_processor::pdu_t> pdsch_config;
-  std::vector<pusch_processor::pdu_t> pusch_config;
+  std::vector<pdsch_processor::pdu_t>             pdsch_config;
+  std::vector<pusch_processor::common_parameters> pusch_config;
+  std::vector<pusch_processor::ue_grant>          pusch_grants;
 
   std::vector<uint8_t> tx_data;
   std::vector<uint8_t> rx_data;
@@ -498,8 +526,9 @@ private:
 int main(int argc, char** argv)
 {
   auto cfg = parse_configuration(argc, argv);
-
-  report_fatal_error_if_not(cfg, "Failed to parse CLI arguments");
+  if (!cfg.has_value()) {
+    return cfg.error();
+  }
 
   pxsch_bler_test test(cfg.value());
   test.run();

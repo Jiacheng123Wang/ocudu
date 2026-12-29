@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -164,7 +165,7 @@ public:
   size_t capacity(enqueue_priority prio) const { return queue.queue_capacity(prio); }
 
   /// \brief Wait for all the currently enqueued tasks to complete. If more tasks get enqueued after this function call
-  /// those tasks are not accounted for in the waiting.
+  /// those tasks are not accounted for in the waiting. Must not be called concurrently with stop().
   void wait_pending_tasks();
 };
 
@@ -209,7 +210,7 @@ public:
   size_t capacity() const { return this->queue.capacity(); }
 
   /// \brief Wait for all the currently enqueued tasks to complete. If more tasks get enqueued after this function call
-  /// those tasks are not accounted for in the waiting.
+  /// those tasks are not accounted for in the waiting. Must not be called concurrently with stop().
   void wait_pending_tasks();
 };
 

@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "security_engine_impl.h"
 #include "ciphering_engine_nea1.h"
+#include "ciphering_engine_nea2_ipsec_mb.h"
 #include "ciphering_engine_nea3.h"
 #include "integrity_engine_generic.h"
+#include "integrity_engine_nia2_ipsec_mb.h"
 #include "ocudu/security/ssl.h"
 #if OCUDU_MBEDTLS_PSA
 #include "ciphering_engine_nea2_psa.h"
@@ -32,7 +35,10 @@ security_engine_impl::security_engine_impl(security::sec_128_as_config sec_cfg,
     ocudu_assert(sec_cfg.k_128_int.has_value(), "Cannot enable integrity protection: No key");
     switch (sec_cfg.integ_algo.value()) {
       case integrity_algorithm::nia2:
-#if OCUDU_MBEDTLS_PSA
+#ifdef OCUDU_HAVE_IPSEC_MB
+        integ_eng = std::make_unique<integrity_engine_nia2_ipsec_mb>(
+            sec_cfg.k_128_int.value(), bearer_id, direction, allow_unprotected);
+#elif OCUDU_MBEDTLS_PSA
 #ifdef PSA_WANT_ALG_CMAC
         integ_eng = std::make_unique<integrity_engine_nia2_psa>(
             sec_cfg.k_128_int.value(), bearer_id, direction, allow_unprotected);
@@ -61,7 +67,9 @@ security_engine_impl::security_engine_impl(security::sec_128_as_config sec_cfg,
         cipher_eng = std::make_unique<ciphering_engine_nea1>(sec_cfg.k_128_enc, bearer_id, direction);
         break;
       case ciphering_algorithm::nea2:
-#if OCUDU_MBEDTLS_PSA
+#ifdef OCUDU_HAVE_IPSEC_MB
+        cipher_eng = std::make_unique<ciphering_engine_nea2_ipsec_mb>(sec_cfg.k_128_enc, bearer_id, direction);
+#elif OCUDU_MBEDTLS_PSA
         cipher_eng = std::make_unique<ciphering_engine_nea2_psa>(sec_cfg.k_128_enc, bearer_id, direction);
 #else
         cipher_eng = std::make_unique<ciphering_engine_nea2>(sec_cfg.k_128_enc, bearer_id, direction);

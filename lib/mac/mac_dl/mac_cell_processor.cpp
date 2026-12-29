@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,7 @@
 #include "ocudu/mac/mac_cell_timing_context.h"
 #include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/pdsch/pdsch_constants.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/support/async/async_no_op_task.h"
 #include "ocudu/support/async/async_timer.h"
 #include "ocudu/support/async/execute_on_blocking.h"
@@ -18,7 +19,7 @@
 
 using namespace ocudu;
 
-/// Maximum PDSH K0 value as per TS38.331 "PDSCH-TimeDomainResourceAllocation".
+/// Maximum PDSH K0 value as per TS 38.331 "PDSCH-TimeDomainResourceAllocation".
 static constexpr size_t MAX_K0_DELAY = 32;
 
 mac_cell_processor::mac_cell_processor(const mac_cell_creation_request& cell_cfg_req_,
@@ -65,26 +66,38 @@ mac_cell_processor::mac_cell_processor(const mac_cell_creation_request& cell_cfg
 
 async_task<void> mac_cell_processor::start()
 {
-  // Notify scheduler about activation.
-  // Note: This is done in the control executor context to avoid concurrency with other CTRL procedures.
-  sched.handle_cell_activation(cell_cfg.cell_index);
+  return launch_async([this](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
 
-  return execute_and_continue_on_blocking(
-      cell_exec,
-      ctrl_exec,
-      timers,
-      [this]() noexcept OCUDU_RTSAN_NONBLOCKING {
-        if (state != cell_state::inactive) {
-          // No-op.
-          return;
-        }
+    // Start the PHY cell through its operation controller.
+    // The PHY must be ready to receive DL grants before the MAC scheduler begins issuing them. The
+    // PHY start completes on the first slot indication, so the startup sequence ensures slot
+    // indications are already flowing when the first cell is activated and the handshake completes
+    // without stalling.
+    {
+      CORO_AWAIT_VALUE(bool phy_ok, cell_cfg.phy_cell_op_controller.start());
+      if (!phy_ok) {
+        logger.warning("cell={}: PHY start failed; cell remains inactive.", cell_cfg.cell_index);
+        CORO_EARLY_RETURN();
+      }
+    }
 
-        state = cell_state::active;
-        logger.info("cell={}: Cell was activated", cell_cfg.cell_index);
-      },
-      [this]() {
-        logger.warning("cell={}: Postponed cell start operation. Cause: Task queue is full", cell_cfg.cell_index);
-      });
+    // Notify scheduler about activation (on the control executor to avoid concurrency with other CTRL procedures).
+    sched.handle_cell_activation(cell_cfg.cell_index);
+
+    // Switch to cell executor context to update state.
+    CORO_AWAIT(defer_on_blocking(cell_exec, timers));
+
+    if (state == cell_state::inactive) {
+      state = cell_state::active;
+      logger.info("cell={}: Cell was activated", cell_cfg.cell_index);
+    }
+
+    // Switch back to ctrl executor context.
+    CORO_AWAIT(defer_on_blocking(ctrl_exec, timers));
+
+    CORO_RETURN();
+  });
 }
 
 async_task<void> mac_cell_processor::stop()
@@ -107,14 +120,21 @@ async_task<void> mac_cell_processor::stop()
     // Notify time source that the cell is being deactivated and no slot indications will be received anymore.
     time_source->on_cell_deactivation();
 
-    // Notify lower layers that the cell is being stopped.
-    // TODO: Rely on FAPI STOP procedure to signal the cell stop. For now, we just skip this step.
-
-    // Clear all UEs.
+    // Clear all UEs before stopping PHY so that no further DL grants are produced.
     ue_mng.clear();
 
     // Switch back to respective ctrl executor context.
     CORO_AWAIT(defer_on_blocking(ctrl_exec, timers));
+
+    // Stop the PHY cell through the operation controller if one is configured. This halts RF transmission for this
+    // cell. Without it the MAC stops scheduling but the PHY keeps transmitting the cell's SSB on its configured
+    // cadence.
+    {
+      CORO_AWAIT_VALUE(bool phy_ok, cell_cfg.phy_cell_op_controller.stop());
+      if (!phy_ok) {
+        logger.warning("cell={}: PHY stop did not complete cleanly.", fmt::underlying(cell_cfg.cell_index));
+      }
+    }
 
     // Signal to the scheduler that the cell was successfully stopped in the lower layers.
     // Note: This is done in the control executor context to avoid concurrency with other CTRL procedures.
@@ -226,7 +246,7 @@ void mac_cell_processor::handle_error_indication(slot_point sl_tx, error_event e
 void mac_cell_processor::handle_stop_indication() noexcept
 {
   defer_until_success(cell_exec, timers, [this]() {
-    // Signal the cell stop procedure that the FAPI completed the FAPI STOP procedure.
+    // Signal the cell stop procedure that the DU low completed its stop.
     stop_completed.set();
   });
 }
@@ -364,17 +384,19 @@ void mac_cell_processor::handle_slot_indication_impl(slot_point_extended      sl
   pdu_pool.tick(sl_tx.count());
 
   // Generate DL scheduling result for provided slot and cell.
-  const sched_result& sl_res = sched.slot_indication(sl_tx_ext, cell_cfg.cell_index);
+  const auto sl_res = sched.slot_indication(sl_tx_ext, cell_cfg.cell_index);
+  const auto sl_dl  = sl_res.dl();
+  const auto sl_ul  = sl_res.ul();
   metrics_meas.on_sched();
-  if (not sl_res.success) {
+  if (not sl_res.success()) {
     logger.warning("Unable to compute scheduling result for slot={}, cell={}", sl_tx, cell_cfg.cell_index);
-    if (sl_res.dl.nof_dl_symbols > 0) {
+    if (sl_dl.nof_dl_symbols() > 0) {
       mac_dl_sched_result mac_dl_res{};
       mac_dl_res.slot = sl_tx;
       phy_cell.on_new_downlink_scheduler_results(mac_dl_res);
       metrics_meas.on_dl_tti_req();
     }
-    if (sl_res.ul.nof_ul_symbols > 0) {
+    if (sl_ul.nof_ul_symbols() > 0) {
       mac_ul_sched_result mac_ul_res{};
       mac_ul_res.slot = sl_tx;
       phy_cell.on_new_uplink_scheduler_results(mac_ul_res);
@@ -389,12 +411,12 @@ void mac_cell_processor::handle_slot_indication_impl(slot_point_extended      sl
   mac_dl_data_result data_res{};
 
   // If it is a DL slot, process results.
-  if (sl_res.dl.nof_dl_symbols > 0) {
+  if (sl_dl.nof_dl_symbols() > 0) {
     trace_point dl_tti_req_tp = l2_tracer.now();
 
     // Assemble MAC DL scheduling request that is going to be passed to the PHY.
     mac_dl_sched_result mac_dl_res{};
-    assemble_dl_sched_request(mac_dl_res, sl_tx, cell_cfg.cell_index, sl_res.dl);
+    assemble_dl_sched_request(mac_dl_res, sl_tx, cell_cfg.cell_index, sl_dl);
 
     // Send DL sched result to PHY.
     phy_cell.on_new_downlink_scheduler_results(mac_dl_res);
@@ -403,11 +425,11 @@ void mac_cell_processor::handle_slot_indication_impl(slot_point_extended      sl
     l2_tracer << trace_event{"mac_dl_tti_req", dl_tti_req_tp};
 
     // Start assembling Slot Data Result.
-    if (not sl_res.dl.ue_grants.empty() or not sl_res.dl.rar_grants.empty() or not sl_res.dl.bc.sibs.empty() or
-        not sl_res.dl.paging_grants.empty()) {
+    if (not sl_dl.ue_grants().empty() or not sl_dl.rar_grants().empty() or not sl_dl.sibs().empty() or
+        not sl_dl.paging_grants().empty()) {
       trace_point tx_data_req_tp = l2_tracer.now();
 
-      assemble_dl_data_request(data_res, sl_tx_ext, cell_cfg.cell_index, sl_res.dl);
+      assemble_dl_data_request(data_res, sl_tx_ext, cell_cfg.cell_index, sl_dl);
 
       // Send DL Data to PHY.
       phy_cell.on_new_downlink_data(data_res);
@@ -417,13 +439,13 @@ void mac_cell_processor::handle_slot_indication_impl(slot_point_extended      sl
     }
   }
 
-  if (sl_res.ul.nof_ul_symbols > 0) {
+  if (sl_ul.nof_ul_symbols() > 0) {
     trace_point ul_tti_req_tp = l2_tracer.now();
 
     // Send UL sched result to PHY.
     mac_ul_sched_result mac_ul_res{};
     mac_ul_res.slot   = sl_tx;
-    mac_ul_res.ul_res = &sl_res.ul;
+    mac_ul_res.ul_res = sl_ul;
     phy_cell.on_new_uplink_scheduler_results(mac_ul_res);
 
     metrics_meas.on_ul_tti_req();
@@ -438,7 +460,7 @@ void mac_cell_processor::handle_slot_indication_impl(slot_point_extended      sl
   trace_point cleanup_tp = l2_tracer.now();
 
   // Update DL buffer state for the allocated logical channels.
-  update_logical_channel_dl_buffer_states(sl_res.dl);
+  update_logical_channel_dl_buffer_states(sl_dl);
 
   // Write PCAP.
   pcap_writer.write_slot_result(sl_tx, sl_res, data_res);
@@ -477,55 +499,57 @@ static dci_payload encode_dci(const pdcch_ul_information& pdcch)
       return dci_0_0_tc_rnti_pack(pdcch.dci.as_tc_rnti_f0_0());
     case dci_ul_rnti_config_type::c_rnti_f0_1:
       return dci_0_1_pack(pdcch.dci.as_c_rnti_f0_1());
+    case dci_ul_rnti_config_type::cs_rnti_f0_1:
+      return dci_0_1_cs_rnti_pack(pdcch.dci.as_cs_rnti_f0_1());
     default:
       ocudu_terminate("Invalid DCI format");
   }
 }
 
-void mac_cell_processor::assemble_dl_sched_request(mac_dl_sched_result&   mac_res,
-                                                   slot_point             sl_tx,
-                                                   du_cell_index_t        cell_index,
-                                                   const dl_sched_result& dl_res)
+void mac_cell_processor::assemble_dl_sched_request(mac_dl_sched_result&        mac_res,
+                                                   slot_point                  sl_tx,
+                                                   du_cell_index_t             cell_index,
+                                                   sched_slot_dl_result_reader dl_res)
 {
   // Pass scheduler output directly to PHY.
-  mac_res.dl_res = &dl_res;
+  mac_res.dl_res = dl_res;
   mac_res.slot   = sl_tx;
 
   // Assemble SSB scheduling info and additional SSB/MIB parameters to pass to PHY.
-  for (const ssb_information& ssb : dl_res.bc.ssb_info) {
+  for (const ssb_information& ssb : dl_res.ssb_info()) {
     ssb_helper.assemble_ssb(mac_res.ssb_pdus.emplace_back(), ssb);
   }
 
   // Encode DL PDCCH DCI payloads.
-  for (const pdcch_dl_information& pdcch : dl_res.dl_pdcchs) {
+  for (const pdcch_dl_information& pdcch : dl_res.dl_pdcchs()) {
     mac_res.dl_pdcch_pdus.push_back(encode_dci(pdcch));
   }
 
   // Encode UL PDCCH DCI payloads.
-  for (const pdcch_ul_information& pdcch : dl_res.ul_pdcchs) {
+  for (const pdcch_ul_information& pdcch : dl_res.ul_pdcchs()) {
     mac_res.ul_pdcch_pdus.push_back(encode_dci(pdcch));
   }
 }
 
-void mac_cell_processor::assemble_dl_data_request(mac_dl_data_result&    data_res,
-                                                  slot_point_extended    sl_tx,
-                                                  du_cell_index_t        cell_index,
-                                                  const dl_sched_result& dl_res)
+void mac_cell_processor::assemble_dl_data_request(mac_dl_data_result&         data_res,
+                                                  slot_point_extended         sl_tx,
+                                                  du_cell_index_t             cell_index,
+                                                  sched_slot_dl_result_reader dl_res)
 {
   data_res.slot = sl_tx.without_hyper_sfn();
   // Assemble scheduled BCCH-DL-SCH message containing SIBs' payload.
-  for (const sib_information& sib_info : dl_res.bc.sibs) {
+  for (const sib_information& sib_info : dl_res.sibs()) {
     ocudu_assert(not data_res.si_pdus.full(), "No SIB1 added as SIB1 list in MAC DL data results is already full");
     data_res.si_pdus.emplace_back(0, shared_transport_block(sib_assembler.encode_si_pdu(sl_tx, sib_info)));
   }
 
   // Assemble scheduled RARs' subheaders and payloads.
-  for (const rar_information& rar : dl_res.rar_grants) {
+  for (const rar_information& rar : dl_res.rar_grants()) {
     data_res.rar_pdus.emplace_back(0, shared_transport_block(rar_assembler.encode_rar_pdu(rar)));
   }
 
   // Assemble data grants.
-  for (const dl_msg_alloc& grant : dl_res.ue_grants) {
+  for (const dl_msg_alloc& grant : dl_res.ue_grants()) {
     for (unsigned cw_idx = 0, e = grant.pdsch_cfg.codewords.size(); cw_idx != e; ++cw_idx) {
       const pdsch_codeword& cw = grant.pdsch_cfg.codewords[cw_idx];
       if (cw.new_data) {
@@ -546,20 +570,20 @@ void mac_cell_processor::assemble_dl_data_request(mac_dl_data_result&    data_re
   }
 
   // Assemble scheduled Paging payloads.
-  for (const dl_paging_allocation& pg : dl_res.paging_grants) {
+  for (const dl_paging_allocation& pg : dl_res.paging_grants()) {
     for (unsigned cw_idx = 0, e = pg.pdsch_cfg.codewords.size(); cw_idx != e; ++cw_idx) {
       data_res.paging_pdus.emplace_back(cw_idx, shared_transport_block(paging_assembler.encode_paging_pdu(pg)));
     }
   }
 }
 
-void mac_cell_processor::update_logical_channel_dl_buffer_states(const dl_sched_result& dl_res)
+void mac_cell_processor::update_logical_channel_dl_buffer_states(sched_slot_dl_result_reader dl_res)
 {
-  if (dl_res.nof_dl_symbols == 0) {
+  if (dl_res.nof_dl_symbols() == 0) {
     return;
   }
 
-  for (const dl_msg_alloc& grant : dl_res.ue_grants) {
+  for (const dl_msg_alloc& grant : dl_res.ue_grants()) {
     for (const dl_msg_tb_info& tb_info : grant.tb_list) {
       for (const dl_msg_lc_info& lc_info : tb_info.lc_chs_to_sched) {
         if (not lc_info.lcid.is_sdu()) {

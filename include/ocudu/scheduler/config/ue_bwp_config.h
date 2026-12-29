@@ -1,14 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "ocudu/ran/harq_id.h"
+#include "ocudu/ran/pdcch/dci_packing.h"
+#include "ocudu/ran/pdsch/pdsch_mcs.h"
+#include "ocudu/ran/pusch/pusch_mcs.h"
 #include "ocudu/ran/pusch/tx_scheme_configuration.h"
 #include "ocudu/ran/resource_allocation/rb_interval.h"
+#include "ocudu/ran/resource_allocation/vrb_to_prb.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/ran/srs/srs_configuration.h"
 #include "ocudu/scheduler/config/pucch_resource_builder_params.h"
+#include "ocudu/scheduler/rrm/cell_pucch_resources.h"
 #include <optional>
 
 namespace ocudu {
@@ -31,6 +38,9 @@ struct ue_pucch_config {
   }
 };
 
+/// PMI codebook of the CSI reports of a UE.
+enum class csi_codebook_type : uint8_t { type1, type2 };
+
 /// \brief UE-specific information related to periodic CSI reporting configuration.
 struct ue_periodic_csi_config {
   pucch_csi_resource_id pucch_res_id;
@@ -42,11 +52,38 @@ struct ue_periodic_csi_config {
   }
 };
 
+/// UE-specific information related to the CSI reports.
+struct ue_csi_config {
+  /// Present only if periodic CSI reporting is enabled in the cell.
+  std::optional<ue_periodic_csi_config> periodic_report;
+  /// Codebook of the CSI reports. The cell must offer the Type-II codebook to set \c csi_codebook_type::type2.
+  csi_codebook_type codebook = csi_codebook_type::type1;
+
+  bool operator==(const ue_csi_config& other) const
+  {
+    return periodic_report == other.periodic_report and codebook == other.codebook;
+  }
+};
+
 struct ue_pusch_config {
   tx_scheme_codebook tx_cfg;
-  /// Whether to enable TP?
+  /// Number of UL HARQ processes of the UE.
+  uint8_t nof_harqs = MAX_NOF_HARQS_NON_NTN;
+  /// A bit set to 1 identifies a UL HARQ process in mode A, and a bit set to 0 a process in mode B.
+  harq_ul_mode_mask harq_mode = ~harq_ul_mode_mask(MAX_NOF_HARQS);
+  /// MCS table of the PUSCH of the UE.
+  pusch_mcs_table mcs_table = pusch_mcs_table::qam64;
+  /// Resource allocation type of the PUSCH of the UE.
+  resource_allocation res_alloc = resource_allocation::type_1;
+  /// Number of bits of the HARQ process number field of the DCI formats 0_1 and 0_2.
+  harq_process_num_field_size dci_harq_field_size = harq_process_num_field_size::n4;
 
-  bool operator==(const ue_pusch_config& other) const { return tx_cfg == other.tx_cfg; }
+  bool operator==(const ue_pusch_config& other) const
+  {
+    return tx_cfg == other.tx_cfg and nof_harqs == other.nof_harqs and harq_mode == other.harq_mode and
+           mcs_table == other.mcs_table and res_alloc == other.res_alloc and
+           dci_harq_field_size == other.dci_harq_field_size;
+  }
 };
 
 struct ue_cg_config {
@@ -70,23 +107,56 @@ struct ue_srs_config {
 ///
 /// \remark Only meaningful when associated to its \ref cell_uplink_bwp_config.
 struct ue_uplink_bwp_config {
-  ue_pucch_config pucch;
-  // Only present if periodic CSI reporting is enabled in the cell.
-  std::optional<ue_periodic_csi_config> periodic_csi_report;
-  ue_pusch_config                       pusch;
-  std::optional<ue_cg_config>           cg;
-  ue_srs_config                         srs;
+  ue_pucch_config             pucch;
+  ue_csi_config               csi;
+  ue_pusch_config             pusch;
+  std::optional<ue_cg_config> cg;
+  ue_srs_config               srs;
 
   bool operator==(const ue_uplink_bwp_config& other) const
   {
-    return pucch == other.pucch and periodic_csi_report == other.periodic_csi_report and pusch == other.pusch and
-           srs == other.srs and cg == other.cg;
+    return pucch == other.pucch and csi == other.csi and pusch == other.pusch and srs == other.srs and cg == other.cg;
   }
+};
+
+/// UE-specific information related to the PDSCH configuration.
+struct ue_pdsch_config {
+  /// Maximum number of PDSCH layers of the UE in the cell, as per TS 38.331, \c maxMIMO-Layers. Absent if only the
+  /// cell limits the number of layers.
+  std::optional<unsigned> max_nof_layers;
+  /// Number of DL HARQ processes of the UE.
+  uint8_t nof_harqs = MAX_NOF_HARQS_NON_NTN;
+  /// A bit set to 1 identifies a DL HARQ process with disabled HARQ feedback.
+  harq_dl_feedback_disabled_mask harq_feedback_disabled = harq_dl_feedback_disabled_mask(MAX_NOF_HARQS);
+  /// MCS table of the UE PDSCH.
+  pdsch_mcs_table mcs_table = pdsch_mcs_table::qam64;
+  /// VRB-to-PRB mapping of the UE PDSCH, when scheduled by the DCI format 1_1.
+  vrb_to_prb::mapping_type interleaving = vrb_to_prb::mapping_type::non_interleaved;
+  /// Resource allocation type of the DCI format 1_1.
+  resource_allocation res_alloc = resource_allocation::type_1;
+  /// Number of bits of the HARQ process number field of the DCI format 1_1.
+  harq_process_num_field_size dci_harq_field_size = harq_process_num_field_size::n4;
+
+  bool operator==(const ue_pdsch_config& other) const
+  {
+    return max_nof_layers == other.max_nof_layers and nof_harqs == other.nof_harqs and
+           harq_feedback_disabled == other.harq_feedback_disabled and mcs_table == other.mcs_table and
+           interleaving == other.interleaving and res_alloc == other.res_alloc and
+           dci_harq_field_size == other.dci_harq_field_size;
+  }
+};
+
+/// UE-specific information of a DL BWP configuration.
+struct ue_downlink_bwp_config {
+  ue_pdsch_config pdsch;
+
+  bool operator==(const ue_downlink_bwp_config& other) const { return pdsch == other.pdsch; }
 };
 
 /// UE-specific configuration parameters for a given BWP.
 struct ue_bwp_config {
-  ue_uplink_bwp_config ul;
+  ue_downlink_bwp_config dl;
+  ue_uplink_bwp_config   ul;
 };
 
 } // namespace ocudu

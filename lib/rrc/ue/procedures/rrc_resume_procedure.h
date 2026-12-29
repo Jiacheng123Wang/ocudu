@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "../rrc_ue_context.h"
 #include "../rrc_ue_logger.h"
 #include "rrc_ue_event_manager.h"
+#include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
 #include "ocudu/rrc/rrc_resume.h"
 #include "ocudu/rrc/rrc_ue.h"
 #include "ocudu/support/async/async_task.h"
@@ -38,6 +40,9 @@ public:
   static const char* name() { return "RRC Resume Procedure"; }
 
 private:
+  /// \brief Check that the UE answered the RRC Resume with an RRC Resume Complete.
+  static bool is_rrc_resume_complete(const asn1::rrc_nr::ul_dcch_msg_s& msg);
+
   /// \brief Build the request for retrieving this UE's context from the peer that allocated its I-RNTI.
   rrc_ue_context_retrieval_request make_context_retrieval_request() const;
 
@@ -65,6 +70,9 @@ private:
 
   void send_rrc_resume();
 
+  /// \brief Send the NAS message of the RRC Resume Complete to the AMF, if the UE included one.
+  void send_ul_nas();
+
   /// \brief Send the pending DL NAS Transport message to the UE after a successful resume.
   void send_pending_dl_nas(byte_buffer& nas_pdu);
 
@@ -89,12 +97,13 @@ private:
 
   rrc_resume_request request;
 
+  asn1::rrc_nr::rrc_resume_complete_s rrc_resume_complete_msg;
+
   const asn1::rrc_nr::pdcp_cfg_s    srb1_pdcp_cfg;
   std::chrono::milliseconds         procedure_timeout{0};
   rrc_transaction                   transaction;
   eager_async_task<rrc_outcome>     task;
   rrc_resume_request_response       rrc_resume_context;
-  cu_cp_ue_context_release_request  ue_context_release_request;
   rrc_ue_context_retrieval_response context_retrieval_response;
   bool                              path_switch_success = false;
 };

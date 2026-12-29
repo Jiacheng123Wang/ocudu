@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,6 +26,8 @@ struct nrppa_ue_context {
 
   std::optional<std::chrono::milliseconds> meas_periodicity_ms;
   std::vector<nrppa_meas_quantities_item>  meas_quantities;
+  /// Set while the gNB-DU runs a periodic E-CID measurement for this UE.
+  bool du_e_cid_meas_active = false;
 
   nrppa_ue_logger logger;
 

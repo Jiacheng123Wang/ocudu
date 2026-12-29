@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_configuration_procedure.h"
+#include "../converters/asn1_cell_group_release_helpers.h"
 #include "../converters/asn1_rrc_config_helpers.h"
 #include "../converters/rlc_config_helpers.h"
 #include "../converters/scheduler_configuration_helpers.h"
@@ -46,11 +48,12 @@ void ue_configuration_procedure::operator()(coro_context<async_task<f1ap_ue_cont
   if (not changed_detected()) {
     // Nothing to do (e.g. No SCells, DRBs or SRBs to setup or release)
     proc_logger.log_proc_completed();
-    CORO_EARLY_RETURN(make_empty_ue_config_response());
+    CORO_EARLY_RETURN(request.gnb_du_cfg_query ? make_ue_config_query_response() : make_empty_ue_config_response());
   }
 
-  if (not handle_conditional_mobility_request()) {
-    proc_logger.log_proc_failure("Failed to process conditional mobility information");
+  // > A failure reported to the CU means that none of the requested modifications was performed (TS 38.473 section
+  // 8.3.4.3), so the request is checked before the UE is changed.
+  if (not validate_request()) {
     CORO_EARLY_RETURN(make_ue_config_failure());
   }
 
@@ -58,9 +61,14 @@ void ue_configuration_procedure::operator()(coro_context<async_task<f1ap_ue_cont
   ue_res_cfg_resp = ue->resources.update(
       ue->pcell_index, request, ue->reestablished_cfg_pending.get(), ue->reestablished_ue_caps_summary.get());
   if (ue_res_cfg_resp.failed()) {
-    proc_logger.log_proc_failure("Failed to allocate DU UE resources");
+    proc_logger.log_proc_failure("Failed to allocate DU UE resources. Cause: {}",
+                                 ue_res_cfg_resp.procedure_error.error());
     CORO_EARLY_RETURN(make_ue_config_failure());
   }
+
+  // > The CHO state changes only once the resource update, the last step that can fail without releasing the UE,
+  // succeeded.
+  handle_conditional_mobility_request();
 
   // > Stop traffic in the DRBs that need to be removed.
   CORO_AWAIT(stop_drbs_to_rem());
@@ -84,9 +92,15 @@ void ue_configuration_procedure::operator()(coro_context<async_task<f1ap_ue_cont
   // > Destroy old DU UE bearers that are now detached from remaining layers.
   clear_old_ue_context();
 
+  if (not mac_res.result) {
+    proc_logger.log_proc_failure("Failed to reconfigure the UE in the MAC");
+    // The UE bearers no longer match the configuration the UE has, so the UE context is released.
+    CORO_EARLY_RETURN(make_ue_config_failure(/*ue_release_required=*/true));
+  }
+
   proc_logger.log_proc_completed();
 
-  CORO_RETURN(mac_res.result ? make_ue_config_response() : make_ue_config_failure());
+  CORO_RETURN(make_ue_config_response());
 }
 
 async_task<void> ue_configuration_procedure::stop_drbs_to_rem()
@@ -116,7 +130,8 @@ void ue_configuration_procedure::update_ue_context()
                                                                         srb,
                                                                         srb_cfg.rlc_cfg,
                                                                         du_params.services,
-                                                                        ue->get_rlc_rlf_notifier(),
+                                                                        ue->get_rlc_tx_rlf_notifier(),
+                                                                        ue->get_rlc_rx_rlf_notifier(),
                                                                         du_params.rlc,
                                                                         du_mem_resources.rlc));
   }
@@ -180,7 +195,8 @@ void ue_configuration_procedure::update_ue_context()
                                                                   ue_mng.get_f1u_teid_pool(),
                                                                   du_params,
                                                                   du_mem_resources,
-                                                                  ue->get_rlc_rlf_notifier()});
+                                                                  ue->get_rlc_tx_rlf_notifier(),
+                                                                  ue->get_rlc_rx_rlf_notifier()});
     if (drb == nullptr) {
       failed_drbs.push_back(drbtoadd.drb_id);
       proc_logger.log_proc_warning("Failed to create {}. Cause: Failed to allocate DU UE resources.", drbtoadd.drb_id);
@@ -217,7 +233,8 @@ void ue_configuration_procedure::update_ue_context()
                                                                     ue_mng.get_f1u_teid_pool(),
                                                                     du_params,
                                                                     du_mem_resources,
-                                                                    ue->get_rlc_rlf_notifier()});
+                                                                    ue->get_rlc_tx_rlf_notifier(),
+                                                                    ue->get_rlc_rx_rlf_notifier()});
       if (drb == nullptr) {
         proc_logger.log_proc_warning("Failed to create {}. Cause: Failed to allocate DU UE resources.",
                                      drbtomod.drb_id);
@@ -340,13 +357,15 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_respo
 
   // > Calculate ASN.1 CellGroupConfig to be sent in DU-to-CU container.
   ue->reestablished_ue_caps_summary = nullptr;
-  asn1::rrc_nr::cell_group_cfg_s asn1_cell_group;
+  asn1::rrc_nr::cell_group_cfg_s                asn1_cell_group;
+  std::optional<asn1::rrc_nr::cell_group_cfg_s> src_cell_group;
+  const cell_rrm_config&                        pcell_rrm = cell_mng.get_cell_rrm_cfg(ue->pcell_index);
   if (ue->reestablished_cfg_pending != nullptr) {
     // In case of reestablishment, we send the full configuration to the UE but without an SRB1 and with SRB2 and DRBs
     // set to "RLCReestablish".
     ue->reestablished_cfg_pending = nullptr;
 
-    calculate_cell_group_config_diff(asn1_cell_group, du_ue_resource_config{}, ue->resources.value());
+    calculate_cell_group_config_diff(asn1_cell_group, du_ue_resource_config{}, ue->resources.value(), pcell_rrm);
     auto it = std::find_if(asn1_cell_group.rlc_bearer_to_add_mod_list.begin(),
                            asn1_cell_group.rlc_bearer_to_add_mod_list.end(),
                            [](const auto& b) { return b.lc_ch_id == LCID_SRB1; });
@@ -360,66 +379,52 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_respo
     }
   } else if (request.full_config_required) {
     // The CU requested a full configuration of the UE cellGroupConfig.
-    calculate_cell_group_config_diff(asn1_cell_group, {}, ue->resources.value());
+    calculate_cell_group_config_diff(asn1_cell_group, {}, ue->resources.value(), pcell_rrm);
     resp.full_config_present = true;
 
   } else if (not request.source_cell_group_cfg.empty()) {
-    // In case of source cell group configuration is passed, a delta configuration should be generated with it.
-    // TODO: Apply diff using sourceCellGroup. For now, we use fullConfig.
-    calculate_cell_group_config_diff(asn1_cell_group, {}, ue->resources.value());
+    // If the CU passes the source cell group configuration, generate a delta configuration to it.
+    // [Implementation-defined] The delta contains the complete configuration of the UE and releases the elements that
+    // only the source configures.
+    calculate_cell_group_config_diff(asn1_cell_group, {}, ue->resources.value(), pcell_rrm);
     resp.full_config_present = false;
-    auto* it                 = std::find_if(asn1_cell_group.rlc_bearer_to_add_mod_list.begin(),
-                            asn1_cell_group.rlc_bearer_to_add_mod_list.end(),
-                            [](const auto& b) { return b.lc_ch_id == LCID_SRB1; });
-    if (it != asn1_cell_group.rlc_bearer_to_add_mod_list.end()) {
-      asn1_cell_group.rlc_bearer_to_add_mod_list.erase(it);
+    src_cell_group.emplace();
+    asn1::cbit_ref src_bref{request.source_cell_group_cfg};
+    if (asn1::unpack(*src_cell_group, src_bref) == asn1::OCUDUASN_SUCCESS) {
+      calculate_cell_group_config_release(asn1_cell_group, *src_cell_group);
+    } else {
+      // [Implementation-defined] Without the source configuration, the delta cannot release the source elements.
+      proc_logger.log_proc_warning("Failed to unpack the source cellGroupConfig. Using full configuration");
+      src_cell_group.reset();
+      resp.full_config_present = true;
     }
-    for (auto& b : asn1_cell_group.rlc_bearer_to_add_mod_list) {
-      b.rlc_cfg_present         = false;
-      b.mac_lc_ch_cfg_present   = false;
-      b.reestablish_rlc_present = true;
+    // For a handover, the handling of the HandoverPreparationInformation below sets the RLC bearers to re-establish,
+    // SRB1 included.
+    if (request.ho_prep_info.empty() and not resp.full_config_present) {
+      auto* it = std::find_if(asn1_cell_group.rlc_bearer_to_add_mod_list.begin(),
+                              asn1_cell_group.rlc_bearer_to_add_mod_list.end(),
+                              [](const auto& b) { return b.lc_ch_id == LCID_SRB1; });
+      if (it != asn1_cell_group.rlc_bearer_to_add_mod_list.end()) {
+        asn1_cell_group.rlc_bearer_to_add_mod_list.erase(it);
+      }
+      set_rlc_bearers_to_reestablish(asn1_cell_group, src_cell_group);
     }
 
   } else {
-    calculate_cell_group_config_diff(asn1_cell_group, prev_ue_res_cfg, ue->resources.value());
+    calculate_cell_group_config_diff(asn1_cell_group, prev_ue_res_cfg, ue->resources.value(), pcell_rrm);
   }
 
   // Include RRC ReconfigWithSync if HandoverPreparationInformation is included.
   if (not request.ho_prep_info.empty()) {
-    if (not request.spcell_id.has_value()) {
-      proc_logger.log_proc_failure("Failed to handle HandoverPreparation IE. Cause: No Spcell ID provided");
-      return make_ue_config_failure();
-    }
-    auto target_cell_idx = cell_mng.get_cell_index(*request.spcell_id);
-    if (target_cell_idx == INVALID_DU_CELL_INDEX) {
-      proc_logger.log_proc_failure("Failed to handle HandoverPreparation IE. Cause: No Spcell ID {}:{} found",
-                                   request.spcell_id->plmn_id,
-                                   request.spcell_id->nci);
-      return make_ue_config_failure();
-    }
-
-    // Parse HandoverPreparationInformation.
-    asn1::rrc_nr::ho_prep_info_s ho_prep_info;
-    {
-      asn1::cbit_ref      bref{request.ho_prep_info};
-      asn1::OCUDUASN_CODE code = ho_prep_info.unpack(bref);
-      if (code != asn1::OCUDUASN_SUCCESS) {
-        proc_logger.log_proc_failure("Failed to unpack HandoverPreparation IE");
-        return make_ue_config_failure();
-      }
-    }
-    const du_cell_config& target_cell_cfg               = cell_mng.get_cell_cfg(target_cell_idx);
-    asn1_cell_group.sp_cell_cfg.recfg_with_sync_present = calculate_reconfig_with_sync_diff(
-        asn1_cell_group.sp_cell_cfg.recfg_with_sync, target_cell_cfg, ue->resources.value(), ho_prep_info, ue->rnti);
-    if (not asn1_cell_group.sp_cell_cfg.recfg_with_sync_present) {
-      proc_logger.log_proc_failure("Failed to calculate ReconfigWithSync");
-      return make_ue_config_failure();
-    }
-    // Set all RLC bearer to reestablish for HO.
-    for (auto& b : asn1_cell_group.rlc_bearer_to_add_mod_list) {
-      b.rlc_cfg_present         = false;
-      b.mac_lc_ch_cfg_present   = false;
-      b.reestablish_rlc_present = true;
+    // validate_request() checked the target cell.
+    const du_cell_config& target_cell_cfg = cell_mng.get_cell_cfg(cell_mng.get_cell_index(*request.spcell_id));
+    asn1_cell_group.sp_cell_cfg.recfg_with_sync_present = true;
+    calculate_reconfig_with_sync_diff(
+        asn1_cell_group.sp_cell_cfg.recfg_with_sync, target_cell_cfg, ue->resources.value(), ue->rnti);
+    // Set the RLC bearers to reestablish for HO. With full configuration, the UE releases its RLC bearers and needs
+    // their complete configuration (TS 38.331 section 5.3.5.11).
+    if (not resp.full_config_present) {
+      set_rlc_bearers_to_reestablish(asn1_cell_group, src_cell_group);
     }
 
     // Fill fields with -- Cond SyncAndCellAdd.
@@ -461,7 +466,7 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_respo
   // Pack cellGroupConfig.
   {
     asn1::bit_ref       bref{resp.cell_group_cfg};
-    asn1::OCUDUASN_CODE code = asn1_cell_group.pack(bref);
+    asn1::OCUDUASN_CODE code = asn1::pack(bref, asn1_cell_group);
     ocudu_assert(code == asn1::OCUDUASN_SUCCESS, "Invalid cellGroupConfig");
   }
 
@@ -473,7 +478,7 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_respo
     // Pack measGapConfig.
     {
       asn1::bit_ref       bref{resp.meas_gap_cfg};
-      asn1::OCUDUASN_CODE code = meas_gap.pack(bref);
+      asn1::OCUDUASN_CODE code = asn1::pack(bref, meas_gap);
       ocudu_assert(code == asn1::OCUDUASN_SUCCESS, "Invalid measGapConfig");
     }
   }
@@ -481,10 +486,28 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_respo
   return resp;
 }
 
-f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_failure()
+f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_query_response() const
 {
   f1ap_ue_context_update_response resp;
-  resp.result = false;
+  resp.result = true;
+
+  // [Implementation-defined] Only a query without changes gets the complete cellGroupConfig. With changes, the
+  // response carries their delta, because the CU-CP uses it for the RRC reconfiguration of the UE.
+  asn1::rrc_nr::cell_group_cfg_s asn1_cell_group;
+  calculate_cell_group_config_diff(
+      asn1_cell_group, {}, ue->resources.value(), cell_mng.get_cell_rrm_cfg(ue->pcell_index));
+  asn1::bit_ref       bref{resp.cell_group_cfg};
+  asn1::OCUDUASN_CODE code = asn1::pack(bref, asn1_cell_group);
+  ocudu_assert(code == asn1::OCUDUASN_SUCCESS, "Invalid cellGroupConfig");
+
+  return resp;
+}
+
+f1ap_ue_context_update_response ue_configuration_procedure::make_ue_config_failure(bool ue_release_required)
+{
+  f1ap_ue_context_update_response resp;
+  resp.result              = false;
+  resp.ue_release_required = ue_release_required;
   return resp;
 }
 
@@ -495,23 +518,58 @@ f1ap_ue_context_update_response ue_configuration_procedure::make_empty_ue_config
   return resp;
 }
 
+void ue_configuration_procedure::set_rlc_bearers_to_reestablish(
+    asn1::rrc_nr::cell_group_cfg_s&                      cell_group,
+    const std::optional<asn1::rrc_nr::cell_group_cfg_s>& src_cell_group)
+{
+  if (src_cell_group.has_value()) {
+    calculate_rlc_bearer_reestablishment(cell_group, *src_cell_group);
+    return;
+  }
+  for (auto& b : cell_group.rlc_bearer_to_add_mod_list) {
+    b.rlc_cfg_present         = false;
+    b.mac_lc_ch_cfg_present   = false;
+    b.reestablish_rlc_present = true;
+  }
+}
+
 bool ue_configuration_procedure::changed_detected() const
 {
   return !request.drbs_to_setup.empty() || !request.drbs_to_mod.empty() || !request.srbs_to_setup.empty() ||
          !request.drbs_to_rem.empty() || !request.scells_to_setup.empty() || !request.scells_to_rem.empty() ||
          !request.ho_prep_info.empty() || request.full_config_required || request.cho_trigger.has_value() ||
-         !request.ue_cap_rat_list.empty() || !request.meas_cfg.empty();
+         !request.ue_cap_rat_list.empty() || !request.meas_cfg.empty() || !request.location_meas_info.empty();
 }
 
-bool ue_configuration_procedure::handle_conditional_mobility_request()
+bool ue_configuration_procedure::validate_request()
 {
-  const bool inter_du_cho_present = request.cho_trigger.has_value();
-  if (!inter_du_cho_present) {
+  if (request.ho_prep_info.empty()) {
     return true;
   }
-
-  ue->cond_mobility.set_success_access_required();
+  if (not request.spcell_id.has_value()) {
+    proc_logger.log_proc_failure("Failed to handle HandoverPreparation IE. Cause: No Spcell ID provided");
+    return false;
+  }
+  if (cell_mng.get_cell_index(*request.spcell_id) == INVALID_DU_CELL_INDEX) {
+    proc_logger.log_proc_failure("Failed to handle HandoverPreparation IE. Cause: No Spcell ID {}:{} found",
+                                 request.spcell_id->plmn_id,
+                                 request.spcell_id->nci);
+    return false;
+  }
+  asn1::rrc_nr::ho_prep_info_s ho_prep_info;
+  asn1::cbit_ref               bref{request.ho_prep_info};
+  if (asn1::unpack(ho_prep_info, bref) != asn1::OCUDUASN_SUCCESS) {
+    proc_logger.log_proc_failure("Failed to unpack HandoverPreparation IE");
+    return false;
+  }
   return true;
+}
+
+void ue_configuration_procedure::handle_conditional_mobility_request()
+{
+  if (request.cho_trigger.has_value()) {
+    ue->cond_mobility.set_success_access_required();
+  }
 }
 
 void ue_configuration_procedure::handle_rrc_reconfiguration_complete_ind()

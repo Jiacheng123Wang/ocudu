@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -59,6 +60,9 @@ void nrppa_impl::remove_ue_context(cu_cp_ue_index_t ue_index)
     return;
   }
 
+  // Stop the measurement the gNB-DU runs, so that it does not keep reporting for a UE that is gone.
+  terminate_du_e_cid_measurement(ue_index);
+
   ue_ctxt_list.remove_ue_context(ue_index);
 }
 
@@ -92,6 +96,106 @@ void nrppa_impl::handle_du_removal(cu_cp_du_index_t du_index)
 
   trp_registry.remove_du(du_index);
   du_ctxt_list.remove_du_context(du_index);
+}
+
+void nrppa_impl::handle_e_cid_measurement_report(const e_cid_measurement_report_t& report)
+{
+  if (!ue_ctxt_list.contains(report.ue_index)) {
+    logger.warning("ue={}: Dropping E-CID measurement report. UE context doesn't exist", report.ue_index);
+    return;
+  }
+
+  nrppa_ue_context& ue_ctxt = ue_ctxt_list[report.ue_index];
+
+  if (report.ran_ue_meas_id != ue_ctxt.ue_ids.ran_ue_meas_id) {
+    ue_ctxt.logger.log_warning("Dropping E-CID measurement report for unknown ran_ue_meas_id={}",
+                               fmt::underlying(report.ran_ue_meas_id));
+    return;
+  }
+
+  if (!ue_ctxt.du_e_cid_meas_active) {
+    ue_ctxt.logger.log_warning("Dropping E-CID measurement report. No measurement is running at the gNB-DU");
+    return;
+  }
+
+  nrppa_cu_cp_ue_notifier* ue = ue_ctxt.get_cu_cp_ue();
+  if (ue == nullptr) {
+    ue_ctxt.logger.log_warning("Dropping E-CID measurement report. UE doesn't exist");
+    return;
+  }
+
+  std::optional<nr_cell_global_id_t> serving_cell_id = ue->get_serving_cell_id();
+  if (!serving_cell_id.has_value() or plmn_to_tac.find(serving_cell_id.value().plmn_id) == plmn_to_tac.end()) {
+    ue_ctxt.logger.log_warning("Dropping E-CID measurement report. Serving cell of the UE is unknown");
+    return;
+  }
+
+  nrppa_e_cid_meas_result meas_result;
+  meas_result.serving_cell_id  = serving_cell_id.value();
+  meas_result.serving_cell_tac = plmn_to_tac.at(serving_cell_id.value().plmn_id);
+  meas_result.measured_results = fill_du_measured_results(report.e_cid_meas_result);
+
+  handle_e_cid_meas_result(report.ue_index, meas_result);
+}
+
+void nrppa_impl::handle_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind)
+{
+  if (!ue_ctxt_list.contains(ind.ue_index)) {
+    logger.warning("ue={}: Dropping E-CID measurement failure indication. UE context doesn't exist", ind.ue_index);
+    return;
+  }
+
+  nrppa_ue_context& ue_ctxt = ue_ctxt_list[ind.ue_index];
+
+  if (ind.ran_ue_meas_id != ue_ctxt.ue_ids.ran_ue_meas_id) {
+    ue_ctxt.logger.log_warning("Dropping E-CID measurement failure indication for unknown ran_ue_meas_id={}",
+                               fmt::underlying(ind.ran_ue_meas_id));
+    return;
+  }
+
+  // The gNB-DU has terminated the E-CID measurements for the UE, as per TS 38.473 section 8.13.13.2.
+  ue_ctxt.du_e_cid_meas_active = false;
+
+  send_e_cid_meas_failure_indication(ue_ctxt, nrppa_cause_radio_network_t::requested_item_temporarily_not_available);
+}
+
+void nrppa_impl::send_e_cid_meas_failure_indication(const nrppa_ue_context& ue_ctxt, nrppa_cause_t cause)
+{
+  asn1::nrppa::nr_ppa_pdu_c nrppa_msg;
+  nrppa_msg.set_init_msg();
+  nrppa_msg.init_msg().load_info_obj(ASN1_NRPPA_ID_E_C_ID_MEAS_FAIL_IND);
+
+  auto& asn1_ind           = nrppa_msg.init_msg().value.e_c_id_meas_fail_ind();
+  asn1_ind->lmf_ue_meas_id = to_underlying(ue_ctxt.ue_ids.lmf_ue_meas_id);
+  asn1_ind->ran_ue_meas_id = to_underlying(ue_ctxt.ue_ids.ran_ue_meas_id);
+  asn1_ind->cause          = cause_to_asn1(cause);
+
+  byte_buffer nrppa_pdu = pack_into_pdu(nrppa_msg, "E-CID measurement failure indication");
+
+  log_nrppa_message(logger, Tx, nrppa_pdu, nrppa_msg);
+  cu_cp_notifier.on_ul_nrppa_pdu(nrppa_pdu, ue_ctxt.ue_ids.ue_index);
+}
+
+void nrppa_impl::terminate_du_e_cid_measurement(cu_cp_ue_index_t ue_index)
+{
+  nrppa_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
+  if (!ue_ctxt.du_e_cid_meas_active) {
+    return;
+  }
+
+  nrppa_cu_cp_ue_notifier* ue = ue_ctxt.get_cu_cp_ue();
+  if (ue == nullptr) {
+    ue_ctxt.du_e_cid_meas_active = false;
+    return;
+  }
+
+  cu_cp_du_index_t du_index = ue->get_du_index();
+  if (du_ctxt_list.contains(du_index)) {
+    du_ctxt_list[du_index].f1ap->on_e_cid_measurement_termination_command(e_cid_measurement_termination_command_t{
+        ue_index, ue_ctxt.ue_ids.lmf_ue_meas_id, ue_ctxt.ue_ids.ran_ue_meas_id});
+  }
+
+  ue_ctxt.du_e_cid_meas_active = false;
 }
 
 void nrppa_impl::initialize_meas_report_timer(cu_cp_ue_index_t ue_index, std::chrono::milliseconds meas_periodicity_ms)
@@ -195,7 +299,7 @@ void nrppa_impl::handle_new_nrppa_pdu(const byte_buffer&                        
   // Parse NRPPa-PDU.
   asn1::nrppa::nr_ppa_pdu_c nrppa_msg;
   asn1::cbit_ref            bref(nrppa_pdu);
-  if (nrppa_msg.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(nrppa_msg, bref) != asn1::OCUDUASN_SUCCESS) {
     logger.error(nrppa_pdu.begin(), nrppa_pdu.end(), "Failed to unpack NRPPa-PDU");
     return;
   }
@@ -222,32 +326,61 @@ void nrppa_impl::handle_new_nrppa_pdu(const byte_buffer&                        
 void nrppa_impl::handle_initiating_message(const init_msg_s&                                 msg,
                                            std::variant<cu_cp_ue_index_t, cu_cp_amf_index_t> ue_or_amf_index)
 {
+  // The NRPPa PDU is opaque to NGAP, so the AMF may carry a UE-associated procedure in a non-UE-associated NRPPa
+  // transport, or vice versa. Each procedure takes its index through one of these helpers, which drop the PDU when the
+  // index is missing.
+  auto with_ue_index = [&](auto&& handler) {
+    if (const auto* ue_index = std::get_if<cu_cp_ue_index_t>(&ue_or_amf_index)) {
+      handler(*ue_index);
+      return;
+    }
+    logger.warning("Discarding {}. Cause: Received in a non-UE-associated NRPPa transport",
+                   msg.value.type().to_string());
+  };
+  auto with_amf_index = [&](auto&& handler) {
+    if (const auto* amf_index = std::get_if<cu_cp_amf_index_t>(&ue_or_amf_index)) {
+      handler(*amf_index);
+      return;
+    }
+    logger.warning("Discarding {}. Cause: Received in a UE-associated NRPPa transport", msg.value.type().to_string());
+  };
+
   switch (msg.value.type().value) {
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::e_c_id_meas_initiation_request:
-      handle_e_cid_meas_initiation_request(msg.value.e_c_id_meas_initiation_request(),
-                                           std::get<cu_cp_ue_index_t>(ue_or_amf_index),
-                                           msg.nrppatransaction_id);
+      with_ue_index([&](cu_cp_ue_index_t ue_index) {
+        handle_e_cid_meas_initiation_request(
+            msg.value.e_c_id_meas_initiation_request(), ue_index, msg.nrppatransaction_id);
+      });
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::e_c_id_meas_termination_cmd:
-      handle_e_cid_meas_termination_command(msg.value.e_c_id_meas_termination_cmd(),
-                                            std::get<cu_cp_ue_index_t>(ue_or_amf_index));
+      with_ue_index([&](cu_cp_ue_index_t ue_index) {
+        handle_e_cid_meas_termination_command(msg.value.e_c_id_meas_termination_cmd(), ue_index);
+      });
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::trp_info_request:
-      handle_trp_information_request(
-          msg.value.trp_info_request(), std::get<cu_cp_amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
+      with_amf_index([&](cu_cp_amf_index_t amf_index) {
+        handle_trp_information_request(msg.value.trp_info_request(), amf_index, msg.nrppatransaction_id);
+      });
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::positioning_info_request:
-      handle_positioning_information_request(
-          msg.value.positioning_info_request(), std::get<cu_cp_ue_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
+      with_ue_index([&](cu_cp_ue_index_t ue_index) {
+        handle_positioning_information_request(msg.value.positioning_info_request(), ue_index, msg.nrppatransaction_id);
+      });
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::positioning_activation_request:
-      handle_positioning_activation_request(msg.value.positioning_activation_request(),
-                                            std::get<cu_cp_ue_index_t>(ue_or_amf_index),
-                                            msg.nrppatransaction_id);
+      with_ue_index([&](cu_cp_ue_index_t ue_index) {
+        handle_positioning_activation_request(
+            msg.value.positioning_activation_request(), ue_index, msg.nrppatransaction_id);
+      });
       break;
     case nr_ppa_elem_procs_o::init_msg_c::types_opts::meas_request:
-      handle_measurement_request(
-          msg.value.meas_request(), std::get<cu_cp_amf_index_t>(ue_or_amf_index), msg.nrppatransaction_id);
+      with_amf_index([&](cu_cp_amf_index_t amf_index) {
+        handle_measurement_request(msg.value.meas_request(), amf_index, msg.nrppatransaction_id);
+      });
+      break;
+    case nr_ppa_elem_procs_o::init_msg_c::types_opts::otdoa_info_request:
+      // OTDOA is an E-UTRA positioning method (TS 38.455 section 8.2.5).
+      logger.info("Ignoring {}. Cause: OTDOA is not supported", msg.value.type().to_string());
       break;
     default:
       logger.error("Initiating message of type {} is not supported", msg.value.type().to_string());
@@ -349,7 +482,7 @@ void nrppa_impl::handle_e_cid_meas_termination_command(const asn1::nrppa::e_c_id
                fmt::underlying(ue_ctxt.ue_ids.ran_ue_meas_id),
                fmt::underlying(ue_ctxt.ue_ids.lmf_ue_meas_id));
 
-  ue->schedule_async_task(launch_async<e_cid_measurement_termination_procedure>(ue_index, ue_ctxt_list, logger));
+  ue->schedule_async_task(launch_async<e_cid_measurement_termination_procedure>(ue_index, ue_ctxt_list, *this, logger));
 }
 
 void nrppa_impl::handle_trp_information_request(const asn1::nrppa::trp_info_request_s& msg,
@@ -446,7 +579,17 @@ void nrppa_impl::handle_measurement_request(const asn1::nrppa::meas_request_s& m
   logger.debug("Handling Measurement Request");
 
   measurement_request_t request;
-  fill_measurement_request(request, msg);
+  if (not fill_measurement_request(request, msg)) {
+    logger.warning("Sending MeasurementFailure. Cause: Invalid TRP measurement request item");
+    asn1::nrppa::nr_ppa_pdu_c asn1_fail;
+    asn1_fail.set_unsuccessful_outcome().load_info_obj(ASN1_NRPPA_ID_MEAS);
+    asn1_fail.unsuccessful_outcome().nrppatransaction_id = transaction_id;
+    asn1::nrppa::meas_fail_s& meas_fail                  = asn1_fail.unsuccessful_outcome().value.meas_fail();
+    meas_fail->lmf_meas_id                               = msg->lmf_meas_id;
+    meas_fail->cause                                     = cause_to_asn1(nrppa_cause_protocol_t::semantic_error);
+    send_ul_nrppa_pdu(logger, cu_cp_notifier, asn1_fail, "MeasResponse", "MeasFailure", amf_index);
+    return;
+  }
 
   common_task_sched.schedule(launch_async<measurement_procedure>(
       amf_index, request, transaction_id, trp_registry, meas_ctxt_list, du_ctxt_list, cu_cp_notifier, logger));

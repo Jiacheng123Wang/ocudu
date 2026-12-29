@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,22 +12,42 @@
 #include "ocudu/ran/prach/prach_preamble_information.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
 #include "ocudu/scheduler/result/pusch_info.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 
 namespace ocudu {
+
+/// Highest k1 that the fallback scheduler uses. Some UEs do not handle k1=8 in the context of RRC Reestablishment.
+static constexpr unsigned fallback_max_k1 = 7U;
+
+/// Gets the number of PUCCH and UL grants per slot that only common PUCCH HARQ-ACK grants can use.
+inline unsigned get_nof_ul_grants_reserved_for_common_pucch(unsigned max_pucchs_per_slot,
+                                                            unsigned max_ul_grants_per_slot)
+{
+  // Fallback UEs reach a UL slot after the UEs in connected mode, as DCI format 1_0 restricts their k1 values. A few
+  // grants are kept free for their HARQ-ACK. [Implementation-defined] The values 4 and 8 are heuristics:
+  // - The reserve is 1/8 of each limit, so that it takes a small share of the grants of UEs in connected mode. Limits
+  //   below 8 get no reserve.
+  // - The cap of 4 stops the reserve from growing with large limits.
+  // - The PUSCHs of UEs in connected mode also leave the reserve free, so it is bounded by the UL grant limit too.
+  //   The application requires max_ul_grants_per_slot > max_pucchs_per_slot, but the scheduler does not. Without
+  //   this bound, a UL grant limit of 4 or less with a large PUCCH limit would leave no grant for the PUSCHs.
+  static constexpr unsigned max_reserved_grants = 4;
+  return std::min({max_reserved_grants, max_pucchs_per_slot / 8U, max_ul_grants_per_slot / 8U});
+}
+
 /// Determine the space left for a new UCI PDU of a gived C-RNTI in the scheduler result.
 inline bool
-has_space_for_uci_pdu(const sched_result& result, rnti_t crnti, const scheduler_ue_expert_config& expert_cfg)
+has_space_for_uci_pdu(sched_slot_result_reader result, rnti_t crnti, const scheduler_ue_expert_config& expert_cfg)
 {
   // Avoid slots where PUSCH has already been scheduled, as the PUSCH could be occupying the PUCCH resources for this
   // SR/CSI.
   // Note: This will implicitly avoid that there are PUSCHs and PUCCH for the same UE in the same slot.
-  if (not result.ul.puschs.empty()) {
+  if (not result.ul().puschs().empty()) {
     return false;
   }
 
   // Check if we can fit the UCI in an existing PUCCH PDU for the same UE.
-  span<const pucch_info> pucchs = result.ul.pucchs.unsorted();
+  span<const pucch_info> pucchs = result.ul().pucchs().unsorted();
   bool                   has_pucch =
       std::any_of(pucchs.begin(), pucchs.end(), [crnti](const pucch_info& grant) { return grant.crnti == crnti; });
   if (has_pucch) {
@@ -35,38 +56,15 @@ has_space_for_uci_pdu(const sched_result& result, rnti_t crnti, const scheduler_
 
   // New PUCCH PDU is required.
   // Check if max PUCCH limit is not reached.
-  const unsigned max_pucchs = std::min(expert_cfg.max_pucchs_per_slot, (unsigned)result.ul.pucchs.capacity());
-  unsigned       space      = max_pucchs - result.ul.pucchs.size();
+  const unsigned max_pucchs = std::min(expert_cfg.max_pucchs_per_slot, (unsigned)result.ul().pucchs().capacity());
+  unsigned       space      = max_pucchs - result.ul().pucchs().size();
   if (space == 0) {
     return false;
   }
 
   // Check if max UL grant limit (PUCCH + PUSCH) is not reached.
-  unsigned ul_grants = result.ul.pucchs.size() + result.ul.puschs.size();
+  unsigned ul_grants = result.ul().pucchs().size() + result.ul().puschs().size();
   return expert_cfg.max_ul_grants_per_slot > ul_grants;
-}
-
-/// Determine the space left for a new PUSCH PDU of a gived C-RNTI in the scheduler result.
-inline unsigned
-get_space_left_for_pusch_pdus(const sched_result& result, rnti_t crnti, const scheduler_ue_expert_config& expert_cfg)
-{
-  // Check if max PUSCH limit is not reached.
-  const unsigned max_puschs = std::min(expert_cfg.max_puschs_per_slot, (unsigned)result.ul.puschs.capacity());
-  unsigned       space      = max_puschs - result.ul.puschs.size();
-  if (space == 0) {
-    return 0;
-  }
-
-  // Check if max UL grant limit (PUCCH + PUSCH) is not reached.
-  // Note: Consider that if an PUSCH grant is scheduled for this UE, its PUCCH PDUs are removed.
-  span<const pucch_info> pucchs = result.ul.pucchs.unsorted();
-  unsigned               nof_pucchs =
-      std::count_if(pucchs.begin(), pucchs.end(), [crnti](const pucch_info& pucch) { return pucch.crnti == crnti; });
-  unsigned nof_ul_grants = result.ul.pucchs.size() + result.ul.puschs.size() - nof_pucchs;
-  unsigned space2 =
-      expert_cfg.max_ul_grants_per_slot >= nof_ul_grants ? expert_cfg.max_ul_grants_per_slot - nof_ul_grants : 0;
-
-  return std::min(space, space2);
 }
 
 /// Extract PUSCH grant info of PUSCH allocation.
@@ -87,8 +85,7 @@ inline grant_info get_pusch_grant_info(const ul_sched_info& pusch)
 /// \param prachs Vector of PRACH occasions information.
 /// \return Parameters of the grants.
 inline static_vector<grant_info, MAX_PRACH_OCCASIONS_PER_SLOT>
-get_prach_grant_info(const cell_configuration&                                               cell_cfg,
-                     const static_vector<prach_occasion_info, MAX_PRACH_OCCASIONS_PER_SLOT>& prachs)
+get_prach_grant_info(const cell_configuration& cell_cfg, pdu_span<prach_occasion_info> prachs)
 {
   static_vector<grant_info, MAX_PRACH_OCCASIONS_PER_SLOT> grants;
   if (prachs.empty()) {

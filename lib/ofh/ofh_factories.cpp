@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/ofh/ofh_factories.h"
@@ -47,6 +48,7 @@ static receiver_config generate_receiver_config(const sector_configuration& conf
   rx_config.is_uplink_static_compr_hdr_enabled = config.is_uplink_static_compr_hdr_enabled;
   rx_config.prach_compression_params           = config.prach_compression_params;
   rx_config.ul_compression_params              = config.ul_compression_params;
+  rx_config.ul_fs_offset                       = config.ul_fs_offset;
   rx_config.is_prach_control_plane_enabled     = config.is_prach_control_plane_enabled;
   rx_config.ignore_prach_start_symbol          = config.ignore_prach_start_symbol;
   rx_config.ignore_ecpri_payload_size_field    = config.ignore_ecpri_payload_size_field;
@@ -59,50 +61,47 @@ static receiver_config generate_receiver_config(const sector_configuration& conf
   rx_config.ul_eaxc.assign(config.ul_eaxc.begin(), config.ul_eaxc.begin() + config.nof_antennas_ul);
 
   // In rx, dst and src addresses are swapped.
-  rx_config.mac_dst_address  = config.mac_src_address;
-  rx_config.mac_src_address  = config.mac_dst_address;
-  rx_config.rx_timing_params = config.rx_window_timing_params;
+  rx_config.mac_dst_address        = config.mac_src_address;
+  rx_config.mac_src_address        = config.mac_dst_address;
+  rx_config.rx_timing_params       = config.rx_window_timing_params;
+  rx_config.prach_rx_timing_params = config.prach_rx_window_timing_params;
 
   return rx_config;
 }
 
 static transmitter_config generate_transmitter_config(const sector_configuration& sector_cfg)
 {
-  transmitter_config tx_config;
-
-  tx_config.sector                               = sector_cfg.sector_id;
-  tx_config.bw                                   = sector_cfg.bw;
-  tx_config.scs                                  = sector_cfg.scs;
-  tx_config.cp                                   = sector_cfg.cp;
-  tx_config.dl_eaxc                              = sector_cfg.dl_eaxc;
-  tx_config.ul_eaxc                              = sector_cfg.ul_eaxc;
-  tx_config.prach_eaxc                           = sector_cfg.prach_eaxc;
-  tx_config.is_prach_cp_enabled                  = sector_cfg.is_prach_control_plane_enabled;
-  tx_config.mac_dst_address                      = sector_cfg.mac_dst_address;
-  tx_config.mac_src_address                      = sector_cfg.mac_src_address;
-  tx_config.vlan_cfg_cp                          = sector_cfg.vlan_cfg_cp;
-  tx_config.vlan_cfg_up                          = sector_cfg.vlan_cfg_up;
-  tx_config.interface                            = sector_cfg.interface;
-  tx_config.is_promiscuous_mode_enabled          = sector_cfg.is_promiscuous_mode_enabled;
-  tx_config.mtu_size                             = sector_cfg.mtu_size;
-  tx_config.ru_working_bw                        = sector_cfg.ru_operating_bw;
-  tx_config.tx_timing_params                     = sector_cfg.tx_window_timing_params;
-  tx_config.dl_compr_params                      = sector_cfg.dl_compression_params;
-  tx_config.ul_compr_params                      = sector_cfg.ul_compression_params;
-  tx_config.prach_compr_params                   = sector_cfg.prach_compression_params;
-  tx_config.is_downlink_static_compr_hdr_enabled = sector_cfg.is_downlink_static_compr_hdr_enabled;
-  tx_config.is_uplink_static_compr_hdr_enabled   = sector_cfg.is_uplink_static_compr_hdr_enabled;
-  tx_config.iq_scaling                           = sector_cfg.iq_scaling;
-  tx_config.dl_processing_time                   = sector_cfg.dl_processing_time;
-  tx_config.ul_processing_time                   = sector_cfg.ul_processing_time;
-  tx_config.tdd_config                           = sector_cfg.tdd_config;
-  tx_config.uses_dpdk                            = sector_cfg.uses_dpdk;
-  tx_config.are_metrics_enabled                  = sector_cfg.are_metrics_enabled;
-  tx_config.c_plane_prach_fft_len                = sector_cfg.c_plane_prach_fft_len;
-  tx_config.enable_log_warnings_for_lates        = sector_cfg.enable_log_warnings_for_lates;
-  tx_config.beamforming                          = sector_cfg.dl_beamforming;
-
-  return tx_config;
+  return {.sector                                 = sector_cfg.sector_id,
+          .bw                                     = sector_cfg.bw,
+          .scs                                    = sector_cfg.scs,
+          .cp                                     = sector_cfg.cp,
+          .tx_timing_params                       = sector_cfg.tx_window_timing_params,
+          .dl_eaxc                                = sector_cfg.dl_eaxc,
+          .ul_eaxc                                = sector_cfg.ul_eaxc,
+          .prach_eaxc                             = sector_cfg.prach_eaxc,
+          .is_prach_cp_enabled                    = sector_cfg.is_prach_control_plane_enabled,
+          .is_prach_multiple_td_occasions_enabled = sector_cfg.is_prach_multiple_td_occasions_enabled,
+          .mac_dst_address                        = sector_cfg.mac_dst_address,
+          .mac_src_address                        = sector_cfg.mac_src_address,
+          .vlan_cfg_cp                            = sector_cfg.vlan_cfg_cp,
+          .vlan_cfg_up                            = sector_cfg.vlan_cfg_up,
+          .interface                              = sector_cfg.interface,
+          .is_promiscuous_mode_enabled            = sector_cfg.is_promiscuous_mode_enabled,
+          .mtu_size                               = sector_cfg.mtu_size,
+          .ru_working_bw                          = sector_cfg.ru_operating_bw,
+          .dl_compr_params                        = sector_cfg.dl_compression_params,
+          .ul_compr_params                        = sector_cfg.ul_compression_params,
+          .prach_compr_params                     = sector_cfg.prach_compression_params,
+          .is_downlink_static_compr_hdr_enabled   = sector_cfg.is_downlink_static_compr_hdr_enabled,
+          .is_uplink_static_compr_hdr_enabled     = sector_cfg.is_uplink_static_compr_hdr_enabled,
+          .iq_scaling                             = sector_cfg.iq_scaling,
+          .dl_fs_offset                           = sector_cfg.dl_fs_offset,
+          .c_plane_prach_fft_len                  = sector_cfg.c_plane_prach_fft_len,
+          .tdd_config                             = sector_cfg.tdd_config,
+          .uses_dpdk                              = sector_cfg.uses_dpdk,
+          .are_metrics_enabled                    = sector_cfg.are_metrics_enabled,
+          .enable_log_warnings_for_lates          = sector_cfg.enable_log_warnings_for_lates,
+          .beamforming                            = sector_cfg.dl_beamforming};
 }
 
 #ifdef DPDK_FOUND
@@ -170,7 +169,11 @@ create_txrx(const sector_configuration&                        sector_cfg,
 std::unique_ptr<sector> ocudu::ofh::create_ofh_sector(const sector_configuration& sector_cfg,
                                                       sector_dependencies&&       sector_deps)
 {
-  unsigned repository_size = calculate_repository_size(sector_cfg.scs, sector_cfg.max_processing_delay_slots * 4);
+  unsigned repository_size =
+      calculate_repository_size(sector_cfg.scs,
+                                calculate_minimum_repository_size(sector_cfg.max_processing_delay_slots,
+                                                                  sector_cfg.prach_rx_window_timing_params.sym_end,
+                                                                  get_nsymb_per_slot(sector_cfg.cp)));
 
   auto cp_repo                      = std::make_shared<uplink_cplane_context_repository>(repository_size);
   auto prach_cp_repo                = std::make_shared<uplink_cplane_context_repository>(repository_size);

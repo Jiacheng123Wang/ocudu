@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -61,12 +62,37 @@ static void fill_dummy_worker_manager_config(worker_manager_config& config, cons
   }
 }
 
+static void fill_fapi_dummy_worker_manager_config(worker_manager_config&        config,
+                                                  const o_du_high_unit_config&  odu_high_cfg,
+                                                  const fapi_dummy_unit_config& fapi_dummy_cfg)
+{
+  // The free running clock waits for the MAC to complete each slot, so the MAC slot handling does not need to block the
+  // sector executors, which share the worker pool with the MAC.
+  bool is_blocking_mode_enable = false;
+  fill_o_du_high_worker_manager_config(config, odu_high_cfg, is_blocking_mode_enable);
+
+  const unsigned nof_cells = odu_high_cfg.du_high_cfg.config.cells_cfg.size();
+  config.fapi_dummy_cfg.emplace(worker_manager_config::fapi_dummy_config{.nof_cells = nof_cells});
+
+  ocudu_assert(config.config_affinities.size() == nof_cells, "Invalid number of cell affinities");
+  for (auto& cell_affinities : config.config_affinities) {
+    cell_affinities.push_back(fapi_dummy_cfg.clock_cpu_cfg);
+  }
+}
+
 void ocudu::fill_dynamic_du_worker_manager_config(worker_manager_config&          config,
                                                   const dynamic_o_du_unit_config& unit_cfg)
 {
-  bool is_blocking_mode_enable = false;
-  if (std::holds_alternative<ru_sdr_unit_config>(unit_cfg.ru_cfg)) {
-    is_blocking_mode_enable = std::get<ru_sdr_unit_config>(unit_cfg.ru_cfg).device_driver == "zmq";
+  if (const auto* fapi_dummy_cfg = std::get_if<fapi_dummy_unit_config>(&unit_cfg.odu_low_cfg)) {
+    fill_fapi_dummy_worker_manager_config(config, unit_cfg.odu_high_cfg, *fapi_dummy_cfg);
+    return;
+  }
+
+  const dynamic_o_du_low& odu_low                 = std::get<dynamic_o_du_low>(unit_cfg.odu_low_cfg);
+  bool                    is_blocking_mode_enable = false;
+  if (std::holds_alternative<ru_sdr_unit_config>(odu_low.ru_cfg)) {
+    const auto& driver      = std::get<ru_sdr_unit_config>(odu_low.ru_cfg).device_driver;
+    is_blocking_mode_enable = (driver == "zmq");
   }
   fill_o_du_high_worker_manager_config(config, unit_cfg.odu_high_cfg, is_blocking_mode_enable);
   std::vector<du_low_cell_config> cell_params;
@@ -83,13 +109,13 @@ void ocudu::fill_dynamic_du_worker_manager_config(worker_manager_config&        
         .ul_ratio = derive_ul_ratio(cell.cell.tdd_ul_dl_cfg),
     });
   }
-  fill_du_low_worker_manager_config(config, unit_cfg.du_low_cfg, is_blocking_mode_enable, cell_params);
+  fill_du_low_worker_manager_config(config, odu_low.du_low_cfg, is_blocking_mode_enable, cell_params);
 
-  if (const auto* ru_sdr = std::get_if<ru_sdr_unit_config>(&unit_cfg.ru_cfg)) {
+  if (const auto* ru_sdr = std::get_if<ru_sdr_unit_config>(&odu_low.ru_cfg)) {
     fill_sdr_worker_manager_config(config, *ru_sdr);
-  } else if (const auto* ru_ofh = std::get_if<ru_ofh_unit_parsed_config>(&unit_cfg.ru_cfg)) {
+  } else if (const auto* ru_ofh = std::get_if<ru_ofh_unit_parsed_config>(&odu_low.ru_cfg)) {
     fill_ofh_worker_manager_config(config, ru_ofh->config);
-  } else if (const auto* ru_dummy = std::get_if<ru_dummy_unit_config>(&unit_cfg.ru_cfg)) {
+  } else if (const auto* ru_dummy = std::get_if<ru_dummy_unit_config>(&odu_low.ru_cfg)) {
     fill_dummy_worker_manager_config(config, *ru_dummy);
   }
 }

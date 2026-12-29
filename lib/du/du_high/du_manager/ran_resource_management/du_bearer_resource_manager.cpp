@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -109,10 +110,82 @@ du_bearer_resource_manager::du_bearer_resource_manager(const std::map<srb_id_t, 
 {
 }
 
+std::optional<ul_harq_mode>
+du_bearer_resource_manager::supported_allowed_harq_mode(const du_ue_resource_config& ue_cfg,
+                                                        std::optional<ul_harq_mode>  allowed_harq_mode,
+                                                        lcid_t                       lcid) const
+{
+  if (not allowed_harq_mode.has_value()) {
+    return std::nullopt;
+  }
+
+  const ue_pusch_rrm_config& pusch     = ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pusch;
+  const harq_ul_mode_mask&   mode_mask = pusch.harq_mode;
+  const unsigned             nof_harqs = pusch.nof_harqs;
+
+  if (not is_ul_harq_mode_available(mode_mask, nof_harqs, *allowed_harq_mode)) {
+    logger.warning("lcid={}: Dropping the allowed HARQ mode {}. Cause: no UL HARQ process of this UE operates in that "
+                   "mode",
+                   lcid,
+                   *allowed_harq_mode);
+    return std::nullopt;
+  }
+
+  // The restriction selects nothing when every process already operates in the allowed mode. Such a UE does not report
+  // the UL HARQ mode B capability the restriction belongs to either, as per TS 38.306, Section 4.2.6.1.
+  const ul_harq_mode other_mode =
+      *allowed_harq_mode == ul_harq_mode::mode_a ? ul_harq_mode::mode_b : ul_harq_mode::mode_a;
+  if (not is_ul_harq_mode_available(mode_mask, nof_harqs, other_mode)) {
+    logger.debug("lcid={}: Dropping the allowed HARQ mode {}. Cause: every UL HARQ process of this UE operates in that "
+                 "mode",
+                 lcid,
+                 *allowed_harq_mode);
+    return std::nullopt;
+  }
+
+  return allowed_harq_mode;
+}
+
+std::optional<dl_harq_feedback>
+du_bearer_resource_manager::supported_dl_harq_feedback(const du_ue_resource_config&           ue_cfg,
+                                                       const std::optional<dl_harq_feedback>& allowed_dl_harq_feedback,
+                                                       lcid_t                                 lcid) const
+{
+  if (not allowed_dl_harq_feedback.has_value()) {
+    return std::nullopt;
+  }
+
+  const ue_pdsch_rrm_config&            pdsch         = ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch;
+  const harq_dl_feedback_disabled_mask& disabled_mask = pdsch.harq_feedback_disabled;
+  const unsigned                        nof_harqs     = pdsch.nof_harqs;
+
+  if (not is_dl_harq_feedback_available(disabled_mask, nof_harqs, *allowed_dl_harq_feedback)) {
+    logger.warning("lcid={}: Dropping the allowed DL HARQ feedback restriction. Cause: no DL HARQ process of this UE "
+                   "has its feedback {}",
+                   lcid,
+                   *allowed_dl_harq_feedback);
+    return std::nullopt;
+  }
+
+  // The restriction selects nothing when every process already carries the allowed feedback.
+  const dl_harq_feedback other_feedback =
+      *allowed_dl_harq_feedback == dl_harq_feedback::enabled ? dl_harq_feedback::disabled : dl_harq_feedback::enabled;
+  if (not is_dl_harq_feedback_available(disabled_mask, nof_harqs, other_feedback)) {
+    logger.debug("lcid={}: Dropping the allowed DL HARQ feedback restriction. Cause: every DL HARQ process of this UE "
+                 "has its feedback {}",
+                 lcid,
+                 *allowed_dl_harq_feedback);
+    return std::nullopt;
+  }
+
+  return allowed_dl_harq_feedback;
+}
+
 du_ue_bearer_resource_update_response
 du_bearer_resource_manager::update(du_ue_resource_config&                      ue_cfg,
                                    const du_ue_bearer_resource_update_request& upd_req,
-                                   const du_ue_resource_config*                reestablished_context)
+                                   const du_ue_resource_config*                reestablished_context,
+                                   const ue_capability_summary*                capabilities)
 {
   du_ue_bearer_resource_update_response resp;
 
@@ -128,18 +201,42 @@ du_bearer_resource_manager::update(du_ue_resource_config&                      u
   setup_srbs(ue_cfg, upd_req);
 
   // Setup DRBs.
-  resp.drbs_failed_to_setup = setup_drbs(ue_cfg, upd_req);
+  resp.drbs_failed_to_setup = setup_drbs(ue_cfg, upd_req, capabilities);
 
   // Modify DRBs.
   resp.drbs_failed_to_mod = modify_drbs(ue_cfg, upd_req);
 
+  // Keep the SRBs on the HARQ processes that retransmit, UL mode A and DL feedback enabled.
+  restrict_srbs_to_mode_a(ue_cfg);
+  restrict_srbs_to_dl_feedback(ue_cfg);
+
   return resp;
+}
+
+void du_bearer_resource_manager::restrict_srbs_to_mode_a(du_ue_resource_config& ue_cfg) const
+{
+  for (du_ue_srb_config& srb : ue_cfg.srbs) {
+    srb.mac_cfg.allowed_harq_mode =
+        supported_allowed_harq_mode(ue_cfg, ul_harq_mode::mode_a, srb_id_to_lcid(srb.srb_id));
+  }
+}
+
+void du_bearer_resource_manager::restrict_srbs_to_dl_feedback(du_ue_resource_config& ue_cfg) const
+{
+  for (du_ue_srb_config& srb : ue_cfg.srbs) {
+    srb.mac_cfg.allowed_dl_harq_feedback =
+        supported_dl_harq_feedback(ue_cfg, dl_harq_feedback::enabled, srb_id_to_lcid(srb.srb_id));
+  }
 }
 
 void du_bearer_resource_manager::setup_srbs(du_ue_resource_config&                      ue_cfg,
                                             const du_ue_bearer_resource_update_request& upd_req)
 {
   for (srb_id_t srb_id : upd_req.srbs_to_setup) {
+    if (srb_id_to_uint(srb_id) >= MAX_NOF_SRBS) {
+      logger.warning("Failed to allocate {}. Cause: Invalid SRB ID", srb_id);
+      continue;
+    }
     if (ue_cfg.srbs.contains(srb_id)) {
       // The SRB is already setup (e.g. SRB1 gets setup automatically).
       continue;
@@ -161,7 +258,8 @@ void du_bearer_resource_manager::setup_srbs(du_ue_resource_config&              
 }
 
 std::vector<drb_id_t> du_bearer_resource_manager::setup_drbs(du_ue_resource_config&                      ue_cfg,
-                                                             const du_ue_bearer_resource_update_request& upd_req)
+                                                             const du_ue_bearer_resource_update_request& upd_req,
+                                                             const ue_capability_summary*                capabilities)
 {
   std::vector<drb_id_t> failed_drbs;
 
@@ -194,12 +292,20 @@ std::vector<drb_id_t> du_bearer_resource_manager::setup_drbs(du_ue_resource_conf
     new_drb.qos               = drb_to_setup.qos_info.drb_qos;
     new_drb.f1u               = qos.f1u;
     new_drb.rlc_cfg           = qos.rlc;
-    new_drb.mac_cfg           = make_non_gbr_drb_mac_lc_config();
+    if (capabilities != nullptr and capabilities->is_redcap and not capabilities->redcap_rlc_am_long_sn_supported and
+        new_drb.rlc_cfg.mode == rlc_mode::am) {
+      new_drb.rlc_cfg.am.tx.sn_field_length = rlc_am_sn_size::size12bits;
+      new_drb.rlc_cfg.am.rx.sn_field_length = rlc_am_sn_size::size12bits;
+    }
+    const std::optional<ul_harq_mode> allowed_harq_mode =
+        supported_allowed_harq_mode(ue_cfg, qos.allowed_harq_mode, lcid);
+    new_drb.mac_cfg = make_non_gbr_drb_mac_lc_config(allowed_harq_mode);
     if (drb_to_setup.qos_info.drb_qos.gbr_qos_info.has_value()) {
       // Populate MAC LC configuration for GBR DRB if GBR QoS information is present.
-      new_drb.mac_cfg = make_gbr_drb_mac_lc_config(*drb_to_setup.qos_info.drb_qos.gbr_qos_info);
+      new_drb.mac_cfg = make_gbr_drb_mac_lc_config(*drb_to_setup.qos_info.drb_qos.gbr_qos_info, allowed_harq_mode);
     }
-    new_drb.mac_cfg.triggered_ul_grant = qos.triggered_ul_grant;
+    new_drb.mac_cfg.triggered_ul_grant       = qos.triggered_ul_grant;
+    new_drb.mac_cfg.allowed_dl_harq_feedback = supported_dl_harq_feedback(ue_cfg, qos.allowed_dl_harq_feedback, lcid);
 
     // Update pdcp_sn_len in RLC config
     auto& rlc_cfg = new_drb.rlc_cfg;

@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 set_directory_properties(PROPERTIES LABELS "support")
@@ -48,6 +49,10 @@ add_test(when_all_test when_all_test)
 add_executable(async_exec_test async_exec_test.cpp)
 target_link_libraries(async_exec_test ocudulog ocudu_support GTest::gtest ocudu_gtest_main)
 gtest_discover_tests(async_exec_test)
+
+add_executable(sync_wait_test sync_wait_test.cpp)
+target_link_libraries(sync_wait_test ocudulog ocudu_support GTest::gtest ocudu_gtest_main)
+gtest_discover_tests(sync_wait_test)
 
 add_executable(async_queue_test async_queue_test.cpp)
 target_link_libraries(async_queue_test ocudulog ocudu_support GTest::gtest ocudu_gtest_main)
@@ -126,6 +131,16 @@ add_executable(resource_usage_test tracing/resource_usage_test.cpp)
 target_link_libraries(resource_usage_test ocudu_support ocudulog gtest ocudu_gtest_main)
 add_test(resource_usage_test resource_usage_test)
 
+add_executable(metrics_manager_test metrics_manager_test.cpp)
+target_link_libraries(metrics_manager_test ocudulog ocudu_support gtest ocudu_gtest_main)
+add_test(metrics_manager_test metrics_manager_test)
+
+add_executable(metrics_builders_test metrics_builders_test.cpp)
+target_link_libraries(metrics_builders_test ocudulog ocudu_support ocudu_buffer_pool_app_service
+                       ocudu_resource_usage_app_service ocudu_exec_metrics_app_service gtest ocudu_gtest_main)
+target_include_directories(metrics_builders_test PRIVATE ${CMAKE_SOURCE_DIR}/external)
+add_test(metrics_builders_test metrics_builders_test)
+
 add_executable(math_test math/mod_math_utils_test.cpp math/curve_fitting_find_max_test.cpp)
 target_link_libraries(math_test ocudu_support_math ocuduvec gtest ocudu_gtest_main)
 add_test(math_test math_test)
@@ -133,3 +148,7 @@ add_test(math_test math_test)
 add_executable(bit_ops_test math/bit_ops_test.cpp)
 target_link_libraries(bit_ops_test ocudu_support_math gtest ocudu_gtest_main)
 add_test(bit_ops_test bit_ops_test)
+
+add_executable(endianess_convert_test math/endianess_convert_test.cpp)
+target_link_libraries(endianess_convert_test ocudu_support_math gtest ocudu_gtest_main)
+add_test(endianess_convert_test endianess_convert_test)

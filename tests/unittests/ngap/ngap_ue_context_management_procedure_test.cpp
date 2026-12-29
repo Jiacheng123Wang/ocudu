@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,8 +8,10 @@
 #include "tests/test_doubles/utils/test_rng.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/ngap/ngap_pdu_contents.h"
+#include "ocudu/ngap/ngap_configuration.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/support/async/async_test_utils.h"
+#include "ocudu/support/async/manual_event.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -63,6 +66,18 @@ protected:
         .pdu.unsuccessful_outcome()
         .value.init_context_setup_fail()
         ->pdu_session_res_failed_to_setup_list_cxt_fail_present;
+  }
+
+  /// Blocks the task queue of the UE with a task that waits for \p unblock.
+  void block_ue_task_queue(cu_cp_ue_index_t ue_index, manual_event_flag& unblock)
+  {
+    ue_task_scheduler* ue_sched = ue_mng.find_ue_task_scheduler(ue_index);
+    ASSERT_NE(ue_sched, nullptr);
+    ASSERT_TRUE(ue_sched->schedule_async_task(launch_async([&unblock](coro_context<async_task<void>>& ctx) {
+      CORO_BEGIN(ctx);
+      CORO_AWAIT(unblock);
+      CORO_RETURN();
+    })));
   }
 
   bool was_ue_context_release_request_sent() const
@@ -136,6 +151,41 @@ TEST_F(ngap_ue_context_management_procedure_test, when_valid_initial_context_set
   ASSERT_TRUE(was_ue_added());
 }
 
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_initial_context_setup_request_is_received_then_allowed_nssai_is_stored)
+{
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+  auto&            ue       = test_ues.at(ue_index);
+
+  ngap->handle_message(
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value()));
+
+  std::vector<s_nssai_t> allowed_nssai = ngap->get_allowed_nssai(ue_index);
+  ASSERT_EQ(allowed_nssai.size(), 1);
+  ASSERT_EQ(allowed_nssai[0].sst.value(), 1);
+  ASSERT_EQ(allowed_nssai[0].sd.value(), 0xdb2700);
+}
+
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_initial_context_setup_request_has_redirection_voice_fallback_then_it_is_stored)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+  auto&            ue       = test_ues.at(ue_index);
+  ASSERT_FALSE(ngap->get_redirection_voice_fallback(ue_index).has_value());
+
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  auto& asn1_request = init_context_setup_request.pdu.init_msg().value.init_context_setup_request();
+  asn1_request->redirection_voice_fallback_present = true;
+  asn1_request->redirection_voice_fallback         = asn1::ngap::redirection_voice_fallback_opts::not_possible;
+  ngap->handle_message(init_context_setup_request);
+
+  ASSERT_TRUE(was_initial_context_setup_response_sent());
+  ASSERT_EQ(ngap->get_redirection_voice_fallback(ue_index), cu_cp_redirection_voice_fallback::not_possible);
+}
+
 /// Test Initial Context Setup Request with PDUSessionResourceSetupListCxtReq.
 TEST_F(ngap_ue_context_management_procedure_test,
        when_initial_context_setup_request_with_pdu_session_received_then_response_send)
@@ -204,6 +254,59 @@ TEST_F(ngap_ue_context_management_procedure_test, when_invalid_initial_context_s
 
   // Check that AMF notifier was called with right type.
   ASSERT_TRUE(was_initial_context_setup_failure_sent());
+}
+
+/// Test Initial Context Setup Request with an invalid PLMN in the TAI list for RRC inactive.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_initial_context_setup_request_with_invalid_plmn_in_tai_list_for_inactive_received_then_failure_sent)
+{
+  // Test preamble
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request = generate_valid_initial_context_setup_request_message(
+      ue.amf_ue_id.value(),
+      ue.ran_ue_id.value(),
+      cu_cp_core_network_assist_info_for_inactive{.ue_id_idx_value       = 0x64c0,
+                                                  .tai_list_for_inactive = {tai_t{plmn_identity::test_value(), 7}}});
+  init_context_setup_request.pdu.init_msg()
+      .value.init_context_setup_request()
+      ->core_network_assist_info_for_inactive.tai_list_for_inactive[0]
+      .tai.plmn_id.from_string("ffffff");
+  ngap->handle_message(init_context_setup_request);
+
+  // Check that an Initial Context Setup Failure with cause "semantic error" was sent (TS 38.413 section 10.4).
+  ASSERT_TRUE(was_initial_context_setup_failure_sent());
+  const auto& cause = n2_gw.last_ngap_msgs.back().pdu.unsuccessful_outcome().value.init_context_setup_fail()->cause;
+  ASSERT_EQ(cause.type(), asn1::ngap::cause_c::types_opts::protocol);
+  ASSERT_EQ(cause.protocol(), asn1::ngap::cause_protocol_opts::semantic_error);
+}
+
+/// Test that the PDU sessions of a rejected Initial Context Setup Request are counted as failed.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_initial_context_setup_request_with_pdu_session_is_rejected_then_pdu_session_counted_as_failed)
+{
+  // Test preamble
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request with an invalid PLMN in the GUAMI.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message_with_pdu_session(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  init_context_setup_request.pdu.init_msg().value.init_context_setup_request()->guami.plmn_id.from_string("ffffff");
+  ngap->handle_message(init_context_setup_request);
+
+  ASSERT_TRUE(was_initial_context_setup_failure_sent());
+
+  // Check that the requested PDU session is counted as failed with cause "semantic error".
+  const ngap_info&             metrics_report = ngap->get_metrics_handler().handle_ngap_metrics_report_request();
+  const pdu_session_metrics_t& pdu_session_metrics =
+      metrics_report.metrics.pdu_session_metrics.at(s_nssai_t{slice_service_type{1}});
+  ASSERT_EQ(pdu_session_metrics.nof_pdu_sessions_requested_to_setup, 1);
+  ASSERT_EQ(pdu_session_metrics.nof_pdu_sessions_failed_to_setup.get_count(cause_protocol_t::semantic_error), 1);
 }
 
 /// Test invalid Initial Context Setup Request with PDUSessionResourceSetupListCxtReq.
@@ -346,6 +449,26 @@ TEST_F(
   // Inject UE Context Release Command.
   ngap_message ue_context_release_cmd =
       generate_valid_ue_context_release_command_with_ue_ngap_id_pair(amf_ue_id_t(1), ue.ran_ue_id.value());
+  ngap->handle_message(ue_context_release_cmd);
+
+  ASSERT_TRUE(was_ue_context_release_complete_sent());
+  ASSERT_TRUE(was_ue_removed());
+}
+
+/// Test UE context release with a Cause that holds a choice extension.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_ue_context_release_command_with_cause_choice_extension_received_then_ue_is_released)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = create_ue();
+  auto&            ue       = test_ues.at(ue_index);
+
+  ASSERT_TRUE(was_ue_added());
+
+  // Inject UE Context Release Command with a Cause choice extension.
+  ngap_message ue_context_release_cmd =
+      generate_valid_ue_context_release_command_with_ue_ngap_id_pair(amf_ue_id_t(1), ue.ran_ue_id.value());
+  ue_context_release_cmd.pdu.init_msg().value.ue_context_release_cmd()->cause.set_choice_exts();
   ngap->handle_message(ue_context_release_cmd);
 
   ASSERT_TRUE(was_ue_context_release_complete_sent());
@@ -543,6 +666,281 @@ TEST_F(ngap_ue_context_management_procedure_test,
   ASSERT_FALSE(was_ue_context_release_request_sent());
 }
 
+/// Test that the UE is released locally when the AMF doesn't answer the UE Context Release Request.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_amf_does_not_answer_ue_context_release_request_then_ue_is_released_after_procedure_timeout)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  ASSERT_TRUE(was_ue_added());
+
+  // Trigger UE context release request.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // The AMF doesn't answer. The UE is kept until the procedure timeout expires.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 1; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_FALSE(was_ue_release_requested(ue));
+  ASSERT_FALSE(was_ue_removed());
+
+  this->tick();
+  ASSERT_TRUE(was_ue_release_requested(ue));
+  ASSERT_TRUE(was_ue_removed());
+}
+
+/// Test that the UE is released locally when its NGAP UE context moves to a new UE index while the AMF doesn't answer
+/// the UE Context Release Request, as on a reestablishment.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_ue_context_moves_to_new_ue_index_during_release_request_then_new_ue_is_released_after_procedure_timeout)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  // Trigger UE context release request.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // Transfer the NGAP UE context to a new UE.
+  cu_cp_ue_index_t target_ue_index = create_ue_without_init_ue_message(rnti_t::MAX_CRNTI);
+  ASSERT_NE(target_ue_index, cu_cp_ue_index_t::invalid);
+  ASSERT_TRUE(
+      ngap->update_ue_index(target_ue_index, ue_index, ue_mng.find_ue(target_ue_index)->get_ngap_cu_cp_ue_notifier()));
+
+  // The AMF doesn't answer. The new UE is released when the procedure timeout expires.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 0; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_TRUE(was_ue_release_requested(test_ues.at(target_ue_index)));
+  ASSERT_TRUE(was_ue_removed());
+}
+
+/// Test that the local release runs in the task scheduler of the new UE when the NGAP UE context moves to a new UE
+/// index after the release was scheduled, as on a reestablishment whose context transfer is queued before the release.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_ue_context_moves_to_new_ue_index_before_local_release_runs_then_release_runs_in_task_scheduler_of_new_ue)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  // Trigger UE context release request.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // Block the task schedulers of the old UE and of the new UE, which runs its reestablishment.
+  cu_cp_ue_index_t target_ue_index = create_ue_without_init_ue_message(rnti_t::MAX_CRNTI);
+  ASSERT_NE(target_ue_index, cu_cp_ue_index_t::invalid);
+  manual_event_flag unblock_old_ue;
+  manual_event_flag unblock_new_ue;
+  block_ue_task_queue(ue_index, unblock_old_ue);
+  block_ue_task_queue(target_ue_index, unblock_new_ue);
+
+  // The AMF doesn't answer. The local release is queued in the task scheduler of the old UE.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 0; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_FALSE(was_ue_removed());
+
+  // The NGAP UE context moves to the new UE before the local release runs.
+  ASSERT_TRUE(
+      ngap->update_ue_index(target_ue_index, ue_index, ue_mng.find_ue(target_ue_index)->get_ngap_cu_cp_ue_notifier()));
+
+  // The local release moves to the task scheduler of the new UE, and waits for its procedures.
+  unblock_old_ue.set();
+  ASSERT_FALSE(was_ue_release_requested(test_ues.at(target_ue_index)));
+  ASSERT_FALSE(was_ue_removed());
+
+  unblock_new_ue.set();
+  ASSERT_TRUE(was_ue_release_requested(test_ues.at(target_ue_index)));
+  ASSERT_TRUE(was_ue_removed());
+}
+
+/// Test that the UE is kept when the AMF answers the UE Context Release Request with DL signalling instead of a UE
+/// Context Release Command, and that the UE can request its release again.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_amf_answers_ue_context_release_request_with_dl_nas_transport_then_ue_is_kept)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  // Trigger UE context release request due to user inactivity.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+  release_request.cause    = ngap_cause_radio_network_t::user_inactivity;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // The AMF keeps the UE, e.g. due to pending MT signalling, and sends a DL NAS Transport instead.
+  ngap->handle_message(generate_downlink_nas_transport_message(ue.amf_ue_id.value(), ue.ran_ue_id.value()));
+
+  // The UE is not released when the procedure timeout expires.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 0; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_FALSE(was_ue_release_requested(ue));
+  ASSERT_FALSE(was_ue_removed());
+
+  // The UE can request its release again.
+  const size_t             nof_sent_msgs = n2_gw.last_ngap_msgs.size();
+  async_task<bool>         t2            = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t2_launcher(t2);
+  ASSERT_TRUE(t2.ready());
+  ASSERT_TRUE(t2.get());
+  ASSERT_EQ(n2_gw.last_ngap_msgs.size(), nof_sent_msgs + 1);
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+}
+
+/// Test that a DL message that crosses a UE Context Release Request with a cause other than user inactivity doesn't
+/// cancel the request, as the AMF releases the UE for these causes.
+TEST_F(
+    ngap_ue_context_management_procedure_test,
+    when_dl_nas_transport_crosses_ue_context_release_request_due_to_radio_link_loss_then_ue_is_released_after_timeout)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  // Trigger UE context release request due to the loss of the radio connection.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+  release_request.cause    = ngap_cause_radio_network_t::radio_conn_with_ue_lost;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // A DL NAS Transport that the AMF sent before it received the request.
+  ngap->handle_message(generate_downlink_nas_transport_message(ue.amf_ue_id.value(), ue.ran_ue_id.value()));
+
+  // The AMF doesn't answer. The UE is kept until the procedure timeout expires.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 1; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_FALSE(was_ue_release_requested(ue));
+  ASSERT_FALSE(was_ue_removed());
+
+  this->tick();
+  ASSERT_TRUE(was_ue_release_requested(ue));
+  ASSERT_TRUE(was_ue_removed());
+}
+
+/// Test that a release request with a cause other than user inactivity, while a request for user inactivity is pending,
+/// keeps the timeout of the pending request across a crossing DL message.
+TEST_F(ngap_ue_context_management_procedure_test,
+       when_release_request_due_to_radio_link_loss_follows_one_due_to_user_inactivity_then_ue_is_released_after_timeout)
+{
+  // Test preamble.
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+
+  auto& ue = test_ues.at(ue_index);
+
+  // Inject Initial Context Setup Request.
+  ngap_message init_context_setup_request =
+      generate_valid_initial_context_setup_request_message(ue.amf_ue_id.value(), ue.ran_ue_id.value());
+  ngap->handle_message(init_context_setup_request);
+
+  // Trigger UE context release request due to user inactivity.
+  cu_cp_ue_context_release_request release_request;
+  release_request.ue_index = ue_index;
+  release_request.cause    = ngap_cause_radio_network_t::user_inactivity;
+
+  async_task<bool>         t = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t_launcher(t);
+  ASSERT_TRUE(t.ready());
+  ASSERT_TRUE(t.get());
+  ASSERT_TRUE(was_ue_context_release_request_sent());
+
+  // The radio connection with the UE is lost while the request is pending. The NGAP doesn't send a second request, so
+  // the caller doesn't release the UE locally.
+  release_request.cause                  = ngap_cause_radio_network_t::radio_conn_with_ue_lost;
+  const size_t             nof_sent_msgs = n2_gw.last_ngap_msgs.size();
+  async_task<bool>         t2            = ngap->handle_ue_context_release_request(release_request);
+  lazy_task_launcher<bool> t2_launcher(t2);
+  ASSERT_TRUE(t2.ready());
+  ASSERT_TRUE(t2.get());
+  ASSERT_EQ(n2_gw.last_ngap_msgs.size(), nof_sent_msgs);
+
+  // A DL NAS Transport that the AMF sent before it received the request.
+  ngap->handle_message(generate_downlink_nas_transport_message(ue.amf_ue_id.value(), ue.ran_ue_id.value()));
+
+  // The AMF doesn't answer. The UE is kept until the procedure timeout expires.
+  const auto timeout = ngap_configuration{}.procedure_timeout;
+  for (unsigned msec_elapsed = 1; msec_elapsed < timeout.count(); ++msec_elapsed) {
+    this->tick();
+  }
+  ASSERT_FALSE(was_ue_release_requested(ue));
+  ASSERT_FALSE(was_ue_removed());
+
+  this->tick();
+  ASSERT_TRUE(was_ue_release_requested(ue));
+  ASSERT_TRUE(was_ue_removed());
+}
+
 /// Test when UE Context Release Command with inconsistent NGAP ID pair is received,
 /// an error indication is sent.
 TEST_F(ngap_ue_context_management_procedure_test,
@@ -649,7 +1047,7 @@ TEST_F(ngap_ue_context_management_procedure_test,
       ue.amf_ue_id.value(),
       ue.ran_ue_id.value(),
       aggregate_maximum_bit_rate_t{.dl = 100000, .ul = 100000},
-      cu_cp_core_network_assist_info_for_inactive{.ue_id_idx_value = 0x64c0},
+      cu_cp_core_network_assist_info_for_inactive{.ue_id_idx_value = 0xc0},
       guami_t{.plmn = plmn_identity::test_value(), .amf_set_id = 1, .amf_pointer = 1, .amf_region_id = 1});
   ngap->handle_message(ue_context_mod_request);
 
@@ -706,7 +1104,7 @@ TEST_F(ngap_ue_context_management_procedure_test,
       unknown_amf_ue_id,
       unknown_ran_ue_id,
       aggregate_maximum_bit_rate_t{.dl = 100000, .ul = 100000},
-      cu_cp_core_network_assist_info_for_inactive{.ue_id_idx_value = 0x64c0},
+      cu_cp_core_network_assist_info_for_inactive{.ue_id_idx_value = 0xc0},
       guami_t{.plmn = plmn_identity::test_value(), .amf_set_id = 1, .amf_pointer = 1, .amf_region_id = 1});
   ngap->handle_message(ue_context_mod_request);
 

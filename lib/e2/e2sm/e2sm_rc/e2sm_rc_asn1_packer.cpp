@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,7 +18,7 @@ const std::string e2sm_rc_asn1_packer::func_description = "RAN Control";
 const uint32_t    e2sm_rc_asn1_packer::ran_func_id      = 3;
 const uint32_t    e2sm_rc_asn1_packer::revision         = 0;
 
-e2sm_rc_asn1_packer::e2sm_rc_asn1_packer() {}
+e2sm_rc_asn1_packer::e2sm_rc_asn1_packer() : logger(ocudulog::fetch_basic_logger("E2SM-RC")) {}
 
 bool e2sm_rc_asn1_packer::add_e2sm_control_service(e2sm_control_service* control_service)
 {
@@ -31,7 +32,7 @@ e2sm_rc_asn1_packer::handle_packed_e2sm_action_definition(const ocudu::byte_buff
   e2sm_action_definition action_def;
   action_def.service_model = e2sm_service_model_t::RC;
   asn1::cbit_ref bref(action_definition);
-  if (std::get<asn1::e2sm::e2sm_rc_action_definition_s>(action_def.action_definition).unpack(bref) !=
+  if (asn1::unpack(std::get<asn1::e2sm::e2sm_rc_action_definition_s>(action_def.action_definition), bref) !=
       asn1::OCUDUASN_SUCCESS) {
     fmt::println("Failed to unpack E2SM RC Action Definition");
   }
@@ -50,16 +51,20 @@ e2sm_rc_asn1_packer::handle_packed_ric_control_request(const asn1::e2ap::ric_ctr
     ric_control_request.ric_call_process_id = req->ric_call_process_id.to_number();
   }
 
+  // A partly decoded header or message must not reach the control services, so return an empty request, which the
+  // procedure rejects.
   asn1::cbit_ref bref_hdr(req->ric_ctrl_hdr);
   asn1::cbit_ref bref_msg(req->ric_ctrl_msg);
-  if (std::get<asn1::e2sm::e2sm_rc_ctrl_hdr_s>(ric_control_request.request_ctrl_hdr).unpack(bref_hdr) !=
+  if (asn1::unpack(std::get<asn1::e2sm::e2sm_rc_ctrl_hdr_s>(ric_control_request.request_ctrl_hdr), bref_hdr) !=
       asn1::OCUDUASN_SUCCESS) {
-    fmt::println("Failed to unpack E2SM RC Control Request Header");
+    logger.error("Failed to unpack E2SM-RC Control Request Header");
+    return {};
   }
 
-  if (std::get<asn1::e2sm::e2sm_rc_ctrl_msg_s>(ric_control_request.request_ctrl_msg).unpack(bref_msg) !=
+  if (asn1::unpack(std::get<asn1::e2sm::e2sm_rc_ctrl_msg_s>(ric_control_request.request_ctrl_msg), bref_msg) !=
       asn1::OCUDUASN_SUCCESS) {
-    fmt::println("Failed to unpack E2SM RC Control Request Message");
+    logger.error("Failed to unpack E2SM-RC Control Request Message");
+    return {};
   }
 
   if (ric_control_request.ric_ctrl_ack_request_present) {
@@ -80,28 +85,30 @@ e2_ric_control_response e2sm_rc_asn1_packer::pack_ric_control_response(const e2s
       e2_control_response.ack->ric_ctrl_outcome_present = true;
       ocudu::byte_buffer buf;
       asn1::bit_ref      bref(buf);
-      if (std::get<e2sm_rc_ctrl_outcome_s>(e2sm_response.ric_ctrl_outcome).pack(bref) != asn1::OCUDUASN_SUCCESS) {
+      if (asn1::pack(bref, std::get<e2sm_rc_ctrl_outcome_s>(e2sm_response.ric_ctrl_outcome)) !=
+          asn1::OCUDUASN_SUCCESS) {
         fmt::println("Failed to pack E2SM RC RIC Control Outcome (Ack)");
       }
       if (!e2_control_response.ack->ric_ctrl_outcome.resize(buf.length())) {
         fmt::println("Failed to resize E2SM RC RIC Control Outcome (Ack)");
         return {};
       }
-      std::copy(buf.begin(), buf.end(), e2_control_response.ack->ric_ctrl_outcome.begin());
+      copy(buf.begin(), buf.end(), e2_control_response.ack->ric_ctrl_outcome.begin());
     }
   } else {
     if (e2sm_response.ric_ctrl_outcome_present) {
       e2_control_response.failure->ric_ctrl_outcome_present = true;
       ocudu::byte_buffer buf;
       asn1::bit_ref      bref(buf);
-      if (std::get<e2sm_rc_ctrl_outcome_s>(e2sm_response.ric_ctrl_outcome).pack(bref) != asn1::OCUDUASN_SUCCESS) {
+      if (asn1::pack(bref, std::get<e2sm_rc_ctrl_outcome_s>(e2sm_response.ric_ctrl_outcome)) !=
+          asn1::OCUDUASN_SUCCESS) {
         fmt::println("Failed to pack E2SM RC RIC Control Outcome (Failure)");
       }
       if (!e2_control_response.failure->ric_ctrl_outcome.resize(buf.length())) {
         fmt::println("Failed to resize E2SM RC RIC Control Outcome (Failure)");
         return {};
       }
-      std::copy(buf.begin(), buf.end(), e2_control_response.failure->ric_ctrl_outcome.begin());
+      copy(buf.begin(), buf.end(), e2_control_response.failure->ric_ctrl_outcome.begin());
     }
     e2_control_response.failure->cause = e2sm_response.cause;
   }
@@ -132,8 +139,6 @@ asn1::unbounded_octstring<true> e2sm_rc_asn1_packer::pack_ran_function_descripti
   ran_function_desc.ran_function_name.ran_function_short_name.from_string(short_name.c_str());
   ran_function_desc.ran_function_name.ran_function_e2sm_o_id.from_string(oid.c_str());
   ran_function_desc.ran_function_name.ran_function_description.from_string(func_description.c_str());
-  ran_function_desc.ext = false;
-
   for (auto const& x : control_services) {
     ran_function_desc.ran_function_definition_ctrl_present = true;
     e2sm_control_service*               control_service    = x.second;
@@ -145,7 +150,7 @@ asn1::unbounded_octstring<true> e2sm_rc_asn1_packer::pack_ran_function_descripti
 
   ocudu::byte_buffer buf;
   asn1::bit_ref      bref(buf);
-  if (ran_function_desc.pack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::pack(bref, ran_function_desc) != asn1::OCUDUASN_SUCCESS) {
     fmt::println("Failed to pack E2SM RC RAN Function Description");
     return ran_function_description;
   }
@@ -154,6 +159,6 @@ asn1::unbounded_octstring<true> e2sm_rc_asn1_packer::pack_ran_function_descripti
     fmt::println("Failed to resize E2SM RC RAN Function Description");
     return ran_function_description;
   }
-  std::copy(buf.begin(), buf.end(), ran_function_description.begin());
+  copy(buf.begin(), buf.end(), ran_function_description.begin());
   return ran_function_description;
 }

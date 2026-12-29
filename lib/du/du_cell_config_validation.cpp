@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,13 +18,17 @@
 #include "ocudu/ran/prs/prs_constants.h"
 #include "ocudu/ran/srs/srs_bandwidth_configuration.h"
 #include "ocudu/ran/ssb/ssb_mapping.h"
+#include "ocudu/scheduler/config/csi_helper.h"
 #include "ocudu/scheduler/config/periodic_resource_sched_validator.h"
 #include "ocudu/scheduler/config/pucch_guardbands.h"
 #include "ocudu/scheduler/config/pucch_resource_generator.h"
+#include "ocudu/scheduler/config/ran_cell_config_helper.h"
 #include "ocudu/scheduler/config/sched_cell_config_helpers.h"
+#include "ocudu/scheduler/config/scheduler_expert_config.h"
 #include "ocudu/scheduler/config/serving_cell_config.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
 #include "ocudu/scheduler/config/serving_cell_config_validator.h"
+#include "ocudu/scheduler/rrm/cell_rrm_config.h"
 #include "ocudu/scheduler/sched_consts.h"
 #include "ocudu/support/config/validator_helpers.h"
 
@@ -74,7 +79,7 @@ static bool is_valid_enum_number(Number number)
   return asn1::number_to_enum(e, number);
 }
 
-/// Checks whether CORESET#0 table index is valid as per TS38.213, Table 13-{1,...,10}.
+/// Checks whether CORESET#0 table index is valid as per TS 38.213, Table 13-{1,...,10}.
 static check_outcome is_coreset0_ss0_idx_valid(const du_cell_config& cell_cfg)
 {
   const subcarrier_spacing scs_common = cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.scs;
@@ -86,10 +91,10 @@ static check_outcome is_coreset0_ss0_idx_valid(const du_cell_config& cell_cfg)
   // TODO: Check which table to use.
   // TODO: Add checks on minimum bandwidth.
   if (scs_common == subcarrier_spacing::kHz15 and cell_cfg.ran.ssb_cfg.scs == subcarrier_spacing::kHz15) {
-    // As per TS38.213, Table 13-1.
+    // As per TS 38.213, Table 13-1.
     CHECK_BELOW(cs0_idx.value(), 15, "CORESET#0 index table");
   } else if (scs_common == subcarrier_spacing::kHz30 and cell_cfg.ran.ssb_cfg.scs == subcarrier_spacing::kHz30) {
-    // As per TS38.213, Table 13-4.
+    // As per TS 38.213, Table 13-4.
     CHECK_BELOW(cs0_idx.value(), 16, "CORESET#0 index table");
   }
   // The remaining cases will trigger an assert in the SSB checks.
@@ -97,14 +102,14 @@ static check_outcome is_coreset0_ss0_idx_valid(const du_cell_config& cell_cfg)
   // This constraint is implementation-defined and comes from the fact that our PDCCH scheduler only schedules PDCCH
   // starting from the symbol index 0.
   if (scs_common == subcarrier_spacing::kHz15 and cell_cfg.ran.ssb_cfg.scs == subcarrier_spacing::kHz15) {
-    // As per TS38.213, Table 13-11.
+    // As per TS 38.213, Table 13-11.
     CHECK_EQ_OR_BELOW(ss0_idx.value(), 9, "SearchSpaceZero index table");
   }
 
   return {};
 }
 
-/// Checks whether CORESET#0 configuration matches the values specified in TS38.211 Section 7.3.2.2.
+/// Checks whether CORESET#0 configuration matches the values specified in TS 38.211 Section 7.3.2.2.
 static check_outcome is_coreset0_params_valid(const du_cell_config& cell_cfg)
 {
   const coreset_configuration& cs_cfg = *cell_cfg.ran.dl_cfg_common.init_dl_bwp.pdcch_common.coreset0;
@@ -222,22 +227,26 @@ static check_outcome check_rlm_config(const du_cell_config& cell_cfg)
   if (not rlm_cfg.has_value()) {
     return {};
   }
-  const auto csi_meas_cfg = serv_cell_cfg.csi_meas_cfg;
+  const bool                       csi_enabled = cell_cfg.ran.init_bwp.csi.has_value();
+  std::vector<nzp_csi_rs_resource> nzp_csi_rs_res_list;
+  if (csi_enabled) {
+    nzp_csi_rs_res_list =
+        csi_helper::make_nzp_csi_rs_resource_list(config_helpers::make_csi_meas_config_builder_params(cell_cfg.ran));
+  }
   for (const auto& rlm_res : rlm_cfg->rlm_resources) {
     CHECK_TRUE(rlm_res.resource_purpose == radio_link_monitoring_config::radio_link_monitoring_rs::purpose::rlf,
                "Radio Link Failure is the only supported Radio Link Monitoring purpose");
-    if (not csi_meas_cfg.has_value()) {
+    if (not csi_enabled) {
       CHECK_TRUE(not std::holds_alternative<nzp_csi_rs_res_id_t>(rlm_res.detection_resource),
                  "RLM resources cannot use CSI-RS resources if CSI is not enabled");
     } else {
       if (std::holds_alternative<nzp_csi_rs_res_id_t>(rlm_res.detection_resource)) {
-        const auto&               csi_cfg   = csi_meas_cfg.value();
         const nzp_csi_rs_res_id_t csi_rs_id = std::get<nzp_csi_rs_res_id_t>(rlm_res.detection_resource);
         const auto                csi_res_it =
-            std::find_if(csi_cfg.nzp_csi_rs_res_list.begin(),
-                         csi_cfg.nzp_csi_rs_res_list.end(),
+            std::find_if(nzp_csi_rs_res_list.begin(),
+                         nzp_csi_rs_res_list.end(),
                          [csi_rs_id](const nzp_csi_rs_resource& csi_r) { return csi_r.res_id == csi_rs_id; });
-        CHECK_TRUE(csi_res_it != csi_cfg.nzp_csi_rs_res_list.end(),
+        CHECK_TRUE(csi_res_it != nzp_csi_rs_res_list.end(),
                    "RLM resource id={} points at CSI-RS resource id={}, which wasn't found in the CSI configuration",
                    fmt::underlying(rlm_res.res_id),
                    fmt::underlying(csi_rs_id));
@@ -281,7 +290,7 @@ static check_outcome check_dl_config_dedicated(const du_cell_config& cell_cfg)
 {
   const subcarrier_spacing scs_common = cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.scs;
   const auto&              pdcch_cfg  = cell_cfg.ran.init_bwp.pdcch_cfg;
-  const auto pdsch_cfg = config_helpers::make_default_ue_cell_config(cell_cfg.ran).serv_cell_cfg.init_dl_bwp.pdsch_cfg;
+  const pdsch_mcs_table    mcs_table  = cell_cfg.ran.init_bwp.pdsch.mcs_table;
 
   // PDCCH
   if (pdcch_cfg.has_value()) {
@@ -296,20 +305,17 @@ static check_outcome check_dl_config_dedicated(const du_cell_config& cell_cfg)
                    "Nof. DL antennas {} cannot be greater than 1 when using fallback DCI format\n",
                    cell_cfg.ran.dl_carrier.nof_ant);
 
-        if (pdsch_cfg.has_value()) {
-          CHECK_TRUE(pdsch_cfg->mcs_table != pdsch_mcs_table::qam256,
-                     "256QAM MCS table cannot be used for PDSCH with fallback DCI format in SearchSpace#2");
-        }
+        CHECK_TRUE(mcs_table != pdsch_mcs_table::qam256,
+                   "256QAM MCS table cannot be used for PDSCH with fallback DCI format in SearchSpace#2");
       }
 
-      if (pdsch_cfg.has_value() and pdsch_cfg->mcs_table == pdsch_mcs_table::qam64LowSe) {
+      if (mcs_table == pdsch_mcs_table::qam64LowSe) {
         // As per Section 5.1.3.1, TS 38.213 and assuming MCS-C-RNTI is not supported.
         CHECK_TRUE(not ss.is_common_search_space(),
                    "64QAM Low Se MCS table cannot be used for PDSCH with DCI in Common SearchSpace");
       }
 
-      if (pdsch_cfg.has_value() and pdsch_cfg->pdsch_mapping_type_a_dmrs.has_value() and
-          pdsch_cfg->pdsch_mapping_type_a_dmrs->additional_positions == dmrs_additional_positions::pos3) {
+      if (cell_cfg.ran.init_bwp.pdsch.additional_positions == dmrs_additional_positions::pos3) {
         CHECK_TRUE(
             cell_cfg.ran.dmrs_typeA_pos == dmrs_typeA_position::pos2,
             "PDSCH dmrs-Additional-Position of pos3 is only supported when dmrs-TypeA-Position is equal to pos2");
@@ -362,20 +368,12 @@ static check_outcome check_ssb_configuration(const du_cell_config& cell_cfg)
   }
 
   if (ssb_cfg.ssb_beams.nof_transmitted() > 1) {
-    // The SS/PBCH block associated with a detected preamble is derived from the position of its PRACH occasion in the
-    // occasion ordering of TS 38.213, Section 8.1, which requires the occasion to be identified unambiguously. The
-    // lower layers report neither the frequency-domain occasion index nor the time-domain one.
     const rach_config_common& rach_cfg = *cell_cfg.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common;
-    const prach_configuration prach_cfg =
-        prach_configuration_get(band_helper::get_freq_range(cell_cfg.ran.dl_carrier.band),
-                                band_helper::get_duplex_mode(cell_cfg.ran.dl_carrier.band),
-                                rach_cfg.rach_cfg_generic.prach_config_index);
+    // The SS/PBCH block associated with a detected preamble is derived from the position of its PRACH occasion in the
+    // occasion ordering of TS 38.213, Section 8.1. The lower layers do not report the frequency-domain occasion index.
     CHECK_EQ(rach_cfg.rach_cfg_generic.msg1_fdm,
              1,
              "Frequency multiplexed PRACH occasions are not supported with multiple SSB candidates.");
-    CHECK_EQ_OR_BELOW(prach_cfg.nof_occasions_within_slot,
-                      1,
-                      "Time multiplexed PRACH occasions are not supported with multiple SSB candidates.");
     CHECK_EQ(fmt::underlying(rach_cfg.nof_ssb_per_ro),
              fmt::underlying(ssb_per_rach_occasions::one),
              "Only one SSB per RACH occasion is supported with multiple SSB candidates.");
@@ -396,7 +394,7 @@ static check_outcome check_ssb_configuration(const du_cell_config& cell_cfg)
     CHECK_EQ_OR_BELOW(ssb_cfg.k_ssb.value(), 11, "For SCS common 15kHz, k_SSB must be within the range [0, 11].");
 
     // In the following, we assume the SSB is located inside the Transmission Bandwidth Configuration of the specified
-    // band. Refer to TS38.104, Section 5.3.1 for the definition of Transmission Bandwidth Configuration.
+    // band. Refer to TS 38.104, Section 5.3.1 for the definition of Transmission Bandwidth Configuration.
     // We assume the Initial DL BWP ranges over the whole Transmission Bandwidth Configuration.
     unsigned nof_crbs               = cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.crbs.length();
     unsigned offset_p_A_upper_bound = ssb_cfg.k_ssb.value() > 0 ? nof_crbs - NOF_SSB_PRBS - 1 : nof_crbs - NOF_SSB_PRBS;
@@ -413,7 +411,7 @@ static check_outcome check_ssb_configuration(const du_cell_config& cell_cfg)
     CHECK_TRUE(ssb_cfg.k_ssb.value() % 2 == 0, "For SCS common 30kHz, k_SSB must be an even number.");
 
     // In the following, we assume the SSB is located inside the Transmission Bandwidth Configuration of the specified
-    // band. Refer to TS38.104, Section 5.3.1 for the definition of Transmission Bandwidth Configuration.
+    // band. Refer to TS 38.104, Section 5.3.1 for the definition of Transmission Bandwidth Configuration.
     // We assume the Initial DL BWP ranges over the whole Transmission Bandwidth Configuration.
     unsigned nof_crbs = cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.crbs.length();
     unsigned offset_p_A_upper_bound =
@@ -741,7 +739,7 @@ static check_outcome check_tdd_ul_dl_config(const du_cell_config& cell_cfg)
   return {};
 }
 
-static check_outcome check_prach_config(const du_cell_config& cell_cfg)
+static check_outcome check_prach_config(const du_cell_config& cell_cfg, const scheduler_ra_expert_config& sched_ra_cfg)
 {
   CHECK_TRUE(cell_cfg.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common.has_value(),
              "Rach config common not present in UL BWP");
@@ -754,6 +752,17 @@ static check_outcome check_prach_config(const du_cell_config& cell_cfg)
   CHECK_NEQ(fmt::underlying(prach_cfg.format),
             fmt::underlying(ocudu::prach_format_type::invalid),
             "The PRACH format is invalid");
+
+  // The preambles of a RACH occasion are split evenly among its SSBs. See TS 38.331, totalNumberOfRA-Preambles.
+  CHECK_EQ(rach_cfg.total_nof_ra_preambles % get_nof_ssb_per_ro(rach_cfg.nof_ssb_per_ro),
+           0,
+           "remainder of the total number of RA preambles divided by the number of SSBs per RACH occasion");
+
+  // MsgA PUSCH occasions are selected from the preamble index alone, which cannot tell the occasions of a slot apart.
+  if (rach_cfg.two_step_rach_cfg.has_value()) {
+    CHECK_EQ_OR_BELOW(
+        prach_cfg.nof_occasions_within_slot, 1, "2-step RACH is not supported with time multiplexed PRACH occasions.");
+  }
 
   // Derive PRACH duration information.
   // The parameter \c is_last_prach_occasion is arbitrarily set to false, as it doesn't affect the PRACH number of PRBs.
@@ -771,21 +780,67 @@ static check_outcome check_prach_config(const du_cell_config& cell_cfg)
   const uint8_t prach_prb_stop =
       rach_cfg.rach_cfg_generic.msg1_frequency_start + rach_cfg.rach_cfg_generic.msg1_fdm * prach_nof_prbs;
 
+  const unsigned bwp_size                 = cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
+  const unsigned dedicated_pucch_rb_start = config_helpers::get_dedicated_pucch_rb_start(
+      cell_cfg.ran.init_bwp.pucch.resources,
+      cell_cfg.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common,
+      bwp_size);
   prb_interval prb_interval_no_pucch = config_helpers::find_largest_prb_interval_without_pucch(
-      cell_cfg.ran.init_bwp.pucch.resources, cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length());
+      cell_cfg.ran.init_bwp.pucch.resources, bwp_size, dedicated_pucch_rb_start);
 
   // This is to preserve a guardband between the PUCCH and PRACH.
-  const unsigned pucch_to_prach_guardband = is_long_preamble(prach_cfg.format) ? 0U : 3U;
-
-  CHECK_TRUE(prach_prb_stop + pucch_to_prach_guardband <= prb_interval_no_pucch.stop(),
-             "With the given prach_frequency_start={}, the PRACH opportunities in prbs=[{}, {}) overlap with the PUCCH "
-             "resources/guardband in PRBs=[{}, {})",
-             rach_cfg.rach_cfg_generic.msg1_frequency_start,
-             rach_cfg.rach_cfg_generic.msg1_frequency_start,
+  const unsigned nof_prach_guardbands_rbs = sched_ra_cfg.nof_prach_guardbands_rbs;
+  const unsigned prach_prb_start          = rach_cfg.rach_cfg_generic.msg1_frequency_start;
+  CHECK_TRUE(prach_prb_start >= prb_interval_no_pucch.start() + nof_prach_guardbands_rbs and
+                 prach_prb_stop + nof_prach_guardbands_rbs <= prb_interval_no_pucch.stop(),
+             "With the given prach_frequency_start={}, the PRACH opportunities in prbs=[{}, {}) and their guardband of "
+             "{} PRBs overlap with the PUCCH resources outside PRBs=[{}, {})",
+             prach_prb_start,
+             prach_prb_start,
              prach_prb_stop,
-             prb_interval_no_pucch.stop() - pucch_to_prach_guardband,
-             cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length());
+             nof_prach_guardbands_rbs,
+             prb_interval_no_pucch.start(),
+             prb_interval_no_pucch.stop());
+  return {};
+}
 
+/// Fails if any dedicated PUCCH resource overlaps the PRBs reserved at the BWP edges, if the number of edge PRBs is
+/// set. Otherwise, fails if any dedicated PUCCH resource overlaps the common PUCCH PRBs.
+static check_outcome check_pucch_common_ded_overlap(const du_cell_config& cell_cfg)
+{
+  const auto&    pucch_params     = cell_cfg.ran.init_bwp.pucch.resources;
+  const unsigned bwp_size         = cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
+  const unsigned pucch_res_common = cell_cfg.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common;
+
+  // With nof_edge_prbs set, the dedicated resources can overlap the common resources, but not the edge PRBs.
+  // Without it, check the common PRBs directly. Row 15 puts the common resources away from the BWP edges, where many
+  // dedicated resources can reach them.
+  crb_bitmap  reserved_prbs;
+  std::string reserved_prbs_desc;
+  if (pucch_params.nof_edge_prbs.has_value()) {
+    const unsigned nof_edge_prbs = *pucch_params.nof_edge_prbs;
+    CHECK_BELOW(2 * nof_edge_prbs, bwp_size, "number of PUCCH edge PRBs at both BWP edges");
+    reserved_prbs.resize(bwp_size);
+    reserved_prbs.fill(0, nof_edge_prbs);
+    reserved_prbs.fill(bwp_size - nof_edge_prbs, bwp_size);
+    reserved_prbs_desc = fmt::format("{} PRBs reserved at each BWP edge", nof_edge_prbs);
+  } else {
+    reserved_prbs      = compute_pucch_crbs(crb_interval{0, bwp_size}, pucch_res_common, {});
+    reserved_prbs_desc = fmt::format("common PUCCH resources of pucch-ResourceCommon={}", pucch_res_common);
+  }
+
+  const cell_pucch_resources ded_res = config_helpers::generate_cell_pucch_res_list(cell_cfg.ran);
+  for (const pucch_resource& res : ded_res.resources) {
+    const prb_interval hop1 = res.prbs();
+    const prb_interval hop2 =
+        res.second_hop_prb.has_value() ? prb_interval::start_and_len(*res.second_hop_prb, hop1.length()) : hop1;
+    CHECK_TRUE(not reserved_prbs.any(hop1.start(), hop1.stop()) and not reserved_prbs.any(hop2.start(), hop2.stop()),
+               "The dedicated PUCCH resource ded_id={} in PRBs={} (second hop {}) overlaps the {}",
+               res.res_id.ded_id(),
+               hop1,
+               hop2,
+               reserved_prbs_desc);
+  }
   return {};
 }
 
@@ -808,6 +863,22 @@ static check_outcome check_srs_config(const du_cell_config& cell_cfg)
              cell_cfg.ran.init_bwp.pucch.resources.max_nof_symbols,
              srs_cfg.max_nof_symbols,
              max_nof_pucch_symbols);
+
+  // Aperiodic SRS uses only the UL symbols of the special slot, when the TDD pattern has one. Each SRS resource must
+  // fit in them, otherwise the cell has no aperiodic SRS resource to give to the UEs.
+  const auto& tdd_cfg = cell_cfg.ran.tdd_cfg;
+  if (srs_cfg.srs_type_enabled == srs_type::aperiodic and tdd_cfg.has_value() and
+      tdd_cfg->pattern1.nof_ul_symbols != 0) {
+    unsigned nof_special_slot_ul_symbols = tdd_cfg->pattern1.nof_ul_symbols;
+    if (tdd_cfg->pattern2.has_value() and tdd_cfg->pattern2->nof_ul_symbols != 0) {
+      nof_special_slot_ul_symbols = std::min(nof_special_slot_ul_symbols, tdd_cfg->pattern2->nof_ul_symbols);
+    }
+    CHECK_TRUE(static_cast<unsigned>(srs_cfg.nof_symbols) <= nof_special_slot_ul_symbols,
+               "With aperiodic SRS, the SRS resources of {} symbols do not fit in the {} UL symbols of the TDD special "
+               "slot. Reduce the number of SRS symbols per resource or increase the UL symbols of the special slot",
+               static_cast<unsigned>(srs_cfg.nof_symbols),
+               nof_special_slot_ul_symbols);
+  }
 
   if (not srs_cfg.c_srs.has_value()) {
     return {};
@@ -1122,7 +1193,28 @@ static check_outcome check_prs_config(const du_cell_config& cell_cfg)
   return {};
 }
 
-check_outcome odu::is_du_cell_config_valid(const du_cell_config& cell_cfg)
+static check_outcome check_redcap_config(const du_cell_config& cell_cfg)
+{
+  const auto& ran = cell_cfg.ran;
+  CHECK_TRUE(band_helper::get_freq_range(ran.dl_carrier.band) == frequency_range::FR1 and
+                 band_helper::get_freq_range(ran.ul_carrier.band) == frequency_range::FR1,
+             "RedCap requires FR1");
+  CHECK_TRUE(ran.dl_carrier.carrier_bw <= bs_channel_bandwidth::MHz20 and
+                 ran.ul_carrier.carrier_bw <= bs_channel_bandwidth::MHz20,
+             "RedCap requires DL and UL carriers of at most 20 MHz");
+  const auto& dl = ran.dl_cfg_common.init_dl_bwp.generic_params;
+  const auto& ul = ran.ul_cfg_common.init_ul_bwp.generic_params;
+  CHECK_TRUE(
+      dl.crbs.length() <= band_helper::get_n_rbs_from_bw(bs_channel_bandwidth::MHz20, dl.scs, frequency_range::FR1) and
+          ul.crbs.length() <= band_helper::get_n_rbs_from_bw(bs_channel_bandwidth::MHz20, ul.scs, frequency_range::FR1),
+      "RedCap requires initial DL and UL BWPs of at most 20 MHz");
+  CHECK_TRUE(not band_helper::is_ntn_band(ran.dl_carrier.band) and not band_helper::is_ntn_band(ran.ul_carrier.band) and
+                 not ran.ntn_params.has_value() and not ran.init_bwp.cg_cfg.has_value(),
+             "RedCap does not support NTN or configured grants");
+  return {};
+}
+
+check_outcome odu::is_du_cell_config_valid(const du_cell_config& cell_cfg, const scheduler_expert_config& sched_cfg)
 {
   CHECK_EQ_OR_BELOW(cell_cfg.ran.pci, MAX_PCI, "cell PCI");
   CHECK_EQ_OR_BELOW(fmt::underlying(cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.scs),
@@ -1133,13 +1225,20 @@ check_outcome odu::is_du_cell_config_valid(const du_cell_config& cell_cfg)
   HANDLE_ERROR(check_ul_config_common(cell_cfg));
   HANDLE_ERROR(check_ssb_configuration(cell_cfg));
   HANDLE_ERROR(check_tdd_ul_dl_config(cell_cfg));
+  const unsigned ul_bwp_size = cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
   HANDLE_ERROR(config_helpers::pucch_parameters_validator(
-      cell_cfg.ran.init_bwp.pucch.resources, cell_cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.crbs.length()));
-  HANDLE_ERROR(check_prach_config(cell_cfg));
+      cell_cfg.ran.init_bwp.pucch.resources,
+      ul_bwp_size,
+      config_helpers::get_dedicated_pucch_rb_start(
+          cell_cfg.ran.init_bwp.pucch.resources,
+          cell_cfg.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common,
+          ul_bwp_size)));
+  HANDLE_ERROR(check_pucch_common_ded_overlap(cell_cfg));
+  HANDLE_ERROR(check_prach_config(cell_cfg, sched_cfg.ra));
   HANDLE_ERROR(check_srs_config(cell_cfg));
   const serving_cell_config ue_serv_cell_cfg = config_helpers::make_default_ue_cell_config(cell_cfg.ran).serv_cell_cfg;
-  HANDLE_ERROR(
-      config_validators::validate_csi_meas_cfg(ue_serv_cell_cfg, cell_cfg.ran.tdd_cfg, cell_cfg.ran.ul_cfg_common));
+  HANDLE_ERROR(config_validators::validate_csi_meas_cfg(
+      ue_serv_cell_cfg, make_cell_csi_rrm_config(cell_cfg.ran), cell_cfg.ran.tdd_cfg, cell_cfg.ran.ul_cfg_common));
   HANDLE_ERROR(check_dl_config_dedicated(cell_cfg));
   HANDLE_ERROR(check_ul_config_dedicated(cell_cfg));
   HANDLE_ERROR(check_si_sched_config(cell_cfg));
@@ -1147,6 +1246,9 @@ check_outcome odu::is_du_cell_config_valid(const du_cell_config& cell_cfg)
   HANDLE_ERROR(check_tac_list(cell_cfg));
   HANDLE_ERROR(check_prs_config(cell_cfg));
   HANDLE_ERROR(check_periodic_resource_collisions(cell_cfg.ran));
+  if (cell_cfg.redcap.enabled) {
+    HANDLE_ERROR(check_redcap_config(cell_cfg));
+  }
   // TODO: Remaining.
   return {};
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -32,7 +33,8 @@ lower_phy_center_freq_controller& pdxch_processor_impl::get_center_freq_control(
 void pdxch_processor_impl::handle_request(const shared_resource_grid& grid, const resource_grid_context& context)
 {
   // Ignore request if the processor has stopped.
-  if (stopped.load(std::memory_order_relaxed)) {
+  auto token = stop_control.get_token();
+  if (OCUDU_UNLIKELY(token.is_stop_requested())) {
     return;
   }
 
@@ -61,14 +63,14 @@ void pdxch_processor_impl::handle_request(const shared_resource_grid& grid, cons
   }
 }
 
-void pdxch_processor_impl::on_modulation_completion(pdxch_processor_baseband::slot_result result,
-                                                    resource_grid_context                 context)
+void pdxch_processor_impl::on_modulation_completion(baseband_gateway_buffer_ptr  buffer,
+                                                    const resource_grid_context& context)
 {
   // Write modulation result in the request buffer.
-  auto request = requests.exchange({context.slot, std::move(result)});
+  auto request = requests.exchange({context.slot, std::move(buffer)});
 
   // Check if the previous entry in the request buffer is not empty.
-  if (request.resource.buffer) {
+  if (request.resource) {
     notifier->on_pdxch_request_late(resource_grid_context{.slot = request.slot, .sector = context.sector});
     general_critical_tracer << instant_trace_event{"on_pdxch_request_late",
                                                    instant_trace_event::cpu_scope::thread,
@@ -82,13 +84,13 @@ bool pdxch_processor_impl::set_carrier_center_frequency(double carrier_center_fr
   return true;
 }
 
-pdxch_processor_baseband::slot_result pdxch_processor_impl::process_slot(slot_context context)
+baseband_gateway_buffer_ptr pdxch_processor_impl::process_slot(slot_context context)
 {
   // Exchange an empty request with the current slot with a stored request.
   auto request = requests.exchange({.slot = context.slot, .resource = {}});
 
   // If the request buffer is invalid, the request is empty.
-  if (!request.resource.buffer) {
+  if (!request.resource) {
     return {};
   }
 

@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "ocudu/adt/byte_buffer.h"
 #include "ocudu/ran/aggregate_maximum_bit_rate.h"
 #include "ocudu/ran/cu_cp_inactive.h"
 #include "ocudu/ran/cu_cp_location_reporting_types.h"
@@ -37,6 +39,7 @@ struct ngap_handover_preparation_request {
   target_ran_node_id_t                                                      target_id;
   nr_cell_identity                                                          nci;
   std::map<pdu_session_id_t, std::vector<cu_cp_drbs_to_qos_flows_map_item>> pdu_sessions;
+  byte_buffer                                                               source_cell_group_cfg;
 };
 
 struct ngap_handover_preparation_response {
@@ -96,7 +99,7 @@ struct ngap_handover_request {
   std::optional<location_report_request>                      location_report_request_type;
   std::optional<cu_cp_rrc_inactive_transition_report_request> rrc_inactive_transition_report_request;
   guami_t                                                     guami;
-  // TODO: Add optional redirection_voice_fallback
+  std::optional<cu_cp_redirection_voice_fallback>             redirection_voice_fallback;
   // TODO: Add optional cn_assisted_ran_tuning
 };
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -170,6 +171,12 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
       du_low.loggers.phy_rx_symbol_printer.triggers.pusch_threshold_sinr_dB;
   upper_phy_factory_config.rx_symbol_printer.triggers.pusch_threshold_iter =
       du_low.loggers.phy_rx_symbol_printer.triggers.pusch_threshold_iter;
+  upper_phy_factory_config.rx_symbol_printer.triggers.pucch_on_ko =
+      du_low.loggers.phy_rx_symbol_printer.triggers.pucch_on_ko;
+  upper_phy_factory_config.rx_symbol_printer.triggers.pucch_threshold_sinr_dB =
+      du_low.loggers.phy_rx_symbol_printer.triggers.pucch_threshold_sinr_dB;
+  upper_phy_factory_config.rx_symbol_printer.triggers.srs_threshold_rsrp_dB =
+      du_low.loggers.phy_rx_symbol_printer.triggers.srs_threshold_rsrp_dB;
   upper_phy_factory_config.ldpc_encoder_type          = "auto";
   // Effective backends of the uplink pipeline mode: resolved once above, so the factories only ever see a concrete
   // implementation (the LDPC decoder honors the expert knob when the Metal codec is built in, and stays on the CPU
@@ -178,6 +185,7 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
   upper_phy_factory_config.ldpc_decoder_offset        = du_low.expert_phy_cfg.ldpc_decoder_offset;
   upper_phy_factory_config.ldpc_rate_dematcher_type   = "auto";
   upper_phy_factory_config.crc_calculator_type        = "auto";
+  upper_phy_factory_config.dft_processor_type         = du_low.expert_phy_cfg.dft_processor_type;
   upper_phy_factory_config.prach_th_correction_factor = du_low.expert_phy_cfg.prach_th_correction_factor;
   upper_phy_factory_config.pusch_channel_estimator_fd_strategy =
       du_low.expert_phy_cfg.pusch_channel_estimator_fd_strategy;
@@ -263,6 +271,10 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
   upper_phy_factory_config.doa_antenna_distance_over_wavelength =
       du_low.expert_phy_cfg.doa_antenna_distance_over_wavelength;
   upper_phy_factory_config.doa_cross_polarized = du_low.expert_phy_cfg.doa_cross_polarized;
+  // A configuration carrying no cuda section accelerates on the default of the section, so the
+  // default is written once, where the section is declared.
+  upper_phy_factory_config.prach_acceleration_mode =
+      du_low.cuda_cfg.value_or(du_low_unit_cuda_config{}).prach_acceleration_mode;
 
   // The flexible PDSCH processor implementation will be used by default.
   const auto& upper_phy_threads_cfg = du_low.expert_execution_cfg.threads;

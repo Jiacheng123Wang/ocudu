@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -98,6 +99,15 @@ public:
   ntn_orbital_state
   compute_orbital_state(time_point epoch_time, unsigned ntn_ul_sync_validity_dur, bool use_state_vector = true);
 
+  /// Returns whether the ephemeris queue is full.
+  bool ephemeris_queue_full() const { return ephemeris_info_queue.full(); }
+
+  /// Returns the epoch of the last ephemeris enqueued, or std::nullopt before the first one.
+  std::optional<time_point> last_ephemeris_epoch() const { return last_epoch; }
+
+  /// Returns whether the NTN gateway queue is full.
+  bool gateway_queue_full() const { return ntn_gateway_queue.full(); }
+
 private:
   /// \brief Retrieves the ephemeris information valid at the specified time point.
   orbit_ephemeris_info* get_ephemeris_info(time_point t);
@@ -118,6 +128,9 @@ private:
 
   /// Ring buffer to store NTN gateway location info.
   static_ring_buffer<ntn_gateway_location_info, max_nof_entries> ntn_gateway_queue;
+
+  /// Epoch of the last ephemeris enqueued.
+  std::optional<time_point> last_epoch;
 
   /// Fixed TA-info override for transparent-architecture satellites, set via \c set_ta_info_override.
   std::optional<ta_info_t> ta_info_override;

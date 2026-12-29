@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "rlc_base_entity.h"
 #include "rlc_rx_am_entity.h"
 #include "rlc_tx_am_entity.h"
+#include "ocudu/adt/byte_buffer_recycler.h"
 
 namespace ocudu {
 
@@ -20,6 +22,7 @@ public:
                 timer_duration                       metrics_period_,
                 rlc_metrics_notifier*                rlc_metrics_notifier_,
                 rlc_rx_upper_layer_data_notifier&    rx_upper_dn,
+                rlc_rx_upper_layer_control_notifier& rx_upper_cn,
                 rlc_tx_upper_layer_data_notifier&    tx_upper_dn,
                 rlc_tx_upper_layer_control_notifier& tx_upper_cn,
                 rlc_tx_lower_layer_notifier&         tx_lower_dn,
@@ -28,7 +31,8 @@ public:
                 task_executor&                       ue_executor,
                 timer_manager&                       timers,
                 rlc_drb_am_rx_window_seg_pool&       rx_window_seg_pool,
-                rlc_drb_am_tx_window_seg_pool&       tx_window_seg_pool) :
+                rlc_drb_am_tx_window_seg_pool&       tx_window_seg_pool,
+                byte_buffer_recycler&                pdu_recycler) :
     rlc_base_entity(gnb_du_id_, ue_index_, rb_id_, metrics_period_, rlc_metrics_notifier_, ue_executor)
   {
     // Create AM entities
@@ -44,12 +48,14 @@ public:
                                                                                  pcell_executor,
                                                                                  ue_executor,
                                                                                  timers,
-                                                                                 tx_window_seg_pool);
+                                                                                 tx_window_seg_pool,
+                                                                                 pdu_recycler);
     std::unique_ptr<rlc_rx_am_entity> rx_am = std::make_unique<rlc_rx_am_entity>(gnb_du_id_,
                                                                                  ue_index_,
                                                                                  rb_id_,
                                                                                  config.rx,
                                                                                  rx_upper_dn,
+                                                                                 rx_upper_cn,
                                                                                  metrics_coll,
                                                                                  pcap,
                                                                                  ue_executor,

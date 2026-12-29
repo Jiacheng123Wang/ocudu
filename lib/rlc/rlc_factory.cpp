@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,7 +28,8 @@ std::unique_ptr<rlc_entity> ocudu::create_rlc_entity(const rlc_entity_creation_m
                                              *msg.pcap_writer,
                                              *msg.pcell_executor,
                                              *msg.ue_executor,
-                                             *msg.timers);
+                                             *msg.timers,
+                                             *msg.pdu_recycler);
     case rlc_mode::um_unidir_dl:
     case rlc_mode::um_unidir_ul:
     case rlc_mode::um_bidir:
@@ -45,7 +47,8 @@ std::unique_ptr<rlc_entity> ocudu::create_rlc_entity(const rlc_entity_creation_m
                                              *msg.pcell_executor,
                                              *msg.ue_executor,
                                              *msg.timers,
-                                             *msg.drb_um_rx_pool);
+                                             *msg.drb_um_rx_pool,
+                                             *msg.pdu_recycler);
     case rlc_mode::am:
       return std::make_unique<rlc_am_entity>(msg.gnb_du_id,
                                              msg.ue_index,
@@ -54,6 +57,7 @@ std::unique_ptr<rlc_entity> ocudu::create_rlc_entity(const rlc_entity_creation_m
                                              msg.config.metrics_period,
                                              msg.rlc_metrics_notif,
                                              *msg.rx_upper_dn,
+                                             *msg.rx_upper_cn,
                                              *msg.tx_upper_dn,
                                              *msg.tx_upper_cn,
                                              *msg.tx_lower_dn,
@@ -62,7 +66,8 @@ std::unique_ptr<rlc_entity> ocudu::create_rlc_entity(const rlc_entity_creation_m
                                              *msg.ue_executor,
                                              *msg.timers,
                                              msg.rb_id.is_srb() ? *msg.srb_am_rx_pool : *msg.drb_am_rx_pool,
-                                             msg.rb_id.is_srb() ? *msg.srb_am_tx_pool : *msg.drb_am_tx_pool);
+                                             msg.rb_id.is_srb() ? *msg.srb_am_tx_pool : *msg.drb_am_tx_pool,
+                                             *msg.pdu_recycler);
     default:
       ocudu_terminate("RLC mode not supported.");
   }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,13 +11,21 @@
 #include "ocudu/ran/pdcch/pdcch_type0_css_coreset_config.h"
 #include "ocudu/ran/pdsch/pdsch_constants.h"
 #include "ocudu/ran/prach/prach_helper.h"
+#include "ocudu/ran/prach/prach_time_mapping.h"
+#include "ocudu/ran/pusch/pusch_antenna_ports_mapping.h"
 #include "ocudu/ran/sib/sib_helper.h"
+#include "ocudu/ran/slot_pdu_capacity_constants.h"
 #include "ocudu/ran/ssb/ssb_helper.h"
 #include "ocudu/ran/ssb/ssb_mapping.h"
+#include "ocudu/ran/tdd/tdd_ul_dl_config.h"
+#include "ocudu/scheduler/config/pucch_guardbands.h"
+#include "ocudu/scheduler/config/pucch_resource_generator.h"
+#include "ocudu/scheduler/config/scheduler_expert_config.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
 #include "ocudu/scheduler/config/time_domain_resource_helper.h"
 #include "ocudu/scheduler/result/dmrs_info.h"
 #include <algorithm>
+#include <numeric>
 
 using namespace ocudu;
 
@@ -227,8 +236,6 @@ static ul_config_common make_default_ul_config_common(const config_helpers::cell
           .format);
   cfg.init_ul_bwp.rach_cfg_common->prach_root_seq_index      = 1;
   cfg.init_ul_bwp.rach_cfg_common->rach_cfg_generic.msg1_fdm = 1;
-  // Add +3 PRBS to the MSG1 frequency start, which act as a guardband between the PUCCH and PRACH.
-  cfg.init_ul_bwp.rach_cfg_common->rach_cfg_generic.msg1_frequency_start = 6;
 
   cfg.init_ul_bwp.rach_cfg_common->rach_cfg_generic.ra_resp_window = 10u << to_numerology_value(params.scs_common);
   cfg.init_ul_bwp.rach_cfg_common->rach_cfg_generic.preamble_rx_target_pw = -100;
@@ -312,7 +319,9 @@ make_default_bwp_builder_params(const config_helpers::cell_config_builder_params
   bwp.pusch.min_k2         = params.min_k2;
   bwp.pucch.min_k1         = params.min_k1;
   bwp.pucch.sr_period      = static_cast<sr_periodicity>(get_nof_slots_per_subframe(params.scs_common) * 40U);
-  if (params.dl_carrier.nof_ant == 4) {
+  if (params.pucch_resources.has_value()) {
+    bwp.pucch.resources = params.pucch_resources.value();
+  } else if (params.dl_carrier.nof_ant == 4) {
     std::get<pucch_f2_params>(bwp.pucch.resources.f2_or_f3_or_f4_params).max_code_rate = max_pucch_code_rate::dot_35;
   }
   if (params.csi_rs_enabled) {
@@ -355,6 +364,28 @@ config_helpers::make_default_ssb_config(const config_helpers::cell_config_builde
   return cfg;
 }
 
+/// Computes the PRACH frequency start right after the PUCCH resources at the lower edge of the UL BWP.
+static unsigned compute_default_msg1_frequency_start(const ran_cell_config& cfg)
+{
+  const auto&    ul_bwp           = cfg.ul_cfg_common.init_ul_bwp;
+  const unsigned bwp_size         = ul_bwp.generic_params.crbs.length();
+  const unsigned pucch_res_common = ul_bwp.pucch_cfg_common->pucch_resource_common;
+  const unsigned ded_rb_start =
+      config_helpers::get_dedicated_pucch_rb_start(cfg.init_bwp.pucch.resources, pucch_res_common, bwp_size);
+
+  // If the dedicated PUCCH resources do not fit in the BWP, only account for the common ones.
+  cell_pucch_resources ded_res;
+  if (config_helpers::pucch_parameters_validator(cfg.init_bwp.pucch.resources, bwp_size, ded_rb_start).has_value()) {
+    ded_res = config_helpers::generate_cell_pucch_res_list(cfg.init_bwp.pucch.resources, bwp_size, ded_rb_start);
+  }
+  const crb_bitmap pucch_prbs     = compute_pucch_crbs(crb_interval{0, bwp_size}, pucch_res_common, ded_res.resources);
+  const int        last_pucch_prb = pucch_prbs.find_highest(0, bwp_size / 2, true);
+
+  // Guardband that the scheduler reserves around the PRACH with its default configuration.
+  const unsigned guardband = scheduler_ra_expert_config{}.nof_prach_guardbands_rbs;
+  return static_cast<unsigned>(last_pucch_prb + 1) + guardband;
+}
+
 ran_cell_config config_helpers::make_default_ran_cell_config(const cell_config_builder_params_extended& params)
 {
   ran_cell_config cfg;
@@ -370,7 +401,20 @@ ran_cell_config config_helpers::make_default_ran_cell_config(const cell_config_b
                            : dmrs_typeA_position::pos2;
   cfg.tdd_cfg        = params.tdd_ul_dl_cfg_common;
   cfg.init_bwp       = make_default_bwp_builder_params(params);
+  cfg.ul_cfg_common.init_ul_bwp.rach_cfg_common->rach_cfg_generic.msg1_frequency_start =
+      compute_default_msg1_frequency_start(cfg);
   return cfg;
+}
+
+beta_offsets config_helpers::make_default_uci_on_pusch_beta_offsets()
+{
+  return beta_offsets{.beta_offset_ack_idx_1    = 9,
+                      .beta_offset_ack_idx_2    = 9,
+                      .beta_offset_ack_idx_3    = 9,
+                      .beta_offset_csi_p1_idx_1 = 9,
+                      .beta_offset_csi_p1_idx_2 = 9,
+                      .beta_offset_csi_p2_idx_1 = 9,
+                      .beta_offset_csi_p2_idx_2 = 9};
 }
 
 csi_helper::csi_meas_config_builder_params
@@ -440,73 +484,87 @@ uint8_t config_helpers::compute_max_nof_candidates(aggregation_level aggr_lvl, c
   return max_nof_candidates > PDCCH_MAX_NOF_CANDIDATES_SS ? PDCCH_MAX_NOF_CANDIDATES_SS : max_nof_candidates;
 }
 
-cg_configuration config_helpers::make_default_cell_cg_config(const ran_cell_config& cell_cfg)
+unsigned config_helpers::compute_last_non_srs_symbol(const ran_cell_config& cell_cfg)
 {
-  ocudu_assert(cell_cfg.init_bwp.cg_cfg.has_value(), "This function cannot be called if CG is not set");
+  // The cell's SRS resources are whole blocks of srs_cfg.nof_symbols anchored at the last symbol of the slot, so the
+  // region actually occupied is the largest multiple of that length that fits in the configured budget: what is left of
+  // max_nof_symbols below it is too short for another resource and stays free.
+  const srs_builder_params& srs_cfg         = cell_cfg.init_bwp.srs_cfg;
+  const unsigned            srs_res_syms    = static_cast<unsigned>(srs_cfg.nof_symbols);
+  const unsigned            nof_srs_symbols = srs_cfg.srs_type_enabled != srs_type::disabled
+                                                  ? (srs_cfg.max_nof_symbols.value() / srs_res_syms) * srs_res_syms
+                                                  : 0U;
 
-  // Build the full CG configuration from the cell-level defaults. This populates all fields of cg_configuration,
-  // including rrc_configured_ul_grant_cfg, from the cg_builder_params stored in the cell config.
-  // NOTE: the DU cell index is not needed for the CG configuration.
-  cg_configuration default_cg_cfg = config_helpers::make_default_ue_cell_config(cell_cfg, to_du_cell_index(0U))
-                                        .serv_cell_cfg.ul_config.value()
-                                        .init_ul_bwp.cg_cfg.value();
-
-  ocudu_assert(default_cg_cfg.rrc_configured_ul_grant_cfg.has_value(),
-               "rrc_configured_ul_grant must be set for a Type 1 CG");
-
-  // Compute PUSCH symbols to avoid overlapping with SRS.
-  const ofdm_symbol_range non_srs_symbols =
-      cell_cfg.init_bwp.srs_cfg.srs_type_enabled != srs_type::disabled
-          ? ofdm_symbol_range{0, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP - cell_cfg.init_bwp.srs_cfg.max_nof_symbols.value()}
-          : ofdm_symbol_range{0, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP};
-
-  ocudu_assert(cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value(),
-               "PUSCH Config Common must be configured.");
-  const auto& td_res        = cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.value().pusch_td_alloc_list;
-  unsigned    cg_td_res_idx = 0U;
-  // PUSCH time-domain resources are sorted by increasing k2 first, then by decreasing symbols .stop().
-  for (unsigned n = 0, sz = td_res.size(); n != sz; ++n) {
-    if (td_res[n].symbols.stop() <= non_srs_symbols.stop()) {
-      cg_td_res_idx = n;
-      break;
-    }
-  }
-
-  // Set Beta_offset for UCI-on-CG.
-  if (cell_cfg.init_bwp.cg_cfg->uci_beta_offsets.has_value()) {
-    default_cg_cfg.uci_on_pusch_cfg.beta_offsets_cfg.emplace(cell_cfg.init_bwp.cg_cfg->uci_beta_offsets.value());
-  }
-
-  default_cg_cfg.rrc_configured_ul_grant_cfg.value().time_domain_allocation = cg_td_res_idx;
-
-  return default_cg_cfg;
+  return NOF_OFDM_SYM_PER_SLOT_NORMAL_CP - nof_srs_symbols;
 }
 
-unsigned config_helpers::compute_nof_cg_prbs_per_ue(const ran_cell_config& cell_cfg, const cg_configuration& cg_cfg)
+bool config_helpers::is_cg_pusch_td_res_usable(const pusch_time_domain_resource_allocation& td,
+                                               unsigned                                     last_non_srs_symbol)
+{
+  // The CG scheduler emits a single PUSCH per occasion, so a row asking for slot repetitions cannot be used.
+  return td.symbols.stop() <= last_non_srs_symbol and td.nof_repetitions.value_or(1) == 1;
+}
+
+std::optional<unsigned> config_helpers::find_cg_pusch_td_res_idx(const ran_cell_config& cell_cfg)
 {
   ocudu_assert(cell_cfg.init_bwp.cg_cfg.has_value(), "This function cannot be called if CG is not set");
-  ocudu_assert(cg_cfg.rrc_configured_ul_grant_cfg.has_value(), "rrc_configured_ul_grant must be set for a Type 1 CG");
+  ocudu_assert(cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value(),
+               "PUSCH Config Common must be configured.");
+
+  // The list is sorted by increasing k2 first, then by decreasing \c symbols.stop(), so the first qualifying entry is
+  // the one with both the lowest k2 and the most symbols among those that avoid the SRS.
+
+  // Symbols left free by the SRS, which sits at the end of the slot.
+  const unsigned last_non_srs_symbol = compute_last_non_srs_symbol(cell_cfg);
+
+  // PUSCH time-domain resources are sorted by increasing k2 first, then by decreasing \c symbols.stop(), so the first
+  // qualifying entry is the one with both the lowest k2 and the most symbols among those that avoid the SRS.
+  const auto& td_res = cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common.value().pusch_td_alloc_list;
+  for (unsigned n = 0, sz = td_res.size(); n != sz; ++n) {
+    if (is_cg_pusch_td_res_usable(td_res[n], last_non_srs_symbol)) {
+      return n;
+    }
+  }
+  return std::nullopt;
+}
+
+unsigned config_helpers::compute_nof_cg_prbs_per_ue(const ran_cell_config& cell_cfg, const cell_cg_rrm_config& cg_cfg)
+{
+  ocudu_assert(cell_cfg.init_bwp.cg_cfg.has_value(), "This function cannot be called if CG is not set");
 
   const auto& pusch_td_list = cell_cfg.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list;
-  const pusch_time_domain_resource_allocation& pusch_td_cfg =
-      pusch_td_list[cg_cfg.rrc_configured_ul_grant_cfg.value().time_domain_allocation];
+
+  unsigned cg_td_res_idx = 0U;
+  if (not cell_cfg.init_bwp.cg_cfg.value().is_type2()) {
+    ocudu_assert(cg_cfg.type1.has_value(), "The grant must be set for a Type 1 CG");
+    cg_td_res_idx = cg_cfg.type1->time_domain_allocation;
+  } else {
+    // For type2 CG, the TD allocation is not defined yet at this point; the scheduler will choose the symbols that do
+    // not collide with SRS. In the following, we proceed under that assumption, which the cell configuration validator
+    // guarantees by rejecting a cell in which no PUSCH time domain resource avoids the SRS symbols.
+    const std::optional<unsigned> non_srs_td_res_idx = config_helpers::find_cg_pusch_td_res_idx(cell_cfg);
+    ocudu_assert(non_srs_td_res_idx.has_value(),
+                 "No PUSCH time domain resource of the cell avoids the SRS symbols, so no CG PUSCH can be scheduled");
+    cg_td_res_idx = non_srs_td_res_idx.value_or(0U);
+  }
+
+  const pusch_time_domain_resource_allocation& pusch_td_cfg = pusch_td_list[cg_td_res_idx];
 
   static constexpr unsigned nof_layers             = 1;
-  static constexpr bool     are_both_cws_enabled   = false;
+  constexpr bool            use_transform_precoder = false;
   const dmrs_information    dmrs                   = make_dmrs_info_dedicated(pusch_td_cfg,
                                                          cell_cfg.pci,
                                                          cell_cfg.dmrs_typeA_pos,
-                                                         cg_cfg.cg_dmrs_cfg,
-                                                         nof_layers,
-                                                         cell_cfg.ul_carrier.nof_ant,
-                                                         are_both_cws_enabled);
+                                                         CG_DMRS_ADD_POS,
+                                                         CG_DMRS_MAX_LEN,
+                                                         use_transform_precoder,
+                                                         get_su_pusch_dmrs_ports(nof_layers));
   const unsigned            nof_dmrs_prb           = calculate_nof_dmrs_per_rb(dmrs);
-  constexpr bool            use_transform_precoder = false;
   // TODO: Import p_pi2bpsk_present from PUSCH Config once it will have been added there.
   constexpr bool            tp_pi2bpsk_present = false;
   const sch_mcs_description mcs_info =
-      pusch_mcs_get_config(cg_cfg.mcs_table,
-                           sch_mcs_index{cg_cfg.rrc_configured_ul_grant_cfg.value().mcs},
+      pusch_mcs_get_config(CG_MCS_TABLE,
+                           sch_mcs_index{static_cast<uint8_t>(cell_cfg.init_bwp.cg_cfg.value().mcs)},
                            use_transform_precoder,
                            tp_pi2bpsk_present);
 
@@ -537,4 +595,93 @@ unsigned config_helpers::compute_nof_cg_prbs_per_ue(const ran_cell_config& cell_
                                              cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.crbs.length());
 
   return prbs_tbs.nof_prbs;
+}
+
+std::vector<crb_interval> config_helpers::compute_cg_type2_freq_resources(const ran_cell_config& cell_cfg,
+                                                                          unsigned               nof_cg_rbs_per_ue)
+{
+  ocudu_assert(cell_cfg.init_bwp.cg_cfg.has_value(), "This function cannot be called if CG is not set");
+
+  // PUCCH occupies a block of CRBs at each edge of the UL BWP; the CG resources go in the gap in between.
+  const crb_bitmap pucch_crbs          = compute_pucch_crbs(cell_cfg);
+  const int        low_edge_last_crb   = pucch_crbs.find_highest(0, pucch_crbs.size() / 2, true);
+  const int        high_edge_first_crb = pucch_crbs.find_lowest(pucch_crbs.size() / 2, pucch_crbs.size(), true);
+  ocudu_assert(low_edge_last_crb >= 0 and high_edge_first_crb >= 0,
+               "PUCCH is expected to occupy both edges of the UL BWP");
+  ocudu_assert(high_edge_first_crb - low_edge_last_crb > 1, "No free PRBs for allocation that is not PUCCH");
+  const unsigned nof_non_pucch_crbs = high_edge_first_crb - low_edge_last_crb - 1;
+
+  // Calculate the RBs per CG resource and the number of CG resources that fit in the CG band.
+  ocudu_assert(nof_cg_rbs_per_ue > 0, "The number of PRBs required per CG UE must be positive");
+  if (nof_cg_rbs_per_ue == 0) {
+    return {};
+  }
+  // Cap this the maximum number of CG resources per slot to MAX_CG_PUSCH_PDUS_PER_SLOT.
+  const unsigned nof_cg_res = std::min<unsigned>(
+      std::min(cell_cfg.init_bwp.cg_cfg->max_nof_cell_cg_rbs, nof_non_pucch_crbs) / nof_cg_rbs_per_ue,
+      MAX_CG_PUSCH_PDUS_PER_SLOT);
+
+  // Only considers the lower part of the spectrum, as we allocate CG resources on that side.
+  std::vector<crb_interval> cg_crbs;
+  cg_crbs.reserve(nof_cg_res);
+  const unsigned bwp_crb_start = cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.crbs.start();
+  unsigned       cg_crb_start  = static_cast<unsigned>(low_edge_last_crb) + 1;
+  for (unsigned n = 0; n != nof_cg_res; ++n) {
+    cg_crbs.push_back({cg_crb_start + bwp_crb_start, cg_crb_start + nof_cg_rbs_per_ue + bwp_crb_start});
+    cg_crb_start += nof_cg_rbs_per_ue;
+  }
+
+  return cg_crbs;
+}
+
+std::vector<unsigned> config_helpers::compute_cg_usable_slot_offsets(const ran_cell_config& cell_cfg)
+{
+  ocudu_assert(cell_cfg.init_bwp.cg_cfg.has_value(), "Configured Grant must be configured");
+
+  // Computes the PRACH periodicity, in slots.
+  const auto                                ul_scs = cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.scs;
+  const prach_helper::preamble_slot_mapping td_mapper(
+      cell_cfg.dl_carrier.band,
+      ul_scs,
+      cell_cfg.ul_cfg_common.init_ul_bwp.rach_cfg_common.value().rach_cfg_generic.prach_config_index);
+
+  const unsigned prach_period_sl =
+      get_nof_slots_per_subframe(ul_scs) * static_cast<unsigned>(NOF_SUBFRAMES_PER_FRAME) * td_mapper.sfn_period();
+  ocudu_assert(prach_period_sl > 0, "PRACH opportunities period must be positive");
+
+  const auto cg_period_sl = static_cast<unsigned>(cell_cfg.init_bwp.cg_cfg.value().periodicity);
+
+  // A CG offset recurs every CG period, and each of its occurrences falls at a different point of the TDD and PRACH
+  // patterns. Both patterns realign with the CG period after the LCM of the three, so the occurrences within that
+  // window are all the distinct slots the offset will ever land on.
+  // NOTE: the CG period is not necessarily a multiple of the TDD period (e.g. sl16 against a 10-slot TDD period), so
+  // the TDD condition has to be evaluated on every occurrence of the offset and not just on the first one.
+  const unsigned tdd_period_sl  = cell_cfg.tdd_cfg.has_value() ? nof_slots_per_tdd_period(cell_cfg.tdd_cfg.value()) : 1;
+  const unsigned fold_period_sl = std::lcm(std::lcm(prach_period_sl, cg_period_sl), tdd_period_sl);
+
+  // An occurrence is usable if it is a full-UL slot and carries no PRACH occasion.
+  // NOTE: is_tdd_full_ul_slot() wraps the slot index around the TDD period on its own.
+  auto is_usable_occurrence = [&](unsigned n) {
+    if (cell_cfg.tdd_cfg.has_value() and not is_tdd_full_ul_slot(cell_cfg.tdd_cfg.value(), n)) {
+      return false;
+    }
+    return not td_mapper.has_prach_occasion(slot_point(ul_scs, n % prach_period_sl));
+  };
+
+  std::vector<unsigned> offsets;
+  offsets.reserve(cg_period_sl);
+  for (unsigned offset = 0; offset != cg_period_sl; ++offset) {
+    bool usable = true;
+    for (unsigned n = offset; n < fold_period_sl; n += cg_period_sl) {
+      if (not is_usable_occurrence(n)) {
+        usable = false;
+        break;
+      }
+    }
+    if (usable) {
+      offsets.push_back(offset);
+    }
+  }
+
+  return offsets;
 }

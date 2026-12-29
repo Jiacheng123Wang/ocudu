@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -59,11 +60,13 @@ public:
 /// Mocking class of the surrounding layers invoked by the PDCP.
 class pdcp_tx_test_frame : public pdcp_rx_status_provider,
                            public pdcp_tx_lower_notifier,
-                           public pdcp_tx_upper_control_notifier
+                           public pdcp_tx_upper_control_notifier,
+                           public pdcp_tx_forward_notifier
 {
 public:
   std::queue<byte_buffer> pdu_queue;
   std::queue<byte_buffer> retx_queue;
+  std::queue<byte_buffer> forwarding_queue;
   uint32_t                nof_max_count_reached = 0;
   uint32_t                nof_protocol_failure  = 0;
   uint32_t                nof_resume_required   = 0;
@@ -104,7 +107,12 @@ public:
       pdu_queue.push(std::move(pdu));
     }
   }
+
+  void on_new_pdu(byte_buffer pdu, std::optional<uint32_t> pdcp_sn) override { forwarding_queue.push(std::move(pdu)); }
+
   void on_discard_pdu(uint32_t pdcp_sn) final { sdu_discard_queue.push(pdcp_sn); }
+
+  void on_forwarding_stopped() override {}
 };
 
 /// Fixture class for PDCP tests
@@ -192,7 +200,13 @@ protected:
                                                *pdcp_rohc_factory,
                                                *metrics_agg);
     pdcp_tx->set_status_provider(&test_frame);
-    pdcp_tx->handle_desired_buffer_size_notification(20 * (1 << 20)); // 20 MBi in RLC buffer
+  }
+
+  /// \brief Trigger desired buffer size notification.
+  /// \param desired_bs Desired buffer size notification (default: 20 MBi in RLC buffer).
+  void trigger_desired_buffer_size_notification(uint32_t desired_bs = 20 * (1 << 20))
+  {
+    pdcp_tx->handle_desired_buffer_size_notification(desired_bs);
   }
 
   /// \brief Gets expected PDU based on the COUNT being tested

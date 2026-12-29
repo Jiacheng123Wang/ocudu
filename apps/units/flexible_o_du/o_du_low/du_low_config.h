@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -232,6 +233,23 @@ struct du_low_unit_expert_upper_phy_config {
   bool enable_phy_tap = false;
   /// PHY tap plugin arguments.
   std::string phy_tap_arguments;
+  /// \brief FFT implementation type used by the physical layer.
+  ///
+  /// Selects an FFT from a list of supported implementations. If set to auto, the physical layer selects the FFT type
+  /// from the available options based on a predetermined order. It applies to the upper physical layer and to the
+  /// lower physical layer of the SDR radio unit, if selected.
+  ///
+  /// Use one of these options:
+  /// - \c auto: The fastest implementation, based on a pre-determined order.
+  /// - \c hwy: Google Highway, with the best architecture that the CPU supports;
+  /// - \c hwy:<arch>: Google Highway, with the given architecture;
+  /// - \c fftw: FFTW, with a profile based on the build type and options;
+  /// - \c fftw_fast: FFTW, with an optimal profile that takes longer to load;
+  /// - \c fftw_slow: FFTW, with a suboptimal profile that loads faster;
+  /// - \c fftz: AOCL-FFTZ; or
+  /// - \c generic: generic DFT, it does not support all DFT sizes.
+  /// \warning An error is thrown if the chosen FFT type does not exist, or if the implementation is not available.
+  std::string dft_processor_type = "auto";
 };
 
 /// DU low receive symbols print trigger configuration.
@@ -257,6 +275,24 @@ struct du_low_unit_rx_symbol_trigger_config {
   /// Saves the uplink resource grid in the file when a PUSCH transmission in a slot required more decoder iterations
   /// than the given threshold. Set to infinity for disabling this trigger.
   float pusch_threshold_iter = std::numeric_limits<float>::infinity();
+  /// \brief UL resource grid print trigger: save the uplink grid when a PUCCH message is not received successfully.
+  ///
+  /// Set to true for saving the uplink resource grid when the UCI of a PUCCH transmission carrying HARQ-ACK or CSI
+  /// bits is invalid, that is, when the CRC check fails (Formats 2, 3 and 4) or when no transmission is detected
+  /// (Formats 0 and 1). Occasions carrying only SR are ignored.
+  bool pucch_on_ko = false;
+  /// \brief UL resource grid print trigger: save the uplink grid when the measured SINR in a PUCCH message is below
+  /// the threshold.
+  ///
+  /// Saves the uplink resource grid in the file when a PUCCH transmission is received successfully and its SINR is
+  /// below the given threshold. Set to minus infinity for disabling this trigger.
+  float pucch_threshold_sinr_dB = -std::numeric_limits<float>::infinity();
+  /// \brief UL resource grid print trigger: save the uplink grid when the measured RSRP in an SRS message is above the
+  /// threshold.
+  ///
+  /// Saves the uplink resource grid in the file when the slot contains SRS and the measured SRS RSRP is above the given
+  /// threshold. Set to infinity for disabling this trigger.
+  float srs_threshold_rsrp_dB = std::numeric_limits<float>::infinity();
 };
 
 /// DU low receive symbols printer configuration.
@@ -323,6 +359,9 @@ struct du_low_unit_expert_threads_config {
   /// Maximum number of threads that can concurrently process Physical Uplink Shared Channel (PUSCH) and Sounding
   /// Reference Signals (SRS). Set to \c concurrency_unlimited for no limitation, or to \c concurrency_auto to derive it
   /// from the cell bandwidth, number of cells and maximum number of layers.
+  ///
+  /// The \c concurrency_auto value does not depend on the number of main pool threads. If the resulting limit is lower
+  /// than the number of main pool threads, PUSCH and SRS processing does not use all of them.
   unsigned max_pusch_and_srs_concurrency = concurrency_auto;
   /// \brief Maximum concurrency level for PDSCH processing.
   ///
@@ -403,6 +442,17 @@ struct du_low_unit_hal_config {
   std::optional<bbdev_appconfig> bbdev_hwacc;
 };
 
+/// CUDA configuration of the DU low.
+struct du_low_unit_cuda_config {
+  /// \brief PRACH detection acceleration mode.
+  ///
+  /// Use one of these options:
+  /// - \c auto: offload the detection to an NVIDIA GPU when the build and the host provide one, or
+  /// - \c enabled: offload the detection and refuse to start when no GPU is available, or
+  /// - \c disabled: detect on the CPU side.
+  std::string prach_acceleration_mode = "auto";
+};
+
 /// Metrics configuration of the DU low.
 struct du_low_unit_metrics_config {
   app_helpers::metrics_config common_metrics_cfg;
@@ -432,6 +482,12 @@ struct du_low_unit_config {
   du_low_unit_expert_execution_config expert_execution_cfg;
   /// HAL configuration.
   std::optional<du_low_unit_hal_config> hal_config;
+  /// \brief CUDA configuration.
+  ///
+  /// Holds no value where the configuration carries no \c cuda section. The acceleration then
+  /// runs on the default of \ref du_low_unit_cuda_config::prach_acceleration_mode, as it does for
+  /// a \c cuda section that sets nothing.
+  std::optional<du_low_unit_cuda_config> cuda_cfg;
   /// Metrics configuration.
   du_low_unit_metrics_config metrics_cfg;
   /// Power calibration factors.

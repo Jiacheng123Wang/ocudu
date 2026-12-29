@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -28,7 +29,7 @@ void scheduler_time_rr::compute_ue_ul_priorities(slot_point               pdcch_
   }
 }
 
-void scheduler_time_rr::save_dl_newtx_grants(span<const dl_msg_alloc> dl_grants)
+void scheduler_time_rr::save_dl_newtx_grants(pdu_span<dl_msg_alloc> dl_grants)
 {
   if (dl_grants.empty()) {
     return;
@@ -36,12 +37,16 @@ void scheduler_time_rr::save_dl_newtx_grants(span<const dl_msg_alloc> dl_grants)
 
   // Mark the count for the allocated UEs.
   for (const auto& grant : dl_grants) {
+    if (grant.pdsch_cfg.rnti == rnti_t::INVALID_RNTI) {
+      // The grant was cancelled.
+      continue;
+    }
     ue_last_dl_alloc_count[grant.context.ue_index] = dl_alloc_count;
   }
   ++dl_alloc_count;
 }
 
-void scheduler_time_rr::save_ul_newtx_grants(span<const ul_sched_info> ul_grants)
+void scheduler_time_rr::save_ul_newtx_grants(pdu_span<ul_sched_info> ul_grants)
 {
   if (ul_grants.empty()) {
     return;
@@ -49,6 +54,10 @@ void scheduler_time_rr::save_ul_newtx_grants(span<const ul_sched_info> ul_grants
 
   // Mark the count for the allocated UEs.
   for (const auto& grant : ul_grants) {
+    if (grant.pusch_cfg.rnti == rnti_t::INVALID_RNTI) {
+      // The grant was cancelled.
+      continue;
+    }
     ue_last_ul_alloc_count[grant.context.ue_index] = ul_alloc_count;
   }
   ++ul_alloc_count;

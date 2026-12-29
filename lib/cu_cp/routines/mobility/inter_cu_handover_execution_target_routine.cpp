@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -68,8 +69,14 @@ void inter_cu_handover_execution_target_routine::operator()(coro_context<async_t
   }
 
   if (!completed_events[1]) {
-    logger.warning(
-        "ue={}: \"{}\" failed. Cause: Failed to receive RRC Reconfiguration Complete", ue->get_ue_index(), name());
+    if (reconf_result.error() == protocol_transaction_failure::timeout) {
+      logger.warning("ue={}: \"{}\" failed. Cause: RRC Reconfiguration Complete not received within {}ms",
+                     ue->get_ue_index(),
+                     name(),
+                     reconf_timeout.count());
+    } else {
+      logger.info("ue={}: \"{}\" cancelled", ue->get_ue_index(), name());
+    }
     CORO_EARLY_RETURN();
   }
 
@@ -95,7 +102,8 @@ void inter_cu_handover_execution_target_routine::operator()(coro_context<async_t
 
     // Send Path Switch Request from here.
     CORO_AWAIT_VALUE(path_switch_response,
-                     ngap.get_ngap_control_message_handler().handle_path_switch_request_required(path_switch_request));
+                     ngap.get_ngap_control_message_handler().handle_path_switch_request_required(
+                         path_switch_request, xnap_ho_target_execution_ctxt->guami));
     if (std::holds_alternative<cu_cp_path_switch_request_failure>(path_switch_response)) {
       logger.warning("ue={}: \"{}\" failed. Cause: Path Switch Request rejected by AMF", ue->get_ue_index(), name());
       // Request UE release on path switch failure.
@@ -174,7 +182,7 @@ std::vector<async_task<bool>> inter_cu_handover_execution_target_routine::build_
     CORO_BEGIN(task_ctx);
     CORO_AWAIT_VALUE(reconf_result,
                      ue->get_rrc_ue()->handle_handover_reconfiguration_complete_expected(0, reconf_timeout));
-    CORO_RETURN(reconf_result);
+    CORO_RETURN(reconf_result.has_value());
   }));
   return pending_events;
 }
@@ -187,6 +195,13 @@ void inter_cu_handover_execution_target_routine::fill_e1ap_bearer_context_modifi
   ng_request.emplace();
   slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_res_to_modify_item>& pdu_sessions =
       ng_request->pdu_session_res_to_modify_list;
+  if (ue->get_ue_context().inter_gnb_handover_full_config) {
+    // With full configuration, the PDCP SN and HFN of the DRBs start from 0 (TS 38.300 section 9.2.3.2.2).
+    logger.info("ue={}: Ignoring {} Status Transfer. Cause: The handover uses full configuration",
+                ue->get_ue_index(),
+                is_xn_handover() ? "SN" : "DL RAN");
+    return;
+  }
   for (const cu_cp_drbs_subject_to_status_transfer_item& ngap_drb : sn_status->drbs_subject_to_status_transfer_list) {
     // TS 38.423 Section 8.2.2.1 (Xn SN Status Transfer) / TS 38.413 Sections 8.4.6-8.4.7 (NGAP Uplink/Downlink RAN
     // Status Transfer): the list reflects the source's DRB configuration and is not guaranteed to be a subset of
@@ -227,10 +242,6 @@ void inter_cu_handover_execution_target_routine::fill_e1ap_bearer_context_modifi
 
     drb_item.pdcp_sn_status_info->pdcp_status_transfer_dl.hfn     = ngap_drb.drb_status_dl.dl_count.hfn;
     drb_item.pdcp_sn_status_info->pdcp_status_transfer_dl.pdcp_sn = ngap_drb.drb_status_dl.dl_count.sn;
-
-    drb_item.pdcp_cfg.emplace();
-    fill_e1ap_drb_pdcp_config(*drb_item.pdcp_cfg, drb_ctx.pdcp_cfg);
-    drb_item.pdcp_cfg->pdcp_reest = true;
 
     ps_item.drb_to_modify_list_ng_ran.emplace(drb_item.drb_id, drb_item);
   }

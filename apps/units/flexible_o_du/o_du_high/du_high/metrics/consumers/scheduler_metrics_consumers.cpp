@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -194,7 +195,7 @@ void scheduler_cell_metrics_consumer_log::handle_metric(const scheduler_metrics_
     // log cell-wide metrics
     fmt::format_to(
         std::back_inserter(buffer),
-        "Scheduler cell pci={} metrics:"
+        "Scheduler cell pci={} nci={:#x} metrics:"
         " total_dl_brate={}bps total_ul_brate={}bps nof_prbs={} nof_dl_slots={} nof_ul_slots={} "
         "total_prach_preambles={} "
         "two_step_prachs_detected={} "
@@ -202,10 +203,12 @@ void scheduler_cell_metrics_consumer_log::handle_metric(const scheduler_metrics_
         "failed_dl_pdcch={} failed_common_dl_pdcch={} failed_ul_pdcch={} failed_common_ul_pdcch={} failed_uci={} "
         "failed_fallback_uci_allocs={} "
         "nof_ues={} mean_latency={}usec max_latency={}usec max_latency_slot={} "
-        "latency_hist=[{}] msg3_ok={} msg3_nok={} conres_timer_expired={} conres_ce_never_acked={} late_dl_harqs={} "
+        "latency_hist=[{}] msg3_ok={} msg3_nok={} msg3_dtx={} conres_timer_expired={} conres_ce_never_acked={} "
+        "late_dl_harqs={} "
         "late_ul_harqs={} "
         "pucch_tot_rb_usage_avg={:.3}",
         cell.pci,
+        cell.nci,
         float_to_eng_string(sum_dl_bitrate_kbps * 1e3, 2, false),
         float_to_eng_string(sum_ul_bitrate_kbps * 1e3, 2, false),
         cell.nof_prbs,
@@ -231,6 +234,7 @@ void scheduler_cell_metrics_consumer_log::handle_metric(const scheduler_metrics_
         fmt::join(cell.latency_histogram.begin(), cell.latency_histogram.end(), ", "),
         cell.nof_msg3_ok,
         cell.nof_msg3_nok,
+        cell.nof_msg3_dtx,
         cell.nof_conres_timer_expired,
         cell.nof_conres_ce_never_acked,
         cell.nof_failed_pdsch_allocs_late_harqs,

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,8 +7,10 @@
 
 #include "ngap_asn1_utils.h"
 #include "ocudu/asn1/ngap/ngap_ies.h"
+#include "ocudu/ngap/ngap_context.h"
 #include "ocudu/ngap/ngap_handover.h"
 #include "ocudu/ngap/ngap_pdu_session.h"
+#include "ocudu/ngap/ngap_setup.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/cause/ngap_cause.h"
 #include "ocudu/ran/cu_cp_location_reporting_types.h"
@@ -29,7 +32,7 @@ byte_buffer pack_into_pdu(const T& msg, const char* context_name = nullptr)
   context_name = context_name == nullptr ? __FUNCTION__ : context_name;
   byte_buffer   pdu{};
   asn1::bit_ref bref{pdu};
-  if (msg.pack(bref) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
+  if (asn1::pack(bref, msg) == asn1::OCUDUASN_ERROR_ENCODE_FAIL) {
     ocudulog::fetch_basic_logger("NGAP").error("Failed to pack message in {} - discarding it", context_name);
     pdu.clear();
   }
@@ -163,7 +166,8 @@ inline ngap_cause_t asn1_to_cause(asn1::ngap::cause_c asn1_cause)
       cause = static_cast<ngap_cause_misc_t>(asn1_cause.misc().value);
       break;
     default:
-      report_fatal_error("Cannot convert NGAP ASN.1 cause {} to common type", fmt::underlying(asn1_cause.type().value));
+      // The ASN.1 defines no Cause extension. Use the unspecified cause for an unknown extension.
+      cause = ngap_cause_misc_t::unspecified;
   }
 
   return cause;
@@ -336,7 +340,7 @@ inline bool pdu_session_res_setup_response_item_to_asn1(template_asn1_item&     
   if (!asn1_resp.pdu_session_res_setup_resp_transfer.resize(pdu.length())) {
     return false;
   }
-  std::copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_setup_resp_transfer.begin());
+  copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_setup_resp_transfer.begin());
 
   return true;
 }
@@ -383,7 +387,7 @@ inline bool pdu_session_res_modify_response_item_to_asn1(template_asn1_item& asn
   if (!asn1_resp.pdu_session_res_modify_resp_transfer.resize(pdu.length())) {
     return false;
   }
-  std::copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_modify_resp_transfer.begin());
+  copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_modify_resp_transfer.begin());
 
   return true;
 }
@@ -407,7 +411,7 @@ inline bool pdu_session_res_failed_to_modify_item_to_asn1(template_asn1_item& as
   if (!asn1_resp.pdu_session_res_modify_unsuccessful_transfer.resize(pdu.length())) {
     return false;
   }
-  std::copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_modify_unsuccessful_transfer.begin());
+  copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_modify_unsuccessful_transfer.begin());
 
   return true;
 }
@@ -433,7 +437,7 @@ inline bool pdu_session_res_setup_failed_item_to_asn1(template_asn1_item&       
   if (!asn1_resp.pdu_session_res_setup_unsuccessful_transfer.resize(pdu.length())) {
     return false;
   }
-  std::copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_setup_unsuccessful_transfer.begin());
+  copy(pdu.begin(), pdu.end(), asn1_resp.pdu_session_res_setup_unsuccessful_transfer.begin());
 
   return true;
 }
@@ -456,6 +460,70 @@ inline expected<guami_t, std::string> asn1_to_guami(const asn1::ngap::guami_s& a
   guami.amf_pointer   = asn1_guami.amf_pointer.to_number();
 
   return guami;
+}
+
+/// \brief Converts an ASN.1 overload action to the common type.
+/// \param[in] asn1_action The ASN.1 overload action.
+/// \return The overload action, or std::nullopt if the value is unknown.
+inline std::optional<ngap_overload_action_t> asn1_to_overload_action(const asn1::ngap::overload_action_e& asn1_action)
+{
+  switch (asn1_action.value) {
+    case asn1::ngap::overload_action_opts::reject_non_emergency_mo_dt:
+      return ngap_overload_action_t::reject_non_emergency_mo_data;
+    case asn1::ngap::overload_action_opts::reject_rrc_cr_sig:
+      return ngap_overload_action_t::reject_signalling;
+    case asn1::ngap::overload_action_opts::permit_emergency_sessions_and_mobile_terminated_services_only:
+      return ngap_overload_action_t::only_emergency_and_mt;
+    case asn1::ngap::overload_action_opts::permit_high_prio_sessions_and_mobile_terminated_services_only:
+      return ngap_overload_action_t::only_high_priority_and_mt;
+    default:
+      return std::nullopt;
+  }
+}
+
+/// \brief Converts an ASN.1 served GUAMI list to the common type.
+/// \param[in] asn1_list The ASN.1 served GUAMI list, which \c validate_served_guami_list accepted.
+/// \return The served GUAMI list.
+inline std::vector<ngap_served_guami_item> asn1_to_served_guami_list(const asn1::ngap::served_guami_list_l& asn1_list)
+{
+  std::vector<ngap_served_guami_item> list;
+  for (const auto& asn1_item : asn1_list) {
+    ngap_served_guami_item item = {};
+    item.guami                  = asn1_to_guami(asn1_item.guami).value();
+    if (asn1_item.backup_amf_name_present) {
+      item.backup_amf_name = asn1_item.backup_amf_name.to_string();
+    }
+    if (asn1_item.ie_exts_present and asn1_item.ie_exts.guami_type_present) {
+      item.guami_type = asn1_item.ie_exts.guami_type.value == asn1::ngap::guami_type_opts::mapped
+                            ? guami_type_t::mapped
+                            : guami_type_t::native;
+    }
+    list.push_back(item);
+  }
+  return list;
+}
+
+/// \brief Converts an ASN.1 PLMN support list to the common type.
+/// \param[in] asn1_list The ASN.1 PLMN support list, which \c validate_plmn_support_list accepted.
+/// \return The PLMN support list.
+inline std::vector<ngap_plmn_support_item> asn1_to_plmn_support_list(const asn1::ngap::plmn_support_list_l& asn1_list)
+{
+  std::vector<ngap_plmn_support_item> list;
+  for (const auto& asn1_item : asn1_list) {
+    ngap_plmn_support_item item = {};
+    item.plmn_id                = plmn_identity::from_bytes(asn1_item.plmn_id.to_bytes()).value();
+    for (const auto& asn1_slice_support_item : asn1_item.slice_support_list) {
+      slice_support_item_t slice_support_item = {};
+      slice_support_item.s_nssai.sst = slice_service_type{(uint8_t)asn1_slice_support_item.s_nssai.sst.to_number()};
+      if (asn1_slice_support_item.s_nssai.sd_present) {
+        slice_support_item.s_nssai.sd =
+            slice_differentiator::create(asn1_slice_support_item.s_nssai.sd.to_number()).value();
+      }
+      item.slice_support_list.push_back(slice_support_item);
+    }
+    list.push_back(item);
+  }
+  return list;
 }
 
 /// \brief Converts type \c security_indication to an ASN.1 type.
@@ -570,11 +638,17 @@ inline asn1::ngap::s_nssai_s s_nssai_to_asn1(const s_nssai_t& s_nssai)
 
 /// \brief Convert NGAP ASN.1 TAI to common type.
 /// \param[in] asn1_tai The ASN.1 type TAI.
-/// \return The common type TAI.
-inline tai_t ngap_asn1_to_tai(const asn1::ngap::tai_s& asn1_tai)
+/// \return The common type TAI, or an error if the PLMN identity is invalid.
+inline expected<tai_t> ngap_asn1_to_tai(const asn1::ngap::tai_s& asn1_tai)
 {
+  expected<plmn_identity> plmn_id = plmn_identity::from_bytes(asn1_tai.plmn_id.to_bytes());
+  if (!plmn_id.has_value()) {
+    ocudulog::fetch_basic_logger("NGAP").warning("Invalid PLMN ID {} in TAI", asn1_tai.plmn_id.to_string());
+    return make_unexpected(default_error_t{});
+  }
+
   tai_t tai;
-  tai.plmn_id = plmn_identity::from_bytes(asn1_tai.plmn_id.to_bytes()).value();
+  tai.plmn_id = plmn_id.value();
   tai.tac     = asn1_tai.tac.to_number();
 
   return tai;
@@ -602,16 +676,22 @@ inline bool asn1_to_security_context(security::security_context&           sec_c
 
 /// \brief Convert NGAP ASN.1 to \c nr_cell_global_id_t.
 /// \param[in] asn1_nr_cgi The ASN.1 type nr cgi.
-/// \return The common type nr cgi.
-inline nr_cell_global_id_t ngap_asn1_to_nr_cgi(const asn1::ngap::nr_cgi_s& asn1_nr_cgi)
+/// \return The common type nr cgi, or an error if the PLMN identity is invalid.
+inline expected<nr_cell_global_id_t> ngap_asn1_to_nr_cgi(const asn1::ngap::nr_cgi_s& asn1_nr_cgi)
 {
+  expected<plmn_identity> plmn_id = plmn_identity::from_bytes(asn1_nr_cgi.plmn_id.to_bytes());
+  if (!plmn_id.has_value()) {
+    ocudulog::fetch_basic_logger("NGAP").warning("Invalid PLMN ID {} in NR CGI", asn1_nr_cgi.plmn_id.to_string());
+    return make_unexpected(default_error_t{});
+  }
+
   nr_cell_global_id_t nr_cgi;
 
-  // Fill NR cell ID.
+  // Fill NR cell ID. The 36-bit NR cell identity is always valid.
   nr_cgi.nci = nr_cell_identity::create(asn1_nr_cgi.nr_cell_id.to_number()).value();
 
   // Fill PLMN ID.
-  nr_cgi.plmn_id = plmn_identity::from_bytes(asn1_nr_cgi.plmn_id.to_bytes()).value();
+  nr_cgi.plmn_id = plmn_id.value();
 
   return nr_cgi;
 }
@@ -632,7 +712,11 @@ inline asn1::ngap::nr_cgi_s nr_cgi_to_ngap_asn1(const nr_cell_global_id_t& nr_cg
   return asn1_nr_cgi;
 }
 
-inline void asn1_to_source_to_target_transport_container(
+/// \brief Convert NGAP ASN.1 Source NG-RAN Node to Target NG-RAN Node Transparent Container to common type.
+/// \param[out] container     The common type container.
+/// \param[in] asn1_container The ASN.1 container.
+/// \return True on success, false if the container holds unsupported or invalid IEs.
+inline bool asn1_to_source_to_target_transport_container(
     ngap_source_ngran_node_to_target_ngran_node_transparent_container&                container,
     const asn1::ngap::source_ngran_node_to_target_ngran_node_transparent_container_s& asn1_container)
 {
@@ -710,7 +794,15 @@ inline void asn1_to_source_to_target_transport_container(
   }
 
   // Fill target cell ID.
-  container.target_cell_id = ngap_asn1_to_nr_cgi(asn1_container.target_cell_id.nr_cgi());
+  if (asn1_container.target_cell_id.type() != asn1::ngap::ngran_cgi_c::types_opts::nr_cgi) {
+    ocudulog::fetch_basic_logger("NGAP").warning("Unsupported non-NR target cell ID in transparent container");
+    return false;
+  }
+  expected<nr_cell_global_id_t> target_cell_id = ngap_asn1_to_nr_cgi(asn1_container.target_cell_id.nr_cgi());
+  if (!target_cell_id.has_value()) {
+    return false;
+  }
+  container.target_cell_id = target_cell_id.value();
 
   // Fill idx to RFSP.
   if (asn1_container.idx_to_rfsp_present) {
@@ -721,11 +813,22 @@ inline void asn1_to_source_to_target_transport_container(
   for (const auto& asn1_last_item : asn1_container.ue_history_info) {
     ngap_last_visited_cell_item last_item;
 
+    if (asn1_last_item.last_visited_cell_info.type() != asn1::ngap::last_visited_cell_info_c::types_opts::ngran_cell or
+        asn1_last_item.last_visited_cell_info.ngran_cell().global_cell_id.type() !=
+            asn1::ngap::ngran_cgi_c::types_opts::nr_cgi) {
+      ocudulog::fetch_basic_logger("NGAP").debug("Ignoring non-NR cell in UE history information");
+      // TODO: add handling for other types of last visited cells.
+      continue;
+    }
     const auto& asn1_cell_info = asn1_last_item.last_visited_cell_info.ngran_cell();
 
     // Fill last visited cell info.
     // Fill global cell ID.
-    last_item.last_visited_cell_info.global_cell_id = ngap_asn1_to_nr_cgi(asn1_cell_info.global_cell_id.nr_cgi());
+    expected<nr_cell_global_id_t> global_cell_id = ngap_asn1_to_nr_cgi(asn1_cell_info.global_cell_id.nr_cgi());
+    if (!global_cell_id.has_value()) {
+      return false;
+    }
+    last_item.last_visited_cell_info.global_cell_id = global_cell_id.value();
 
     // Fill cell type.
     // Fill cell size.
@@ -763,17 +866,26 @@ inline void asn1_to_source_to_target_transport_container(
 
     container.ue_history_info.push_back(last_item);
   }
+
+  return true;
 }
 
 /// \brief Convert NGAP ASN.1 to \c cu_cp_global_gnb_id.
 /// \param[in] asn1_gnb_id The ASN.1 type global gnb id.
-/// \return The common type global gnb id.
-inline cu_cp_global_gnb_id ngap_asn1_to_global_gnb_id(const asn1::ngap::global_gnb_id_s& asn1_gnb_id)
+/// \return The common type global gnb id, or an error if the PLMN identity is invalid.
+inline expected<cu_cp_global_gnb_id> ngap_asn1_to_global_gnb_id(const asn1::ngap::global_gnb_id_s& asn1_gnb_id)
 {
+  expected<plmn_identity> plmn_id = plmn_identity::from_bytes(asn1_gnb_id.plmn_id.to_bytes());
+  if (!plmn_id.has_value()) {
+    ocudulog::fetch_basic_logger("NGAP").warning("Invalid PLMN ID {} in global gNB ID",
+                                                 asn1_gnb_id.plmn_id.to_string());
+    return make_unexpected(default_error_t{});
+  }
+
   cu_cp_global_gnb_id gnb_id;
 
   // Fill PLMN ID.
-  gnb_id.plmn_id = plmn_identity::from_bytes(asn1_gnb_id.plmn_id.to_bytes()).value();
+  gnb_id.plmn_id = plmn_id.value();
 
   // Fill gNB ID.
   gnb_id.gnb_id.id         = asn1_gnb_id.gnb_id.gnb_id().to_number();
@@ -924,16 +1036,21 @@ inline bool target_to_source_transport_container_to_asn1(byte_buffer& asn1_conta
 
 /// \brief Convert an NGAP ASN.1 Handover Command Transfer to \c cu_cp_data_forwarding_info_from_target_ng_ran_node.
 /// \param[in] asn1_ho_cmd_transfer The ASN.1 Handover Command Transfer (TS 38.413 section 9.3.4.10).
-/// \return The forwarding tunnels the source shall send the data it still holds for the UE to.
-inline cu_cp_data_forwarding_info_from_target_ng_ran_node
+/// \return The forwarding tunnels the source shall send the data it still holds for the UE to, or std::nullopt if a
+/// tunnel cannot be read.
+inline std::optional<cu_cp_data_forwarding_info_from_target_ng_ran_node>
 asn1_to_data_forwarding_info_from_target(const asn1::ngap::ho_cmd_transfer_s& asn1_ho_cmd_transfer)
 {
   cu_cp_data_forwarding_info_from_target_ng_ran_node data_forwarding_info;
 
   // Fill PDU session level DL forwarding UP TNL info.
   if (asn1_ho_cmd_transfer.dl_forwarding_up_tnl_info_present) {
-    data_forwarding_info.pdu_session_level_dl_data_forwarding_info =
+    expected<up_transport_layer_info> tnl_info =
         asn1_to_up_transport_layer_info(asn1_ho_cmd_transfer.dl_forwarding_up_tnl_info);
+    if (not tnl_info.has_value()) {
+      return std::nullopt;
+    }
+    data_forwarding_info.pdu_session_level_dl_data_forwarding_info = tnl_info.value();
   }
 
   // Fill QoS flows to be forwarded over the PDU session level tunnel.
@@ -947,10 +1064,20 @@ asn1_to_data_forwarding_info_from_target(const asn1::ngap::ho_cmd_transfer_s& as
     cu_cp_data_forwarding_resp_drb_item drb_item;
     drb_item.drb_id = uint_to_drb_id(asn1_drb_item.drb_id);
     if (asn1_drb_item.dl_forwarding_up_tnl_info_present) {
-      drb_item.dl_forwarding_up_tnl = asn1_to_up_transport_layer_info(asn1_drb_item.dl_forwarding_up_tnl_info);
+      expected<up_transport_layer_info> tnl_info =
+          asn1_to_up_transport_layer_info(asn1_drb_item.dl_forwarding_up_tnl_info);
+      if (not tnl_info.has_value()) {
+        return std::nullopt;
+      }
+      drb_item.dl_forwarding_up_tnl = tnl_info.value();
     }
     if (asn1_drb_item.ul_forwarding_up_tnl_info_present) {
-      drb_item.ul_forwarding_up_tnl = asn1_to_up_transport_layer_info(asn1_drb_item.ul_forwarding_up_tnl_info);
+      expected<up_transport_layer_info> tnl_info =
+          asn1_to_up_transport_layer_info(asn1_drb_item.ul_forwarding_up_tnl_info);
+      if (not tnl_info.has_value()) {
+        return std::nullopt;
+      }
+      drb_item.ul_forwarding_up_tnl = tnl_info.value();
     }
     data_forwarding_info.data_forwarding_resp_drb_item_list.push_back(drb_item);
   }
@@ -1016,6 +1143,17 @@ inline bool asn1_to_pdu_session_type(pdu_session_type_t&                   pdu_s
       return false;
   }
   return true;
+}
+
+/// \brief Convert NGAP ASN1 Redirection for Voice EPS Fallback to common type.
+/// \param[in] asn1_redirection The ASN1 Redirection for Voice EPS Fallback.
+/// \return The common type Redirection for Voice EPS Fallback.
+inline cu_cp_redirection_voice_fallback
+asn1_to_redirection_voice_fallback(const asn1::ngap::redirection_voice_fallback_e& asn1_redirection)
+{
+  return asn1_redirection == asn1::ngap::redirection_voice_fallback_opts::possible
+             ? cu_cp_redirection_voice_fallback::possible
+             : cu_cp_redirection_voice_fallback::not_possible;
 }
 
 /// \brief Convert common type \c pdu_session_type_t to NGAP ASN.1.
@@ -1116,7 +1254,9 @@ asn1_to_periodic_registration_update_timer(uint8_t asn1_periodic_registration_up
   return periodic_registration_update_timer;
 }
 
-inline cu_cp_core_network_assist_info_for_inactive asn1_to_core_network_assist_info_for_inactive(
+/// \brief Convert NGAP ASN.1 Core Network Assistance Information for RRC INACTIVE to common type.
+/// \return The common type assistance information, or an error if a TAI is invalid.
+inline expected<cu_cp_core_network_assist_info_for_inactive> asn1_to_core_network_assist_info_for_inactive(
     const asn1::ngap::core_network_assist_info_for_inactive_s& asn1_cn_assist_info_for_inactive)
 {
   cu_cp_core_network_assist_info_for_inactive cn_assist_info_for_inactive;
@@ -1135,7 +1275,11 @@ inline cu_cp_core_network_assist_info_for_inactive asn1_to_core_network_assist_i
       asn1_cn_assist_info_for_inactive.mico_mode_ind_present &&
       (asn1_cn_assist_info_for_inactive.mico_mode_ind == asn1::ngap::mico_mode_ind_opts::options::true_value);
   for (const auto& tai_list_for_inactive_item : asn1_cn_assist_info_for_inactive.tai_list_for_inactive) {
-    cn_assist_info_for_inactive.tai_list_for_inactive.push_back(ngap_asn1_to_tai(tai_list_for_inactive_item.tai));
+    expected<tai_t> tai = ngap_asn1_to_tai(tai_list_for_inactive_item.tai);
+    if (!tai.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    cn_assist_info_for_inactive.tai_list_for_inactive.push_back(tai.value());
   }
 
   if (asn1_cn_assist_info_for_inactive.ie_exts_present) {
@@ -1182,12 +1326,17 @@ asn1_to_location_reporting_event_type(const asn1::ngap::event_type_e& asn1_repor
 }
 
 /// \brief Convert NGAP ASN1 AreaOfInterest IE to common type.
-inline area_of_interest asn1_to_area_of_interest(const asn1::ngap::area_of_interest_s& asn1_aoi)
+/// \return The common type area of interest, or an error if a TAI, CGI or RAN node ID is invalid.
+inline expected<area_of_interest> asn1_to_area_of_interest(const asn1::ngap::area_of_interest_s& asn1_aoi)
 {
   area_of_interest aoi;
 
   for (const auto& asn1_tai_item : asn1_aoi.area_of_interest_tai_list) {
-    aoi.tai_list.push_back(ngap_asn1_to_tai(asn1_tai_item.tai));
+    expected<tai_t> tai = ngap_asn1_to_tai(asn1_tai_item.tai);
+    if (!tai.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    aoi.tai_list.push_back(tai.value());
   }
 
   for (const auto& asn1_cell_item : asn1_aoi.area_of_interest_cell_list) {
@@ -1196,7 +1345,11 @@ inline area_of_interest asn1_to_area_of_interest(const asn1::ngap::area_of_inter
       // TODO: add handling for other types of CGIs
       continue;
     }
-    aoi.cell_list.push_back(ngap_asn1_to_nr_cgi(asn1_cell_item.ngran_cgi.nr_cgi()));
+    expected<nr_cell_global_id_t> nr_cgi = ngap_asn1_to_nr_cgi(asn1_cell_item.ngran_cgi.nr_cgi());
+    if (!nr_cgi.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    aoi.cell_list.push_back(nr_cgi.value());
   }
 
   for (const auto& asn1_ran_node_item : asn1_aoi.area_of_interest_ran_node_list) {
@@ -1206,14 +1359,20 @@ inline area_of_interest asn1_to_area_of_interest(const asn1::ngap::area_of_inter
       continue;
     }
 
-    aoi.ran_node_list.push_back(ngap_asn1_to_global_gnb_id(asn1_ran_node_item.global_ran_node_id.global_gnb_id()));
+    expected<cu_cp_global_gnb_id> gnb_id =
+        ngap_asn1_to_global_gnb_id(asn1_ran_node_item.global_ran_node_id.global_gnb_id());
+    if (!gnb_id.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    aoi.ran_node_list.push_back(gnb_id.value());
   }
 
   return aoi;
 }
 
 /// \brief Convert NGAP ASN1 LocationReportingRequestType IE to common type.
-inline location_report_request
+/// \return The common type request, or an error if an area of interest is invalid.
+inline expected<location_report_request>
 asn1_to_location_report_request(const asn1::ngap::location_report_request_type_s& asn1_type)
 {
   location_report_request req;
@@ -1226,7 +1385,11 @@ asn1_to_location_report_request(const asn1::ngap::location_report_request_type_s
     for (const auto& asn1_aoi_item : asn1_type.area_of_interest_list) {
       area_of_interest_item aoi_item;
       aoi_item.location_report_ref_id = asn1_aoi_item.location_report_ref_id;
-      aoi_item.aio                    = asn1_to_area_of_interest(asn1_aoi_item.area_of_interest);
+      expected<area_of_interest> aoi  = asn1_to_area_of_interest(asn1_aoi_item.area_of_interest);
+      if (!aoi.has_value()) {
+        return make_unexpected(default_error_t{});
+      }
+      aoi_item.aio = std::move(aoi.value());
       req.area_of_interest_list.push_back(std::move(aoi_item));
     }
   }

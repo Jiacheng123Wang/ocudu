@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "ocudu/ran/slot_pdu_capacity_constants.h"
 #include "ocudu/support/units.h"
 #include <chrono>
+#include <cstddef>
 namespace ocudu {
 
 /// SSB constants.
@@ -53,5 +56,15 @@ constexpr unsigned MAX_MSG3_DELTA = 6;
 
 /// Maximum number of PDSCH time domain resource allocations. See TS 38.331, \c maxNrofDL-Allocations.
 constexpr unsigned MAX_NOF_PDSCH_TD_RESOURCE_ALLOCATIONS = 16;
+
+/// Number of values a RAN slice ID can take.
+constexpr std::size_t MAX_NOF_RAN_SLICE_IDS = 256;
+
+/// [Implementation-defined] Maximum number of periodic SRS PDUs per slot for positioning measurements of UEs that the
+/// cell does not serve.
+constexpr unsigned MAX_SRS_POS_PDUS_PER_SLOT = 8;
+
+/// [Implementation-defined] Maximum number of periodic SRS PDUs per slot for the UEs that the cell serves.
+constexpr unsigned MAX_UE_SRS_PDUS_PER_SLOT = MAX_SRS_PDUS_PER_SLOT - MAX_SRS_POS_PDUS_PER_SLOT;
 
 } // namespace ocudu

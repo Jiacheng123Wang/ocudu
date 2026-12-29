@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -36,7 +37,11 @@ set(SOURCES
         scheduler_impl.cpp
         support/csi_rs_helper.cpp
         srs/srs_allocator_impl.cpp
-        configured_grant/configured_grant_scheduler_impl.cpp)
+        configured_grant/cg_sched_helpers.cpp
+        configured_grant/configured_grant_scheduler_base.cpp
+        configured_grant/configured_grant_type1_sched_impl.cpp
+        configured_grant/configured_grant_type2_sched_impl.cpp
+        configured_grant/cg_type2_resource_manager.cpp)
 
 add_library(ocudu_sched STATIC ${SOURCES}
         $<TARGET_OBJECTS:sched_config_manager>
@@ -44,4 +49,4 @@ add_library(ocudu_sched STATIC ${SOURCES}
         $<TARGET_OBJECTS:common_sched>
         $<TARGET_OBJECTS:sched_ue_context>
         $<TARGET_OBJECTS:ue_sched>)
-target_link_libraries(ocudu_sched ocudu_ran sched_config sched_ue_context sched_support scheduler_logger)
+target_link_libraries(ocudu_sched ocudu_ran sched_config sched_rrm sched_ue_context sched_support scheduler_logger)

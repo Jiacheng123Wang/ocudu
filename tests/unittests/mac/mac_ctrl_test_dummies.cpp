@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -109,9 +110,9 @@ async_task<bool> mac_scheduler_dummy_adapter::handle_ue_creation_request(const m
 async_task<bool>
 mac_scheduler_dummy_adapter::handle_ue_reconfiguration_request(const mac_ue_reconfiguration_request& msg)
 {
-  return launch_async([](coro_context<async_task<bool>>& ctx) {
+  return launch_async([this](coro_context<async_task<bool>>& ctx) {
     CORO_BEGIN(ctx);
-    CORO_RETURN(true);
+    CORO_RETURN(ue_reconf_result);
   });
 }
 

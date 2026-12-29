@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 #include "rrc_ue_test_helpers.h"
 #include "rrc_ue_test_messages.h"
 #include "tests/ocudu_test_requirements.h"
+#include "tests/test_doubles/rrc/rrc_test_messages.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
 #include <gtest/gtest.h>
@@ -35,7 +37,7 @@ TEST_F(rrc_ue_meas_report, when_dummy_meas_report_received_then_conversion_succe
   // Parse UL-CCCH
   asn1::rrc_nr::ul_dcch_msg_s ul_dcch_msg;
   asn1::cbit_ref              bref({meas_report_pdu.begin(), meas_report_pdu.end()});
-  ASSERT_EQ(ul_dcch_msg.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(ul_dcch_msg, bref), asn1::OCUDUASN_SUCCESS);
   ASSERT_EQ(ul_dcch_msg.msg.type().value, asn1::rrc_nr::ul_dcch_msg_type_c::types_opts::c1);
   ASSERT_EQ(ul_dcch_msg.msg.c1().type().value, asn1::rrc_nr::ul_dcch_msg_type_c::c1_c_::types_opts::meas_report);
 
@@ -59,7 +61,7 @@ TEST_F(rrc_ue_meas_report, when_invalid_meas_report_received_then_meas_results_a
   // Parse UL-CCCH
   asn1::rrc_nr::ul_dcch_msg_s ul_dcch_msg;
   asn1::cbit_ref              bref({meas_report_pdu.begin(), meas_report_pdu.end()});
-  ASSERT_EQ(ul_dcch_msg.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(ul_dcch_msg, bref), asn1::OCUDUASN_SUCCESS);
   ASSERT_EQ(ul_dcch_msg.msg.type().value, asn1::rrc_nr::ul_dcch_msg_type_c::types_opts::c1);
   ASSERT_EQ(ul_dcch_msg.msg.c1().type().value, asn1::rrc_nr::ul_dcch_msg_type_c::c1_c_::types_opts::meas_report);
 
@@ -68,6 +70,42 @@ TEST_F(rrc_ue_meas_report, when_invalid_meas_report_received_then_meas_results_a
 
   ASSERT_TRUE(meas_results.meas_result_neigh_cells.has_value() and
               meas_results.meas_result_neigh_cells->meas_result_list_nr.empty());
+}
+
+/// Fixture feeding MeasurementReports to an RRC UE whose AS security is active.
+class rrc_ue_meas_report_forwarding : public rrc_ue_test_helper, public ::testing::Test
+{
+protected:
+  static void SetUpTestSuite() { ocudulog::init(); }
+
+  void SetUp() override
+  {
+    init();
+    receive_setup_request();
+    receive_setup_complete();
+    ASSERT_TRUE(init_security_context());
+  }
+
+  void TearDown() override { ocudulog::flush(); }
+};
+
+TEST_F(rrc_ue_meas_report_forwarding, when_meas_report_received_then_cu_cp_is_notified)
+{
+  rrc_ue->handle_ul_dcch_pdu(srb_id_t::srb1, generate_measurement_report_pdu(), true);
+
+  EXPECT_EQ(rrc_ue_cu_cp_notifier.nof_measurement_reports, 1);
+}
+
+TEST_F(rrc_ue_meas_report_forwarding, when_meas_report_with_future_critical_extension_received_then_it_is_ignored)
+{
+  asn1::rrc_nr::ul_dcch_msg_s msg;
+  msg.msg.set_c1().set_meas_report().crit_exts.set_crit_exts_future();
+
+  rrc_ue->handle_ul_dcch_pdu(srb_id_t::srb1, test_helpers::pack_ul_dcch_msg(msg), true);
+
+  // The MeasurementReport carries no measurement results, and the UE stays.
+  EXPECT_EQ(rrc_ue_cu_cp_notifier.nof_measurement_reports, 0);
+  check_ue_release_not_requested();
 }
 
 // Fixture with a configurable measurement notifier so we can inject a real rrc_meas_cfg.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,6 +10,8 @@
 #include "ue_drx_controller.h"
 #include "ocudu/ran/sch/tbs_calculator.h"
 #include "ocudu/scheduler/scheduler_feedback_handler.h"
+#include "ocudu/scheduler/support/cg_pusch_dtx.h"
+#include <cmath>
 
 using namespace ocudu;
 
@@ -20,6 +23,16 @@ static constexpr unsigned DEFAULT_NOF_DL_HARQS = 8;
 /// nrofHARQ-ProcessesForPUSCH.
 static constexpr unsigned DEFAULT_NOF_UL_HARQS = 16;
 
+/// Gets the maximum number of PDSCH layers the UE is configured with, given by \c maxMIMO-Layers (TS 38.331).
+static unsigned get_max_pdsch_layers(const ue_cell_configuration& ue_cell_cfg)
+{
+  const ue_downlink_bwp_config* ue_dl_bwp = ue_cell_cfg.init_bwp().dl.ue_cfg();
+  if (ue_dl_bwp == nullptr or not ue_dl_bwp->pdsch.max_nof_layers.has_value()) {
+    return pdsch_constants::MAX_NOF_LAYERS;
+  }
+  return *ue_dl_bwp->pdsch.max_nof_layers;
+}
+
 ue_cell::ue_cell(du_ue_index_t                ue_index_,
                  rnti_t                       crnti_val,
                  const ue_cell_configuration& ue_cell_cfg_,
@@ -29,14 +42,13 @@ ue_cell::ue_cell(du_ue_index_t                ue_index_,
                  ocudulog::basic_logger&      logger_) :
   ue_index(ue_index_),
   cell_index(ue_cell_cfg_.cell_cfg_common.cell_index),
-  harqs(
-      cell_harq_pool.add_ue(ue_index,
-                            crnti_val,
-                            ue_cell_cfg_.pdsch_serving_cell_cfg() != nullptr
-                                ? std::min(static_cast<unsigned>(ue_cell_cfg_.pdsch_serving_cell_cfg()->nof_harq_proc),
-                                           static_cast<unsigned>(MAX_NOF_HARQS_NON_NTN))
-                                : DEFAULT_NOF_DL_HARQS,
-                            DEFAULT_NOF_UL_HARQS)),
+  harqs(cell_harq_pool.add_ue(
+      ue_index,
+      crnti_val,
+      ue_cell_cfg_.init_bwp().dl.ue_cfg() != nullptr
+          ? std::min<unsigned>(ue_cell_cfg_.init_bwp().dl.ue_cfg()->pdsch.nof_harqs, MAX_NOF_HARQS_NON_NTN)
+          : DEFAULT_NOF_DL_HARQS,
+      DEFAULT_NOF_UL_HARQS)),
   crnti_(crnti_val),
   cell_cfg(ue_cell_cfg_.cell_cfg_common),
   ue_cfg(&ue_cell_cfg_),
@@ -45,6 +57,7 @@ ue_cell::ue_cell(du_ue_index_t                ue_index_,
   components(std::move(components_)),
   logger(logger_)
 {
+  components.channel_state->set_max_dl_layers(get_max_pdsch_layers(ue_cell_cfg_));
 }
 
 void ue_cell::deactivate()
@@ -63,26 +76,24 @@ void ue_cell::handle_reconfiguration_request(const ue_cell_configuration& ue_cel
   ue_cfg = &ue_cell_cfg;
 
   // Cancel HARQ retxs, given that the UE may have changed some critical params (e.g. MCS tables)
-  harqs.cancel_retxs();
+  cancel_harq_retxs();
 
-  // Reconfigure HARQ entity and increase nof HARQ processes if needed.
-  unsigned new_dl_harqs = ue_cell_cfg.pdsch_serving_cell_cfg() != nullptr
-                              ? static_cast<unsigned>(ue_cell_cfg.pdsch_serving_cell_cfg()->nof_harq_proc)
-                              : harqs.nof_dl_harqs();
-  unsigned new_ul_harqs = ue_cell_cfg.pusch_serving_cell_cfg() != nullptr
-                              ? static_cast<unsigned>(ue_cell_cfg.pusch_serving_cell_cfg()->nof_harq_proc)
-                              : harqs.nof_ul_harqs();
-
-  const auto*    ul_ded = ue_cell_cfg.init_bwp().ul.ded();
-  const unsigned nof_cg_reserved_harq =
-      (ul_ded != nullptr and ul_ded->cg_cfg.has_value()) ? ul_ded->cg_cfg->nof_harq_processes : 0U;
-  harqs.reconfigure(new_dl_harqs,
-                    new_ul_harqs,
-                    ue_cell_cfg.pdsch_serving_cell_cfg()->dl_harq_feedback_disabled,
-                    ue_cell_cfg.pusch_serving_cell_cfg()->ul_harq_mode,
-                    nof_cg_reserved_harq);
+  // Reconfigure HARQ entity and increase nof HARQ processes if needed. A UE without dedicated configuration keeps its
+  // HARQ processes.
+  const ue_downlink_bwp_config* ue_dl = ue_cell_cfg.init_bwp().dl.ue_cfg();
+  const ue_uplink_bwp_config*   ue_ul = ue_cell_cfg.init_bwp().ul.ue_cfg();
+  if (ue_dl != nullptr and ue_ul != nullptr) {
+    const unsigned nof_cg_reserved_harq = ue_cell_cfg.has_cg() ? ue_cell_cfg.cg_cfg().nof_harq_processes : 0U;
+    harqs.reconfigure(ue_dl->pdsch.nof_harqs,
+                      ue_ul->pusch.nof_harqs,
+                      ue_dl->pdsch.harq_feedback_disabled,
+                      ue_ul->pusch.harq_mode,
+                      nof_cg_reserved_harq);
+  }
 
   get_pusch_power_controller().reconfigure(ue_cell_cfg);
+
+  components.channel_state->set_max_dl_layers(get_max_pdsch_layers(ue_cell_cfg));
 }
 
 std::optional<dl_harq_process_handle> ue_cell::handle_dl_ack_info(slot_point                 uci_slot,
@@ -101,6 +112,31 @@ std::optional<dl_harq_process_handle> ue_cell::handle_dl_ack_info(slot_point    
     // HARQ not in a valid state to be ACKed/NACKed.
     h_dl.reset();
     return h_dl;
+  }
+
+  // Only an ACK confirms the UE decoded a Differential Koffset MAC CE. Only an NTN cell signals one, and only the
+  // transport block it went out on settles it, so the scan runs for the few reports in between.
+  if (cell_cfg.ntn_cs_koffset != 0 and shared_ctx.koffset_tracker.has_pending_ce() and
+      carries_differential_koffset_ce(*h_dl)) {
+    if (ack_value == mac_harq_ack_report_status::ack) {
+      shared_ctx.koffset_tracker.handle_ce_acked();
+    } else if (not h_dl->has_pending_retx()) {
+      // No further transmission can carry the value to the UE.
+      logger.info("ue={} rnti={}: Giving up the Differential Koffset in flight. Cause: no transmission of it is left",
+                  ue_index,
+                  rnti());
+      shared_ctx.koffset_tracker.handle_ce_dropped();
+    } else if (ack_value == mac_harq_ack_report_status::nack) {
+      shared_ctx.koffset_tracker.handle_ce_nacked();
+    } else {
+      // TODO: nothing was detected where the HARQ-ACK was expected, so whether the UE decoded the MAC CE is unknown.
+      // A UE that decoded it answers the retransmission at the Koffset it now applies, which is not the one this
+      // scheduler allocates the PUCCH at, so the retransmission settles nothing either. Handle this case.
+      logger.info("ue={} rnti={}: The Differential Koffset in flight stays unsettled. Cause: no HARQ-ACK was "
+                  "detected where the MAC CE expected one",
+                  ue_index,
+                  rnti());
+    }
   }
 
   // In case of NACK/DTX, extend DRX window, if needed. As per TS 38.321, Section 5.7, the drx-HARQ-RTT-TimerDL starts
@@ -122,14 +158,17 @@ std::optional<dl_harq_process_handle> ue_cell::handle_dl_ack_info(slot_point    
   return h_dl;
 }
 
-expected<std::pair<units::bytes, bool>, ue_cell::crc_not_concluded>
-ue_cell::handle_crc_pdu(slot_point pusch_slot, const ul_crc_pdu_indication& crc_pdu)
+expected<ue_cell::crc_outcome, ue_cell::crc_not_concluded> ue_cell::handle_crc_pdu(slot_point pusch_slot,
+                                                                                   const ul_crc_pdu_indication& crc_pdu)
 {
   // Find UL HARQ with matching PUSCH slot.
   std::optional<ul_harq_process_handle> h_ul = harqs.find_ul_harq_waiting_ack(pusch_slot);
   if (not h_ul.has_value() or h_ul->id() != crc_pdu.harq_id) {
-    if (crc_pdu.harq_id == to_harq_id(0) and get_pcell_state().conres_st == ue_conres_state::pending_cfra) {
-      // CFRA UE: the UL HARQ is managed by the RA scheduler; state transition is handled by the event manager.
+    const ue_conres_state conres_st = get_pcell_state().conres_st;
+    if (crc_pdu.harq_id == to_harq_id(0) and
+        (conres_st == ue_conres_state::pending_cfra or conres_st == ue_conres_state::pending_rach_less)) {
+      // CFRA UE, or one that switched to a RACH-less handover with its Msg3 in flight: the UL HARQ is managed by the
+      // RA scheduler; state transition is handled by the event manager.
       return make_unexpected(crc_not_concluded::unattributed);
     }
 
@@ -166,17 +205,27 @@ ue_cell::handle_crc_pdu(slot_point pusch_slot, const ul_crc_pdu_indication& crc_
 
   // HARQ with matching ID and UCI slot was found.
 
-  // With CG, if a CRC KO is found with SINR below threshold, we assume it's a DTX (PUSCH wasn't transmitted).
-  bool pusch_transmitted = true;
-
-  if (h_ul->is_cg() and not combined_crc_success and crc_pdu.ul_sinr_dB.has_value() and
-      crc_pdu.ul_sinr_dB.value() < expert_cfg.cg_pusch_sinr_threshold_dB) {
-    pusch_transmitted = false;
-    return std::make_pair(units::bytes(0U), pusch_transmitted);
+  // With CG, a CRC KO is assumed to be a DTX (PUSCH wasn't transmitted) when the SINR measurement is below
+  // cg_pusch_sinr_threshold_dB, or it is non-finite. A CRC KO carrying no SINR at all is instead taken as a KO.
+  const bool is_cg = h_ul->is_cg();
+  if (is_cg and is_cg_pusch_dtx(combined_crc_success, crc_pdu.ul_sinr_dB, expert_cfg.cg_pusch_sinr_threshold_dB)) {
+    return crc_outcome{.tbs = units::bytes(0U), .pusch_transmitted = false, .is_cg = is_cg};
   }
 
-  // With CG, MCS is fixed, thus we don't want to update OLLA or channel state.
-  if (not h_ul->is_cg()) {
+  // The grants for the first PUSCH of a RACH-less handover precede the arrival of the UE in the cell. A failed one with
+  // a low SINR went unused, so it is a DTX rather than an uplink failure. The HARQ process is kept either way, for the
+  // next grant on it to be a retransmission: the scheduler cannot tell which process carries the first PUSCH of the UE,
+  // and a grant for a new transmission on it would tell the UE that the handover succeeded (TS 38.321, Section 5.4.1)
+  // while its RRCReconfigurationComplete may not be decoded.
+  const bool is_rach_less_ho_grant = h_ul->is_rach_less_ho();
+  if (is_rach_less_ho_grant and
+      is_cg_pusch_dtx(combined_crc_success, crc_pdu.ul_sinr_dB, expert_cfg.cg_pusch_sinr_threshold_dB)) {
+    return crc_outcome{.tbs = units::bytes(0U), .pusch_transmitted = false, .is_cg = is_cg};
+  }
+
+  // With CG, MCS is fixed, thus we don't want to update OLLA or channel state. Neither for the first PUSCH grants of a
+  // RACH-less handover, which use the fixed Msg3 MCS.
+  if (not is_cg and not is_rach_less_ho_grant) {
     // Update link adaptation controller.
     components.ue_mcs_calculator->handle_ul_crc_info(combined_crc_success,
                                                      h_ul->get_grant_params().mcs,
@@ -190,7 +239,7 @@ ue_cell::handle_crc_pdu(slot_point pusch_slot, const ul_crc_pdu_indication& crc_
     }
   }
 
-  return std::make_pair(tbs_ret.value(), pusch_transmitted);
+  return crc_outcome{.tbs = tbs_ret.value(), .pusch_transmitted = true, .is_cg = is_cg};
 }
 
 void ue_cell::handle_srs_channel_matrix(const srs_channel_matrix& channel_matrix)
@@ -207,8 +256,20 @@ void ue_cell::handle_csi_report(const csi_report_data& csi_report)
 
   if (csi_report.valid and csi_report.first_tb_wideband_cqi == csi_report_data::wideband_cqi_type{0}) {
     // CQI==0 means that the UE is out-of-reach. We stop transmissions for this UE until its CQI becomes positive again.
-    harqs.cancel_retxs();
+    cancel_harq_retxs();
   }
+}
+
+void ue_cell::cancel_harq_retxs()
+{
+  // The first-PUSCH grants of a RACH-less handover keep their HARQ process until the UE accessed the cell. Freeing one
+  // would let the next grant use it for a new transmission, which tells the UE that the handover succeeded (TS 38.321,
+  // Section 5.4.1). Its parameters, fixed at the Msg3 MCS with DCI 0_0, do not depend on the reconfiguration or on the
+  // CQI.
+  if (is_pcell() and get_pcell_state().conres_st == ue_conres_state::pending_rach_less) {
+    return;
+  }
+  harqs.cancel_retxs();
 }
 
 template <typename FilterSearchSpace>
@@ -411,9 +472,9 @@ aggregation_level ue_cell::get_aggregation_level(float cqi, const search_space_i
     }
   }
 
-  if (not ss_info.cfg->is_common_search_space() and cfg().csi_meas_cfg() != nullptr) {
-    // NOTE: It is assumed there is atleast one CSI report configured for UE.
-    cqi_table = cfg().csi_meas_cfg()->csi_report_cfg_list.back().cqi_table.value();
+  // The UE reports the CQI with the table that matches the MCS table of its PDSCH.
+  if (not ss_info.cfg->is_common_search_space() and cfg().has_csi_cfg() and ss_info.bwp->dl.ue_cfg() != nullptr) {
+    cqi_table = get_cqi_table(ss_info.bwp->dl.ue_cfg()->pdsch.mcs_table);
   }
 
   // Apply the configured offset to the CQI and make sure it is in the allowed range.
@@ -473,7 +534,7 @@ double ue_cell::get_estimated_dl_rate(const pdsch_config_params& pdsch_cfg, sch_
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pdsch_cfg.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pdsch_cfg.nof_layers,
+                                                            .nof_layers       = pdsch_cfg.nof_layers(),
                                                             .tb_scaling_field = pdsch_cfg.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 
@@ -493,7 +554,7 @@ double ue_cell::get_estimated_ul_rate(const pusch_config_params& pusch_cfg, sch_
                                                             .nof_dmrs_prb     = dmrs_prbs,
                                                             .nof_oh_prb       = pusch_cfg.nof_oh_prb,
                                                             .mcs_descr        = mcs_info,
-                                                            .nof_layers       = pusch_cfg.nof_layers,
+                                                            .nof_layers       = pusch_cfg.nof_layers(),
                                                             .tb_scaling_field = pusch_cfg.tb_scaling_field,
                                                             .n_prb            = nof_prbs});
 

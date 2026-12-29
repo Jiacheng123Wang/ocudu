@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ocudu/phy/generic_functions/dft_processor.h"
-#include "ocudu/phy/generic_functions/dft_processor_ci16.h"
-#include <cstdlib>
-#include <cstring>
 #include <memory>
+#include <string>
 
 namespace ocudu {
 
@@ -81,6 +80,22 @@ create_dft_processor_factory_fftw_fast(bool avoid_wisdom = false, const std::str
 /// \return A valid pointer to a DFT processor factory if FFTW is available. Otherwise, \c nullptr.
 std::shared_ptr<dft_processor_factory> create_dft_processor_factory_fftw();
 
+/// \brief Creates a factory for DFT processors based on Google Highway.
+///
+/// The processors carry out internal computations in single precision floating point, for DFT sizes that factor into 2,
+/// 3 and 5. They round the 16-bit integer output once.
+///
+/// \param[in] arch Architecture of the processors. On x86: avx2 or avx512. On ARM: neon. The name native selects the
+///                 architecture of the project compiler options, and the default, auto, selects the best architecture
+///                 that the CPU supports.
+/// \return A DFT processor factory if the library is built with Google Highway, and the architecture is known and
+/// supported by the CPU. Otherwise, \c nullptr.
+std::shared_ptr<dft_processor_factory> create_dft_processor_factory_hwy(const std::string& arch = "auto");
+
+/// \brief Gets the architectures of the Highway DFT processors that the CPU supports.
+/// \return The architecture names, separated by commas, or an empty string if Highway is not available.
+std::string get_dft_processor_hwy_architectures();
+
 /// \brief The CPU chain, without any platform-specific accelerator: FFTW, then AOCL-FFTZ, then generic.
 ///
 /// This is what every consumer used to get from \ref create_dft_processor_factory. It is kept as its own
@@ -97,30 +112,6 @@ std::shared_ptr<dft_processor_factory> create_dft_processor_factory_cpu();
 /// \return A valid pointer to a DFT processor factory if vDSP is available. Otherwise, \c nullptr.
 std::shared_ptr<dft_processor_factory> create_dft_processor_factory_vdsp();
 
-/// \brief Factory helper that automatically selects the best available DFT processor.
-///
-/// This function attempts to create a concrete @ref dft_processor_factory implementation according to the following
-/// priority list:
-/// 1. Apple vDSP (Accelerate) - APPLE ONLY, and ON BY DEFAULT there (dev doc 6.231): it is 3.7x faster than the
-///    in-tree generic path for the 768-point transform the RX front end runs (3.42 -> 0.92us), and it is the
-///    only path in this tree that reaches Apple's matrix units;
-/// 2. Fastest FFT in the West (FFTW);
-/// 3. AMD Optimized Computing Library FFT for Zen (AOCL-FFTZ); and
-/// 4. Generic DFT which might not support all DFT sizes.
-///
-/// The accelerator can be turned OFF with \c OCUDU_DFT_BACKEND=generic (or forced with \c =vdsp), which is what
-/// lets an A/B arm run on ONE binary - the same contract the fusion knobs follow. On every platform other than
-/// Apple the behaviour is exactly \ref create_dft_processor_factory_cpu, unchanged.
-///
-/// Out of line on purpose: the decision lives in ONE place, and \ref create_dft_processor_factory_backend_name
-/// reads that same place instead of re-deriving it (a banner that disagrees with what was built is worse than
-/// no banner).
-std::shared_ptr<dft_processor_factory> create_dft_processor_factory();
-
-/// \brief Names the implementation \ref create_dft_processor_factory currently selects, for the startup
-/// banner: \c "vdsp" (Apple, the default), \c "generic", \c "fftw" or \c "fftz".
-const char* create_dft_processor_factory_backend_name();
-
 /// \brief Creates a DFT processor factory that prefers the Metal GPU implementation.
 ///
 /// The Metal DFT covers power-of-two sizes up to the kernel's maximum (the OFDM
@@ -130,22 +121,31 @@ const char* create_dft_processor_factory_backend_name();
 /// \return A valid pointer to a DFT processor factory if Metal is available. Otherwise, \c nullptr.
 std::shared_ptr<dft_processor_factory> create_dft_processor_factory_metal();
 
-/// Factory for the Discrete Fourier Transform (DFT) processor for 16-bit complex integer values.
-class dft_processor_ci16_factory
-{
-public:
-  /// Default destructor.
-  virtual ~dft_processor_ci16_factory() = default;
-
-  /// \brief Creates a DFT processor.
-  /// \param[in] config Configuration parameters.
-  /// \return A unique pointer to a DFT processor if the configuration is valid. Otherwise, \c nullptr.
-  virtual std::unique_ptr<dft_processor_ci16> create(const dft_processor_ci16::configuration& config) = 0;
-};
-
-/// \brief Creates a factory for DFT processors for 16-bit complex integer values.
+/// \brief Creates a DFT processor factory for the platform default.
 ///
-/// \return A DFT processor factory.
-std::shared_ptr<dft_processor_ci16_factory> create_dft_processor_ci16_factory_avx2();
+/// On Apple, the default prefers Apple vDSP when it is requested and available; otherwise it follows
+/// create_dft_processor_factory("auto").
+std::shared_ptr<dft_processor_factory> create_dft_processor_factory();
+
+/// \brief Creates a DFT processor factory of a given type.
+///
+/// The types are:
+/// - \c auto: the best available. On Apple, Apple vDSP first when requested and available; then Google Highway,
+///   FFTW, AOCL-FFTZ and the generic DFT;
+/// - \c cpu: the CPU chain without a platform accelerator: FFTW, AOCL-FFTZ and the generic DFT;
+/// - \c hwy and \c hwy:<arch>: Google Highway, with the best architecture that the CPU supports or the named one;
+/// - \c fftw, \c fftw_fast, \c fftw_slow: FFTW, with the build-dependent, optimal or suboptimal profile;
+/// - \c fftz: AOCL-FFTZ;
+/// - \c generic: generic DFT;
+/// - \c vdsp: Apple vDSP (Apple Silicon); and
+/// - \c metal and \c gpu: the Metal GPU implementation (Apple Silicon).
+///
+/// \param[in] type DFT processor type.
+/// \return A valid pointer to a DFT processor factory if the type is known and available. Otherwise, \c nullptr.
+std::shared_ptr<dft_processor_factory> create_dft_processor_factory(const std::string& type);
+
+/// \brief Names the implementation \ref create_dft_processor_factory selects, for the startup banner.
+/// \return \c "vdsp", \c "hwy", \c "fftw", \c "fftz" or \c "generic".
+const char* create_dft_processor_factory_backend_name();
 
 } // namespace ocudu

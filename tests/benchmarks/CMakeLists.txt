@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -12,6 +13,7 @@ add_subdirectory(adt)
 add_subdirectory(gateways)
 add_subdirectory(phy)
 add_subdirectory(scheduler)
+add_subdirectory(cu_cp)
 add_subdirectory(du_high)
 add_subdirectory(ofh)
 add_subdirectory(rlc)

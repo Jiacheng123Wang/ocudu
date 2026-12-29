@@ -1,77 +1,33 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_pusch_resource_manager.h"
+#include "du_harq_selection.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/cyclic_prefix.h"
 #include "ocudu/ran/pusch/tx_scheme_configuration.h"
 #include "ocudu/support/compiler.h"
 #include "ocudu/support/math/math_utils.h"
+#include "ocudu/support/math/pow2_utils.h"
 #include <algorithm>
 
 using namespace ocudu;
 using namespace odu;
 
-static void set_pusch_mcs_table(serving_cell_config& cell_cfg, pusch_mcs_table mcs_table)
-{
-  if (cell_cfg.ul_config.has_value() and cell_cfg.ul_config->init_ul_bwp.pusch_cfg.has_value()) {
-    cell_cfg.ul_config->init_ul_bwp.pusch_cfg->mcs_table = mcs_table;
-  }
-}
-
-static void set_ul_mimo(ue_cell_config&           cell_cfg,
-                        unsigned                  max_rank,
-                        unsigned                  nof_srs_ports,
-                        tx_scheme_codebook_subset codebook_subset)
+/// Sets the SRS ports of the UE, which depend on the UL MIMO capabilities.
+static void set_srs_nof_ports(ue_cell_config& cell_cfg, unsigned nof_srs_ports)
 {
   if (OCUDU_UNLIKELY(!cell_cfg.serv_cell_cfg.ul_config.has_value() ||
-                     !cell_cfg.serv_cell_cfg.ul_config->init_ul_bwp.pusch_cfg ||
                      !cell_cfg.serv_cell_cfg.ul_config->init_ul_bwp.srs_cfg)) {
     return;
   }
 
-  cell_cfg.init_bwp().ul.pusch.tx_cfg = tx_scheme_codebook{.max_rank = max_rank, .codebook_subset = codebook_subset};
-  cell_cfg.serv_cell_cfg.ul_config->init_ul_bwp.pusch_cfg->tx_cfg =
-      tx_scheme_codebook{.max_rank = max_rank, .codebook_subset = codebook_subset};
-
   cell_cfg.init_bwp().ul.srs.nof_ports = static_cast<srs_config::srs_resource::nof_srs_ports>(nof_srs_ports);
   for (auto& srs_res : cell_cfg.serv_cell_cfg.ul_config->init_ul_bwp.srs_cfg->srs_res_list) {
     srs_res.nof_ports = static_cast<srs_config::srs_resource::nof_srs_ports>(nof_srs_ports);
-  }
-}
-
-static void set_max_ul_nof_harqs(serving_cell_config& cell_cfg, unsigned nof_harqs)
-{
-  if (cell_cfg.ul_config.has_value() and cell_cfg.ul_config->pusch_serv_cell_cfg.has_value()) {
-    cell_cfg.ul_config->pusch_serv_cell_cfg->nof_harq_proc =
-        static_cast<pusch_serving_cell_config::nof_harq_proc_for_pusch>(nof_harqs);
-  }
-}
-
-static void set_ul_dci_harq_num_field_size(serving_cell_config& cell_cfg, unsigned field_size)
-{
-  if (cell_cfg.ul_config.has_value() and cell_cfg.ul_config->init_ul_bwp.pusch_cfg.has_value()) {
-    cell_cfg.ul_config->init_ul_bwp.pusch_cfg->harq_process_num_size_dci_0_1 =
-        static_cast<pusch_config::harq_process_num_dci_0_1_size>(field_size);
-    cell_cfg.ul_config->init_ul_bwp.pusch_cfg->harq_process_num_size_dci_0_2 =
-        static_cast<pusch_config::harq_process_num_dci_0_2_size>(field_size);
-  }
-}
-
-static void set_ul_harq_mode(serving_cell_config& cell_cfg, const harq_ul_mode_mask& ul_harq_mode_mask_)
-{
-  if (cell_cfg.ul_config.has_value() and cell_cfg.ul_config->pusch_serv_cell_cfg.has_value()) {
-    cell_cfg.ul_config->pusch_serv_cell_cfg->ul_harq_mode = ul_harq_mode_mask_;
-  }
-}
-
-static void set_pusch_td_alloc_list(serving_cell_config&                               cell_cfg,
-                                    std::vector<pusch_time_domain_resource_allocation> td_alloc_list)
-{
-  if (cell_cfg.ul_config.has_value() and cell_cfg.ul_config->init_ul_bwp.pusch_cfg.has_value()) {
-    cell_cfg.ul_config->init_ul_bwp.pusch_cfg->pusch_td_alloc_list = std::move(td_alloc_list);
   }
 }
 
@@ -102,15 +58,15 @@ void du_pusch_resource_manager::apply_config(cell_group_config&                 
   ue_cell_config&       pcell_cfg = cell_grp_cfg.cells.at(SERVING_PCELL_IDX);
   const du_cell_index_t cell_idx  = pcell_cfg.serv_cell_cfg.cell_index;
 
-  set_pusch_mcs_table(pcell_cfg.serv_cell_cfg, select_mcs_table(cell_idx, ue_caps));
-  set_ul_mimo(pcell_cfg,
-              select_max_rank(cell_idx, ue_caps),
-              select_srs_nof_ports(cell_idx, ue_caps),
-              select_tx_codebook_subset(cell_idx, ue_caps));
-  set_max_ul_nof_harqs(pcell_cfg.serv_cell_cfg, select_max_nof_harqs(cell_idx, ue_caps));
-  set_ul_dci_harq_num_field_size(pcell_cfg.serv_cell_cfg, select_dci_harq_field_size(cell_idx, ue_caps));
-  set_ul_harq_mode(pcell_cfg.serv_cell_cfg, select_harq_mode(cell_idx, ue_caps));
-  set_pusch_td_alloc_list(pcell_cfg.serv_cell_cfg, select_td_alloc_list(cell_idx, ue_caps));
+  ue_pusch_rrm_config& pusch = pcell_cfg.rrm.pusch;
+
+  pusch.mcs_table = select_mcs_table(cell_idx, ue_caps);
+  pusch.tx_cfg    = select_tx_cfg(cell_idx, ue_caps);
+  set_srs_nof_ports(pcell_cfg, select_srs_nof_ports(cell_idx, ue_caps));
+  pusch.nof_harqs           = static_cast<uint8_t>(select_max_nof_harqs(cell_idx, ue_caps));
+  pusch.dci_harq_field_size = select_dci_harq_field_size(cell_idx, ue_caps);
+  pusch.harq_mode           = select_harq_mode(cell_idx, ue_caps);
+  pusch.max_nof_repetitions = static_cast<uint8_t>(select_max_nof_repetitions(cell_idx, ue_caps));
 }
 
 pusch_mcs_table du_pusch_resource_manager::select_mcs_table(du_cell_index_t                             cell_idx,
@@ -142,6 +98,25 @@ pusch_mcs_table du_pusch_resource_manager::select_mcs_table(du_cell_index_t     
   return app_mcs_table;
 }
 
+tx_scheme_codebook du_pusch_resource_manager::select_tx_cfg(du_cell_index_t                             cell_idx,
+                                                            const std::optional<ue_capability_summary>& ue_caps) const
+{
+  tx_scheme_codebook tx_cfg{.max_rank        = select_max_rank(cell_idx, ue_caps),
+                            .codebook_subset = select_tx_codebook_subset(cell_idx, ue_caps)};
+
+  // The UE reports its coherence, its SRS ports and its PUSCH layers separately, so they may not fit together. The
+  // codebook transmission needs at least as many SRS ports as layers, and no partial coherence with two SRS ports
+  // (TS 38.214 section 6.1.1.1).
+  const unsigned nof_srs_ports = select_srs_nof_ports(cell_idx, ue_caps);
+  if (tx_cfg.max_rank.value() > nof_srs_ports) {
+    tx_cfg.max_rank = nof_srs_ports;
+  }
+  if (nof_srs_ports == 2 and tx_cfg.codebook_subset == tx_scheme_codebook_subset::partial_and_non_coherent) {
+    tx_cfg.codebook_subset = tx_scheme_codebook_subset::non_coherent;
+  }
+  return tx_cfg;
+}
+
 tx_scheme_codebook_subset
 du_pusch_resource_manager::select_tx_codebook_subset(du_cell_index_t                             cell_idx,
                                                      const std::optional<ue_capability_summary>& ue_caps) const
@@ -158,6 +133,11 @@ du_pusch_resource_manager::select_tx_codebook_subset(du_cell_index_t            
 unsigned du_pusch_resource_manager::select_srs_nof_ports(du_cell_index_t                             cell_idx,
                                                          const std::optional<ue_capability_summary>& ue_caps) const
 {
+  if (test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI) {
+    // SRS resources support 1, 2 or 4 ports, and need at least as many ports as PUSCH layers.
+    return 1U << log2_ceil(select_max_rank(cell_idx, ue_caps));
+  }
+
   nr_band band = cell_cfg_list[cell_idx].ran.ul_carrier.band;
 
   if (not ue_caps.has_value() || ue_caps->bands.count(band) == 0) {
@@ -173,6 +153,10 @@ unsigned du_pusch_resource_manager::select_max_rank(du_cell_index_t             
   nr_band  band           = cell_cfg_list[cell_idx].ran.ul_carrier.band;
   unsigned pusch_max_rank = cell_cfg_list[cell_idx].ran.init_bwp.pusch.max_nof_layers;
 
+  if (test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI) {
+    return pusch_max_rank;
+  }
+
   if (not ue_caps.has_value() || ue_caps->bands.count(band) == 0) {
     return std::min(pusch_max_rank, ue_capability_summary::default_pusch_max_rank);
   }
@@ -183,46 +167,22 @@ unsigned du_pusch_resource_manager::select_max_rank(du_cell_index_t             
 unsigned du_pusch_resource_manager::select_max_nof_harqs(du_cell_index_t                             cell_idx,
                                                          const std::optional<ue_capability_summary>& ue_caps) const
 {
-  unsigned cell_max = cell_cfg_list[cell_idx].ran.init_bwp.pusch.max_harq_procs;
-
-  if (test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI) {
-    return cell_max;
-  }
-
-  nr_band band = cell_cfg_list[cell_idx].ran.ul_carrier.band;
-
-  if (not ue_caps.has_value()) {
-    return std::min(cell_max, ue_capability_summary::default_max_harq_process_num);
-  }
-
-  if (not band_helper::is_ntn_band(band) || ue_caps->bands.count(band) == 0 || not ue_caps->ntn_supported) {
-    return std::min(cell_max, ue_capability_summary::default_max_harq_process_num);
-  }
-
-  return std::min(cell_max, (unsigned)ue_caps->bands.at(band).max_ul_harq_process_num);
+  const bool    is_test_ue = test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI;
+  const nr_band band       = cell_cfg_list[cell_idx].ran.ul_carrier.band;
+  return odu::select_max_nof_harqs(cell_cfg_list[cell_idx].ran.init_bwp.pusch.max_harq_procs,
+                                   is_test_ue,
+                                   get_ue_reported_max_nof_harqs(ue_caps, band, harq_direction::ul));
 }
 
-unsigned
+harq_process_num_field_size
 du_pusch_resource_manager::select_dci_harq_field_size(du_cell_index_t                             cell_idx,
                                                       const std::optional<ue_capability_summary>& ue_caps) const
 {
-  auto default_size = log2_ceil(ue_capability_summary::default_max_harq_process_num);
-
-  if (test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI) {
-    return default_size;
-  }
-
-  unsigned cell_max  = cell_cfg_list[cell_idx].ran.init_bwp.pusch.max_harq_procs;
-  auto     cell_size = log2_ceil(cell_max);
-  nr_band  band      = cell_cfg_list[cell_idx].ran.ul_carrier.band;
-
-  if (not band_helper::is_ntn_band(band) || not ue_caps.has_value() || ue_caps->bands.count(band) == 0 ||
-      not ue_caps->ntn_supported) {
-    return default_size;
-  }
-
-  auto band_size = log2_ceil((unsigned)ue_caps->bands.at(band).max_ul_harq_process_num);
-  return std::max(std::min(cell_size, band_size), default_size);
+  const bool    is_test_ue = test_cfg.test_ue.has_value() and test_cfg.test_ue->rnti != rnti_t::INVALID_RNTI;
+  const nr_band band       = cell_cfg_list[cell_idx].ran.ul_carrier.band;
+  return odu::select_dci_harq_field_size(cell_cfg_list[cell_idx].ran.init_bwp.pusch.max_harq_procs,
+                                         is_test_ue,
+                                         get_ue_reported_max_nof_harqs(ue_caps, band, harq_direction::ul));
 }
 
 harq_ul_mode_mask du_pusch_resource_manager::select_harq_mode(du_cell_index_t                             cell_idx,
@@ -244,19 +204,18 @@ harq_ul_mode_mask du_pusch_resource_manager::select_harq_mode(du_cell_index_t   
   return ue_caps->ul_harq_mode_b_supported ? cell_mask : default_mask;
 }
 
-std::vector<pusch_time_domain_resource_allocation>
-du_pusch_resource_manager::select_td_alloc_list(du_cell_index_t                             cell_idx,
-                                                const std::optional<ue_capability_summary>& ue_caps) const
+unsigned
+du_pusch_resource_manager::select_max_nof_repetitions(du_cell_index_t                             cell_idx,
+                                                      const std::optional<ue_capability_summary>& ue_caps) const
 {
-  // See TS 38.331, \c maxNrofUL-Allocations-r16.
-  static constexpr unsigned max_nof_ul_allocs = 64;
+  constexpr unsigned NO_REPETITIONS = 1;
 
   const du_cell_config& cell_cfg = cell_cfg_list[cell_idx];
 
-  // Feature disabled for the cell.
+  // PUSCH repetitions are disabled for the cell.
   const unsigned max_rep = cell_cfg.ran.init_bwp.pusch.max_nof_repetitions;
-  if (max_rep <= 1) {
-    return {};
+  if (max_rep <= NO_REPETITIONS) {
+    return NO_REPETITIONS;
   }
 
   // The UE must support \e pusch-RepetitionTypeA-r16 with non-shared spectrum channel access and
@@ -264,45 +223,8 @@ du_pusch_resource_manager::select_td_alloc_list(du_cell_index_t                 
   const nr_band band = cell_cfg.ran.ul_carrier.band;
   if (not ue_caps.has_value() or not ue_caps->pusch_rep_type_a_supported or ue_caps->bands.count(band) == 0 or
       not ue_caps->bands.at(band).pusch_rep_type_a_avail_slot_supported) {
-    return {};
+    return NO_REPETITIONS;
   }
 
-  // From the UE perspective the dedicated Rel-16 TDRA list replaces the common list for DCI format 0_1. Mirror the
-  // common list entries first, so that the DCI time-domain indices used by the scheduler keep their meaning, and
-  // append the repetition entry after them. The mirroring also keeps the two lists on the same k2 values, which the
-  // UL slice scheduler relies on: it derives the cell's candidate PUSCH slots from the common list alone.
-  if (not cell_cfg.ran.ul_cfg_common.init_ul_bwp.pusch_cfg_common.has_value()) {
-    return {};
-  }
-  const auto& common_list = cell_cfg.ran.ul_cfg_common.init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list;
-  if (common_list.empty()) {
-    return {};
-  }
-  std::vector<pusch_time_domain_resource_allocation> result;
-  result.reserve(common_list.size() + 1);
-  result.insert(result.end(), common_list.begin(), common_list.end());
-
-  // Repetition entries use the worst-case (shortest) SLIV among the common list entries that span up to the last
-  // symbol of the slot, i.e. the entries meant for fully-UL slots. In case of a tie, the entry with the lowest k2 is
-  // used.
-  const unsigned symbols_per_slot = get_nsymb_per_slot(cell_cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.cp);
-  const pusch_time_domain_resource_allocation* base_alloc = nullptr;
-  for (const auto& alloc : common_list) {
-    if (alloc.symbols.stop() == symbols_per_slot and
-        (base_alloc == nullptr or alloc.symbols.length() < base_alloc->symbols.length())) {
-      base_alloc = &alloc;
-    }
-  }
-  if (base_alloc == nullptr) {
-    return {};
-  }
-
-  // Append a single entry with \e numberOfRepetitions-r16 set to max_rep.
-  if (result.size() < max_nof_ul_allocs) {
-    pusch_time_domain_resource_allocation rep_alloc = *base_alloc;
-    rep_alloc.nof_repetitions                       = static_cast<uint8_t>(max_rep);
-    result.push_back(rep_alloc);
-  }
-
-  return result;
+  return max_rep;
 }

@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -37,21 +38,17 @@ add_library(ocudu_pusch_processor STATIC
 
 # The depth-3 CORE -- the input-plane assembler and the measurement planes -- is Apple Silicon code: it stores
 # half floats with __fp16. It is compiled only where the arm can actually compute (ENABLE_DEPTH3_AI), so an
-# Ubuntu build never touches it (user direction, 2026-10-19). The receiver's implementation file above stays
-# universal: it carries the factory plus the classical and identity arms, which is what a non-Apple build uses.
+# Ubuntu build never touches it. The receiver's implementation file above stays universal: it carries the
+# factory plus the classical and identity arms, which is what a non-Apple build uses.
 if(ENABLE_DEPTH3_AI)
     target_sources(ocudu_pusch_processor PRIVATE
             pusch_depth3_input_plane.cpp
             pusch_depth3_measurements.cpp)
 endif()
-# ocudu_dmrs_helper generates the DM-RS reference symbols the depth-3 arm's pilot LS is
-# measured against; the classical demodulator never needs them because it reads the
-# estimator's interpolated result instead of a grid.
-# ocudu_dmrs_helper generates the DM-RS reference symbols the depth-3 arm's pilot LS is measured
-# against (the classical demodulator never needs them: it reads the estimator's interpolated result
-# instead of a grid), and ocudu_sequence_generators builds the pseudo-random generator that seeds
-# them.
-set(OCUDU_PUSCH_LIBS ocudu_upper_phy_support ocudu_ran ocudu_pusch_demodulator ocudu_dmrs_helper
+# ocudu_dmrs_helper generates the DM-RS reference symbols the depth-3 arm's pilot LS is measured against (the
+# classical demodulator never needs them: it reads the estimator's interpolated result instead of a grid), and
+# ocudu_sequence_generators builds the pseudo-random generator that seeds them.
+set(OCUDU_PUSCH_LIBS ocudu_phy_support ocudu_upper_phy_support ocudu_ran ocudu_pusch_demodulator ocudu_dmrs_helper
         ocudu_sequence_generators)
 
 target_link_libraries(ocudu_pusch_processor ${OCUDU_PUSCH_LIBS})

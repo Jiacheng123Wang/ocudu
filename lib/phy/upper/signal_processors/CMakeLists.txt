@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -58,6 +59,7 @@ add_library(ocudu_ptrs_generator STATIC
     ptrs/ptrs_pdsch_generator_factory.cpp
     ptrs/ptrs_pdsch_generator_impl.cpp
 )
+target_link_libraries(ocudu_ptrs_generator ocudu_dmrs_helper)
 
 add_library(ocudu_srs_estimator STATIC
     srs/srs_estimator_factory.cpp
@@ -106,6 +108,11 @@ add_to_exported_libs(
 
 if (TARGET Eigen3::Eigen)
     add_library(ocudu_doa_estimator STATIC srs/doa_estimator_eigen.cpp srs/doa_estimator_eigen_factory.cpp)
+    # GCC does not support the UBSAN ignore list (see cmake/ubsan_ignorelist.txt), so skip the alignment check for the
+    # whole target: Eigen before 5.0 broadcasts a std::complex<float> on AVX512 by dereferencing it as a double.
+    if (ENABLE_UBSAN AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND Eigen3_VERSION VERSION_LESS 5.0)
+        target_compile_options(ocudu_doa_estimator PRIVATE -fno-sanitize=alignment)
+    endif ()
     target_link_libraries(ocudu_signal_processors INTERFACE ocudu_doa_estimator)
     add_to_exported_libs(ocudu_doa_estimator)
 else (TARGET Eigen3::Eigen)

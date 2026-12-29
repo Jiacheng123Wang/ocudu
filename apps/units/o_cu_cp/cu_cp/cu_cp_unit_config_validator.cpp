@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -396,7 +397,46 @@ static bool validate_mobility_appconfig(gnb_id_t gnb_id, const cu_cp_unit_mobili
     }
   }
 
+  // Verify that the E-UTRA cell identities are unique.
+  std::set<uint32_t> eutra_cell_ids;
+  for (const auto& eutra_cell : config.eutra_cells) {
+    if (!eutra_cell_ids.insert(eutra_cell.eutra_cell_id).second) {
+      fmt::print("E-UTRA cell eutra_cell_id={:#x} is configured more than once.\n", eutra_cell.eutra_cell_id);
+      return false;
+    }
+  }
+
+  // Verify that each configured E-UTRA neighbor cell is present.
+  for (const auto& cell : config.cells) {
+    for (const auto& eutra_ncell : cell.eutra_ncells) {
+      if (eutra_cell_ids.count(eutra_ncell.eutra_cell_id) == 0) {
+        fmt::print("E-UTRA neighbor cell config for nci={:#x} incomplete. No configuration for E-UTRA cell "
+                   "eutra_cell_id={:#x} found.\n",
+                   cell.nr_cell_id,
+                   eutra_ncell.eutra_cell_id);
+        return false;
+      }
+    }
+  }
+
   return true;
+}
+
+/// Validates the EPS fallback configuration. Returns true on success, otherwise false.
+static bool validate_eps_fallback_appconfig(const cu_cp_unit_config& config)
+{
+  if (!config.eps_fallback_config.enabled) {
+    return true;
+  }
+
+  // The EPS fallback needs at least one E-UTRA target.
+  for (const auto& cell : config.mobility_config.cells) {
+    if (!cell.eutra_ncells.empty()) {
+      return true;
+    }
+  }
+  fmt::print("EPS fallback is enabled, but no cell in the mobility configuration has E-UTRA neighbor cells.\n");
+  return false;
 }
 
 /// Validates the given PDCP configuration. Returns true on success, otherwise false.
@@ -463,6 +503,7 @@ static bool validate_rlc_um_appconfig(five_qi_t five_qi, const cu_cp_unit_rlc_um
                " ms180, ms190, ms200\n");
     return false;
   }
+
   return true;
 }
 
@@ -568,6 +609,11 @@ static bool validate_rlc_am_appconfig(id_type id, const cu_cp_unit_rlc_am_config
     return false;
   }
 
+  if (config.rx.max_nof_stored_segments == 0) {
+    fmt::print("RLC AM RX max_nof_stored_segments cannot be 0. {}\n", id);
+    return false;
+  }
+
   return true;
 }
 
@@ -611,8 +657,6 @@ static bool validate_qos_appconfig(span<const cu_cp_unit_qos_config> config)
 static bool validate_amf_appconfig(const cu_cp_unit_amf_config&                   amf_config,
                                    const std::vector<cu_cp_unit_amf_config_item>& extra_amfs)
 {
-  std::vector<std::string> plmns;
-
   std::vector<cu_cp_unit_amf_config_item> amfs;
 
   amfs.push_back(amf_config.amf);
@@ -661,28 +705,15 @@ static bool validate_amf_appconfig(const cu_cp_unit_amf_config&                 
       }
     }
 
-    // One AMF may serve a PLMN across several tracking areas; only a PLMN shared with another AMF is an error.
-    std::vector<std::string> amf_plmns;
+    // Several AMFs may serve the same PLMN. The CU-CP then selects the AMF of each UE.
     for (const auto& ta : config.supported_tas) {
       for (const auto& plmn_item : ta.plmn_list) {
         if (plmn_item.tai_slice_support_list.empty()) {
           fmt::print("TAI slice support list for PLMN={} and TAC={} is empty\n", plmn_item.plmn_id, ta.tac);
           return false;
         }
-
-        if (std::find(amf_plmns.begin(), amf_plmns.end(), plmn_item.plmn_id) == amf_plmns.end()) {
-          amf_plmns.push_back(plmn_item.plmn_id);
-        }
       }
     }
-
-    for (const auto& plmn : amf_plmns) {
-      if (std::find(plmns.begin(), plmns.end(), plmn) != plmns.end()) {
-        fmt::print("PLMN={} is already supported by another AMF\n", plmn);
-        return false;
-      }
-    }
-    plmns.insert(plmns.end(), amf_plmns.begin(), amf_plmns.end());
   }
 
   return true;
@@ -841,6 +872,11 @@ static bool validate_cu_cp_appconfig(const gnb_id_t gnb_id, const cu_cp_unit_con
 
   // validate mobility config
   if (!validate_mobility_appconfig(gnb_id, config.mobility_config)) {
+    return false;
+  }
+
+  // validate EPS fallback config
+  if (!validate_eps_fallback_appconfig(config)) {
     return false;
   }
 

@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 ########################################################################
@@ -187,39 +188,41 @@ configure_file(
 # Options
 ########################################################################
 
-option(STOP_ON_WARNING       "Interrupt application on warning"             OFF)
-option(ENABLE_WERROR         "Stop compilation on errors"                   ON)
-option(ENABLE_TSAN           "Enable clang thread sanitizer"                OFF)
-option(ENABLE_ASAN           "Enable clang address sanitizer"               OFF)
-option(ENABLE_UBSAN          "Enable clang undefined behaviour sanitizer"   OFF)
-option(ENABLE_UBSAN_MIN      "Enable clang sanitizer minimal runtime"       OFF)
-option(ENABLE_RTSAN          "Enable clang real-time sanitizer"             OFF)
-option(ENABLE_GCOV           "Enable code coverage"                         OFF)
-option(ENABLE_BACKWARD       "Enable backward"                              ON)
-option(ENABLE_UHD            "Enable UHD"                                   ON)
-option(ENABLE_SIDEKIQ        "Enable Sidekiq"                               ON)
-option(ENABLE_ZEROMQ         "Enable ZeroMQ"                                ON)
-option(ENABLE_DIFI           "Enable DIFI radio backend"                    ON)
-option(ENABLE_FFTW           "Enable FFTW"                                  ON)
-option(ENABLE_CUDA           "Enable NVIDIA CUDA acceleration"              OFF)
-option(ENABLE_MKL            "Enable Intel MKL"                             ON)
-option(ENABLE_FFTZ           "Enable AMD Optimized FFT for Zen"             ON)
-option(ENABLE_ARMPL          "Enable ARM performance library"               ON)
-option(ENABLE_DPDK           "Enable DPDK"                                  OFF)
-option(ENABLE_LIBNUMA        "Enable LibNUMA"                               OFF)
-option(ENABLE_EXPORT         "Enable PIC and export libraries"              OFF)
-option(ENABLE_TRX_DRIVER     "Enable Amarisoft TRX driver library"          OFF)
-option(ENABLE_PLUGINS        "Compile plugins in the plugin folder"         ON)
-option(ENABLE_SCHEDTRACE     "Enable the scheduler event tracer"            OFF)
-option(DISABLE_MBEDTLS       "Disable MBEDTLS library and related apps"     OFF)
-option(DISABLE_SCTP          "Disable SCTP library and related apps"        OFF)
-option(BUILD_TESTING         "Compile tests"                                ON)
-option(ENABLE_FUZZTESTS      "Build AFL++/libFuzzer fuzz test harnesses"    OFF)
-option(ENABLE_GPROF          "Enable gprof"                                 OFF)
-option(FORCE_DEBUG_INFO      "Add debug information to Release build"       OFF)
-option(ENABLE_OCUDU_TRACY   "Enable using the tracy profiler if available" OFF)
-option(ENABLE_SPLIT_DWARF    "Emit split DWARF (.dwo) objects to cut linker memory use" OFF)
-option(ENABLE_RELATIVE_PATHS "Remap source dir to . in debug info and __FILE__" OFF)
+option(STOP_ON_WARNING        "Interrupt application on warning"             OFF)
+option(ENABLE_WERROR          "Stop compilation on errors"                   ON)
+option(ENABLE_TSAN            "Enable clang thread sanitizer"                OFF)
+option(ENABLE_ASAN            "Enable clang address sanitizer"               OFF)
+option(ENABLE_UBSAN           "Enable clang undefined behaviour sanitizer"   OFF)
+option(ENABLE_UBSAN_MIN       "Enable clang sanitizer minimal runtime"       OFF)
+option(ENABLE_RTSAN           "Enable clang real-time sanitizer"             OFF)
+option(ENABLE_GCOV            "Enable code coverage"                         OFF)
+option(ENABLE_BACKWARD        "Enable backward"                              ON)
+option(ENABLE_UHD             "Enable UHD"                                   ON)
+option(ENABLE_SIDEKIQ         "Enable Sidekiq"                               ON)
+option(ENABLE_ZEROMQ          "Enable ZeroMQ"                                ON)
+option(ENABLE_DIFI            "Enable DIFI radio backend"                    ON)
+option(ENABLE_FFTW            "Enable FFTW"                                  ON)
+option(ENABLE_CUDA            "Enable NVIDIA CUDA acceleration"              OFF)
+option(ENABLE_MKL             "Enable Intel MKL"                             ON)
+option(ENABLE_FFTZ            "Enable AMD Optimized FFT for Zen"             ON)
+option(ENABLE_HWY             "Enable Google Highway"                        ON)
+option(ENABLE_ARMPL           "Enable ARM performance library"               ON)
+option(ENABLE_DPDK            "Enable DPDK"                                  OFF)
+option(ENABLE_LIBNUMA         "Enable LibNUMA"                               OFF)
+option(ENABLE_EXPORT          "Enable PIC and export libraries"              OFF)
+option(ENABLE_TRX_DRIVER      "Enable Amarisoft TRX driver library"          OFF)
+option(ENABLE_TRX_DIFI_DRIVER "Enable Amarisoft DIFI TRX driver library"     OFF)
+option(ENABLE_PLUGINS         "Compile plugins in the plugin folder"         ON)
+option(ENABLE_SCHEDTRACE      "Enable the scheduler event tracer"            OFF)
+option(DISABLE_MBEDTLS        "Disable MBEDTLS library and related apps"     OFF)
+option(DISABLE_SCTP           "Disable SCTP library and related apps"        OFF)
+option(BUILD_TESTING          "Compile tests"                                ON)
+option(ENABLE_FUZZTESTS       "Build AFL++/libFuzzer fuzz test harnesses"    OFF)
+option(ENABLE_GPROF           "Enable gprof"                                 OFF)
+option(FORCE_DEBUG_INFO       "Add debug information to Release build"       OFF)
+option(ENABLE_OCUDU_TRACY     "Enable using the tracy profiler if available" OFF)
+option(ENABLE_SPLIT_DWARF     "Emit split DWARF (.dwo) objects to cut linker memory use" OFF)
+option(ENABLE_RELATIVE_PATHS  "Remap source dir to . in debug info and __FILE__" OFF)
 if (BUILD_TESTING)
     if (${CMAKE_BUILD_TYPE} STREQUAL "Debug")
         option(TEST_GDB_PRINTERS  "Enable tests for GDB pretty printers"  OFF)
@@ -367,8 +370,16 @@ if (ENABLE_ASAN)
     # While RPATH is default, some systems (e.g. Ubuntu 18.04 and 20.04) use RUNPATH by default, which is non-transitive.
     # Since ASAN intercepts dlopen(), by which it replaces the dynamic string token "$ORIGIN" to its own location,
     # the RF plugins won't be found when using ASAN + RUNPATH in the top-level executable.
-    ADD_CXX_COMPILER_FLAG_IF_AVAILABLE("-Wl,--disable-new-dtags" HAVE_RPATH_FORCE)
+    add_link_options("-Wl,--disable-new-dtags")
 endif (ENABLE_ASAN)
+
+# The fuzz harnesses get -fsanitize=fuzzer in tests/fuzz, which instruments only their own sources. The AFL++ compiler
+# wrappers instrument every source and OSS-Fuzz passes the instrumentation in CXXFLAGS, but a plain clang (libFuzzer)
+# build must instrument the libraries under test here, or libFuzzer gets no coverage feedback from them.
+if (ENABLE_FUZZTESTS AND NOT DEFINED ENV{LIB_FUZZING_ENGINE} AND NOT CMAKE_CXX_COMPILER MATCHES "afl-")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=fuzzer-no-link")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=fuzzer-no-link")
+endif ()
 
 if (ENABLE_TSAN)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=thread")
@@ -376,7 +387,10 @@ if (ENABLE_TSAN)
 endif (ENABLE_TSAN)
 
 if (ENABLE_UBSAN)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize=vptr")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined")
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize-ignorelist=${CMAKE_SOURCE_DIR}/cmake/ubsan_ignorelist.txt")
+    endif ()
     add_definitions(-DENABLE_UBSAN)
 endif ()
 
@@ -630,6 +644,20 @@ if (ENABLE_FFTZ AND ${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
         )
     endif(FFTZ_FOUND)
 endif (ENABLE_FFTZ AND ${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
+
+# Google Highway
+if (ENABLE_HWY AND ${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64|aarch64")
+    find_package(HWY)
+    if(HWY_FOUND)
+        sbom_add(
+                PACKAGE            "Google Highway"
+                DOWNLOAD_LOCATION  "https://github.com/google/highway"
+                SUPPLIER           "Google LLC"
+                LICENSE            "Apache-2.0 OR BSD-3-Clause"
+                VERSION            ${HWY_VERSION}
+        )
+    endif(HWY_FOUND)
+endif (ENABLE_HWY AND ${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64|aarch64")
 
 # ARMPL
 if (ENABLE_ARMPL AND ${CMAKE_SYSTEM_PROCESSOR} MATCHES "aarch64")

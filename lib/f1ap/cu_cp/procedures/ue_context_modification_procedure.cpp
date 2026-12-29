@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -101,11 +102,14 @@ f1ap_ue_context_modification_response ue_context_modification_procedure::create_
 
     fill_f1ap_ue_context_modification_response(res, fail);
   } else {
-    logger.warning("{}: Procedure failed. Cause: Timeout reached for UEContextModificationResponse reception",
-                   logger_prefix);
+    if (transaction_sink.cancelled()) {
+      logger.info("{}: Procedure cancelled", logger_prefix);
+    } else {
+      logger.warning("{}: Procedure failed. Cause: Timeout reached for UEContextModificationResponse reception",
+                     logger_prefix);
+    }
 
     res.success = false;
-    res.cause   = cause_misc_t::unspecified;
   }
 
   return res;
@@ -152,11 +156,8 @@ static void fill_asn1_ue_context_modification_request(asn1::f1ap::ue_context_mod
 
   // cu to du rrc info
   if (request.cu_to_du_rrc_info.has_value()) {
-    asn1_request->cu_to_du_rrc_info_present     = true;
-    asn1_request->cu_to_du_rrc_info.cg_cfg_info = request.cu_to_du_rrc_info.value().cg_cfg_info.copy();
-    asn1_request->cu_to_du_rrc_info.ue_cap_rat_container_list =
-        request.cu_to_du_rrc_info.value().ue_cap_rat_container_list.copy();
-    asn1_request->cu_to_du_rrc_info.meas_cfg = request.cu_to_du_rrc_info.value().meas_cfg.copy();
+    asn1_request->cu_to_du_rrc_info_present = true;
+    cu_to_du_rrc_info_to_asn1(asn1_request->cu_to_du_rrc_info, request.cu_to_du_rrc_info.value());
   }
 
   // tx action ind
@@ -360,16 +361,30 @@ static void fill_f1ap_ue_context_modification_response(f1ap_ue_context_modificat
   // Add DRBs setup mod list
   if (asn1_response->drbs_setup_mod_list_present) {
     for (auto asn1_drb_setup_mod_list_item : asn1_response->drbs_setup_mod_list) {
-      auto& asn1_drb_mod_item = asn1_drb_setup_mod_list_item.value().drbs_setup_mod_item();
-      res.drbs_setup_list.push_back(make_drb_setupmod(asn1_drb_mod_item));
+      auto&                       asn1_drb_mod_item = asn1_drb_setup_mod_list_item.value().drbs_setup_mod_item();
+      expected<f1ap_drb_setupmod> drb_setup         = make_drb_setupmod(asn1_drb_mod_item);
+      if (not drb_setup.has_value()) {
+        // The DL UP TNL Information is not an IPv4 or IPv6 GTP tunnel, so the DRB cannot be used.
+        res.drbs_failed_to_be_setup_list.push_back(
+            {uint_to_drb_id(asn1_drb_mod_item.drb_id), cause_protocol_t::semantic_error});
+        continue;
+      }
+      res.drbs_setup_list.push_back(std::move(drb_setup.value()));
     }
   }
 
   // Add DRBs modified list
   if (asn1_response->drbs_modified_list_present) {
     for (auto asn1_drbs_modified_list_item : asn1_response->drbs_modified_list) {
-      auto& asn1_drb_mod_item = asn1_drbs_modified_list_item.value().drbs_modified_item();
-      res.drbs_modified_list.push_back(make_drb_setupmod(asn1_drb_mod_item));
+      auto&                       asn1_drb_mod_item = asn1_drbs_modified_list_item.value().drbs_modified_item();
+      expected<f1ap_drb_setupmod> drb_modified      = make_drb_setupmod(asn1_drb_mod_item);
+      if (not drb_modified.has_value()) {
+        // The DL UP TNL Information is not an IPv4 or IPv6 GTP tunnel, so the DRB cannot be used.
+        res.drbs_failed_to_be_modified_list.push_back(
+            {uint_to_drb_id(asn1_drb_mod_item.drb_id), cause_protocol_t::semantic_error});
+        continue;
+      }
+      res.drbs_modified_list.push_back(std::move(drb_modified.value()));
     }
   }
 
@@ -394,8 +409,14 @@ static void fill_f1ap_ue_context_modification_response(f1ap_ue_context_modificat
     for (auto asn1_scell_failed_setup_mod_list_item : asn1_response->scell_failedto_setup_mod_list) {
       auto& asn1_scell_failed_item = asn1_scell_failed_setup_mod_list_item.value().scell_failedto_setup_mod_item();
 
+      auto cgi = cgi_from_asn1(asn1_scell_failed_item.scell_id);
+      // Leave out an SCell whose NR-CGI is invalid, e.g. with a PLMN that is not BCD.
+      if (not cgi.has_value()) {
+        continue;
+      }
+
       f1ap_scell_failed_to_setup_mod_item scell_failed_item;
-      scell_failed_item.scell_id = cgi_from_asn1(asn1_scell_failed_item.scell_id).value();
+      scell_failed_item.scell_id = cgi.value();
       if (asn1_scell_failed_item.cause_present) {
         scell_failed_item.cause = asn1_to_cause(asn1_scell_failed_item.cause);
       }

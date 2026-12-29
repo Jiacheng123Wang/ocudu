@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -139,11 +140,13 @@ public:
 class dummy_mac_event_indicator : public mac_ul_ccch_notifier
 {
 public:
-  std::optional<ul_ccch_indication_message>     last_ccch_ind;
-  std::optional<ul_crnti_ce_indication_message> last_crnti_ce_ind;
+  std::optional<ul_ccch_indication_message>        last_ccch_ind;
+  std::optional<ul_crnti_ce_indication_message>    last_crnti_ce_ind;
+  std::optional<ul_cfra_access_indication_message> last_cfra_access_ind;
 
   void on_ul_ccch_msg_received(const ul_ccch_indication_message& msg) override { last_ccch_ind = msg; }
   void on_crnti_ce_received(const ul_crnti_ce_indication_message& msg) override { last_crnti_ce_ind = msg; }
+  void on_cfra_access_detected(const ul_cfra_access_indication_message& msg) override { last_cfra_access_ind = msg; }
 
   bool verify_ul_ccch_msg(const ul_ccch_indication_message& test_msg)
   {
@@ -181,6 +184,8 @@ class mac_scheduler_dummy_adapter : public mac_scheduler_configurator
 public:
   manual_event<bool>                   ue_created_ev;
   std::optional<mac_ue_create_request> last_ue_create_request;
+  /// Result of the next UE reconfigurations, i.e., whether the scheduler applies them.
+  bool ue_reconf_result = true;
 
   test_helpers::dummy_mac_scheduler_adapter cell_cfg;
 

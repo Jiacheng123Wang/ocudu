@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,8 @@
 #include "ocudu/ran/pucch/pucch_configuration.h"
 #include "ocudu/ran/pucch/pucch_constants.h"
 #include "ocudu/scheduler/config/pucch_default_resource.h"
+#include "ocudu/scheduler/config/pucch_resource_generator.h"
+#include "ocudu/scheduler/config/ran_cell_config.h"
 #include "ocudu/support/ocudu_assert.h"
 
 using namespace ocudu;
@@ -47,6 +50,17 @@ crb_bitmap ocudu::compute_pucch_crbs(crb_interval               ul_bwp_crbs,
   }
 
   return pucch_crbs;
+}
+
+crb_bitmap ocudu::compute_pucch_crbs(const ran_cell_config& cell_cfg)
+{
+  ocudu_assert(cell_cfg.ul_cfg_common.init_ul_bwp.pucch_cfg_common.has_value(), "PUCCH Config Common not configured");
+  const crb_interval ul_bwp_crbs = cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.crbs;
+
+  const unsigned pucch_res_common = cell_cfg.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().pucch_resource_common;
+  const cell_pucch_resources ded_pucch_resources = config_helpers::generate_cell_pucch_res_list(cell_cfg);
+
+  return compute_pucch_crbs(ul_bwp_crbs, pucch_res_common, ded_pucch_resources.resources);
 }
 
 crb_interval ocudu::compute_available_crbs_without_common_pucch(crb_interval ul_bwp_crbs, unsigned pucch_res_common)

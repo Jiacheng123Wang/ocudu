@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,21 +20,43 @@ using namespace asn1::f1ap;
 f1ap_du_ue_context_modification_procedure::f1ap_du_ue_context_modification_procedure(
     const asn1::f1ap::ue_context_mod_request_s& msg,
     f1ap_du_ue&                                 ue_,
-    const f1ap_du_context&                      ctxt_) :
-  req(msg), ue(ue_), du_ctxt(ctxt_), logger(ocudulog::fetch_basic_logger("DU-F1"))
+    const f1ap_du_context&                      ctxt_,
+    f1ap_ue_context_manager&                    f1ap_ue_ctxt_mng_) :
+  req(msg), ue(ue_), du_ctxt(ctxt_), f1ap_ue_ctxt_mng(f1ap_ue_ctxt_mng_), logger(ocudulog::fetch_basic_logger("DU-F1"))
 {
 }
 
+/// Applies a UE context modification or reports a failure when the request is invalid.
 void f1ap_du_ue_context_modification_procedure::operator()(coro_context<async_task<void>>& ctx)
 {
   CORO_BEGIN(ctx);
 
   // Modify UE configuration in DU.
-  create_du_request(req);
+  if (not create_du_request(req)) {
+    send_ue_context_modification_failure(asn1::f1ap::cause_radio_network_opts::cell_not_available);
+    CORO_EARLY_RETURN();
+  }
+
+  // The indicator refers to the reconfiguration preceding this request, so it must be handled before any new
+  // configuration of this request is applied.
+  if (req->rrc_recfg_complete_ind_present and
+      req->rrc_recfg_complete_ind.value == asn1::f1ap::rrc_recfg_complete_ind_opts::true_value) {
+    handle_rrc_recfg_complete_ind();
+  }
+
   CORO_AWAIT_VALUE(du_response, ue.du_handler.request_ue_context_update(du_request));
 
-  // Set that the UE has a pending RRC configuration.
-  ue.context.rrc_state = f1ap_ue_context::ue_rrc_state::config_pending;
+  if (du_response.result and not du_response.cell_group_cfg.empty()) {
+    if (du_request.spcell_id.has_value()) {
+      // In a reconfiguration with sync, RLC is re-established and the RRC Reconfiguration may never be ACKed, so the
+      // first UL RRC message is taken as the confirmation.
+      ue.context.set_rrc_state(f1ap_ue_context::ue_rrc_state::config_pending);
+    } else {
+      // The new configuration is only considered pending once the RRC message carrying it is forwarded to the UE. Any
+      // UL RRC message received before that cannot confirm it.
+      ue.context.set_rrc_state(f1ap_ue_context::ue_rrc_state::config_awaiting_dl);
+    }
+  }
 
   // "If the UE CONTEXT MODIFICATION REQUEST message contains the RRC-Container IE, the gNB-DU shall send the
   // corresponding RRC message to the UE."
@@ -48,7 +71,9 @@ void f1ap_du_ue_context_modification_procedure::operator()(coro_context<async_ta
     }
   }
 
-  if (req->tx_action_ind_present) {
+  // The DU reports a failure only when it performs none of the requested modifications (TS 38.473 section 8.3.4.3), so
+  // it doesn't stop the UE either.
+  if (du_response.result and req->tx_action_ind_present) {
     // "If the UE CONTEXT MODIFICATION REQUEST message contains the Transmission Action Indicator IE, the gNB-DU
     // shall stop or restart (if already stopped) data transmission for the UE, according to the value of this IE.
     // It is up to gNB-DU implementation when to stop or restart the UE scheduling.
@@ -59,12 +84,19 @@ void f1ap_du_ue_context_modification_procedure::operator()(coro_context<async_ta
     send_ue_context_modification_response();
   } else {
     send_ue_context_modification_failure();
+    if (du_response.ue_release_required) {
+      // The UE was partly reconfigured, so the gNB-DU requests its release (UE Context Release Request, TS 38.473
+      // section 8.3.2).
+      f1ap_ue_ctxt_mng.handle_ue_context_release_request(f1ap_ue_context_release_request{
+          ue.context.ue_index, f1ap_ue_context_release_request::cause_type::ue_config_failure});
+    }
   }
 
   CORO_RETURN();
 }
 
-void f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1ap::ue_context_mod_request_s& msg)
+/// Builds the DU request and returns false if the SpCell identity is invalid.
+bool f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1ap::ue_context_mod_request_s& msg)
 {
   // Construct DU request.
   du_request.ue_index = ue.context.ue_index;
@@ -75,6 +107,10 @@ void f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1
     // TS 38.331"
     auto plmn = plmn_identity::from_bytes(msg->sp_cell_id.plmn_id.to_bytes());
     auto nci  = nr_cell_identity::create(msg->sp_cell_id.nr_cell_id.to_number());
+    if (not plmn.has_value() or not nci.has_value()) {
+      logger.warning("{}: Invalid SpCell ID in UE Context Modification Request", f1ap_log_prefix{ue.context, name()});
+      return false;
+    }
     du_request.spcell_id.emplace(plmn.value(), nci.value());
   }
 
@@ -84,20 +120,50 @@ void f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1
   // MODIFICATION RESPONSE.
   du_request.full_config_required = msg->full_cfg_present;
 
+  // [TS 38.473, section 8.3.4.2] If the gNB-DU Configuration Query IE is contained in the UE CONTEXT MODIFICATION
+  // REQUEST message, gNB-DU shall include the DU To CU RRC Information IE in the UE CONTEXT MODIFICATION RESPONSE
+  // message.
+  du_request.gnb_du_cfg_query = msg->gnb_du_cfg_query_present;
+
   // >> Pass SRBs to setup/modify.
   for (const auto& srb : msg->srbs_to_be_setup_mod_list) {
-    du_request.srbs_to_setup.push_back(int_to_srb_id(srb.value().srbs_to_be_setup_mod_item().srb_id));
+    const uint8_t srb_id = srb.value().srbs_to_be_setup_mod_item().srb_id;
+    // SRB0 is never setup over F1AP, and the SRB ID IE is extensible, so it can carry values beyond SRB3.
+    if (srb_id == 0 or srb_id >= MAX_NOF_SRBS) {
+      logger.warning("{}: Failed to setup SRB{}. Cause: Invalid SRB ID", f1ap_log_prefix{ue.context, name()}, srb_id);
+      failed_srbs.push_back(srb_id);
+      continue;
+    }
+    du_request.srbs_to_setup.push_back(int_to_srb_id(srb_id));
   }
 
   // >> Pass DRBs to setup.
   for (const auto& drb : msg->drbs_to_be_setup_mod_list) {
-    du_request.drbs_to_setup.push_back(make_drb_to_setup(drb.value().drbs_to_be_setup_mod_item()));
+    const drbs_to_be_setup_mod_item_s& drb_item     = drb.value().drbs_to_be_setup_mod_item();
+    expected<f1ap_drb_to_setup>        drb_to_setup = make_drb_to_setup(drb_item);
+    if (not drb_to_setup.has_value()) {
+      logger.warning("{}: Failed to setup DRB{}. Cause: Invalid UL UP TNL Information",
+                     f1ap_log_prefix{ue.context, name()},
+                     drb_item.drb_id);
+      failed_drb_setups.push_back({uint_to_drb_id(drb_item.drb_id), cause_protocol_t::semantic_error});
+      continue;
+    }
+    du_request.drbs_to_setup.push_back(std::move(drb_to_setup.value()));
   }
 
   // >> Pass DRBs to modify.
   // Note: This field is used during RRC Reestablishment.
   for (const auto& drb : msg->drbs_to_be_modified_list) {
-    du_request.drbs_to_mod.push_back(make_drb_to_modify(drb.value().drbs_to_be_modified_item()));
+    const drbs_to_be_modified_item_s& drb_item      = drb.value().drbs_to_be_modified_item();
+    expected<f1ap_drb_to_modify>      drb_to_modify = make_drb_to_modify(drb_item);
+    if (not drb_to_modify.has_value()) {
+      logger.warning("{}: Failed to modify DRB{}. Cause: Invalid UL UP TNL Information",
+                     f1ap_log_prefix{ue.context, name()},
+                     drb_item.drb_id);
+      failed_drb_mods.push_back({uint_to_drb_id(drb_item.drb_id), cause_protocol_t::semantic_error});
+      continue;
+    }
+    du_request.drbs_to_mod.push_back(std::move(drb_to_modify.value()));
   }
 
   // >> Pass DRBs to remove
@@ -114,6 +180,11 @@ void f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1
 
     // >> Pass UE capabilities.
     du_request.ue_cap_rat_list = msg->cu_to_du_rrc_info.ue_cap_rat_container_list.copy();
+
+    // >> Location Measurement Information IE.
+    if (msg->cu_to_du_rrc_info.ie_exts_present and msg->cu_to_du_rrc_info.ie_exts.location_meas_info_present) {
+      du_request.location_meas_info = msg->cu_to_du_rrc_info.ie_exts.location_meas_info.copy();
+    }
   }
 
   if (msg->rrc_recfg_complete_ind_present) {
@@ -140,10 +211,12 @@ void f1ap_du_ue_context_modification_procedure::create_du_request(const asn1::f1
     // List IE in the UE CONTEXT MODIFICATION RESPONSE message.
     auto& list = du_request.serving_cell_mo_list.emplace();
     for (const auto& item : msg->serving_cell_mo_list) {
-      list.emplace_back(f1ap_serving_cell_mo_list_item{item->serving_cell_mo_list_item().serving_cell_mo,
-                                                       item->serving_cell_mo_list_item().ssb_freq});
+      list.emplace_back(
+          f1ap_serving_cell_mo_list_item{static_cast<uint8_t>(item->serving_cell_mo_list_item().serving_cell_mo),
+                                         item->serving_cell_mo_list_item().ssb_freq});
     }
   }
+  return true;
 }
 
 void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_response()
@@ -161,13 +234,16 @@ void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_res
   resp->drbs_setup_mod_list         = make_drbs_setup_mod_list(du_response.drbs_setup);
   resp->drbs_setup_mod_list_present = resp->drbs_setup_mod_list.size() > 0;
   // DRBs-FailedToBeSetupMod-List
-  resp->drbs_failed_to_be_setup_mod_list = make_drbs_failed_to_be_setup_mod_list(du_response.failed_drbs_setups);
+  failed_drb_setups.insert(
+      failed_drb_setups.end(), du_response.failed_drbs_setups.begin(), du_response.failed_drbs_setups.end());
+  resp->drbs_failed_to_be_setup_mod_list         = make_drbs_failed_to_be_setup_mod_list(failed_drb_setups);
   resp->drbs_failed_to_be_setup_mod_list_present = resp->drbs_failed_to_be_setup_mod_list.size() > 0;
   // DRBs-Modified-List
   resp->drbs_modified_list         = make_drbs_modified_list(du_response.drbs_mod);
   resp->drbs_modified_list_present = resp->drbs_modified_list.size() > 0;
   // DRBs-FailedToBeModified-List
-  resp->drbs_failed_to_be_modified_list         = make_drbs_failed_to_be_modified_list(du_response.failed_drb_mods);
+  failed_drb_mods.insert(failed_drb_mods.end(), du_response.failed_drb_mods.begin(), du_response.failed_drb_mods.end());
+  resp->drbs_failed_to_be_modified_list         = make_drbs_failed_to_be_modified_list(failed_drb_mods);
   resp->drbs_failed_to_be_modified_list_present = resp->drbs_failed_to_be_modified_list.size() > 0;
 
   resp->scell_failedto_setup_mod_list_present = false;
@@ -180,7 +256,17 @@ void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_res
   resp->srbs_setup_mod_list         = make_srb_setupmod_list(du_request.srbs_to_setup);
   resp->srbs_setup_mod_list_present = not du_request.srbs_to_setup.empty();
 
-  resp->srbs_failed_to_be_setup_mod_list_present = false;
+  // > SRBs-FailedToBeSetupMod-List.
+  for (uint8_t srb_id : failed_srbs) {
+    resp->srbs_failed_to_be_setup_mod_list.push_back({});
+    resp->srbs_failed_to_be_setup_mod_list.back().load_info_obj(ASN1_F1AP_ID_SRBS_FAILED_TO_BE_SETUP_MOD_ITEM);
+    srbs_failed_to_be_setup_mod_item_s& item =
+        resp->srbs_failed_to_be_setup_mod_list.back().value().srbs_failed_to_be_setup_mod_item();
+    item.srb_id                     = srb_id;
+    item.cause_present              = true;
+    item.cause.set_protocol().value = cause_protocol_opts::semantic_error;
+  }
+  resp->srbs_failed_to_be_setup_mod_list_present = resp->srbs_failed_to_be_setup_mod_list.size() > 0;
   resp->srbs_modified_list_present               = false;
   resp->full_cfg_present                         = false;
 
@@ -212,7 +298,9 @@ void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_res
   ue.f1ap_msg_notifier.on_new_message(f1ap_msg);
 }
 
-void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_failure()
+/// Sends a modification failure with the supplied radio-network cause.
+void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_failure(
+    asn1::f1ap::cause_radio_network_opts::options cause)
 {
   f1ap_message f1ap_msg;
   f1ap_msg.pdu.set_unsuccessful_outcome().load_info_obj(ASN1_F1AP_ID_UE_CONTEXT_MOD);
@@ -220,7 +308,7 @@ void f1ap_du_ue_context_modification_procedure::send_ue_context_modification_fai
 
   resp->gnb_du_ue_f1ap_id               = to_underlying(ue.context.gnb_du_ue_f1ap_id);
   resp->gnb_cu_ue_f1ap_id               = to_underlying(ue.context.gnb_cu_ue_f1ap_id);
-  resp->cause.set_radio_network().value = asn1::f1ap::cause_radio_network_opts::unspecified;
+  resp->cause.set_radio_network().value = cause;
 
   ue.f1ap_msg_notifier.on_new_message(f1ap_msg);
 }
@@ -242,6 +330,19 @@ async_task<bool> f1ap_du_ue_context_modification_procedure::handle_rrc_container
   // If RRC delivery status is requested, we wait for the PDU delivery and report the status afterwards.
   return srb1->handle_pdu_and_await_transmission(
       req->rrc_container.copy(), req->rrc_delivery_status_request_present, timeout);
+}
+
+void f1ap_du_ue_context_modification_procedure::handle_rrc_recfg_complete_ind()
+{
+  // [TS 38.473, 8.3.4.2] "If the RRC Reconfiguration Complete Indicator IE is included in the UE CONTEXT MODIFICATION
+  // REQUEST message, the gNB-DU shall consider the ongoing reconfiguration procedure (...) has been successfully
+  // performed when such IE is set to 'true'".
+  if (ue.context.rrc_state != f1ap_ue_context::ue_rrc_state::config_awaiting_dl and
+      ue.context.rrc_state != f1ap_ue_context::ue_rrc_state::config_pending) {
+    return;
+  }
+  ue.context.set_rrc_state(f1ap_ue_context::ue_rrc_state::config_applied);
+  ue.du_handler.on_ue_config_applied(ue.context.ue_index);
 }
 
 async_task<void> f1ap_du_ue_context_modification_procedure::handle_tx_action_indicator()

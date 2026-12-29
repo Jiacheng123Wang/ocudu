@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,8 @@
 #include "lib/rlc/rlc_tx_am_entity.h"
 #include "lib/rlc/rlc_tx_tm_entity.h"
 #include "lib/rlc/rlc_tx_um_entity.h"
+#include "ocudu/adt/byte_buffer_recycler.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/rlc/rlc_window_seg_pools.h"
 #include "ocudu/support/executors/manual_task_worker.h"
 #include <cstdio>
@@ -22,6 +25,7 @@ namespace {
 
 /// Mocking class of the surrounding layers invoked by the RLC AM Rx entity.
 class rlc_rx_am_test_frame : public rlc_rx_upper_layer_data_notifier,
+                             public rlc_rx_upper_layer_control_notifier,
                              public rlc_tx_am_status_handler,
                              public rlc_tx_am_status_notifier,
                              public rlc_metrics_notifier
@@ -41,6 +45,9 @@ public:
 
   // rlc_rx_upper_layer_data_notifier interface
   void on_new_sdu(byte_buffer_chain sdu) override {}
+
+  // rlc_rx_upper_layer_control_notifier interface
+  void on_protocol_failure(rb_id_t rb_id) override {}
 
   // rlc_tx_am_status_handler interface
   void on_status_pdu(rlc_am_status_pdu status_) override {}
@@ -284,12 +291,12 @@ void rlc_instances(const bench_params& params)
   rlc_rx_am_config rx_am_12_cfg = {.sn_field_length   = rlc_am_sn_size::size12bits,
                                    .t_reassembly      = 20,
                                    .t_status_prohibit = 10,
-                                   .max_sn_per_status = std::nullopt};
+                                   .max_sn_per_status = rlc_rx_am_max_sn_per_status_sn12};
 
   rlc_rx_am_config rx_am_18_cfg = {.sn_field_length   = rlc_am_sn_size::size18bits,
                                    .t_reassembly      = 20,
                                    .t_status_prohibit = 10,
-                                   .max_sn_per_status = std::nullopt};
+                                   .max_sn_per_status = rlc_rx_am_max_sn_per_status_sn18};
 
   rlc_rx_tm_config rx_tm_cfg = {};
 
@@ -352,6 +359,7 @@ void rlc_instances(const bench_params& params)
                                                          drb_id_t::drb1,
                                                          rx_am_12_cfg,
                                                          *rx_am_12_tester,
+                                                         *rx_am_12_tester,
                                                          *rx_am_12_tester->metrics_collector,
                                                          pcap,
                                                          ue_worker,
@@ -370,6 +378,7 @@ void rlc_instances(const bench_params& params)
                                                          du_ue_index_t::MIN_DU_UE_INDEX,
                                                          drb_id_t::drb1,
                                                          rx_am_18_cfg,
+                                                         *rx_am_18_tester,
                                                          *rx_am_18_tester,
                                                          *rx_am_18_tester->metrics_collector,
                                                          pcap,
@@ -436,6 +445,8 @@ void rlc_instances(const bench_params& params)
     }
   }
 
+  byte_buffer_recycler tx_am_recycler{ue_worker, rlc_pdu_recycler_size, ocudulog::fetch_basic_logger("RLC", false)};
+
   auto tx_am_12_tester = std::make_unique<rlc_tx_am_test_frame>(tx_am_12_cfg.sn_field_length, ue_worker);
   std::vector<std::unique_ptr<rlc_tx_am_entity>> tx_am_12_instances;
   if (params.nof_rlc_tx_am_12 > 0) {
@@ -453,7 +464,8 @@ void rlc_instances(const bench_params& params)
                                                          pcell_worker,
                                                          ue_worker,
                                                          timers,
-                                                         drb_tx_pool.get_pool_of_type<rlc_tx_am_sdu_info>());
+                                                         drb_tx_pool.get_pool_of_type<rlc_tx_am_sdu_info>(),
+                                                         tx_am_recycler);
       tx_am_12->set_status_provider(tx_am_12_tester.get());
       tx_am_12_instances.push_back(std::move(tx_am_12));
     }
@@ -475,11 +487,14 @@ void rlc_instances(const bench_params& params)
                                                          pcell_worker,
                                                          ue_worker,
                                                          timers,
-                                                         drb_tx_pool.get_pool_of_type<rlc_tx_am_sdu_info>());
+                                                         drb_tx_pool.get_pool_of_type<rlc_tx_am_sdu_info>(),
+                                                         tx_am_recycler);
       tx_am_18->set_status_provider(tx_am_18_tester.get());
       tx_am_18_instances.push_back(std::move(tx_am_18));
     }
   }
+
+  byte_buffer_recycler tx_tm_um_recycler{ue_worker, rlc_pdu_recycler_size, ocudulog::fetch_basic_logger("RLC", false)};
 
   auto                                           tx_tm_tester = std::make_unique<rlc_tx_tm_um_test_frame>(ue_worker);
   std::vector<std::unique_ptr<rlc_tx_tm_entity>> tx_tm_instances;
@@ -496,7 +511,8 @@ void rlc_instances(const bench_params& params)
                                                       pcap,
                                                       pcell_worker,
                                                       ue_worker,
-                                                      timers);
+                                                      timers,
+                                                      tx_tm_um_recycler);
       tx_tm_instances.push_back(std::move(tx_tm));
     }
   }
@@ -516,7 +532,8 @@ void rlc_instances(const bench_params& params)
                                                         pcap,
                                                         pcell_worker,
                                                         ue_worker,
-                                                        timers);
+                                                        timers,
+                                                        tx_tm_um_recycler);
       tx_um_6_instances.push_back(std::move(tx_um_6));
     }
   }
@@ -536,7 +553,8 @@ void rlc_instances(const bench_params& params)
                                                          pcap,
                                                          pcell_worker,
                                                          ue_worker,
-                                                         timers);
+                                                         timers,
+                                                         tx_tm_um_recycler);
       tx_um_12_instances.push_back(std::move(tx_um_12));
     }
   }

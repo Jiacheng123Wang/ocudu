@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ocudu/asn1/e2ap/e2ap.h"
-#include "ocudu/asn1/e2sm/e2sm_ccc.h"
+#include "ocudu/asn1/e2ap/e2ap_pdu_contents.h"
+#include "ocudu/asn1/e2sm/e2sm.h"
 #include "ocudu/asn1/e2sm/e2sm_kpm_ies.h"
-#include "ocudu/asn1/e2sm/e2sm_rc_ies.h"
+#include "ocudu/asn1/e2sm_ccc/e2sm_ccc.h"
 #include "ocudu/e2/e2_messages.h"
 #include "ocudu/support/async/async_task.h"
 #include <map>
@@ -24,8 +26,11 @@ struct e2sm_event_trigger_definition {
 };
 
 struct e2sm_action_definition {
-  e2sm_service_model_t                                                                            service_model;
-  std::variant<asn1::e2sm::e2sm_kpm_action_definition_s, asn1::e2sm::e2sm_rc_action_definition_s> action_definition;
+  e2sm_service_model_t service_model;
+  std::variant<asn1::e2sm::e2sm_kpm_action_definition_s,
+               asn1::e2sm::e2sm_rc_action_definition_s,
+               asn1::e2sm_ccc::ric_action_definition_s>
+      action_definition;
 };
 
 struct e2sm_ric_control_request {
@@ -155,7 +160,7 @@ public:
   virtual e2sm_action_definition handle_packed_e2sm_action_definition(const ocudu::byte_buffer& buf) = 0;
   /// \brief Handle the packed E2SM Event Trigger Definition.
   /// \param[in] buf
-  /// \return Returns the E2SM Event Trigger Definition.
+  /// \return Returns the E2SM Event Trigger Definition, with an UNKNOWN RIC service type if it cannot be decoded.
   virtual e2sm_event_trigger_definition handle_packed_event_trigger_definition(const ocudu::byte_buffer& buf) = 0;
   /// \brief Handle the packed E2 RIC Control Request.
   /// \param[in] req E2 RIC Control Request.

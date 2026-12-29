@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "e2ap_indication_procedure.h"
 #include "ocudu/asn1/e2ap/e2ap.h"
+#include "ocudu/asn1/e2ap/e2ap_pdu_contents.h"
 #include "ocudu/support/async/async_timer.h"
 
 using namespace ocudu;
@@ -28,9 +30,11 @@ void e2ap_indication_procedure::operator()(coro_context<eager_async_task<void>>&
                    subscription.request_id.ric_instance_id);
       break;
     }
+
     transaction_sink.subscribe_to(
         *ev_mng.sub_del_reqs[{subscription.request_id.ric_requestor_id, subscription.request_id.ric_instance_id}].get(),
-        (std::chrono::milliseconds)subscription.report_period);
+        subscription.report_period);
+
     CORO_AWAIT(transaction_sink);
     if (!transaction_sink.timeout_expired()) {
       logger.info("Subscription deleted");
@@ -75,12 +79,12 @@ void e2ap_indication_procedure::operator()(coro_context<eager_async_task<void>>&
         logger.error("Unable to resize byte_buffer, dropping indication");
         continue;
       }
-      std::copy(ind_msg_bytes.begin(), ind_msg_bytes.end(), e2_ind.indication->ric_ind_msg.begin());
+      copy(ind_msg_bytes.begin(), ind_msg_bytes.end(), e2_ind.indication->ric_ind_msg.begin());
       if (!e2_ind.indication->ric_ind_hdr.resize(ind_hdr_bytes.length())) {
         logger.error("Unable to resize byte_buffer, dropping indication");
         continue;
       }
-      std::copy(ind_hdr_bytes.begin(), ind_hdr_bytes.end(), e2_ind.indication->ric_ind_hdr.begin());
+      copy(ind_hdr_bytes.begin(), ind_hdr_bytes.end(), e2_ind.indication->ric_ind_hdr.begin());
       logger.info("Sending E2 indication");
       send_e2_indication(e2_ind);
     }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -149,7 +150,13 @@ static std::string            eal_arguments   = "";
 
 // Test profile structure, initialized with default profile values.
 struct test_profile {
-  enum class mimo_topology { one_port_one_layer = 0, two_port_two_layer, four_port_four_layer, eight_port_eight_layer };
+  enum class mimo_topology {
+    one_port_one_layer = 0,
+    two_port_two_layer,
+    four_port_four_layer,
+    eight_port_eight_layer,
+    eight_port_eight_layer_overlapped
+  };
 
   std::string                      name         = "default";
   std::string                      description  = "Runs all combinations.";
@@ -386,6 +393,18 @@ static const std::vector<test_profile> profile_set = {
      {270},
      {{modulation_scheme::QAM256, 948.0F}}},
 
+    {"8port_8layer_overlapped_scs30_100MHz_256qam",
+     "Encodes 8 layers of PDSCH with two codewords sharing all 8 ports, 100 MHz of bandwidth and a 30 kHz SCS, 256-QAM "
+     "modulation at maximum code rate.",
+     subcarrier_spacing::kHz30,
+     {0},
+     cyclic_prefix::NORMAL,
+     0,
+     test_profile::mimo_topology::eight_port_eight_layer_overlapped,
+     12,
+     {270},
+     {{modulation_scheme::QAM256, 948.0F}}},
+
     {"8port_8layer_scs30_100MHz_1024qam",
      "Encodes 8 layers of PDSCH with 100 MHz of bandwidth and a 30 kHz SCS, 1024-QAM modulation at maximum code rate.",
      subcarrier_spacing::kHz30,
@@ -428,7 +447,7 @@ static void usage(const char* prog)
 #ifdef HWACC_PDSCH_ENABLED
   fmt::print("\t-w       Force shared hardware-queue use [Default {}]\n",
              dedicated_queue ? "dedicated_queue" : "shared_queue");
-  fmt::print("\t-x       Force TB mode [Default {}]\n", cb_mode ? "cb_mode" : "tb_mode");
+  fmt::print("\t-x       Force CB mode [Default {}]\n", cb_mode ? "cb_mode" : "tb_mode");
   fmt::print("\t-y       Force logging output written to a file [Default {}]\n", std_out_sink ? "std_out" : "file");
   fmt::print("\t-z       Set logging level for the HAL [Default {}]\n", fmt::underlying(hal_log_level));
   fmt::print("\teal_args EAL arguments\n");
@@ -604,13 +623,24 @@ static std::vector<test_case_type> generate_test_cases(const test_profile& profi
           8));
 
       // Adjust precoding for two codeword transmission.
-      bool succ = adjust_precoding_for_two_codewords(precoding_config);
-      report_fatal_error_if_not(
-          succ, "Could not adjust {}-layer precoding for two codewords.", precoding_config.get_nof_layers());
+      report_fatal_error_if_not(adjust_precoding_for_two_codewords(precoding_config),
+                                "Could not adjust {}-layer precoding for two codewords.",
+                                precoding_config.get_nof_layers());
 
       // Transmissions with more than four layers require time-domain OCC. This requires a double-symbol DM-RS, so a
       // front-loaded pair of adjacent DM-RS symbols is used in that case.
       dmrs_mask = dmrs_double_mask;
+      break;
+    case test_profile::mimo_topology::eight_port_eight_layer_overlapped:
+      // The precoding matrix maps each layer onto all ports, so both codewords share all the ports.
+      precoding_config = precoding_beamforming_configuration::make_wideband(make_precoding(
+          pmi_typeI_single_panel{{pmi_codebook_single_panel_config::four_one, pmi_codebook_typeI_mode::one},
+                                 0,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 0},
+          8));
+      dmrs_mask        = dmrs_double_mask;
       break;
   }
 
@@ -644,6 +674,10 @@ static std::vector<test_case_type> generate_test_cases(const test_profile& profi
           codeword_descriptions.push_back(pdsch_processor::codeword_description{mcs.modulation, i_rv, ldpc_base_graph});
         }
 
+        // Each layer is mapped to a DM-RS port, starting at port 1000.
+        dmrs_port_mask dmrs_ports(DMRS_MAX_NPORTS);
+        dmrs_ports.fill(0, precoding_config.get_nof_layers());
+
         // Build the PDSCH PDU configuration.
         pdsch_processor::pdu_t config = {.context                     = std::nullopt,
                                          .slot                        = slot_point(to_numerology_value(profile.scs), 0),
@@ -659,6 +693,7 @@ static std::vector<test_case_type> generate_test_cases(const test_profile& profi
                                          .scrambling_id               = 0,
                                          .n_scid                      = false,
                                          .nof_cdm_groups_without_data = nof_cdm_groups_without_data,
+                                         .dmrs_ports                  = dmrs_ports,
                                          .freq_alloc         = rb_allocation::make_type1(config.bwp_start_rb, nof_prb),
                                          .start_symbol_index = profile.start_symbol,
                                          .nof_symbols        = profile.nof_symbols,
@@ -970,6 +1005,20 @@ int main(int argc, char** argv)
   // Pseudo-random generator.
   std::mt19937 rgen(0);
 
+  // The ACC100 only supports modulation orders up to 256-QAM, so 1024-QAM test cases are skipped.
+  if (ldpc_encoder_type == "acc100") {
+    std::vector<sch_mcs_description>& mcs_set = selected_profile.mcs_set;
+    auto it_qam1024 = std::remove_if(mcs_set.begin(), mcs_set.end(), [](const sch_mcs_description& mcs) {
+      return mcs.modulation == modulation_scheme::QAM1024;
+    });
+    if (it_qam1024 != mcs_set.end()) {
+      fmt::print("Skipping 1024-QAM test cases: not supported by the ACC100.\n");
+      mcs_set.erase(it_qam1024, mcs_set.end());
+    }
+    report_fatal_error_if_not(
+        !mcs_set.empty(), "Profile {} has no test case supported by the ACC100.", selected_profile.name);
+  }
+
   // Generate the test cases.
   std::vector<test_case_type> test_case_set = generate_test_cases(selected_profile);
 
@@ -1016,7 +1065,7 @@ int main(int argc, char** argv)
     std::unique_ptr<pdsch_pdu_validator> validator = create_validator();
 
     // Make sure the configuration is valid.
-    error_type<std::string> validator_result = validator->is_valid(config);
+    error_type<std::string> validator_result = validator->is_valid(config, MAX_NOF_PRBS);
     report_fatal_error_if_not(validator_result.has_value(), "{}", validator_result.error());
 
     // Calculate the peak throughput, considering that the number of bits is for a slot.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,6 +19,7 @@
 #include "ocudu/ran/harq_id.h"
 #include "ocudu/ran/pcch/pcch_configuration.h"
 #include "ocudu/ran/pci.h"
+#include "ocudu/ran/pdcch/dci_packing.h"
 #include "ocudu/ran/pdcch/search_space.h"
 #include "ocudu/ran/pdsch/pdsch_mcs.h"
 #include "ocudu/ran/prach/prach_configuration.h"
@@ -33,7 +35,10 @@
 #include "ocudu/ran/slot_pdu_capacity_constants.h"
 #include "ocudu/ran/subcarrier_spacing.h"
 #include "ocudu/ran/tac.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/scheduler/config/scheduler_expert_config.h"
+#include "ocudu/scheduler/config/serving_cell_config.h"
+#include "ocudu/scheduler/result/resource_block_group.h"
 #include "ocudu/support/units.h"
 #include <algorithm>
 #include <chrono>
@@ -110,7 +115,7 @@ struct du_high_unit_scheduler_config {
   /// When \c nof_preselected_newtx_ues is lower than the total number of active UEs in the cell, the scheduler will
   /// operate as a hybrid between a Round-Robin scheduler and whichever scheduler policy was selected (e.g. QoS-aware).
   /// This parameter is useful to reduce the complexity of the scheduling decision, at the cost of some performance.
-  unsigned nof_preselected_newtx_ues = 1024;
+  unsigned nof_preselected_newtx_ues = 128;
   /// Scheduler policy employed to prioritize or deprioritize pre-selected UE candidates.
   std::optional<scheduler_policy_config> policy_cfg;
 
@@ -269,6 +274,12 @@ struct du_high_unit_pdsch_config {
   /// Controls the bundle size used for interleaving for PDSCH transmissions scheduled on dedicated search spaces. If
   /// set to zero, interleaving will be disabled. All other PDSCH transmissions will be always non-interleaved.
   vrb_to_prb::mapping_type interleaving_bundle_size{vrb_to_prb::mapping_type::non_interleaved};
+  /// \brief Frequency domain resource allocation type for PDSCH transmissions scheduled on dedicated search spaces.
+  ///
+  /// UEs that do not support the dynamic switch between types 0 and 1 use type 1 instead.
+  resource_allocation res_alloc = resource_allocation::type_1;
+  /// RBG size configuration for PDSCH resource allocation type 0.
+  rbg_size rbg_sz = rbg_size::config1;
   /// Limits the maximum rank UEs can report. It must not exceed the number of transmit antennas.
   std::optional<unsigned> max_rank;
   /// Enable multiplexing of CSI-RS and PDSCH.
@@ -337,40 +348,40 @@ struct du_high_unit_pusch_config {
   /// - \f$L_{UCI}\f$ is the number of CRC bits.
   ///
   /// @{
-  /// \brief Parameter \e betaOffsetACK-Index1, in Information Element \c BetaOffsets, TS38.331. Values: {0,...,15}.
+  /// \brief Parameter \e betaOffsetACK-Index1, in Information Element \c BetaOffsets, TS 38.331. Values: {0,...,15}.
   ///
   /// Used for deriving \f$\beta_{\text{HARQ−ACK}}^{offset}\f$ when the PUSCH multiplexes up two HARQ-ACK information
   /// bits. The default value assumes \f$E^{O_{UCI}}_{min}=24\f$ and \f$K_{OH}=1\f$.
   unsigned beta_offset_ack_idx_1 = 11;
-  /// \brief Parameter \e betaOffsetACK-Index2, in Information Element \c BetaOffsets, TS38.331. Values: {0,...,15}.
+  /// \brief Parameter \e betaOffsetACK-Index2, in Information Element \c BetaOffsets, TS 38.331. Values: {0,...,15}.
   ///
   /// Used for deriving \f$\beta_{\text{HARQ−ACK}}^{offset}\f$ when the PUSCH multiplexes up 11 HARQ-ACK information
   /// bits. The default value assumes \f$E^{O_{UCI}}_{min}=32\f$ and \f$K_{OH}=2\f$.
   unsigned beta_offset_ack_idx_2 = 6;
-  /// \brief Parameter \e betaOffsetACK-Index3, in Information Element \c BetaOffsets, TS38.331. Values: {0,...,15}.
+  /// \brief Parameter \e betaOffsetACK-Index3, in Information Element \c BetaOffsets, TS 38.331. Values: {0,...,15}.
   ///
   /// Used for deriving \f$\beta_{\text{HARQ−ACK}}^{offset}\f$ when the PUSCH multiplexes more than 11 HARQ-ACK
   /// information bits. The default value assumes \f$E^{O_{UCI}}_{min}=40\f$ and \f$K_{OH}=2\f$.
   unsigned beta_offset_ack_idx_3 = 4;
-  /// \brief Parameter \e betaOffsetCSI-Part1-Index1, in Information Element \c BetaOffsets, TS38.331. Values:
+  /// \brief Parameter \e betaOffsetCSI-Part1-Index1, in Information Element \c BetaOffsets, TS 38.331. Values:
   /// {0,...,18}.
   ///
   /// Used for deriving \f$\beta_{\text{CSI−1}}^{offset}\f$ when the PUSCH multiplexes up to 11 CSI Part 1 information
   /// bits. The default value assumes \f$E^{O_{UCI}}_{min}=32\f$ and \f$K_{OH}=2\f$.
   unsigned beta_offset_csi_p1_idx_1 = 13;
-  /// \brief Parameter \e betaOffsetCSI-Part1-Index2, in Information Element \c BetaOffsets, TS38.331. Values:
+  /// \brief Parameter \e betaOffsetCSI-Part1-Index2, in Information Element \c BetaOffsets, TS 38.331. Values:
   /// {0,...,18}.
   ///
   /// Used for deriving \f$\beta_{\text{CSI−1}}^{offset}\f$ when the PUSCH multiplexes more than 11 CSI Part 1
   /// information bits. The default value assumes \f$E^{O_{UCI}}_{min}=40\f$ and \f$K_{OH}=2\f$.
   unsigned beta_offset_csi_p1_idx_2 = 10;
-  /// \brief Parameter \e betaOffsetCSI-Part2-Index1, in Information Element \c BetaOffsets, TS38.331. Values:
+  /// \brief Parameter \e betaOffsetCSI-Part2-Index1, in Information Element \c BetaOffsets, TS 38.331. Values:
   /// {0,...,18}.
   ///
   /// Used for deriving \f$\beta_{\text{CSI−2}}^{offset}\f$ when the PUSCH multiplexes up to 11 CSI Part 2 information
   /// bits. The default value assumes \f$E^{O_{UCI}}_{min}=32\f$ and \f$K_{OH}=2\f$.
   unsigned beta_offset_csi_p2_idx_1 = 13;
-  /// \brief Parameter \e betaOffsetCSI-Part2-Index2, in Information Element \c BetaOffsets, TS38.331. Values:
+  /// \brief Parameter \e betaOffsetCSI-Part2-Index2, in Information Element \c BetaOffsets, TS 38.331. Values:
   /// {0,...,18}.
   ///
   /// Used for deriving \f$\beta_{\text{CSI−2}}^{offset}\f$ when the PUSCH multiplexes more than 11 CSI Part 2
@@ -378,7 +389,7 @@ struct du_high_unit_pusch_config {
   unsigned beta_offset_csi_p2_idx_2 = 10;
   /// @}
 
-  /// \brief Power level corresponding to MSG-3 TPC command in dB, as per Table 8.2-2, TS38.213.
+  /// \brief Power level corresponding to MSG-3 TPC command in dB, as per Table 8.2-2, TS 38.213.
   /// Values {-6,...,8} and must be a multiple of 2.
   int msg3_delta_power = 8;
 
@@ -458,6 +469,10 @@ struct du_high_unit_pucch_config {
   unsigned nof_cell_sr_resources = 8;
   /// Number of PUCCH Format 2/3/4 cell resources for CSI.
   unsigned nof_cell_csi_resources = 8;
+  /// \brief Number of PRBs at each BWP edge left free before the dedicated PUCCH resources.
+  /// If not set, the dedicated resources start after the common PUCCH resources. For pucch-ResourceCommon 15, the
+  /// common resources are not at the BWP edges, and the dedicated resources start at the BWP edges.
+  std::optional<unsigned> nof_edge_prbs;
 
   /// \brief \c SR period in milliseconds.
   /// Among all values given in \c periodicityAndOffset, part of \c SchedulingRequestResourceConfig, TS 38.331,
@@ -581,7 +596,7 @@ struct du_high_unit_pucch_config {
            formats == rhs.formats && res_set_size == rhs.res_set_size &&
            nof_cell_res_set_configs == rhs.nof_cell_res_set_configs &&
            nof_cell_sr_resources == rhs.nof_cell_sr_resources && nof_cell_csi_resources == rhs.nof_cell_csi_resources &&
-           almost_equal<float>(sr_period_msec, rhs.sr_period_msec) &&
+           nof_edge_prbs == rhs.nof_edge_prbs && almost_equal<float>(sr_period_msec, rhs.sr_period_msec) &&
            f0_intraslot_freq_hopping == rhs.f0_intraslot_freq_hopping && f1_enable_occ == rhs.f1_enable_occ &&
            f1_nof_cyclic_shifts == rhs.f1_nof_cyclic_shifts &&
            f1_intraslot_freq_hopping == rhs.f1_intraslot_freq_hopping && f2_max_nof_rbs == rhs.f2_max_nof_rbs &&
@@ -617,6 +632,8 @@ struct du_high_configured_grants {
   /// For 12 symbol slots, all values above except {1014, 5120}.
   /// \remark Only 14-symbol slot is currently supported.
   std::optional<unsigned> periodicity_slots;
+  /// True if Configured Grant is set as type 2.
+  bool type2 = false;
   /// Configured Grant grant size in bytes.
   /// When \ref requested_bitrate is set, \c grant_size gets ignored.
   /// \remark The default of 120 bytes results in 10 PRBs at the default MCS 5, which fits within the default
@@ -751,6 +768,27 @@ struct du_high_unit_cell_geo_coordinates_ha_config {
   uint8_t vertical_confidence = 0;
 };
 
+/// \brief Orientation of the antenna array of the cell/TRP, as the bearing, downtilt and slant angles of TS 38.901
+/// section 7.1.3.
+///
+/// The local coordinate system (LCS) of the array has its x-axis along the array normal and its y-axis along the array
+/// axis. The y-axis points to the side of positive broadside angles, as the PHY reports them. The DU sends this
+/// orientation with the angle of arrival measurements, as the LCS to GCS Translation IE of TS 38.473 section 9.3.1.241.
+struct du_high_unit_cell_antenna_orientation_config {
+  /// Bearing angle alpha of the array normal, in degrees, counter-clockwise from geographic North. Values: [0, 360).
+  double bearing = 0.0;
+  /// Downtilt angle beta of the array normal, in degrees. Values: [0, 360). Values below 90 degrees point the normal
+  /// below the horizon.
+  double downtilt = 0.0;
+  /// Slant angle gamma of the array around the array normal, in degrees. Values: [0, 360).
+  double slant = 0.0;
+  /// \brief Reports the TRP angle of arrival of a linear array as the Zenith Angle of Arrival Information, as per
+  /// TS 38.473, Section 9.3.1.239.
+  ///
+  /// The IE has the criticality "reject", so only an LMF with Rel-17 support accepts it.
+  bool report_zenith_aoa = false;
+};
+
 /// \brief Geographical coordinates of the cell/TRP antenna, reported to the CU in the F1AP TRP Information Response
 /// procedure. See TS 38.473, Section 9.3.1.184 (Direct definition): either the normal- or the high-accuracy
 /// position, never both.
@@ -783,7 +821,7 @@ struct du_high_unit_paging_config {
   unsigned paging_search_space_id = 1;
   /// Default Paging cycle in nof. Radio Frames. Values {32, 64, 128, 256}.
   unsigned default_paging_cycle = 128;
-  /// Number of paging frames per DRX cycle. Values {oneT, halfT, quarterT, oneEighthT, oneSixteethT}.
+  /// Number of paging frames per DRX cycle. Values {oneT, halfT, quarterT, oneEighthT, oneSixteenthT}.
   pcch_config::nof_pf_per_drx_cycle nof_pf = pcch_config::nof_pf_per_drx_cycle::oneT;
   /// Paging frame offset. Values {0,...,(T/nof_pf_per_paging_cycle) - 1}.
   unsigned pf_offset = 0;
@@ -1100,7 +1138,7 @@ struct du_high_unit_sib_config {
 struct du_high_unit_csi_config {
   /// \brief Enable CSI-RS and CSI reporting in the cell.
   bool csi_rs_enabled = true;
-  /// \brief \c CSI-RS period in milliseconds. Limited by TS38.214, clause 5.1.6.1.1. Values: {10, 20, 40, 80}.
+  /// \brief \c CSI-RS period in milliseconds. Limited by TS 38.214, clause 5.1.6.1.1. Values: {10, 20, 40, 80}.
   unsigned csi_rs_period_msec = 20;
   /// \brief Slot offset for measurement CSI-RS resources. If not set, it is automatically derived to avoid collisions
   /// with SSB and SIB1.
@@ -1255,6 +1293,8 @@ struct du_high_unit_rach_config {
   unsigned zero_correlation_zone = 0;
   unsigned fixed_msg3_mcs        = 0;
   unsigned max_msg3_harq_retx    = 4;
+  /// SINR threshold, in dB, below which a CBRA Msg3 CRC KO is considered DTX and its reTxs dropped.
+  float msg3_dtx_sinr_threshold = -15.0F;
   /// \brief SNR threshold, in dB, below which a detected PRACH preamble is excluded from the RAR/Msg3 grant and
   /// triggers a Backoff Indicator in the RAR. Disabled if not set.
   std::optional<float> backoff_indicator_snr_threshold;
@@ -1263,7 +1303,7 @@ struct du_high_unit_rach_config {
   /// preambles per occasion, i.e. no filtering.
   unsigned backoff_indicator_max_preambles = MAX_PREAMBLES_PER_PRACH_OCCASION;
   /// \brief Requested Backoff Indicator duration, in ms, signalled in the RAR when congestion control is triggered.
-  /// Mapped to the closest value in TS38.321, Table 7.2-1.
+  /// Mapped to the closest value in TS 38.321, Table 7.2-1.
   unsigned backoff_indicator_duration_ms = 40;
   /// \c preambleReceivedTargetPower, target power at the network rx side, in dBm. Only values multiple of 2 are
   /// valid.
@@ -1332,6 +1372,17 @@ struct du_high_unit_rlm_config {
   rlm_resource_type resource_type = rlm_resource_type::default_type;
 };
 
+/// RedCap configuration for a cell.
+struct du_high_unit_redcap_config {
+  /// [Implementation-defined] Enables RedCap broadcast on cells up to 20 MHz in FR1.
+  bool enabled = false;
+  /// SIB1 intraFreqReselectionRedCap-r17, as per TS 38.331, Section 6.2.2. True means allowed.
+  bool intra_freq_reselection = true;
+  /// SIB1 cellBarredRedCap1Rx-r17 and cellBarredRedCap2Rx-r17, as per TS 38.331, Section 6.2.2.
+  /// Both fields use the same value. True means barred.
+  bool cell_barred = false;
+};
+
 /// Slice configuration for a cell.
 struct du_high_unit_cell_slice_config {
   /// Slice/Service Type.
@@ -1358,11 +1409,13 @@ struct du_high_unit_base_cell_config {
   bs_channel_bandwidth channel_bw_mhz = bs_channel_bandwidth::MHz20;
   /// Number of antennas in downlink.
   unsigned nof_antennas_dl = 1;
-  /// \brief Topology of the downlink antennas.
+  /// \brief Transmit antenna topology.
   ///
-  /// The number of downlink antennas gives the topology. It is derived once, so that all stack components of a
-  /// cell/sector use the same topology.
-  antenna_topology tx_ant_topology = antenna_topology::one_port;
+  /// If not configured, it is derived from the number of downlink antennas as they were independent antennas without
+  /// any specific geometry. It is set once, so that all stack components of a cell/sector use the same topology.
+  ///
+  /// \see get_tx_antenna_topology for more information about the topology selection derivation.
+  std::optional<antenna_topology> tx_ant_topology;
   /// Number of antennas in uplink.
   unsigned nof_antennas_ul = 1;
   /// Human readable full PLMN (without possible filler digit).
@@ -1415,6 +1468,8 @@ struct du_high_unit_base_cell_config {
   du_high_unit_phy_cell_group_config pcg_cfg;
   /// Geographical coordinates of the cell/TRP antenna, reported in the F1AP TRP Information Response.
   std::optional<du_high_unit_cell_geo_coordinates_config> geo_coordinates_cfg;
+  /// Orientation of the antenna array of the cell/TRP, reported with the angle of arrival measurements.
+  std::optional<du_high_unit_cell_antenna_orientation_config> antenna_orientation_cfg;
   /// MAC Cell Gropup parameters.
   du_high_unit_mac_cell_group_config mcg_cfg;
   /// TDD slot configuration.
@@ -1437,6 +1492,8 @@ struct du_high_unit_base_cell_config {
   std::optional<du_high_unit_cell_ntn_config> ntn_cfg;
   /// Radio Link Monitoring configuration.
   du_high_unit_rlm_config rlm_cfg;
+  /// RedCap configuration.
+  du_high_unit_redcap_config redcap_cfg;
 };
 
 struct du_high_unit_test_mode_ue_config {
@@ -1493,9 +1550,14 @@ struct du_high_unit_metrics_layer_config {
   bool enable_mac          = false;
   /// Enable DU management and control procedure metrics.
   bool enable_du_proc = false;
+  /// Enable the UDP traffic metrics of the F1-U sockets (DU side). Only applies to a split F1-U.
+  bool enable_udp_f1u = false;
 
   /// Returns true if one or more layers are enabled, otherwise false.
-  bool are_metrics_enabled() const { return enable_scheduler || enable_rlc || enable_mac || enable_du_proc; }
+  bool are_metrics_enabled() const
+  {
+    return enable_scheduler || enable_rlc || enable_mac || enable_du_proc || enable_udp_f1u;
+  }
 };
 
 /// Metrics report configuration.
@@ -1567,8 +1629,11 @@ struct du_high_unit_rlc_rx_am_config {
   int32_t  t_status_prohibit; ///< Timer used by rx to prohibit tx of status PDU (ms)
 
   // Implementation-specific parameters that are not specified by 3GPP
-  /// Maximum number of visited SNs in the RX window when building a status report. 0 means no limit.
+  /// Maximum number of visited SNs in the RX window when building a status report.
+  /// 0 means use the SN-size-appropriate default (2048 for 12-bit SN, 8192 for 18-bit SN).
   uint32_t max_sn_per_status = 0;
+  /// Maximum number of SDU segments buffered across all incomplete SDUs.
+  uint32_t max_nof_stored_segments = rlc_rx_max_nof_stored_segments;
 };
 
 /// RLC AM configuration
@@ -1613,6 +1678,10 @@ struct du_high_unit_rlc_tx_um_config {
 struct du_high_unit_rlc_rx_um_config {
   uint16_t sn_field_length; ///< Number of bits used for sequence number
   int32_t  t_reassembly;    ///< Timer used by rx to detect PDU loss (ms)
+
+  // Implementation-specific parameters that are not specified by 3GPP
+  /// Maximum number of SDU segments buffered across all incomplete SDUs.
+  uint32_t max_nof_stored_segments = rlc_rx_max_nof_stored_segments;
 };
 
 /// RLC UM configuration
@@ -1639,6 +1708,12 @@ struct du_high_unit_triggered_ul_grant_config {
 /// MAC scheduler configuration per 5QI.
 struct du_high_unit_mac_config {
   std::optional<du_high_unit_triggered_ul_grant_config> triggered_ul_grant;
+  /// UL HARQ mode a grant must use for a logical channel of this 5QI to be multiplexed into it, as per \c
+  /// allowedHARQ-mode, TS 38.331. One of {mode_a, mode_b}. Unrestricted when absent.
+  std::optional<std::string> allowed_harq_mode;
+  /// [Implementation-defined] DL HARQ feedback a process must carry for a logical channel of this 5QI to be
+  /// multiplexed into its transport block. One of {enabled, disabled}. Unrestricted when absent.
+  std::optional<std::string> dl_harq_feedback;
 };
 
 /// QoS configuration
@@ -1680,6 +1755,7 @@ struct du_high_unit_rlc_config {
   std::size_t srb_rx_window_seg_pool_size = 2048;
   std::size_t srb_tx_window_seg_size      = 8;
   std::size_t srb_tx_window_seg_pool_size = 2048;
+  std::size_t pdu_recycler_size           = 524288;
 };
 
 /// DU high configuration.

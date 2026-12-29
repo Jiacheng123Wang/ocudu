@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,7 +18,7 @@ struct gtpu_pdcp_rx_tpdu_info {
   /// GTP-U T-PDU encapsuling a PDCP SDU.
   byte_buffer tpdu = {};
   /// PDCP PDU number. Conveys a 12-bit PDCP SN or a 18-bit PDCP SN.
-  uint32_t pdcp_pdu_number = {};
+  std::optional<uint32_t> pdcp_pdu_number = std::nullopt;
 };
 
 /// Class used for receiving GTP-U PDCP tunnels, e.g. on Xn-U interface.

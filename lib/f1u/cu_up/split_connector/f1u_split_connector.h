@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -117,6 +118,8 @@ public:
   {
     return f1u_sessions.default_gw_sessions[0]->get_bind_port();
   }
+
+  std::vector<udp_socket_metrics> get_socket_metrics() const override { return get_udp_socket_metrics(f1u_sessions); }
 
   std::unique_ptr<f1u_cu_up_gateway_bearer> create_cu_bearer(uint32_t                              ue_index,
                                                              s_nssai_t                             s_nssai,

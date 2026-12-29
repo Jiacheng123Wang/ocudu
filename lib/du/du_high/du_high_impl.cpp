@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,7 +13,9 @@
 #include "ocudu/mac/mac_factory.h"
 #include "ocudu/mac/mac_metrics_notifier.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/support/async/execute_on_blocking.h"
 #include "ocudu/support/timers.h"
+#include <utility>
 
 using namespace ocudu;
 using namespace odu;
@@ -89,67 +92,76 @@ du_high_impl::du_high_impl(const du_high_configuration& config_, const du_high_d
     mac = test_mode_ctrl->decorate(std::move(mac));
   }
 
-  du_mng = create_du_manager(du_manager_params{
-      {cfg.ran.gnb_du_name, cfg.ran.gnb_du_id, 1, cfg.ran.cells, cfg.ran.srbs, cfg.ran.qos},
-      {timers,
-       dependencies.exec_mapper->du_control_executor(),
-       dependencies.exec_mapper->ue_mapper(),
-       dependencies.exec_mapper->cell_mapper()},
-      {*f1ap, *f1ap, f1ap->get_metrics_collector(), dependencies.f1_setup_notifier, cfg.f1ap.retry_tnl_connection},
-      {*dependencies.f1u_teid_allocator, *dependencies.f1u_gw},
-      {mac->get_ue_control_info_handler(),
-       *f1ap,
-       *f1ap,
-       *dependencies.rlc_p,
-       dependencies.rlc_metrics_notif,
-       cfg.rlc.drb_rx_window_seg_size,
-       cfg.rlc.drb_rx_window_seg_pool_size,
-       cfg.rlc.drb_tx_window_seg_size,
-       cfg.rlc.drb_tx_window_seg_pool_size,
-       cfg.rlc.srb_rx_window_seg_size,
-       cfg.rlc.srb_rx_window_seg_pool_size,
-       cfg.rlc.srb_tx_window_seg_size,
-       cfg.rlc.srb_tx_window_seg_pool_size},
-      {*mac, cfg.ran.sched_cfg},
-      {cfg.metrics.period,
-       dependencies.du_notifier,
-       cfg.metrics.enable_f1ap,
-       cfg.metrics.enable_mac,
-       cfg.metrics.enable_sched,
-       cfg.metrics.enable_du_proc},
-      cfg.test_cfg,
-      {cfg.ntn, dependencies.ntn_doppler_handler}});
+  du_mng = create_du_manager(
+      du_manager_params{{cfg.ran.gnb_du_name, cfg.ran.gnb_du_id, 1, cfg.ran.cells, cfg.ran.srbs, cfg.ran.qos},
+                        {timers,
+                         dependencies.exec_mapper->du_control_executor(),
+                         dependencies.exec_mapper->ue_mapper(),
+                         dependencies.exec_mapper->cell_mapper()},
+                        {*f1ap,
+                         *f1ap,
+                         f1ap->get_metrics_collector(),
+                         dependencies.f1_setup_notifier,
+                         cfg.f1ap.retry_tnl_connection,
+                         cfg.f1ap.f1_setup_response_timeout},
+                        {*dependencies.f1u_teid_allocator, *dependencies.f1u_gw},
+                        {mac->get_ue_control_info_handler(),
+                         *f1ap,
+                         *f1ap,
+                         *dependencies.rlc_p,
+                         dependencies.rlc_metrics_notif,
+                         cfg.rlc.drb_rx_window_seg_size,
+                         cfg.rlc.drb_rx_window_seg_pool_size,
+                         cfg.rlc.drb_tx_window_seg_size,
+                         cfg.rlc.drb_tx_window_seg_pool_size,
+                         cfg.rlc.srb_rx_window_seg_size,
+                         cfg.rlc.srb_rx_window_seg_pool_size,
+                         cfg.rlc.srb_tx_window_seg_size,
+                         cfg.rlc.srb_tx_window_seg_pool_size,
+                         cfg.rlc.pdu_recycler_size},
+                        {*mac, cfg.ran.sched_cfg, dependencies.phy_cell_op_controllers},
+                        {cfg.metrics.period,
+                         dependencies.du_notifier,
+                         cfg.metrics.enable_f1ap,
+                         cfg.metrics.enable_mac,
+                         cfg.metrics.enable_sched,
+                         cfg.metrics.enable_du_proc},
+                        cfg.test_cfg,
+                        {cfg.ntn, dependencies.ntn_doppler_handler}});
 
   // Connect Layer<->DU manager adapters.
   adapters->connect(*du_mng, *mac);
 }
 
-du_high_impl::~du_high_impl()
+du_high_impl::~du_high_impl() = default;
+
+async_task<void> du_high_impl::start(task_executor& continuation_exec)
 {
-  stop();
+  return launch_async([this, &continuation_exec](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    logger.info("Starting DU-High...");
+    CORO_AWAIT(du_mng->get_controller().start(continuation_exec));
+    is_running = true;
+    logger.info("DU-High started successfully");
+    CORO_RETURN();
+  });
 }
 
-void du_high_impl::start()
+async_task<void> du_high_impl::stop(task_executor& continuation_exec)
 {
-  if (std::exchange(is_running, true)) {
-    logger.warning("Discarding DU start request. Cause: DU already started.");
-    return;
-  }
-
-  logger.info("Starting DU-High...");
-  du_mng->get_controller().start();
-  logger.info("DU-High started successfully");
-}
-
-void du_high_impl::stop()
-{
-  if (not std::exchange(is_running, false)) {
-    return;
-  }
-
-  logger.info("Stopping DU-High...");
-  du_mng->get_controller().stop();
-  logger.info("DU-High stopped successfully");
+  return launch_async([this, &continuation_exec](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    // A stopped DU-high completes the stop on the continuation executor alone, as its executors may already be gone.
+    // The defer only falls back to the DU-high timers if the continuation executor is full, which a run_loop never is.
+    if (not std::exchange(is_running, false)) {
+      CORO_AWAIT(defer_on_blocking(continuation_exec, timers));
+      CORO_EARLY_RETURN();
+    }
+    logger.info("Stopping DU-High...");
+    CORO_AWAIT(du_mng->get_controller().stop(continuation_exec));
+    logger.info("DU-High stopped successfully");
+    CORO_RETURN();
+  });
 }
 
 f1ap_message_handler& du_high_impl::get_f1ap_pdu_handler()

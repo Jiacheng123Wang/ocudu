@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,6 +13,7 @@
 #include "ocudu/du/du_cell_config_validation.h"
 #include "ocudu/pcap/mac_pcap.h"
 #include "ocudu/ran/sib/system_info_config.h"
+#include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -20,6 +22,9 @@ using namespace odu;
 // Global variables for PCAP support, required by du_manager_converters.
 bool             g_enable_pcap = false;
 ocudu::mac_pcap* g_pcap        = nullptr;
+
+/// Scheduler expert configuration of the DU, with its default values.
+static const scheduler_expert_config default_sched_cfg = config_helpers::make_default_scheduler_expert_config();
 
 /// A cell provisioned for an ETWS primary notification, with no content configured for it -- i.e. it stays dormant
 /// until a Write-Replace Warning provides one.
@@ -58,7 +63,7 @@ TEST(asn1_sib1_sched_info_test, si_message_carrying_a_warning_is_not_listed_in_t
 
   asn1::cbit_ref       bref{buf};
   asn1::rrc_nr::sib1_s sib1;
-  ASSERT_EQ(sib1.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(sib1, bref), asn1::OCUDUASN_SUCCESS);
 
   // The DU packs the SIB1 of the normal operation, and the MAC appends the warnings for as long as they are on air.
   EXPECT_FALSE(sib1.si_sched_info_present)
@@ -76,7 +81,7 @@ TEST(asn1_sib1_sched_info_test, si_message_with_content_is_packed_with_its_value
 
   asn1::cbit_ref       bref{buf};
   asn1::rrc_nr::sib1_s sib1;
-  ASSERT_EQ(sib1.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(sib1, bref), asn1::OCUDUASN_SUCCESS);
 
   ASSERT_TRUE(sib1.si_sched_info_present);
   ASSERT_EQ(sib1.si_sched_info.sched_info_list.size(), 1);
@@ -113,8 +118,8 @@ TEST(asn1_sib1_sched_info_test, pws_si_message_takes_no_position_in_the_si_sched
   const si_scheduling_config        cell_si_sched_cfg =
       make_si_scheduling_info_config(cell_cfg, units::bytes{100}, si_msg_lens, pws_si_msg_lens);
 
-  const sched_cell_configuration_request_message sched_req =
-      make_sched_cell_config_req(to_du_cell_index(0), cell_cfg, cell_si_sched_cfg, 8);
+  const sched_cell_configuration_request_message sched_req = make_sched_cell_config_req(
+      to_du_cell_index(0), cell_cfg, make_cell_rrm_config(cell_cfg.ran), cell_si_sched_cfg, 8);
 
   // The SI window of an SI message derives from its position, and the SIB1 of a cell in the normal operation does not
   // list the SIB8 one. Leaving a position for it would put the SIB3 one in a window the UE does not listen on.
@@ -142,7 +147,7 @@ static std::vector<sib_type> listed_sibs_of(const byte_buffer& packed_sib1)
 {
   asn1::cbit_ref       bref{packed_sib1};
   asn1::rrc_nr::sib1_s sib1;
-  report_fatal_error_if_not(sib1.unpack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to unpack the SIB1");
+  report_fatal_error_if_not(asn1::unpack(sib1, bref) == asn1::OCUDUASN_SUCCESS, "Failed to unpack the SIB1");
 
   std::vector<sib_type> sibs;
   if (not sib1.si_sched_info_present) {
@@ -269,14 +274,14 @@ TEST(asn1_sib1_sched_info_test, warning_sib_mapped_to_an_si_scheduling_info_entr
   du_cell_config cell_cfg = make_cell_config_with_dormant_pws_si_message();
   cell_cfg.si.si_config->si_sched_info.push_back(si_message_sched_info{{sib_type::sib6}, 32});
 
-  ASSERT_FALSE(is_du_cell_config_valid(cell_cfg).has_value());
+  ASSERT_FALSE(is_du_cell_config_valid(cell_cfg, default_sched_cfg).has_value());
 }
 
 TEST(asn1_sib1_sched_info_test, cell_provisioned_for_a_warning_with_no_other_si_message_is_accepted)
 {
   OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-5", "CU-GEN-1");
 
-  ASSERT_TRUE(is_du_cell_config_valid(make_cell_config_with_dormant_pws_si_message()).has_value());
+  ASSERT_TRUE(is_du_cell_config_valid(make_cell_config_with_dormant_pws_si_message(), default_sched_cfg).has_value());
 }
 
 int main(int argc, char** argv)
@@ -284,4 +289,94 @@ int main(int argc, char** argv)
   ocudulog::init();
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+static du_cell_config make_redcap_cell()
+{
+  cell_config_builder_params params;
+  params.scs_common  = subcarrier_spacing::kHz30;
+  params.dl_carrier  = {bs_channel_bandwidth::MHz20, 642024, nr_band::n78, 1};
+  auto cfg           = config_helpers::make_default_du_cell_config(params);
+  cfg.redcap.enabled = true;
+  return cfg;
+}
+
+TEST(asn1_sib1_sched_info_test, redcap_broadcast_is_opt_in)
+{
+  for (bool enabled : {false, true}) {
+    auto cfg                    = make_redcap_cell();
+    cfg.redcap.enabled          = enabled;
+    byte_buffer          packed = asn1_packer::pack_sib1(cfg);
+    asn1::cbit_ref       reader{packed};
+    asn1::rrc_nr::sib1_s sib1;
+    ASSERT_EQ(asn1::unpack(sib1, reader), asn1::OCUDUASN_SUCCESS);
+    const auto& r17 = sib1.non_crit_ext.non_crit_ext.non_crit_ext;
+    EXPECT_EQ(r17.intra_freq_resel_red_cap_r17_present, enabled);
+    EXPECT_EQ(r17.red_cap_cfg_common_r17_present, enabled);
+    if (enabled) {
+      EXPECT_TRUE(sib1.non_crit_ext_present);
+      EXPECT_TRUE(sib1.non_crit_ext.non_crit_ext_present);
+      EXPECT_TRUE(sib1.non_crit_ext.non_crit_ext.non_crit_ext_present);
+      EXPECT_EQ(r17.intra_freq_resel_red_cap_r17,
+                asn1::rrc_nr::sib1_v1700_ies_s::intra_freq_resel_red_cap_r17_opts::allowed);
+      const auto& common = r17.red_cap_cfg_common_r17;
+      ASSERT_TRUE(common.cell_barred_red_cap_r17_present);
+      using barring = asn1::rrc_nr::red_cap_cfg_common_sib_r17_s::cell_barred_red_cap_r17_s_;
+      EXPECT_EQ(common.cell_barred_red_cap_r17.cell_barred_red_cap1_rx_r17,
+                barring::cell_barred_red_cap1_rx_r17_opts::not_barred);
+      EXPECT_EQ(common.cell_barred_red_cap_r17.cell_barred_red_cap2_rx_r17,
+                barring::cell_barred_red_cap2_rx_r17_opts::not_barred);
+    }
+  }
+}
+
+TEST(asn1_sib1_sched_info_test, redcap_rejects_carriers_or_initial_bwps_above_20_mhz)
+{
+  const auto valid = make_redcap_cell();
+  ASSERT_TRUE(is_du_cell_config_valid(valid, default_sched_cfg).has_value());
+  auto cfg           = valid;
+  cfg.redcap.enabled = false;
+  EXPECT_TRUE(is_du_cell_config_valid(cfg, default_sched_cfg).has_value());
+  cfg                           = valid;
+  cfg.ran.dl_carrier.carrier_bw = bs_channel_bandwidth::MHz40;
+  EXPECT_FALSE(is_du_cell_config_valid(cfg, default_sched_cfg).has_value());
+  cfg                           = valid;
+  cfg.ran.ul_carrier.carrier_bw = bs_channel_bandwidth::MHz40;
+  EXPECT_FALSE(is_du_cell_config_valid(cfg, default_sched_cfg).has_value());
+  cfg                                                   = valid;
+  cfg.ran.dl_cfg_common.init_dl_bwp.generic_params.crbs = crb_interval(0, 106);
+  EXPECT_FALSE(is_du_cell_config_valid(cfg, default_sched_cfg).has_value());
+  cfg                                                   = valid;
+  cfg.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs = crb_interval(0, 106);
+  EXPECT_FALSE(is_du_cell_config_valid(cfg, default_sched_cfg).has_value());
+}
+
+TEST(asn1_sib1_sched_info_test, redcap_barring_and_reselection_choices_are_encoded)
+{
+  using reselection = asn1::rrc_nr::sib1_v1700_ies_s::intra_freq_resel_red_cap_r17_opts;
+  using barring     = asn1::rrc_nr::red_cap_cfg_common_sib_r17_s::cell_barred_red_cap_r17_s_;
+  for (bool barred : {false, true}) {
+    for (bool allowed : {false, true}) {
+      auto cfg                          = make_redcap_cell();
+      cfg.redcap.cell_barred            = barred;
+      cfg.redcap.intra_freq_reselection = allowed;
+      byte_buffer          packed       = asn1_packer::pack_sib1(cfg);
+      asn1::cbit_ref       reader{packed};
+      asn1::rrc_nr::sib1_s sib1;
+      ASSERT_EQ(asn1::unpack(sib1, reader), asn1::OCUDUASN_SUCCESS);
+      const auto& r17 = sib1.non_crit_ext.non_crit_ext.non_crit_ext;
+      ASSERT_TRUE(r17.intra_freq_resel_red_cap_r17_present);
+      EXPECT_EQ(r17.intra_freq_resel_red_cap_r17, allowed ? reselection::allowed : reselection::not_allowed);
+      ASSERT_TRUE(r17.red_cap_cfg_common_r17_present);
+      const auto& common = r17.red_cap_cfg_common_r17;
+      ASSERT_TRUE(common.cell_barred_red_cap_r17_present);
+      EXPECT_EQ(common.cell_barred_red_cap_r17.cell_barred_red_cap1_rx_r17,
+                barred ? barring::cell_barred_red_cap1_rx_r17_opts::barred
+                       : barring::cell_barred_red_cap1_rx_r17_opts::not_barred);
+      EXPECT_EQ(common.cell_barred_red_cap_r17.cell_barred_red_cap2_rx_r17,
+                barred ? barring::cell_barred_red_cap2_rx_r17_opts::barred
+                       : barring::cell_barred_red_cap2_rx_r17_opts::not_barred);
+      EXPECT_FALSE(common.half_duplex_red_cap_allowed_r17_present);
+    }
+  }
 }

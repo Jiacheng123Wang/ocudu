@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -283,6 +284,56 @@ TEST_F(f1ap_cu_ue_context_modification_test,
   EXPECT_EQ(t.get().drbs_failed_to_be_setup_list[0].drb_id, drb_id_t::drb1);
 }
 
+TEST_F(f1ap_cu_ue_context_modification_test, when_failed_scell_has_invalid_plmn_then_the_scell_is_left_out)
+{
+  // Preamble.
+  test_ue& ue = run_ue_context_setup();
+
+  // Start UE CONTEXT MODIFICATION procedure. The DU answers with two failed SCells, one of them with a PLMN that is not
+  // BCD.
+  this->start_procedure(generate_ue_context_modification_request(ue.ue_index));
+  f1ap_message ue_context_modification_response = test_helpers::generate_ue_context_modification_response(
+      ue.du_ue_id.value(), ue.cu_ue_id.value(), to_rnti(0x4601));
+  auto& resp = *ue_context_modification_response.pdu.successful_outcome().value.ue_context_mod_resp();
+  resp.scell_failedto_setup_mod_list_present = true;
+  resp.scell_failedto_setup_mod_list.resize(2);
+  for (auto& item : resp.scell_failedto_setup_mod_list) {
+    item.load_info_obj(ASN1_F1AP_ID_SCELL_FAILEDTO_SETUP_MOD_ITEM);
+    item->scell_failedto_setup_mod_item().scell_id.plmn_id.from_string("00f110");
+    item->scell_failedto_setup_mod_item().scell_id.nr_cell_id.from_number(0x66c000);
+  }
+  resp.scell_failedto_setup_mod_list[1]->scell_failedto_setup_mod_item().scell_id.plmn_id.from_string("ffffff");
+  f1ap->handle_message(ue_context_modification_response);
+
+  // The procedure completes and only reports the SCell with a valid NR-CGI.
+  ASSERT_TRUE(t.ready());
+  EXPECT_TRUE(t.get().success);
+  ASSERT_EQ(t.get().scell_failed_to_be_setup_list.size(), 1);
+  EXPECT_EQ(t.get().scell_failed_to_be_setup_list[0].scell_id.plmn_id, plmn_identity::test_value());
+}
+
+TEST_F(f1ap_cu_ue_context_modification_test,
+       when_request_has_location_measurement_information_then_cu_to_du_rrc_information_includes_it)
+{
+  // Preamble.
+  test_ue& ue = run_ue_context_setup();
+
+  // Start UE CONTEXT MODIFICATION procedure with Location Measurement Information.
+  f1ap_ue_context_modification_request req = generate_ue_context_modification_request(ue.ue_index);
+  req.cu_to_du_rrc_info.value().ie_exts.emplace().location_meas_info = make_byte_buffer("cafe").value();
+  this->start_procedure(req);
+
+  // The UE CONTEXT MODIFICATION REQUEST carries the base IEs and the Location Measurement Information IE.
+  ASSERT_TRUE(was_ue_context_modification_msg_sent(ue.du_ue_id.value()));
+  const auto& asn1_req = this->f1ap_pdu_notifier.last_f1ap_msg.pdu.init_msg().value.ue_context_mod_request();
+  ASSERT_TRUE(asn1_req->cu_to_du_rrc_info_present);
+  EXPECT_EQ(asn1_req->cu_to_du_rrc_info.cg_cfg_info, make_byte_buffer("deadbeef").value());
+  EXPECT_EQ(asn1_req->cu_to_du_rrc_info.meas_cfg, make_byte_buffer("deadbeef").value());
+  ASSERT_TRUE(asn1_req->cu_to_du_rrc_info.ie_exts_present);
+  ASSERT_TRUE(asn1_req->cu_to_du_rrc_info.ie_exts.location_meas_info_present);
+  EXPECT_EQ(asn1_req->cu_to_du_rrc_info.ie_exts.location_meas_info, make_byte_buffer("cafe").value());
+}
+
 TEST_F(f1ap_cu_ue_context_modification_test, when_ue_modification_failure_received_then_procedure_is_unsuccessful)
 {
   // Preamble.
@@ -297,6 +348,24 @@ TEST_F(f1ap_cu_ue_context_modification_test, when_ue_modification_failure_receiv
   // The UE CONTEXT MODIFICATION procedure finished unsuccessfully.
   EXPECT_TRUE(t.ready());
   EXPECT_FALSE(t.get().success);
+  EXPECT_TRUE(t.get().cause.has_value());
   EXPECT_EQ(t.get().drbs_setup_list.size(), 0);
   EXPECT_EQ(t.get().srbs_setup_mod_list.size(), 0);
+}
+
+TEST_F(f1ap_cu_ue_context_modification_test, when_du_does_not_answer_then_procedure_is_unsuccessful_without_failure)
+{
+  // Preamble.
+  test_ue& ue = run_ue_context_setup();
+
+  // Start UE CONTEXT MODIFICATION procedure and let it time out.
+  this->start_procedure(generate_ue_context_modification_request(ue.ue_index));
+  for (unsigned i = 0; i != 100000 and not t.ready(); ++i) {
+    this->tick();
+  }
+
+  // The UE CONTEXT MODIFICATION procedure finished unsuccessfully, without a failure from the DU.
+  ASSERT_TRUE(t.ready());
+  EXPECT_FALSE(t.get().success);
+  EXPECT_FALSE(t.get().cause.has_value());
 }

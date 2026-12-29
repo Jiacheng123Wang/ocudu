@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -61,7 +62,7 @@ static unsigned add_ul_header_bytes(lcg_id_t lcgid, unsigned payload_bytes)
 
 TEST(mac_ce_size_test, derivation_of_mac_ce_size)
 {
-  // Note: see TS38.321, Section 6.1.3.
+  // Note: see TS 38.321, Section 6.1.3.
   ASSERT_EQ(lcid_dl_sch_t{lcid_dl_sch_t::UE_CON_RES_ID}.sizeof_ce(), 6);
   ASSERT_EQ(lcid_dl_sch_t{lcid_dl_sch_t::TA_CMD}.sizeof_ce(), 1);
   ASSERT_EQ(lcid_dl_sch_t{lcid_dl_sch_t::DRX_CMD}.sizeof_ce(), 0);
@@ -95,13 +96,11 @@ static void assert_ue_lch_valid(const ue_logical_channel_repository& u)
   EXPECT_EQ(total_lcid_bytes + ces, u.total_dl_pending_bytes())
       << "total_dl_pending_bytes() must be equal to the sum of all LCID pending bytes plus CE bytes, independently of "
          "UE state";
-  if (u.is_in_fallback_state()) {
-    ASSERT_EQ(u.dl_pending_bytes(),
-              u.pending_bytes(LCID_SRB0) + u.pending_bytes(LCID_SRB1) + u.pending_con_res_ce_bytes())
-        << "In fallback, only ConRes, SRB0 and SRB1 are considered";
-  } else {
-    ASSERT_EQ(u.dl_pending_bytes(), total_lcid_bytes + ces - u.pending_bytes(LCID_SRB0));
-  }
+  ASSERT_EQ(u.dl_pending_bytes(), total_lcid_bytes + ces - u.pending_bytes(LCID_SRB0));
+  ASSERT_EQ(u.fallback_dl_pending_bytes(),
+            u.pending_bytes(LCID_SRB0) + u.pending_bytes(LCID_SRB1) + u.pending_con_res_ce_bytes())
+      << "In fallback, only ConRes, SRB0 and SRB1 are considered";
+  EXPECT_EQ(u.has_fallback_dl_pending_bytes(), u.fallback_dl_pending_bytes() > 0);
   // > Consistency between dl_pending_bytes(slice_id) and pending_bytes(lcid).
   std::map<ran_slice_id_t, unsigned> slice_bytes;
   unsigned                           total_slice_bytes = 0;
@@ -112,16 +111,10 @@ static void assert_ue_lch_valid(const ue_logical_channel_repository& u)
       total_slice_bytes += u.pending_bytes(lcid);
     }
   }
-  if (not u.is_in_fallback_state()) {
-    ASSERT_LE(total_slice_bytes, u.total_dl_pending_bytes());
-    for (auto& [slice_id, bytes] : slice_bytes) {
-      EXPECT_GE(u.dl_pending_bytes(slice_id), bytes);
-      EXPECT_LE(u.dl_pending_bytes(slice_id), bytes + ces);
-    }
-  } else {
-    for (auto& [slice_id, bytes] : slice_bytes) {
-      EXPECT_EQ(u.dl_pending_bytes(slice_id), 0);
-    }
+  ASSERT_LE(total_slice_bytes, u.total_dl_pending_bytes());
+  for (auto& [slice_id, bytes] : slice_bytes) {
+    EXPECT_GE(u.dl_pending_bytes(slice_id), bytes);
+    EXPECT_LE(u.dl_pending_bytes(slice_id), bytes + ces);
   }
 
   // Test UL logical channel consistency.
@@ -142,17 +135,12 @@ static void assert_ue_lch_valid(const ue_logical_channel_repository& u)
       }
     }
   }
-  if (not u.is_in_fallback_state()) {
-    EXPECT_EQ(u.ul_pending_bytes(), total_lcg_bytes);
-    for (auto& [slice_id, bytes] : ul_slice_bytes) {
-      EXPECT_GE(u.ul_pending_bytes(slice_id), bytes);
-    }
-  } else {
-    EXPECT_EQ(u.ul_pending_bytes(), u.pending_bytes(uint_to_lcg_id(0U)));
-    for (auto& [slice_id, bytes] : slice_bytes) {
-      EXPECT_EQ(u.ul_pending_bytes(slice_id), 0);
-    }
+  EXPECT_EQ(u.ul_pending_bytes(), total_lcg_bytes);
+  for (auto& [slice_id, bytes] : ul_slice_bytes) {
+    EXPECT_GE(u.ul_pending_bytes(slice_id), bytes);
   }
+  EXPECT_EQ(u.fallback_ul_pending_bytes(), u.pending_bytes(uint_to_lcg_id(0U)));
+  EXPECT_EQ(u.has_fallback_ul_pending_bytes(), u.fallback_ul_pending_bytes() > 0);
 }
 
 class logical_channel_system_test
@@ -210,7 +198,7 @@ protected:
 
   std::vector<lcid_t>           lcids{LCID_SRB0, LCID_SRB1, LCID_MIN_DRB};
   ue_logical_channel_repository ue_lchs{
-      lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, false, create_lcid_config(lcids))};
+      lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, create_lcid_config(lcids))};
 };
 
 TEST_F(single_ue_dl_logical_channel_system_test, no_pending_data)
@@ -331,6 +319,42 @@ TEST_F(single_ue_dl_logical_channel_system_test, mac_ce_indication_updates_tx_pe
   ASSERT_TRUE(ue_lchs.has_pending_ces());
   ASSERT_EQ(ue_lchs.total_dl_pending_bytes(),
             lcid_dl_sch_t{lcid_dl_sch_t::TA_CMD}.sizeof_ce() + FIXED_SIZED_MAC_CE_SUBHEADER_SIZE);
+}
+
+TEST_F(single_ue_dl_logical_channel_system_test, elcid_mac_ce_accounts_for_its_longer_subheader)
+{
+  const lcid_dl_sch_t ce_lcid = lcid_dl_sch_t::from_elcid(elcid_dl_sch_t::DIFFERENTIAL_KOFFSET);
+  ue_lchs.handle_mac_ce_indication(
+      {.ce_lcid = ce_lcid, .ce_payload = differential_koffset_ce_payload{std::chrono::milliseconds{15}}});
+
+  // One octet of payload behind a two octet subheader, as per TS 38.321, Sections 6.1.2 and 6.1.3.57.
+  ASSERT_EQ(ue_lchs.total_dl_pending_bytes(), 3);
+
+  dl_msg_lc_info subpdu;
+  ASSERT_EQ(ue_lchs.allocate_mac_ce(subpdu, 2), 0) << "A TB too small for the subheader must not carry the CE";
+  ASSERT_EQ(ue_lchs.allocate_mac_ce(subpdu, 3), 3);
+  ASSERT_EQ(subpdu.lcid, ce_lcid);
+  ASSERT_EQ(subpdu.sched_bytes, 1);
+  ASSERT_EQ(std::get<differential_koffset_ce_payload>(subpdu.ce_payload).koffset, std::chrono::milliseconds{15});
+  ASSERT_FALSE(ue_lchs.has_pending_ces());
+}
+
+TEST_F(single_ue_dl_logical_channel_system_test, latest_differential_koffset_supersedes_the_pending_one)
+{
+  const lcid_dl_sch_t ce_lcid = lcid_dl_sch_t::from_elcid(elcid_dl_sch_t::DIFFERENTIAL_KOFFSET);
+  ue_lchs.handle_mac_ce_indication(
+      {.ce_lcid = ce_lcid, .ce_payload = differential_koffset_ce_payload{std::chrono::milliseconds{15}}});
+  ue_lchs.handle_mac_ce_indication(
+      {.ce_lcid = ce_lcid, .ce_payload = differential_koffset_ce_payload{std::chrono::milliseconds{20}}});
+
+  // Only the latest value is meaningful to the UE, so the second CE replaces the first rather than queueing behind
+  // it.
+  ASSERT_EQ(ue_lchs.total_dl_pending_bytes(), 3);
+
+  dl_msg_lc_info subpdu;
+  ASSERT_EQ(ue_lchs.allocate_mac_ce(subpdu, 3), 3);
+  ASSERT_EQ(std::get<differential_koffset_ce_payload>(subpdu.ce_payload).koffset, std::chrono::milliseconds{20});
+  ASSERT_FALSE(ue_lchs.has_pending_ces());
 }
 
 TEST_F(single_ue_dl_logical_channel_system_test, no_mac_subpdus_scheduled_if_no_bytes_pending)
@@ -485,7 +509,6 @@ TEST_F(single_ue_dl_logical_channel_system_test, assign_leftover_bytes_to_sdu_if
 
 TEST_F(single_ue_dl_logical_channel_system_test, srb0_is_scheduled_when_remaining_bytes_exactly_fit_after_conres_ce)
 {
-  ue_lchs.set_fallback_state(true);
   ue_lchs.handle_mac_ce_indication({.ce_lcid = lcid_dl_sch_t::UE_CON_RES_ID});
   // 1-byte rrcReject; SRB0 uses RLC TM (no RLC header), so needs only 3 bytes (2-byte MAC subheader + 1 payload).
   ue_lchs.handle_dl_buffer_status_indication(LCID_SRB0, 1);
@@ -563,14 +586,6 @@ TEST_F(single_ue_dl_logical_channel_system_test,
   ASSERT_EQ(ue_lchs.dl_pending_bytes(ran_slice_id_t{1}), slice1_bytes);
   assert_ue_lch_valid(ue_lchs);
 
-  // Fallback disables pending data per slice.
-  ue_lchs.set_fallback_state(true);
-  ASSERT_FALSE(ue_lchs.has_pending_dl_bytes(ran_slice_id_t{0}));
-  ASSERT_FALSE(ue_lchs.has_pending_dl_bytes(ran_slice_id_t{1}));
-  ue_lchs.set_fallback_state(false);
-  ASSERT_EQ(ue_lchs.dl_pending_bytes(ran_slice_id_t{0}), slice0_bytes);
-  ASSERT_EQ(ue_lchs.dl_pending_bytes(ran_slice_id_t{1}), slice1_bytes);
-
   // Remove SRB1 from slice.
   ue_lchs.reset_lcid_ran_slice(LCID_SRB1);
   ASSERT_FALSE(ue_lchs.has_pending_dl_bytes(ran_slice_id_t{0}));
@@ -595,18 +610,6 @@ TEST_F(single_ue_dl_logical_channel_system_test, all_ues_with_pending_data_provi
   ASSERT_EQ(this->lch_system.get_ues_with_dl_pending_data(ran_slice_id_t{1}).count(), 0);
 
   ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 100);
-  ues_with_data = this->lch_system.get_ues_with_dl_pending_data(ran_slice_id_t{1});
-  ASSERT_EQ(ues_with_data.count(), 1);
-  ASSERT_TRUE(ues_with_data.test(0));
-  assert_ue_lch_valid(ue_lchs);
-
-  // Fallback disables pending data.
-  ue_lchs.set_fallback_state(true);
-  ASSERT_EQ(this->lch_system.get_ues_with_dl_pending_data(ran_slice_id_t{1}).count(), 0);
-  assert_ue_lch_valid(ue_lchs);
-
-  // Disable fallback enables pending data.
-  ue_lchs.set_fallback_state(false);
   ues_with_data = this->lch_system.get_ues_with_dl_pending_data(ran_slice_id_t{1});
   ASSERT_EQ(ues_with_data.count(), 1);
   ASSERT_TRUE(ues_with_data.test(0));
@@ -758,7 +761,7 @@ TEST_F(multi_ue_dl_logical_channel_system_test, multiple_ue_creation)
   std::vector<ue_logical_channel_repository> ues;
   for (unsigned i = 0; i != nof_ues; ++i) {
     ues.push_back(lch_system.create_ue(
-        to_du_ue_index(i), subcarrier_spacing::kHz30, false, create_lcid_config({LCID_SRB0, LCID_SRB1, LCID_MIN_DRB})));
+        to_du_ue_index(i), subcarrier_spacing::kHz30, create_lcid_config({LCID_SRB0, LCID_SRB1, LCID_MIN_DRB})));
   }
   ASSERT_EQ(lch_system.nof_ues(), nof_ues);
   ASSERT_EQ(lch_system.nof_logical_channels(), nof_ues * 3);
@@ -782,7 +785,7 @@ protected:
                                                  {LCID_SRB1, uint_to_lcg_id(1)},
                                                  {LCID_MIN_DRB, uint_to_lcg_id(2)}};
   ue_logical_channel_repository            ue_lchs{
-      lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, false, create_lcid_config(lcids))};
+      lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, create_lcid_config(lcids))};
 };
 
 TEST_F(single_ue_ul_logical_channel_system_test, no_pending_data)
@@ -812,7 +815,7 @@ TEST_F(single_ue_ul_logical_channel_system_test, when_bsr_is_zero_no_tx_data_is_
 TEST_F(single_ue_ul_logical_channel_system_test, bsr_has_no_effect_in_ue_with_no_logical_channels)
 {
   ue_lchs.reset();
-  ue_lchs = lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, false, create_empty_config());
+  ue_lchs              = lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, create_empty_config());
   const lcg_id_t lcgid = uint_to_lcg_id(test_rng::uniform_int<unsigned>(1U, MAX_LCG_ID));
   ue_lchs.handle_bsr_indication(make_sbsr(lcgid, test_rng::uniform_int<unsigned>(1, 1000)));
   ASSERT_EQ(ue_lchs.pending_bytes(lcgid), 0);
@@ -857,12 +860,11 @@ TEST_F(single_ue_ul_logical_channel_system_test, only_lcg0_reported_in_total_pen
   }
   ue_lchs.handle_bsr_indication(bsr);
 
-  ue_lchs.set_fallback_state(true);
-  ASSERT_TRUE(ue_lchs.has_ul_pending_bytes());
+  ASSERT_TRUE(ue_lchs.has_fallback_ul_pending_bytes());
   ASSERT_TRUE(ue_lchs.has_pending_bytes(uint_to_lcg_id(0)));
   ASSERT_EQ(ue_lchs.pending_bytes(uint_to_lcg_id(0)),
             add_ul_header_bytes(bsr.reported_lcgs[0].lcg_id, bsr.reported_lcgs[0].nof_bytes));
-  ASSERT_EQ(ue_lchs.ul_pending_bytes(), ue_lchs.pending_bytes(uint_to_lcg_id(0)));
+  ASSERT_EQ(ue_lchs.fallback_ul_pending_bytes(), ue_lchs.pending_bytes(uint_to_lcg_id(0)));
 }
 
 TEST_F(single_ue_ul_logical_channel_system_test, total_pending_bytes_equal_sum_of_logical_channel_pending_bytes)
@@ -970,19 +972,332 @@ TEST_F(single_ue_ul_logical_channel_system_test, all_ues_with_pending_data_provi
   ASSERT_TRUE(ues_with_data.test(0));
   assert_ue_lch_valid(ue_lchs);
 
-  // Fallback disables pending data.
-  ue_lchs.set_fallback_state(true);
-  ASSERT_EQ(this->lch_system.get_ues_with_ul_pending_data(ran_slice_id_t{1}).count(), 0);
-  assert_ue_lch_valid(ue_lchs);
-
-  // Disable fallback enables pending data.
-  ue_lchs.set_fallback_state(false);
-  ues_with_data = this->lch_system.get_ues_with_ul_pending_data(ran_slice_id_t{1});
-  ASSERT_EQ(ues_with_data.count(), 1);
-  ASSERT_TRUE(ues_with_data.test(0));
-  assert_ue_lch_valid(ue_lchs);
-
   // Deregister slice removes pending data.
   ue_lchs.reset_lcg_ran_slice(uint_to_lcg_id(2));
   ASSERT_EQ(this->lch_system.get_ues_with_ul_pending_data(ran_slice_id_t{1}).count(), 0);
+}
+
+/// \brief Fixture for the allowedHARQ-mode mapping restriction, TS 38.331.
+///
+/// SRB1 sits in one logical channel group and the DRB in another, each in its own RAN slice, so the mode required for
+/// one can be resolved without the other. A third configuration puts both groups in the same slice, to cover channels
+/// that disagree.
+class ul_harq_mode_logical_channel_system_test : public logical_channel_system_test, public ::testing::Test
+{
+protected:
+  logical_channel_config_list_ptr create_config(std::optional<ul_harq_mode> srb_mode,
+                                                std::optional<ul_harq_mode> drb_mode)
+  {
+    std::vector<logical_channel_config> configs;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_SRB1));
+    configs.back().lc_group          = srb_lcg;
+    configs.back().allowed_harq_mode = srb_mode;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_MIN_DRB));
+    configs.back().lc_group          = drb_lcg;
+    configs.back().allowed_harq_mode = drb_mode;
+    return cfg_pool.create(configs);
+  }
+
+  void create_ue(std::optional<ul_harq_mode> srb_mode, std::optional<ul_harq_mode> drb_mode, bool one_slice = false)
+  {
+    ue_lchs = lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, create_config(srb_mode, drb_mode));
+    ue_lchs.set_lcg_ran_slice(srb_lcg, srb_slice);
+    ue_lchs.set_lcg_ran_slice(drb_lcg, one_slice ? srb_slice : drb_slice);
+  }
+
+  /// Puts both logical channels in the DRB group, so that one group holds channels with different restrictions.
+  void create_ue_with_one_lcg(std::optional<ul_harq_mode> first_mode, std::optional<ul_harq_mode> second_mode)
+  {
+    std::vector<logical_channel_config> configs;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_SRB1));
+    configs.back().lc_group          = drb_lcg;
+    configs.back().allowed_harq_mode = first_mode;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_MIN_DRB));
+    configs.back().lc_group          = drb_lcg;
+    configs.back().allowed_harq_mode = second_mode;
+    ue_lchs = lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, cfg_pool.create(configs));
+    ue_lchs.set_lcg_ran_slice(drb_lcg, drb_slice);
+  }
+
+  const lcg_id_t       srb_lcg   = uint_to_lcg_id(1);
+  const lcg_id_t       drb_lcg   = uint_to_lcg_id(2);
+  const ran_slice_id_t srb_slice = ran_slice_id_t{0};
+  const ran_slice_id_t drb_slice = ran_slice_id_t{1};
+
+  ue_logical_channel_repository ue_lchs;
+};
+
+/// Covers the DL HARQ feedback a transport block of a slice must carry. Two logical channels in two slices let one be
+/// resolved without the other, and a third configuration puts both in the same slice, to cover channels that disagree.
+class dl_harq_feedback_logical_channel_system_test : public logical_channel_system_test, public ::testing::Test
+{
+protected:
+  logical_channel_config_list_ptr create_config(std::optional<dl_harq_feedback> srb_feedback,
+                                                std::optional<dl_harq_feedback> drb_feedback)
+  {
+    std::vector<logical_channel_config> configs;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_SRB1));
+    configs.back().allowed_dl_harq_feedback = srb_feedback;
+    configs.push_back(config_helpers::create_default_logical_channel_config(LCID_MIN_DRB));
+    configs.back().allowed_dl_harq_feedback = drb_feedback;
+    return cfg_pool.create(configs);
+  }
+
+  void create_ue(std::optional<dl_harq_feedback> srb_feedback,
+                 std::optional<dl_harq_feedback> drb_feedback,
+                 bool                            one_slice = false)
+  {
+    ue_lchs =
+        lch_system.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz30, create_config(srb_feedback, drb_feedback));
+    ue_lchs.set_lcid_ran_slice(LCID_SRB1, srb_slice);
+    ue_lchs.set_lcid_ran_slice(LCID_MIN_DRB, one_slice ? srb_slice : drb_slice);
+  }
+
+  const ran_slice_id_t srb_slice = ran_slice_id_t{0};
+  const ran_slice_id_t drb_slice = ran_slice_id_t{1};
+
+  ue_logical_channel_repository ue_lchs;
+};
+
+TEST_F(dl_harq_feedback_logical_channel_system_test, unrestricted_channels_require_no_feedback)
+{
+  create_ue(std::nullopt, std::nullopt);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+
+  ASSERT_FALSE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+}
+
+/// The restriction only applies to a channel the UE has data for, since a grant is scheduled against the buffer status.
+TEST_F(dl_harq_feedback_logical_channel_system_test, a_restricted_channel_with_pending_data_requires_its_feedback)
+{
+  create_ue(dl_harq_feedback::enabled, std::nullopt);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::enabled);
+  EXPECT_FALSE(ue_lchs.select_dl_transport_block(drb_slice).restrictions.harq_feedback.has_value())
+      << "the other slice has no restricted data";
+}
+
+/// A transport block can be built without buffer status, and then the configuration decides.
+TEST_F(dl_harq_feedback_logical_channel_system_test, a_restricted_channel_without_pending_data_takes_its_configuration)
+{
+  create_ue(dl_harq_feedback::enabled, std::nullopt);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::enabled);
+}
+
+TEST_F(dl_harq_feedback_logical_channel_system_test, disabled_feedback_is_required_the_same_way_as_enabled)
+{
+  create_ue(std::nullopt, dl_harq_feedback::disabled);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 100);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(drb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(drb_slice).restrictions.harq_feedback, dl_harq_feedback::disabled);
+}
+
+/// No single block serves two channels that disagree, so the one the block serves first decides, SRB1 here.
+TEST_F(dl_harq_feedback_logical_channel_system_test, channels_of_one_slice_that_disagree_take_the_highest_priority)
+{
+  create_ue(dl_harq_feedback::enabled, dl_harq_feedback::disabled, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::enabled);
+}
+
+/// Priority decides on its own, so the channel served first is followed even where it asks for no feedback.
+TEST_F(dl_harq_feedback_logical_channel_system_test, the_highest_priority_channel_decides_whichever_feedback_it_asks)
+{
+  create_ue(dl_harq_feedback::disabled, dl_harq_feedback::enabled, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::disabled);
+}
+
+/// Priority holds without buffer status, so a block no data restricts still carries what the first channel asks.
+TEST_F(dl_harq_feedback_logical_channel_system_test,
+       channels_without_pending_data_that_disagree_take_the_highest_priority)
+{
+  create_ue(dl_harq_feedback::enabled, dl_harq_feedback::disabled, /* one_slice */ true);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::enabled);
+}
+
+/// A grant sized for the whole slice would be padded, as the block leaves the channels of the other feedback out.
+TEST_F(dl_harq_feedback_logical_channel_system_test, the_selection_drops_the_bytes_the_feedback_cannot_carry)
+{
+  create_ue(dl_harq_feedback::enabled, dl_harq_feedback::disabled, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  const auto selection = ue_lchs.select_dl_transport_block(srb_slice);
+  EXPECT_EQ(selection.pending_bytes, ue_lchs.pending_bytes(LCID_SRB1));
+  EXPECT_LT(selection.pending_bytes, ue_lchs.dl_pending_bytes(srb_slice)) << "the other channel is left out";
+}
+
+/// Nothing is dropped from a slice no channel restricts.
+TEST_F(dl_harq_feedback_logical_channel_system_test, an_unrestricted_slice_keeps_all_of_its_pending_bytes)
+{
+  create_ue(std::nullopt, std::nullopt, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  const auto selection = ue_lchs.select_dl_transport_block(srb_slice);
+  EXPECT_FALSE(selection.restrictions.harq_feedback.has_value());
+  EXPECT_EQ(selection.pending_bytes, ue_lchs.dl_pending_bytes(srb_slice));
+}
+
+/// The feedback only goes first while the channel needing it has something to send.
+TEST_F(dl_harq_feedback_logical_channel_system_test, an_idle_enabled_channel_leaves_the_feedback_to_the_one_with_data)
+{
+  create_ue(dl_harq_feedback::enabled, dl_harq_feedback::disabled, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::disabled);
+}
+
+/// The gNB fills the block, so an idle channel does not put the data of an unrestricted one on its feedback.
+TEST_F(dl_harq_feedback_logical_channel_system_test, an_idle_enabled_channel_leaves_unrestricted_data_unrestricted)
+{
+  create_ue(dl_harq_feedback::enabled, std::nullopt, /* one_slice */ true);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_MIN_DRB, 200);
+
+  const auto selection = ue_lchs.select_dl_transport_block(srb_slice);
+  EXPECT_FALSE(selection.restrictions.harq_feedback.has_value());
+  EXPECT_EQ(selection.pending_bytes, ue_lchs.dl_pending_bytes(srb_slice)) << "no channel is left out";
+}
+
+/// The restriction belongs to the channel, so it binds the slice the channel is mapped to at the time.
+TEST_F(dl_harq_feedback_logical_channel_system_test, a_remapped_channel_restricts_the_slice_it_moves_to)
+{
+  create_ue(dl_harq_feedback::enabled, std::nullopt);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+
+  ue_lchs.set_lcid_ran_slice(LCID_SRB1, drb_slice);
+
+  EXPECT_FALSE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value())
+      << "the channel that restricted this slice left it";
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(drb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(drb_slice).restrictions.harq_feedback, dl_harq_feedback::enabled);
+}
+
+/// A reconfiguration decides the restrictions of the blocks built after it.
+TEST_F(dl_harq_feedback_logical_channel_system_test, a_reconfigured_channel_restricts_its_slice)
+{
+  create_ue(std::nullopt, std::nullopt);
+  ue_lchs.handle_dl_buffer_status_indication(LCID_SRB1, 100);
+  ASSERT_FALSE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+
+  ue_lchs.configure(create_config(dl_harq_feedback::disabled, std::nullopt));
+
+  ASSERT_TRUE(ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback.has_value());
+  EXPECT_EQ(*ue_lchs.select_dl_transport_block(srb_slice).restrictions.harq_feedback, dl_harq_feedback::disabled);
+}
+
+TEST_F(ul_harq_mode_logical_channel_system_test, unrestricted_channels_require_no_mode)
+{
+  create_ue(std::nullopt, std::nullopt);
+  ue_lchs.handle_bsr_indication(make_sbsr(srb_lcg, 100));
+
+  ASSERT_FALSE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+}
+
+/// The restriction only applies to a group the UE has data in, since a grant is scheduled against the buffer status.
+TEST_F(ul_harq_mode_logical_channel_system_test, a_restricted_group_with_pending_data_requires_its_mode)
+{
+  create_ue(ul_harq_mode::mode_a, std::nullopt);
+  ue_lchs.handle_bsr_indication(make_sbsr(srb_lcg, 100));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode, ul_harq_mode::mode_a);
+  EXPECT_FALSE(ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode.has_value())
+      << "the other slice has no restricted data";
+}
+
+/// A grant can be scheduled without buffer status, as the one an SR earns, and then the configuration decides.
+TEST_F(ul_harq_mode_logical_channel_system_test, a_restricted_group_without_pending_data_requires_its_configured_mode)
+{
+  create_ue(ul_harq_mode::mode_a, std::nullopt);
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode, ul_harq_mode::mode_a);
+}
+
+/// Mode A keeps its priority without buffer status, so a grant no data restricts still serves it first.
+TEST_F(ul_harq_mode_logical_channel_system_test, groups_without_pending_data_that_disagree_require_mode_a)
+{
+  create_ue(ul_harq_mode::mode_a, ul_harq_mode::mode_b, /* one_slice */ true);
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode, ul_harq_mode::mode_a);
+}
+
+TEST_F(ul_harq_mode_logical_channel_system_test, mode_b_is_required_the_same_way_as_mode_a)
+{
+  create_ue(std::nullopt, ul_harq_mode::mode_b);
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 100));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode, ul_harq_mode::mode_b);
+}
+
+/// No single grant serves two groups that ask for different modes, so mode A goes first, whatever the volumes are.
+TEST_F(ul_harq_mode_logical_channel_system_test, groups_of_one_slice_that_disagree_require_mode_a)
+{
+  create_ue(ul_harq_mode::mode_a, ul_harq_mode::mode_b, /* one_slice */ true);
+  ue_lchs.handle_bsr_indication(make_sbsr(srb_lcg, 100));
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 200));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode, ul_harq_mode::mode_a);
+}
+
+/// Mode A only goes first while it has something to send, so an idle group does not hold back the other one.
+TEST_F(ul_harq_mode_logical_channel_system_test, an_idle_mode_a_group_leaves_the_mode_to_the_group_with_data)
+{
+  create_ue(ul_harq_mode::mode_a, ul_harq_mode::mode_b, /* one_slice */ true);
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 200));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(srb_slice).restrictions.harq_mode, ul_harq_mode::mode_b);
+}
+
+/// A grant a restricted group cannot be served on strands whatever it buffers next, so an idle group still binds one.
+TEST_F(ul_harq_mode_logical_channel_system_test, an_idle_mode_a_group_still_binds_a_grant_for_unrestricted_data)
+{
+  create_ue(ul_harq_mode::mode_a, std::nullopt, /* one_slice */ true);
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 200));
+
+  const auto selection = ue_lchs.select_ul_grant(srb_slice);
+  ASSERT_TRUE(selection.restrictions.harq_mode.has_value());
+  EXPECT_EQ(*selection.restrictions.harq_mode, ul_harq_mode::mode_a);
+  EXPECT_EQ(selection.pending_bytes, ue_lchs.ul_pending_bytes(srb_slice)) << "no group is left out";
+}
+
+/// A grant serves the whole group, so an unrestricted channel sharing it does not lift the restriction.
+TEST_F(ul_harq_mode_logical_channel_system_test, an_unrestricted_channel_does_not_clear_the_restriction_of_its_group)
+{
+  create_ue_with_one_lcg(ul_harq_mode::mode_a, std::nullopt);
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 100));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode, ul_harq_mode::mode_a);
+}
+
+/// The channels of a group are all read, so a restriction behind an unrestricted channel still binds the group.
+TEST_F(ul_harq_mode_logical_channel_system_test, a_restriction_after_an_unrestricted_channel_still_applies)
+{
+  create_ue_with_one_lcg(std::nullopt, ul_harq_mode::mode_b);
+  ue_lchs.handle_bsr_indication(make_sbsr(drb_lcg, 100));
+
+  ASSERT_TRUE(ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode.has_value());
+  EXPECT_EQ(*ue_lchs.select_ul_grant(drb_slice).restrictions.harq_mode, ul_harq_mode::mode_b);
 }

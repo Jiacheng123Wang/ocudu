@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,10 +7,12 @@
 #include "ocudu/e1ap/common/e1ap_types.h"
 #include "ocudu/e1ap/cu_up/e1ap_config_converters.h"
 #include "ocudu/f1u/cu_up/f1u_bearer_factory.h"
+#include "ocudu/gtpu/gtpu_tunnel_pdcp_factory.h"
 #include "ocudu/gtpu/gtpu_tunnel_psup_factory.h"
 #include "ocudu/pdcp/pdcp_factory.h"
 #include "ocudu/rohc/rohc_support.h"
 #include "ocudu/sdap/sdap_factory.h"
+#include "ocudu/support/async/async_no_op_task.h"
 #include "ocudu/support/ocudu_assert.h"
 #include "ocudu/support/rate_limiting/token_bucket_config.h"
 #include <utility>
@@ -35,16 +38,20 @@ pdu_session_manager_impl::pdu_session_manager_impl(cu_up_ue_index_t             
   logger(dependencies.logger),
   ue_inactivity_timer(dependencies.ue_inactivity_timer),
   ue_dl_timer_factory(dependencies.ue_dl_timer_factory),
-  ue_ul_timer_factory(dependencies.ue_ul_timer_factory),
   ue_ctrl_timer_factory(dependencies.ue_ctrl_timer_factory),
   ngu_teid_allocator(dependencies.ngu_teid_allocator),
+  xnu_teid_allocator(dependencies.xnu_teid_allocator),
+  xnu_session_mngr(dependencies.xnu_session_mngr),
   f1u_teid_allocator(dependencies.f1u_teid_allocator),
-  gtpu_rx_demux(dependencies.gtpu_rx_demux),
+  drb_limit(dependencies.drb_limit),
+  ngu_gtpu_rx_demux(dependencies.ngu_gtpu_rx_demux),
+  xnu_gtpu_rx_demux(dependencies.xnu_gtpu_rx_demux),
   ue_dl_exec(dependencies.ue_dl_exec),
   ue_ul_exec(dependencies.ue_ul_exec),
   ue_ctrl_exec(dependencies.ue_ctrl_exec),
   crypto_exec(dependencies.crypto_exec),
-  gtpu_pcap(dependencies.gtpu_pcap),
+  ngu_gtpu_pcap(dependencies.ngu_gtpu_pcap),
+  xnu_gtpu_pcap(dependencies.xnu_gtpu_pcap),
   e1ap(dependencies.e1ap),
   f1u_gw(dependencies.f1u_gw),
   ngu_session_mngr(dependencies.ngu_session_mngr),
@@ -55,7 +62,8 @@ pdu_session_manager_impl::pdu_session_manager_impl(cu_up_ue_index_t             
   ue_ambr_limiter = std::make_unique<token_bucket>(ue_ambr_config);
 }
 
-pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_pdu_session_res_to_setup_item& session)
+pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_pdu_session_res_to_setup_item& session,
+                                                                     bool direct_forwarding_path_available)
 {
   pdu_session_setup_result pdu_session_result = {};
   pdu_session_result.success                  = false;
@@ -73,6 +81,17 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
     return pdu_session_result;
   }
 
+  // Select the NG-U (N3) gateway of the PDU session from its S-NSSAI.
+  gtpu_tnl_pdu_session* ngu_gw = ngu_session_mngr.get_next_ngu_gateway(session.snssai);
+  if (ngu_gw == nullptr) {
+    logger.log_warning("Failed to create PDU session. Cause: no NG-U socket serves the slice. {} sst={} sd={:#x}",
+                       session.pdu_session_id,
+                       session.snssai.sst.value(),
+                       session.snssai.sd.value());
+    pdu_session_result.cause = e1ap_cause_radio_network_t::res_not_available_for_the_slice;
+    return pdu_session_result;
+  }
+
   // Allocate local TEID
   expected<gtpu_teid_t> local_teid = ngu_teid_allocator.request_teid();
   if (not local_teid.has_value()) {
@@ -81,9 +100,31 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
     return pdu_session_result;
   }
 
+  // Advertise the Xn-U interface for the data forwarding tunnels of a direct path. One socket serves the whole PDU
+  // session, like the NG-U one, since the sockets are picked per slice and 5QI. The address stays empty when this
+  // node has no Xn-U socket, and it then offers no data forwarding for this PDU session.
+  // TODO select correct GW based on slice or UE info.
+  std::string xnu_addr;
+  if (direct_forwarding_path_available) {
+    if (xnu_session_mngr == nullptr) {
+      // Xn-U is optional, so a node without a socket simply offers no data forwarding over a direct path.
+      logger.log_info("Not reporting data forwarding tunnels for {}. Cause: no Xn-U socket is configured",
+                      session.pdu_session_id);
+    } else if (not xnu_session_mngr->get_next_xnu_gateway().get_bind_address(xnu_addr)) {
+      logger.log_error("Cannot report data forwarding tunnels for {}. Cause: could not read the Xn-U bind address",
+                       session.pdu_session_id);
+    }
+  }
+
   std::unique_ptr<pdu_session> new_session =
-      std::make_unique<pdu_session>(session, local_teid.value(), gtpu_rx_demux, ngu_teid_allocator);
-  const auto& ul_tunnel_info = new_session->ul_tunnel_info;
+      std::make_unique<pdu_session>(session,
+                                    local_teid.value(),
+                                    ngu_gtpu_rx_demux,
+                                    ngu_teid_allocator,
+                                    direct_forwarding_path_available ? xnu_teid_allocator : ngu_teid_allocator);
+  new_session->direct_forwarding_path = direct_forwarding_path_available;
+  new_session->xnu_addr               = xnu_addr;
+  const auto& ul_tunnel_info          = new_session->ul_tunnel_info;
 
   // Get uplink transport address
   logger.log_debug("PDU session uplink tunnel info: {} local_teid={} peer_teid={} peer_addr={}",
@@ -93,20 +134,19 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
                    ul_tunnel_info.tp_address);
 
   // Advertise either local or external IP address of NG-U (N3) interface
-  // TODO select correct GW based on slice or UE info.
-  std::string           ngu_addr;
-  gtpu_tnl_pdu_session& ngu_gw = ngu_session_mngr.get_next_ngu_gateway();
-  if (not ngu_gw.get_bind_address(ngu_addr)) {
+  std::string ngu_addr;
+  if (not ngu_gw->get_bind_address(ngu_addr)) {
     report_error("Could not get NG-U bind address to report to core.");
   }
   pdu_session_result.gtp_tunnel =
       up_transport_layer_info(transport_layer_address::create_from_string(ngu_addr), new_session->local_teid);
+  new_session->ngu_addr = ngu_addr;
 
   // Create SDAP entity
   sdap_entity_creation_message sdap_msg = {ue_index, session.pdu_session_id, &new_session->sdap_to_gtpu_adapter};
   new_session->sdap                     = create_sdap(sdap_msg);
 
-  // Create GTPU entity
+  // Create NG-U GTPU entity
   gtpu_tunnel_psup_creation_message msg = {};
   msg.ue_index                          = ue_index;
   msg.cfg.tx.lif                        = gtpu_logical_interface::ngu;
@@ -122,18 +162,18 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
   msg.cfg.rx.test_mode                  = test_mode_config.enabled;
   msg.rx_lower                          = &new_session->gtpu_to_sdap_adapter;
   msg.tx_upper                          = &new_session->gtpu_to_udp_adapter;
-  msg.gtpu_pcap                         = &gtpu_pcap;
+  msg.gtpu_pcap                         = &ngu_gtpu_pcap;
   msg.ue_ctrl_timer_factory             = ue_ctrl_timer_factory;
   new_session->gtpu                     = create_gtpu_tunnel_psup(msg);
 
   // Connect adapters
   new_session->sdap_to_gtpu_adapter.connect_gtpu(*new_session->gtpu->get_tx_lower_layer_interface());
   new_session->gtpu_to_sdap_adapter.connect_sdap(new_session->sdap->get_sdap_tx_sdu_handler());
-  new_session->gtpu_to_udp_adapter.connect_network_gateway(ngu_gw);
+  new_session->gtpu_to_udp_adapter.connect_network_gateway(*ngu_gw);
 
   // Register tunnel at demux
-  expected<std::unique_ptr<gtpu_demux_dispatch_queue>> expected_dispatch_queue =
-      gtpu_rx_demux.add_tunnel(new_session->local_teid, ue_dl_exec, new_session->gtpu->get_rx_upper_layer_interface());
+  expected<std::unique_ptr<gtpu_demux_dispatch_queue>> expected_dispatch_queue = ngu_gtpu_rx_demux.add_tunnel(
+      new_session->local_teid, ue_dl_exec, new_session->gtpu->get_rx_upper_layer_interface());
   if (!expected_dispatch_queue) {
     logger.log_error(
         "PDU Session {} cannot be created. TEID {} already exists", session.pdu_session_id, new_session->local_teid);
@@ -143,13 +183,13 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
 
   // Allocate the PDU session level DL data forwarding tunnel endpoint.
   if (requests_dl_data_forwarding(session.pdu_session_data_forwarding_info_request)) {
-    new_session->dl_data_forwarding_tnl_info = allocate_dl_data_forwarding_tnl_info(ngu_addr);
-    if (new_session->dl_data_forwarding_tnl_info.has_value()) {
+    new_session->ingress_dl_data_forwarding_tnl_info = allocate_dl_data_forwarding_tnl_info(*new_session);
+    if (new_session->ingress_dl_data_forwarding_tnl_info.has_value()) {
       pdu_session_result.data_forwarding_info.emplace();
-      pdu_session_result.data_forwarding_info->dl_data_forwarding = new_session->dl_data_forwarding_tnl_info;
+      pdu_session_result.data_forwarding_info->dl_data_forwarding = new_session->ingress_dl_data_forwarding_tnl_info;
       logger.log_info("Allocated DL data forwarding tunnel for {}. tnl_info={}",
                       session.pdu_session_id,
-                      new_session->dl_data_forwarding_tnl_info.value());
+                      new_session->ingress_dl_data_forwarding_tnl_info.value());
     }
   }
 
@@ -187,15 +227,25 @@ pdu_session_setup_result pdu_session_manager_impl::setup_pdu_session(const e1ap_
 }
 
 std::optional<up_transport_layer_info>
-pdu_session_manager_impl::allocate_dl_data_forwarding_tnl_info(const std::string& ngu_addr)
+pdu_session_manager_impl::allocate_dl_data_forwarding_tnl_info(const pdu_session& session)
 {
-  expected<gtpu_teid_t> teid = ngu_teid_allocator.request_teid();
+  // A UPF relays the data unless the source forwards over a direct path, and it reaches this node on NG-U. A direct
+  // path without an Xn-U socket leaves the address empty, and this node then offers no endpoint at all, since an
+  // NG-U one would not be reachable by the source.
+  const std::string& bind_addr      = session.direct_forwarding_path ? session.xnu_addr : session.ngu_addr;
+  gtpu_teid_pool&    teid_allocator = session.direct_forwarding_path ? xnu_teid_allocator : ngu_teid_allocator;
+
+  if (bind_addr.empty()) {
+    return std::nullopt;
+  }
+
+  expected<gtpu_teid_t> teid = teid_allocator.request_teid();
   if (not teid.has_value()) {
     logger.log_warning("Could not allocate a TEID for the DL data forwarding tunnel");
     return std::nullopt;
   }
 
-  return up_transport_layer_info(transport_layer_address::create_from_string(ngu_addr), teid.value());
+  return up_transport_layer_info(transport_layer_address::create_from_string(bind_addr), teid.value());
 }
 
 drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&                         new_session,
@@ -232,8 +282,36 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
     return drb_result;
   }
 
+  // Reject if the DRB ID is already in use in this or any other PDU session of this UE.
+  bool drb_id_in_use = new_session.drbs.count(drb_to_setup.drb_id) != 0;
+  for (const auto& [psi, session] : pdu_sessions) {
+    if (!drb_id_in_use && session.get() != &new_session) {
+      drb_id_in_use = session->drbs.count(drb_to_setup.drb_id) != 0;
+    }
+  }
+  if (drb_id_in_use) {
+    logger.log_error(
+        "Cannot create {} for {}: DRB ID already in use in this UE", drb_to_setup.drb_id, new_session.pdu_session_id);
+    drb_result.cause = e1ap_cause_radio_network_t::multiple_drb_id_instances;
+    return drb_result;
+  }
+
+  if (not drb_limit.add_drb()) {
+    logger.log_warning("Cannot create {} for {}. The CU-UP already holds max_nof_drbs={}",
+                       drb_to_setup.drb_id,
+                       new_session.pdu_session_id,
+                       drb_limit.get_max_nof_drbs());
+    drb_result.cause = cause_misc_t::not_enough_user_plane_processing_res;
+    return drb_result;
+  }
+
   // get DRB from list and create context
-  new_session.drbs.emplace(drb_to_setup.drb_id, std::make_unique<drb_context>(drb_to_setup.drb_id));
+  new_session.drbs.emplace(
+      drb_to_setup.drb_id,
+      std::make_unique<drb_context>(drb_to_setup.drb_id,
+                                    drb_limit,
+                                    new_session.direct_forwarding_path ? xnu_teid_allocator : ngu_teid_allocator,
+                                    new_session.direct_forwarding_path ? xnu_gtpu_rx_demux : ngu_gtpu_rx_demux));
   drb_context* new_drb = new_session.drbs.at(drb_to_setup.drb_id).get();
 
   // Create Qos Flows
@@ -253,10 +331,15 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
       auto& new_qos_flow                       = new_drb->qos_flows[qos_flow.qos_flow_id];
       logger.log_debug("Created QoS flow with {} and {}", new_qos_flow->qos_flow_id, new_qos_flow->five_qi);
       sdap_config sdap_cfg = {make_sdap_drb_config(drb_to_setup.sdap_cfg)};
-      new_session.sdap->add_mapping(
-          qos_flow.qos_flow_id, drb_to_setup.drb_id, sdap_cfg, new_qos_flow->sdap_to_pdcp_adapter);
-      flow_result.success = true;
-      nof_flow_success++;
+      if (new_session.sdap->add_mapping(
+              qos_flow.qos_flow_id, drb_to_setup.drb_id, sdap_cfg, new_qos_flow->sdap_to_pdcp_adapter)) {
+        flow_result.success = true;
+        nof_flow_success++;
+      } else {
+        new_drb->qos_flows.erase(qos_flow.qos_flow_id);
+        flow_result.cause = e1ap_cause_radio_network_t::unspecified;
+        logger.log_error("Failed to add SDAP mapping for {}", qos_flow.qos_flow_id);
+      }
     } else {
       // fail if mapping already exists
       flow_result.success = false;
@@ -274,6 +357,7 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   if (nof_flow_success == 0) {
     logger.log_error(
         "Failed to create {} for {}: Could not map any QoS flow", drb_to_setup.drb_id, new_session.pdu_session_id);
+    new_session.sdap->remove_mapping(drb_to_setup.drb_id);
     new_session.drbs.erase(drb_to_setup.drb_id);
     drb_result.cause   = e1ap_cause_radio_network_t::unspecified;
     drb_result.success = false;
@@ -284,6 +368,7 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   if (qos_cfg.find(five_qi) == qos_cfg.end()) {
     logger.log_error(
         "Failed to create {} for {}: Could not find 5QI. {}", drb_to_setup.drb_id, new_session.pdu_session_id, five_qi);
+    new_session.sdap->remove_mapping(drb_to_setup.drb_id);
     new_session.drbs.erase(drb_to_setup.drb_id);
     drb_result.cause   = e1ap_cause_radio_network_t::not_supported_5qi_value;
     drb_result.success = false;
@@ -300,8 +385,6 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   pdcp_msg.tx_upper_cn                         = &new_drb->pdcp_tx_to_cu_up_mngr_adapter;
   pdcp_msg.rx_upper_dn                         = &new_drb->pdcp_to_sdap_adapter;
   pdcp_msg.rx_upper_cn                         = &new_drb->pdcp_rx_to_cu_up_mngr_adapter;
-  pdcp_msg.ue_dl_timer_factory                 = ue_dl_timer_factory;
-  pdcp_msg.ue_ul_timer_factory                 = ue_ul_timer_factory;
   pdcp_msg.ue_ctrl_timer_factory               = ue_ctrl_timer_factory;
   pdcp_msg.ue_dl_executor                      = &ue_dl_exec;
   pdcp_msg.ue_ul_executor                      = &ue_ul_exec;
@@ -357,6 +440,8 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   expected<gtpu_teid_t> ret = f1u_teid_allocator.request_teid();
   if (not ret.has_value()) {
     logger.log_error("Could not allocate ul_teid");
+    new_session.sdap->remove_mapping(drb_to_setup.drb_id);
+    new_session.drbs.erase(drb_to_setup.drb_id);
     return drb_result;
   }
   gtpu_teid_t f1u_ul_teid = ret.value();
@@ -374,6 +459,11 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   expected<std::string> bind_addr = new_drb->f1u_gw_bearer->get_bind_address();
   if (not bind_addr.has_value()) {
     logger.log_error("Could not get bind address for F1-U tunnel");
+    new_session.sdap->remove_mapping(drb_to_setup.drb_id);
+    new_session.drbs.erase(drb_to_setup.drb_id);
+    if (not f1u_teid_allocator.release_teid(f1u_ul_teid)) {
+      logger.log_error("Could not free F1-U ul_teid={}", f1u_ul_teid);
+    }
     return drb_result;
   }
   up_transport_layer_info f1u_ul_tunnel_addr(transport_layer_address::create_from_string(bind_addr.value()),
@@ -409,6 +499,49 @@ drb_setup_result pdu_session_manager_impl::handle_drb_to_setup_item(pdu_session&
   for (auto& new_qos_flow : new_drb->qos_flows) {
     new_qos_flow.second->sdap_to_pdcp_adapter.connect_pdcp(new_drb->pdcp->get_tx_upper_data_interface());
     new_drb->pdcp_to_sdap_adapter.connect_sdap(new_session.sdap->get_sdap_rx_pdu_handler(drb_to_setup.drb_id));
+  }
+
+  // Allocate the DRB level DL data forwarding tunnel endpoint.
+  if (requests_dl_data_forwarding(drb_to_setup.drb_data_forwarding_info_request)) {
+    new_drb->ingress_dl_data_forwarding_tnl_info = allocate_dl_data_forwarding_tnl_info(new_session);
+    if (new_drb->ingress_dl_data_forwarding_tnl_info.has_value()) {
+      drb_result.data_forwarding_info.emplace();
+      drb_result.data_forwarding_info->dl_data_forwarding = new_drb->ingress_dl_data_forwarding_tnl_info;
+
+      const auto lif = new_session.direct_forwarding_path ? gtpu_logical_interface::xnu : gtpu_logical_interface::ngu;
+
+      gtpu_tunnel_pdcp_config fwd_cfg = {
+          .rx = {.lif         = lif,
+                 .local_teid  = new_drb->ingress_dl_data_forwarding_tnl_info->gtp_teid,
+                 .pdcp_sn_len = new_drb->pdcp->get_tx_upper_control_interface().get_sn_size()},
+          .tx = {}};
+      auto gtpu_fwd_cfg = gtpu_tunnel_pdcp_creation_message{
+          .ue_index  = ue_index,
+          .cfg       = fwd_cfg,
+          .gtpu_pcap = new_session.direct_forwarding_path ? &xnu_gtpu_pcap : &ngu_gtpu_pcap,
+          .rx_lower  = &new_drb->gtpu_forwarding_to_pdcp_adapter,
+          .tx_upper  = nullptr,
+      };
+      new_drb->gtpu_fwd_target = create_gtpu_tunnel_pdcp(gtpu_fwd_cfg);
+
+      // Connect GTP-U to PDCP.
+      new_drb->gtpu_forwarding_to_pdcp_adapter.connect_pdcp(new_drb->pdcp->get_tx_upper_data_interface());
+
+      expected<std::unique_ptr<gtpu_demux_dispatch_queue>> expected_dispatch_queue =
+          new_drb->fwd_demux.add_tunnel(new_drb->ingress_dl_data_forwarding_tnl_info->gtp_teid,
+                                        ue_dl_exec,
+                                        new_drb->gtpu_fwd_target->get_rx_upper_layer_interface());
+      new_drb->dispatch_queue = std::move(expected_dispatch_queue.value());
+
+      // Both forwarded SDUs and new NG-U SDUs will be buffered. The buffering of forwarding SDUs will stop when the
+      // desired buffer state and the PDCP state arrives. The buffering of NG-U SDUs will stop when the end-marker,
+      // desired buffer state and PDCP state have arrived.
+      new_drb->pdcp->get_tx_upper_control_interface().start_target_dl_forwarding();
+
+      logger.log_info("Allocated DL data forwarding tunnel for {}. tnl_info={}",
+                      drb_to_setup.drb_id,
+                      new_drb->ingress_dl_data_forwarding_tnl_info.value());
+    }
   }
 
   // Add result
@@ -548,7 +681,7 @@ pdu_session_manager_impl::modify_pdu_session(const e1ap_pdu_session_res_to_modif
       drb_iter->second->pdcp_to_f1u_adapter.connect_f1u(drb_iter->second->f1u->get_tx_sdu_handler());
     }
 
-    // Extract PDCP status and add it to the response
+    // Extract PDCP status and add it to the response.
     if (drb_to_mod.pdcp_sn_status_request.has_value() && drb_to_mod.pdcp_sn_status_request.value()) {
       drb_result.pdcp_sn_status.emplace();
 
@@ -559,7 +692,13 @@ pdu_session_manager_impl::modify_pdu_session(const e1ap_pdu_session_res_to_modif
       drb_result.pdcp_sn_status->dl_count = pdcp_tx_ctrl.get_count();
     }
 
-    // Apply PDCP status
+    // Reset the PDCP COUNT (TS 37.483 section 8.3.2.2).
+    if (drb_to_mod.pdcp_count_reset) {
+      drb->pdcp->get_tx_upper_control_interface().reset_count();
+      drb->pdcp->get_rx_upper_control_interface().reset_count();
+    }
+
+    // Apply PDCP status.
     if (drb_to_mod.pdcp_sn_status_info.has_value()) {
       auto&           pdcp_rx_ctrl = drb->pdcp->get_rx_upper_control_interface();
       pdcp_count_info rx_count;
@@ -571,7 +710,47 @@ pdu_session_manager_impl::modify_pdu_session(const e1ap_pdu_session_res_to_modif
       pdcp_count_info tx_count;
       tx_count.sn  = drb_to_mod.pdcp_sn_status_info.value().pdcp_status_transfer_dl.pdcp_sn;
       tx_count.hfn = drb_to_mod.pdcp_sn_status_info.value().pdcp_status_transfer_dl.hfn;
+      // We are now leaving forwarding buffering mode, as we have the correct state. Stop buffering and flush the
+      // buffered forwarded SDUs. NG-U PDUs are still buffered until the end-marker is received.
       pdcp_tx_ctrl.set_count(tx_count);
+    }
+
+    // Start DL data forwarding from source UP to target.
+    // This is done after extracting the PDCP count info, so that the count info is accurate.
+    if (drb_to_mod.drb_data_forwarding_info.has_value() and
+        drb_to_mod.drb_data_forwarding_info->dl_data_forwarding.has_value()) {
+      if (xnu_session_mngr) {
+        drb->egress_dl_data_forwarding_tnl_info = drb_to_mod.drb_data_forwarding_info->dl_data_forwarding;
+
+        // Create forwarding GTP-U tunnel.
+        gtpu_tunnel_pdcp_config fwd_cfg = {
+            .rx = {.lif         = gtpu_logical_interface::xnu,
+                   .local_teid  = {},
+                   .pdcp_sn_len = drb->pdcp->get_rx_upper_control_interface().get_sn_size()},
+            .tx = {.lif         = gtpu_logical_interface::xnu,
+                   .peer_teid   = drb_to_mod.drb_data_forwarding_info->dl_data_forwarding->gtp_teid,
+                   .peer_addr   = drb_to_mod.drb_data_forwarding_info->dl_data_forwarding->tp_address.to_string(),
+                   .peer_port   = GTPU_PORT,
+                   .pdcp_sn_len = drb->pdcp->get_tx_upper_control_interface().get_sn_size()}};
+        auto gtpu_fwd_cfg    = gtpu_tunnel_pdcp_creation_message{.ue_index  = ue_index,
+                                                                 .cfg       = fwd_cfg,
+                                                                 .gtpu_pcap = &xnu_gtpu_pcap,
+                                                                 .rx_lower  = nullptr,
+                                                                 .tx_upper  = &drb->xnu_gtpu_to_udp_adapter};
+        drb->gtpu_fwd_source = create_gtpu_tunnel_pdcp(gtpu_fwd_cfg);
+
+        // Connect PDCP to GTP-U TX.
+        drb->pdcp_to_gtpu_forwarding_adapter.connect_gtpu_forward(
+            *drb->gtpu_fwd_source->get_tx_lower_layer_interface());
+
+        // Connect GTP-U TX to Xn-U network gateway.
+        gtpu_tnl_pdu_session& xnu_gw = xnu_session_mngr->get_next_xnu_gateway();
+        drb->xnu_gtpu_to_udp_adapter.connect_network_gateway(xnu_gw);
+        logger.log_info("Starting source DL data forwarding tunnel for {}. egress_tnl_info={}",
+                        drb_to_mod.drb_id,
+                        drb->egress_dl_data_forwarding_tnl_info.value());
+        drb->pdcp->get_tx_upper_control_interface().start_source_dl_forwarding(&drb->pdcp_to_gtpu_forwarding_adapter);
+      }
     }
 
     // Apply re-establishment at PDCP
@@ -640,12 +819,12 @@ pdu_session_manager_impl::modify_pdu_session(const e1ap_pdu_session_res_to_modif
   // > Store the peer endpoint of the PDU session level DL data forwarding tunnel (TS 37.483 section 9.3.2.6).
   if (session.pdu_session_data_forwarding_info.has_value() and
       session.pdu_session_data_forwarding_info->dl_data_forwarding.has_value()) {
-    pdu_session->peer_dl_data_forwarding_tnl_info = session.pdu_session_data_forwarding_info->dl_data_forwarding;
+    pdu_session->egress_dl_data_forwarding_tnl_info = session.pdu_session_data_forwarding_info->dl_data_forwarding;
     pdu_session->qos_flows_to_be_forwarded =
         session.pdu_session_data_forwarding_info->data_forwarding_to_ng_ran_qos_flow_info_list;
     logger.log_info("Received DL data forwarding tunnel for {}. tnl_info={} nof_qos_flows={}",
                     session.pdu_session_id,
-                    pdu_session->peer_dl_data_forwarding_tnl_info.value(),
+                    pdu_session->egress_dl_data_forwarding_tnl_info.value(),
                     pdu_session->qos_flows_to_be_forwarded.size());
   }
 
@@ -675,11 +854,15 @@ void pdu_session_manager_impl::disconnect_pdu_session(pdu_session_id_t pdu_sessi
 
   // Disconnect all UL tunnels for this PDU session.
   auto& pdu_session = pdu_sessions.at(pdu_session_id);
+  bool  was_stopped = pdu_session->stopped;
   pdu_session->stop();
-  for (const auto& drb : pdu_session->drbs) {
-    if (!f1u_teid_allocator.release_teid(drb.second->f1u_ul_teid)) {
-      logger.log_error(
-          "{} could not remove ul_teid at session termination. ul_teid={}", pdu_session_id, drb.second->f1u_ul_teid);
+  // Only release TEIDs on first disconnect; stop() is idempotent but TEID release is not.
+  if (!was_stopped) {
+    for (const auto& drb : pdu_session->drbs) {
+      if (!f1u_teid_allocator.release_teid(drb.second->f1u_ul_teid)) {
+        logger.log_error(
+            "{} could not remove ul_teid at session termination. ul_teid={}", pdu_session_id, drb.second->f1u_ul_teid);
+      }
     }
   }
   logger.log_info("Disconnecting PDU session with {}", pdu_session_id);
@@ -692,6 +875,39 @@ void pdu_session_manager_impl::disconnect_all_pdu_sessions()
   for (const auto& pdu_session_it : pdu_sessions) {
     disconnect_pdu_session(pdu_session_it.first);
   }
+}
+
+void pdu_session_manager_impl::disconnect_pdu_sessions(const std::vector<ocudu::pdu_session_id_t>& pdu_sessions_to_rem)
+{
+  logger.log_debug("Disconnecting PDU sessions. nof_ps={}", pdu_sessions_to_rem.size());
+  for (const auto& psi : pdu_sessions_to_rem) {
+    disconnect_pdu_session(psi);
+  }
+}
+
+void pdu_session_manager_impl::disconnect_drbs(const std::map<pdu_session_id_t, std::vector<drb_id_t>>& drbs_to_rem)
+{
+  logger.log_debug("Disconnecting DRBs. nof_ps={}", drbs_to_rem.size());
+  for (const auto& ps_it : drbs_to_rem) {
+    if (pdu_sessions.find(ps_it.first) == pdu_sessions.end()) {
+      logger.log_warning("Could not find PDU session to remove DRBs from. psi={}", ps_it.first);
+      continue;
+    }
+    pdu_session& ps = *pdu_sessions.at(ps_it.first);
+    for (const auto& drb_id : ps_it.second) {
+      disconnect_drb(ps, drb_id);
+    }
+  }
+}
+
+void pdu_session_manager_impl::disconnect_drb(const pdu_session& ps, drb_id_t drb_id)
+{
+  auto drb_it = ps.drbs.find(drb_id);
+  if (drb_it == ps.drbs.end()) {
+    return;
+  }
+  logger.log_debug("Stopping {} of {} before its removal", drb_id, ps.pdu_session_id);
+  drb_it->second->stop();
 }
 
 void pdu_session_manager_impl::update_security_config(const security::sec_as_config& security_info_)
@@ -820,6 +1036,37 @@ async_task<void> pdu_session_manager_impl::await_crypto_rx_all_pdu_sessions()
   });
 }
 
+async_task<void>
+pdu_session_manager_impl::await_crypto_rx_pdu_sessions(const std::vector<ocudu::pdu_session_id_t>& pdu_sessions_to_rem)
+{
+  logger.log_debug("Awaiting all RX crypto tasks to finish in UE");
+  auto ps_it = pdu_sessions_to_rem.begin();
+  return launch_async([this, ps_it, &pdu_sessions_to_rem](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+
+    for (; ps_it != pdu_sessions_to_rem.end(); ++ps_it) {
+      CORO_AWAIT(await_crypto_rx_pdu_session(*ps_it));
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void> pdu_session_manager_impl::await_crypto_rx_pdu_session(pdu_session_id_t psi)
+{
+  logger.log_debug("Awaiting all RX crypto tasks to finish in PDU session. psi={}", psi);
+
+  if (pdu_sessions.find(psi) == pdu_sessions.end()) {
+    logger.log_warning("PDU Session to wait for does not exist. psi={}", psi);
+    return launch_no_op_task();
+  }
+  std::unique_ptr<pdu_session>& ps_it = pdu_sessions.at(psi);
+  return launch_async([this, &ps_it](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT(await_crypto_rx_all_drbs(ps_it));
+    CORO_RETURN();
+  });
+}
+
 async_task<void> pdu_session_manager_impl::await_crypto_rx_all_drbs(const std::unique_ptr<pdu_session>& pdu_session)
 {
   logger.log_debug("Awaiting all RX crypto tasks to finish in PDU session. psi={}", pdu_session->pdu_session_id);
@@ -830,6 +1077,42 @@ async_task<void> pdu_session_manager_impl::await_crypto_rx_all_drbs(const std::u
       logger.log_debug(
           "Awaiting all crypto tasks to finish in DRB. psi={}, drb_id={}", pdu_session->pdu_session_id, drb_it->first);
       CORO_AWAIT(drb_it->second->pdcp->rx_crypto_awaitable());
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void>
+pdu_session_manager_impl::await_crypto_rx_drbs(const std::map<pdu_session_id_t, std::vector<drb_id_t>>& drbs_to_rem)
+{
+  logger.log_debug("Awaiting all RX crypto tasks to finish in PDU sessions. nof_ps={}", drbs_to_rem.size());
+  auto drbs_it = drbs_to_rem.begin();
+  return launch_async([this, &drbs_to_rem, drbs_it](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    for (; drbs_it != drbs_to_rem.end(); ++drbs_it) {
+      if (pdu_sessions.find(drbs_it->first) == pdu_sessions.end()) {
+        logger.log_warning("PDU Session to wait for does not exist. psi={}", drbs_it->first);
+        continue;
+      }
+      CORO_AWAIT(await_crypto_rx_drbs_in_pdu_session(pdu_sessions.at(drbs_it->first), drbs_it->second));
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void>
+pdu_session_manager_impl::await_crypto_rx_drbs_in_pdu_session(const std::unique_ptr<pdu_session>& pdu_session,
+                                                              const std::vector<drb_id_t>&        drbs_to_rem)
+{
+  auto drb_it = drbs_to_rem.begin();
+  return launch_async([drb_it, &pdu_session, this, &drbs_to_rem](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    for (; drb_it != drbs_to_rem.end(); ++drb_it) {
+      if (pdu_session->drbs.find(*drb_it) != pdu_session->drbs.end()) {
+        logger.log_debug(
+            "Awaiting all crypto tasks to finish in DRB. psi={}, drb_id={}", pdu_session->pdu_session_id, *drb_it);
+        CORO_AWAIT(pdu_session->drbs.at(*drb_it)->pdcp->rx_crypto_awaitable());
+      }
     }
     CORO_RETURN();
   });
@@ -849,6 +1132,37 @@ async_task<void> pdu_session_manager_impl::await_crypto_tx_all_pdu_sessions()
   });
 }
 
+async_task<void>
+pdu_session_manager_impl::await_crypto_tx_pdu_sessions(const std::vector<ocudu::pdu_session_id_t>& pdu_sessions_to_rem)
+{
+  logger.log_debug("Awaiting all TX crypto tasks to finish in UE");
+  auto ps_it = pdu_sessions_to_rem.begin();
+  return launch_async([this, ps_it, &pdu_sessions_to_rem](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+
+    for (; ps_it != pdu_sessions_to_rem.end(); ++ps_it) {
+      CORO_AWAIT(await_crypto_tx_pdu_session(*ps_it));
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void> pdu_session_manager_impl::await_crypto_tx_pdu_session(pdu_session_id_t psi)
+{
+  logger.log_debug("Awaiting all TX crypto tasks to finish in PDU session. psi={}", psi);
+
+  if (pdu_sessions.find(psi) == pdu_sessions.end()) {
+    logger.log_warning("PDU Session to wait for does not exist. psi={}", psi);
+    return launch_no_op_task();
+  }
+  std::unique_ptr<pdu_session>& ps_it = pdu_sessions.at(psi);
+  return launch_async([this, &ps_it](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT(await_crypto_tx_all_drbs(ps_it));
+    CORO_RETURN();
+  });
+}
+
 async_task<void> pdu_session_manager_impl::await_crypto_tx_all_drbs(const std::unique_ptr<pdu_session>& pdu_session)
 {
   logger.log_debug("Awaiting all crypto tasks to finish in PDU session. psi={}", pdu_session->pdu_session_id);
@@ -859,6 +1173,42 @@ async_task<void> pdu_session_manager_impl::await_crypto_tx_all_drbs(const std::u
       logger.log_debug(
           "Awaiting all crypto tasks to finish in DRB. psi={}, drb_id={}", pdu_session->pdu_session_id, drb_it->first);
       CORO_AWAIT(drb_it->second->pdcp->tx_crypto_awaitable());
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void>
+pdu_session_manager_impl::await_crypto_tx_drbs(const std::map<pdu_session_id_t, std::vector<drb_id_t>>& drbs_to_rem)
+{
+  logger.log_debug("Awaiting all TX crypto tasks to finish in PDU sessions. nof_ps={}", drbs_to_rem.size());
+  auto drbs_it = drbs_to_rem.begin();
+  return launch_async([this, &drbs_to_rem, drbs_it](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    for (; drbs_it != drbs_to_rem.end(); ++drbs_it) {
+      if (pdu_sessions.find(drbs_it->first) == pdu_sessions.end()) {
+        logger.log_warning("PDU Session to wait for does not exist. psi={}", drbs_it->first);
+        continue;
+      }
+      CORO_AWAIT(await_crypto_tx_drbs_in_pdu_session(pdu_sessions.at(drbs_it->first), drbs_it->second));
+    }
+    CORO_RETURN();
+  });
+}
+
+async_task<void>
+pdu_session_manager_impl::await_crypto_tx_drbs_in_pdu_session(const std::unique_ptr<pdu_session>& pdu_session,
+                                                              const std::vector<drb_id_t>&        drbs_to_rem)
+{
+  auto drb_it = drbs_to_rem.begin();
+  return launch_async([drb_it, &pdu_session, this, &drbs_to_rem](coro_context<async_task<void>>& ctx) mutable {
+    CORO_BEGIN(ctx);
+    for (; drb_it != drbs_to_rem.end(); ++drb_it) {
+      if (pdu_session->drbs.find(*drb_it) != pdu_session->drbs.end()) {
+        logger.log_debug(
+            "Awaiting all crypto tasks to finish in DRB. psi={}, drb_id={}", pdu_session->pdu_session_id, *drb_it);
+        CORO_AWAIT(pdu_session->drbs.at(*drb_it)->pdcp->tx_crypto_awaitable());
+      }
     }
     CORO_RETURN();
   });

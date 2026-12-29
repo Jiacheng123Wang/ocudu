@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,22 +9,24 @@
 #include "event_converter.h"
 #include "fbs/cell_event_generated.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/scheduler/input/crc_inputs.h"
 #include "ocudu/scheduler/input/uci_inputs.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 
 using namespace ocudu::schedtrace;
 
 /// Returns true if nothing was scheduled and no allocation attempt failed this slot, i.e. encoding a \c SlotDecision
 /// would produce an all-empty table.
-static bool is_decision_empty(const ocudu::sched_result& result)
+static bool is_decision_empty(ocudu::sched_slot_result_reader result)
 {
-  return result.dl.dl_pdcchs.empty() && result.dl.ul_pdcchs.empty() && result.dl.bc.sibs.empty() &&
-         result.dl.rar_grants.empty() && result.dl.paging_grants.empty() && result.dl.ue_grants.empty() &&
-         result.dl.csi_rs.empty() && result.dl.bc.ssb_info.empty() && result.ul.puschs.empty() &&
-         result.ul.pucchs.empty() && result.ul.prachs.empty() && result.ul.srss.empty() &&
-         result.failed_attempts.dl_pdcch == 0 && result.failed_attempts.ul_pdcch == 0 &&
-         result.failed_attempts.common_dl_pdcch == 0 && result.failed_attempts.common_ul_pdcch == 0 &&
-         result.failed_attempts.uci == 0;
+  const auto                          dl       = result.dl();
+  const auto                          ul       = result.ul();
+  const ocudu::failed_alloc_attempts& attempts = result.failed_attempts();
+  return dl.dl_pdcchs().empty() && dl.ul_pdcchs().empty() && dl.sibs().empty() && dl.rar_grants().empty() &&
+         dl.paging_grants().empty() && dl.ue_grants().empty() && dl.csi_rs().empty() && dl.ssb_info().empty() &&
+         ul.puschs().empty() && ul.pucchs().empty() && ul.prachs().empty() && ul.srss().empty() &&
+         attempts.dl_pdcch == 0 && attempts.ul_pdcch == 0 && attempts.common_dl_pdcch == 0 &&
+         attempts.common_ul_pdcch == 0 && attempts.uci == 0;
 }
 
 /// Finishes the size-prefixed CellEvent buffer wrapping the given union member, stamping the current time.
@@ -53,6 +56,7 @@ cell_event_tracer::~cell_event_tracer()
   if (ev_queue == nullptr) {
     return;
   }
+  report_dropped_slots();
 
   flatbuffers::FlatBufferBuilder& fbb = ev_queue->next();
   finish_cell_event(fbb,
@@ -72,7 +76,7 @@ void cell_event_tracer::on_cell_start(const ocudu::cell_configuration& cell_cfg)
 }
 
 void cell_event_tracer::on_scheduler_result_impl(slot_point                sl,
-                                                 const sched_result&       result,
+                                                 sched_slot_result_reader  result,
                                                  std::chrono::microseconds slot_latency)
 {
   // Fill sched decision in slot event. The buffered inputs were already built into this builder.
@@ -91,9 +95,28 @@ void cell_event_tracer::on_scheduler_result_impl(slot_point                sl,
 
   // Push the completed slot to the backend.
   if (not ev_queue->commit()) {
-    logger.warning(
-        "cell={} slot={}: Failed to push cell slot trace event. Cause: Event queue is full.", cell_index, sl);
+    // Drops come in bursts while the consumer is stalled, so warn once per burst instead of once per slot.
+    if (nof_dropped_slots == 0) {
+      first_dropped_slot = sl;
+    }
+    last_dropped_slot = sl;
+    ++nof_dropped_slots;
+    return;
   }
+  report_dropped_slots();
+}
+
+void cell_event_tracer::report_dropped_slots()
+{
+  if (nof_dropped_slots == 0) {
+    return;
+  }
+  logger.warning("cell={}: Discarded {} cell slot trace events in slots [{}, {}]. Cause: Event queue is full.",
+                 cell_index,
+                 nof_dropped_slots,
+                 first_dropped_slot,
+                 last_dropped_slot);
+  nof_dropped_slots = 0;
 }
 
 void cell_event_tracer::on_event_impl(const rach_indication_message& msg)
@@ -114,4 +137,9 @@ void cell_event_tracer::on_event_impl(const sr_event& ev)
 void cell_event_tracer::on_event_impl(const csi_report_event& ev)
 {
   ev_queue->add_input(fbs::SlotInput::CsiReportEvent, convert_csi_report_event_to_fb(ev_queue->next(), ev).Union());
+}
+
+void cell_event_tracer::on_event_impl(const ul_crc_event& ev)
+{
+  ev_queue->add_input(fbs::SlotInput::CrcEvent, convert_ul_crc_event_to_fb(ev_queue->next(), ev).Union());
 }

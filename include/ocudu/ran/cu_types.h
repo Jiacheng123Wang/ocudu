@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,7 +11,7 @@
 #include "ocudu/ran/qos/qos_parameters.h"
 #include "ocudu/ran/qos/qos_prio_level.h"
 #include "ocudu/ran/s_nssai.h"
-#include "ocudu/sdap/sdap_config.h"
+#include "ocudu/ran/sdap/sdap_config.h"
 #include "fmt/base.h"
 
 namespace ocudu {
@@ -137,8 +138,9 @@ inline const char* to_string(confidentiality_protection_indication_t confidentia
 }
 
 struct security_indication_t {
-  integrity_protection_indication_t       integrity_protection_ind;
-  confidentiality_protection_indication_t confidentiality_protection_ind;
+  integrity_protection_indication_t       integrity_protection_ind = integrity_protection_indication_t::required;
+  confidentiality_protection_indication_t confidentiality_protection_ind =
+      confidentiality_protection_indication_t::required;
 };
 
 /// \brief Checks whether a \c security_result shall be sent.

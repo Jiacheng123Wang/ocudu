@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -35,6 +36,7 @@ private:
   rlc_tx_um_state st;
 
   // TX SDU buffers
+  byte_buffer_recycler&  pdu_recycler;
   rlc_sdu_queue_lockfree sdu_queue;
   rlc_sdu                sdu;
   uint32_t               next_so = 0; // The segment offset for the next generated PDU
@@ -77,7 +79,8 @@ public:
                    rlc_pcap&                            pcap_,
                    task_executor&                       pcell_executor_,
                    task_executor&                       ue_executor_,
-                   timer_manager&                       timers);
+                   timer_manager&                       timers,
+                   byte_buffer_recycler&                pdu_recycler_);
 
   void stop() final
   {

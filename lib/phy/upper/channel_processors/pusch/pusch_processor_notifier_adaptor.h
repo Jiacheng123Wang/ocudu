@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -71,21 +72,20 @@ public:
   /// \brief Configures the notifier for a new transmission.
   /// \param[in] notifier_            PUSCH processor result notifier.
   /// \param[in] csi_part_1_feedback_ Uplink control information field CSI Part 1 feedback notifier.
-  /// \param[in] sinr_report_type     SINR the reported Channel State Information carries (see
-  ///                                 channel_state_information). The estimator's measurements are
-  ///                                 merged into that object once they are complete, which - with a
-  ///                                 deferred estimator - is after the demodulation.
+  /// \param[in] csi                  Channel state information.
+  /// \param[in] context              Context of the UE, reported with the results.
   /// \param[in] sch_data_bytes_      Size in bytes of the UL-SCH (MAC PDU) buffer of this transmission, recorded by
   ///                                 the UL pipeline probe when the CRC passes (0 when the PUSCH carries no SCH data).
-  /// \return A PUSCH processor notifier adaptor.
-  void new_transmission(pusch_processor_result_notifier&      notifier_,
-                        pusch_processor_csi_part1_feedback&   csi_part_1_feedback_,
-                        channel_state_information::sinr_type  sinr_report_type,
-                        size_t                                sch_data_bytes_ = 0)
+  void new_transmission(pusch_processor_result_notifier&    notifier_,
+                        pusch_processor_csi_part1_feedback& csi_part_1_feedback_,
+                        const channel_state_information&    csi,
+                        const pusch_processor::ue_context&  context,
+                        size_t                              sch_data_bytes_ = 0)
   {
     notifier            = &notifier_;
     csi_part_1_feedback = &csi_part_1_feedback_;
-    uci_payload.csi     = channel_state_information(sinr_report_type);
+    uci_payload.context = context;
+    uci_payload.csi     = csi;
     sch_data_bytes      = sch_data_bytes_;
 
     uci_payload.harq_ack.clear();
@@ -281,8 +281,9 @@ private:
     }
 
     pusch_processor_result_data result_data;
-    result_data.data = result;
-    result_data.csi  = uci_payload.csi;
+    result_data.context = uci_payload.context;
+    result_data.data    = result;
+    result_data.csi     = uci_payload.csi;
     // RE-APPLIED, and this is the fix of section 19.151: `uci_payload.csi` is shared with the estimator's own
     // notifier, whose results may arrive after the demodulator's. Writing onto the copy that goes to the scheduler
     // is order-independent, and it is the last write before anyone reads it.

@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "ocudu/adt/expected.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/ran/prach/prach_occasion_mapping.h"
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/ran/ssb/ssb_configuration.h"
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace ocudu::prach_helper {
@@ -45,9 +48,6 @@ public:
   unsigned association_pattern_period_frames() const { return pattern_frames; }
 
 private:
-  /// Number of valid PRACH occasions of each of the first \c nof_frames system frames.
-  std::vector<unsigned> count_ros_per_frame(unsigned nof_frames) const;
-
   /// Fills \c prach_slots and derives the number of PRACH occasions associated with an SS/PBCH block index.
   void build_occasion_table();
 
@@ -85,5 +85,10 @@ private:
   // PRACH slots of the association pattern period, ordered as per TS 38.213, Section 8.1.
   std::vector<prach_slot_entry> prach_slots;
 };
+
+/// \brief Checks that the PRACH occasions map every active SS/PBCH block index within an association period.
+///
+/// As per TS 38.213, Section 8.1. A valid configuration also has every PRACH slot either fully valid or fully invalid.
+error_type<std::string> ssb_to_ro_association_is_valid(const prach_occasion_mapping_config& config);
 
 } // namespace ocudu::prach_helper

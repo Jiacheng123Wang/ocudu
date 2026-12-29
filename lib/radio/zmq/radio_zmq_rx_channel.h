@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
+#include "radio_zmq_connection_parser.h"
 #include "radio_zmq_rx_channel_fsm.h"
 #include "ocudu/adt/blocking_queue.h"
 #include "ocudu/adt/complex.h"
@@ -30,6 +32,10 @@ class radio_zmq_rx_channel
   flow_probe rx_probe{"zmq_rx"};
   /// ZMQ socket.
   void* sock = nullptr;
+  /// Socket that receives the events of the ZMQ socket, which tell when its peer is lost.
+  void* monitor = nullptr;
+  /// Address of the monitor endpoint.
+  std::string monitor_address;
   /// ZMQ socket type.
   int socket_type;
   /// Logger.
@@ -38,6 +44,8 @@ class radio_zmq_rx_channel
   blocking_queue<cf_t> circular_buffer;
   /// Transmission buffer.
   std::vector<cf_t> buffer;
+  /// ZMQ context.
+  void* context;
   /// Notification handler.
   radio_event_notifier& notification_handler;
   /// Asynchronous task executor.
@@ -52,7 +60,9 @@ public:
   struct channel_description {
     /// Indicates the socket type.
     int socket_type;
-    /// Indicates the address to bind.
+    /// Indicates whether the socket binds or connects.
+    radio_zmq_connection_mode connection = radio_zmq_connection_mode::connect;
+    /// Indicates the address to bind or connect.
     std::string address;
     /// Stream identifier.
     unsigned stream_id;
@@ -91,6 +101,18 @@ public:
   bool receive(span<cf_t> buffer);
 
 private:
+  /// Parameters to reopen the socket.
+  channel_description description;
+
+  /// Creates the socket and its monitor, and connects the socket to the peer.
+  bool open_socket();
+
+  /// Closes the monitor and the socket.
+  void close_socket();
+
+  /// Reads the pending events of the socket and notifies them to the FSM.
+  void process_monitor();
+
   void send_request();
 
   void receive_response();

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -302,7 +303,7 @@ static std::vector<test_case_type> generate_test_cases(const test_profile& profi
       unsigned bits_per_symbol = get_bits_per_symbol(mcs.modulation);
       unsigned nof_llr         = config.nof_ch_symbols * bits_per_symbol;
 
-      test_case_set.emplace_back(config, tbs.value(), nof_llr, nof_prb);
+      test_case_set.emplace_back(config, tbs.to_bits().value(), nof_llr, nof_prb);
     }
   }
   return test_case_set;
@@ -408,7 +409,6 @@ int main(int argc, char** argv)
     pusch_decoder::configuration dec_cfg = {};
 
     // Prepare decoder configuration.
-    dec_cfg.new_data            = true;
     dec_cfg.nof_ldpc_iterations = nof_ldpc_iterations;
     dec_cfg.use_early_stop      = use_early_stop;
     dec_cfg.base_graph          = cfg.base_graph;
@@ -449,7 +449,6 @@ int main(int argc, char** argv)
 
     // Prepare decoder configuration.
     dec_cfg                     = {};
-    dec_cfg.new_data            = true;
     dec_cfg.nof_ldpc_iterations = nof_ldpc_iterations;
     dec_cfg.use_early_stop      = use_early_stop;
     dec_cfg.base_graph          = cfg.base_graph;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,12 +61,15 @@ public:
   bool handle_dl_buffer_state_indication(const dl_buffer_state_indication_message& dl_bo) override;
 
   void handle_cfra_msg3_acked(du_ue_index_t ue_index) override;
+  void handle_rach_less_ho_first_pusch(du_ue_index_t ue_index) override;
   void handle_conres_ce_acked(du_ue_index_t ue_index) override;
   void handle_sr_detected(du_ue_index_t ue_index, slot_point uci_slot) override;
   void handle_ul_n_ta_update(du_ue_index_t              ue_index,
                              time_alignment_group::id_t tag_id,
                              phy_time_unit              n_ta_diff,
                              float                      ul_sinr) override;
+  void handle_cg_activation_complete_indication(du_ue_index_t ue_index) override;
+  void handle_error_indication(slot_point sl_tx, scheduler_slot_handler::error_outcome event) override;
 
 private:
   /// Log event with invalid UE index.
@@ -73,6 +77,15 @@ private:
 
   /// Log event when UE does not have a carrier for this cell.
   void log_invalid_cc(du_ue_index_t ue_idx, const char* event_name, bool warn_if_ignored = true) const;
+
+  /// Starts the UCI, SRS and slice scheduling of a UE that accessed its PCell.
+  ///
+  /// \param[in] u UE that just accessed its PCell.
+  /// \param[in] uci_and_srs_active Whether the UCI and SRS scheduling of the UE started at its creation.
+  void handle_ue_access_completed(ue& u, bool uci_and_srs_active);
+
+  /// Switches a UE that awaits its access to its PCell to a RACH-less handover, if requested.
+  void start_rach_less_ho(ue& u, const ue_configuration& next_cfg);
 
   // Shared parameters.
   cell_group_event_manager& parent;

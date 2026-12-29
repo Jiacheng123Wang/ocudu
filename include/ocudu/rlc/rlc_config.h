@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,11 +7,11 @@
 
 #include "ocudu/ran/pdcp/pdcp_sn_size.h"
 #include "ocudu/ran/rlc_mode.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/support/ocudu_assert.h"
 #include "ocudu/support/timers.h"
 #include "fmt/std.h"
 #include <cstdint>
-#include <optional>
 #include <string>
 
 namespace ocudu {
@@ -657,7 +658,9 @@ struct rlc_rx_am_config {
 
   // Implementation-specific parameters that are not specified by 3GPP
   /// Maximum number of visited SNs in the RX window when building a status report.
-  std::optional<uint32_t> max_sn_per_status;
+  uint32_t max_sn_per_status = rlc_rx_am_max_sn_per_status_sn12;
+  /// Maximum number of SDU segments buffered across all incomplete SDUs.
+  uint32_t max_nof_stored_segments = rlc_rx_max_nof_stored_segments;
 };
 
 /// \brief Configurable Tx parameters for RLC AM
@@ -697,6 +700,10 @@ struct rlc_am_config {
 struct rlc_rx_um_config {
   rlc_um_sn_size sn_field_length; ///< Number of bits used for sequence number
   int32_t        t_reassembly;    ///< Timer used by rx to detect PDU loss (ms)
+
+  // Implementation-specific parameters that are not specified by 3GPP
+  /// Maximum number of SDU segments buffered across all incomplete SDUs.
+  uint32_t max_nof_stored_segments = rlc_rx_max_nof_stored_segments;
 };
 
 /// \brief Configurable Tx parameters for RLC UM
@@ -840,7 +847,11 @@ struct formatter<ocudu::rlc_rx_um_config> {
   template <typename FormatContext>
   auto format(const ocudu::rlc_rx_um_config& cfg, FormatContext& ctx) const
   {
-    return format_to(ctx.out(), "rx_sn_size={} t_reassembly={}", cfg.sn_field_length, cfg.t_reassembly);
+    return format_to(ctx.out(),
+                     "rx_sn_size={} t_reassembly={} max_nof_stored_segments={}",
+                     cfg.sn_field_length,
+                     cfg.t_reassembly,
+                     cfg.max_nof_stored_segments);
   }
 };
 
@@ -899,12 +910,14 @@ struct formatter<ocudu::rlc_rx_am_config> {
   template <typename FormatContext>
   auto format(const ocudu::rlc_rx_am_config& cfg, FormatContext& ctx) const
   {
-    return format_to(ctx.out(),
-                     "rx_sn_size={} t_reassembly={} t_status_prohibit={} max_sn_per_status={}",
-                     cfg.sn_field_length,
-                     cfg.t_reassembly,
-                     cfg.t_status_prohibit,
-                     cfg.max_sn_per_status);
+    return format_to(
+        ctx.out(),
+        "rx_sn_size={} t_reassembly={} t_status_prohibit={} max_sn_per_status={} max_nof_stored_segments={}",
+        cfg.sn_field_length,
+        cfg.t_reassembly,
+        cfg.t_status_prohibit,
+        cfg.max_sn_per_status,
+        cfg.max_nof_stored_segments);
   }
 };
 

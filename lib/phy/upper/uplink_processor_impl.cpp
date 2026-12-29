@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,8 +17,36 @@
 #include "ocudu/ran/sch/sch_segmentation.h"
 #include <chrono>
 #include "ocudu/support/rtsan.h"
+#include <algorithm>
 
 using namespace ocudu;
+
+/// Returns the expected UCI field sizes of a PUCCH Format 0 or 1 transmission.
+static pucch_uci_message::configuration get_discarded_uci_config(unsigned nof_harq_ack)
+{
+  // The SR of Formats 0 and 1 is not part of the UCI payload, the PUCCH context carries the SR opportunity.
+  return {.nof_sr = 0, .nof_harq_ack = nof_harq_ack, .nof_csi_part1 = 0, .nof_csi_part2 = 0};
+}
+
+/// Returns the expected UCI field sizes of a PUCCH transmission.
+static pucch_uci_message::configuration get_discarded_uci_config(const uplink_pdu_slot_repository::pucch_pdu& pdu)
+{
+  return std::visit(
+      [](const auto& config) -> pucch_uci_message::configuration {
+        using config_type = std::decay_t<decltype(config)>;
+        if constexpr (std::is_same_v<config_type, pucch_processor::format0_configuration> ||
+                      std::is_same_v<config_type, pucch_processor::format1_configuration>) {
+          return get_discarded_uci_config(config.nof_harq_ack);
+        } else {
+          // The CSI Part 2 size depends on the CSI Part 1 payload, which is not decoded.
+          return {.nof_sr        = config.nof_sr,
+                  .nof_harq_ack  = config.nof_harq_ack,
+                  .nof_csi_part1 = config.nof_csi_part1,
+                  .nof_csi_part2 = 0};
+        }
+      },
+      pdu.config);
+}
 
 /// \brief Returns a PRACH detector slot configuration using the given PRACH buffer context.
 static prach_detector::configuration get_prach_dectector_config_from_prach_context(const prach_buffer_context& context)
@@ -32,6 +61,7 @@ static prach_detector::configuration get_prach_dectector_config_from_prach_conte
   config.ra_scs                = to_ra_subcarrier_spacing(context.pusch_scs, context.format);
   config.nof_rx_ports          = context.ports.size();
   config.slot                  = context.slot;
+  config.td_occasion           = context.td_occasion;
 
   return config;
 }
@@ -53,7 +83,7 @@ uplink_processor_impl::uplink_processor_impl(std::unique_ptr<prach_detector>  pr
   pucch_proc(std::move(pucch_proc_)),
   srs(std::move(srs_)),
   grid(std::move(grid_)),
-  grid_controller(*grid, get_grid_ref_counter()),
+  grid_controller(*grid),
   task_executors(task_executors_),
   rm_buffer_pool(rm_buffer_pool_),
   rx_payload_pool(max_nof_prb, max_nof_layers),
@@ -189,8 +219,8 @@ void uplink_processor_impl::handle_rx_symbol(unsigned                    end_sym
       for (unsigned end = 0; end != MAX_NSYMB_PER_SLOT; ++end) {
         for (const uplink_pdu_slot_repository::pusch_pdu& pdu : pdu_repository.get_pusch_pdus(end)) {
           ++nof_pdus;
-          for (unsigned symbol = 0, nof = pdu.pdu.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
-            if (pdu.pdu.dmrs_symbol_mask.test(symbol)) {
+          for (unsigned symbol = 0, nof = pdu.common.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
+            if (pdu.common.dmrs_symbol_mask.test(symbol)) {
               last_dmrs_seen = symbol;
             }
           }
@@ -198,9 +228,9 @@ void uplink_processor_impl::handle_rx_symbol(unsigned                    end_sym
       }
       for (unsigned end = 0; end != MAX_NSYMB_PER_SLOT; ++end) {
         for (const uplink_pdu_slot_repository::pusch_pdu& pdu : pdu_repository.get_pusch_pdus(end)) {
-          unsigned last_dmrs = pdu.pdu.dmrs_symbol_mask.size();
-          for (unsigned symbol = 0, nof = pdu.pdu.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
-            if (pdu.pdu.dmrs_symbol_mask.test(symbol)) {
+          unsigned last_dmrs = pdu.common.dmrs_symbol_mask.size();
+          for (unsigned symbol = 0, nof = pdu.common.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
+            if (pdu.common.dmrs_symbol_mask.test(symbol)) {
               last_dmrs = symbol;
             }
           }
@@ -219,9 +249,9 @@ void uplink_processor_impl::handle_rx_symbol(unsigned                    end_sym
     for (unsigned end = 0; end != MAX_NSYMB_PER_SLOT; ++end) {
       for (const uplink_pdu_slot_repository::pusch_pdu& pdu : pdu_repository.get_pusch_pdus(end)) {
         // The last DM-RS symbol of this reception.
-        unsigned last_dmrs = pdu.pdu.dmrs_symbol_mask.size();
-        for (unsigned symbol = 0, nof = pdu.pdu.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
-          if (pdu.pdu.dmrs_symbol_mask.test(symbol)) {
+        unsigned last_dmrs = pdu.common.dmrs_symbol_mask.size();
+        for (unsigned symbol = 0, nof = pdu.common.dmrs_symbol_mask.size(); symbol != nof; ++symbol) {
+          if (pdu.common.dmrs_symbol_mask.test(symbol)) {
             last_dmrs = symbol;
           }
         }
@@ -230,7 +260,9 @@ void uplink_processor_impl::handle_rx_symbol(unsigned                    end_sym
         }
         ++early_measurements;
         if (pusch_proc != nullptr) {
-          pusch_proc->prepare(rx_grid.get_reader(), pdu.pdu);
+          for (const uplink_pdu_slot_repository::pusch_ue_pdu& ue_pdu : pdu.ues) {
+            pusch_proc->prepare(rx_grid.get_reader(), pdu.common, ue_pdu.grant);
+          }
         }
       }
     }
@@ -351,6 +383,13 @@ void uplink_processor_impl::process_symbol_pdus(unsigned end_symbol_index)
 
 void uplink_processor_impl::process_prach(shared_prach_buffer buffer, const prach_buffer_context& context_)
 {
+  // The FAPI adaptor drops PRACH PDUs without occasions, and the buffer holds every configured occasion.
+  ocudu_assert(context_.nof_td_occasions != 0, "The PRACH context must have at least one time-domain occasion.");
+  ocudu_assert(context_.nof_td_occasions <= buffer->get_max_nof_td_occasions(),
+               "The PRACH context time-domain occasions (i.e., {}) exceed the buffer capacity (i.e., {}).",
+               context_.nof_td_occasions,
+               buffer->get_max_nof_td_occasions());
+
   // Skip any processing if stop was requested.
   auto stop_token = stop_control.get_token();
   if (stop_token.is_stop_requested()) {
@@ -362,25 +401,34 @@ void uplink_processor_impl::process_prach(shared_prach_buffer buffer, const prac
     ul_tap->handle_prach_window(*buffer, context_);
   }
 
-  bool success =
-      task_executors.prach_executor.execute([this,
-                                             buffer_ = std::move(buffer),
-                                             context_,
-                                             stop_token_ = std::move(stop_token)]() noexcept OCUDU_RTSAN_NONBLOCKING {
-        trace_point tp = l1_ul_tracer.now();
+  // The time-domain occasions are independent, so each one is detected in its own task.
+  for (unsigned td_occasion = 0; td_occasion != context_.nof_td_occasions; ++td_occasion) {
+    prach_buffer_context occasion_context = context_;
+    occasion_context.td_occasion          = td_occasion;
 
-        ul_prach_results ul_results;
-        ul_results.context = context_;
-        ul_results.result  = prach->detect(*buffer_, get_prach_dectector_config_from_prach_context(context_));
+    bool success = task_executors.prach_executor.execute(
+        [this,
+         buffer_ = buffer.clone(),
+         occasion_context,
+         stop_token_ = stop_control.get_token()]() noexcept OCUDU_RTSAN_NONBLOCKING {
+          trace_point tp = l1_ul_tracer.now();
 
-        // Notify the PRACH results.
-        notifier.on_new_prach_results(ul_results);
+          ul_prach_results ul_results;
+          ul_results.context = occasion_context;
+          ul_results.result  = prach->detect(*buffer_, get_prach_dectector_config_from_prach_context(occasion_context));
 
-        l1_ul_tracer << trace_event("process_prach", tp);
-      });
+          // Notify the PRACH results.
+          notifier.on_new_prach_results(ul_results);
 
-  if (!success) {
-    logger.warning(current_slot.sfn(), current_slot.slot_index(), "Failed to execute PRACH. Ignoring detection.");
+          l1_ul_tracer << trace_event("process_prach", tp);
+        });
+
+    if (!success) {
+      logger.warning(current_slot.sfn(),
+                     current_slot.slot_index(),
+                     "Failed to execute PRACH of time-domain occasion {}. Ignoring detection.",
+                     td_occasion);
+    }
   }
 }
 
@@ -392,44 +440,61 @@ void uplink_processor_impl::process_pusch(const uplink_pdu_slot_repository::pusc
     return;
   }
 
-  const pusch_processor::pdu_t& proc_pdu = pdu.pdu;
+  // Select the PUSCH adaptor and the UE buffers storage for this transmission.
+  // Assume that count_pusch_adaptors will not exceed MAX_PUSCH_PDUS_PER_SLOT.
+  unsigned notifier_adaptor_id = count_pusch_adaptors.fetch_add(1, std::memory_order_acq_rel);
+  static_vector<pusch_processor::ue_specific_parameters, pusch_constants::MAX_NOF_MU_MIMO_UES>& ues =
+      pusch_ues[notifier_adaptor_id];
+  ues.clear();
 
-  // Temporal sanity check as PUSCH is only supported for data. Remove the check when the UCI is supported for PUSCH.
-  ocudu_assert(proc_pdu.codeword.has_value(), "PUSCH PDU doesn't contain data. Currently, that mode is not supported.");
+  // Reserve the buffers of each UE.
+  for (const uplink_pdu_slot_repository::pusch_ue_pdu& ue_pdu : pdu.ues) {
+    const pusch_processor::ue_grant& ue = ue_pdu.grant;
 
-  // Create buffer identifier.
-  trx_buffer_identifier id(proc_pdu.rnti, pdu.pdu.harq_id);
+    // Temporal sanity check as PUSCH is only supported for data. Remove the check when the UCI is supported for PUSCH.
+    ocudu_assert(ue.codeword.has_value(), "PUSCH PDU doesn't contain data. Currently, that mode is not supported.");
 
-  // Determine the number of codeblocks from the TBS and base graph.
-  unsigned nof_codeblocks = compute_nof_codeblocks(pdu.tb_size.to_bits(), proc_pdu.codeword->ldpc_base_graph);
+    // Create buffer identifier.
+    trx_buffer_identifier id(ue.context.rnti, ue.context.harq_id);
 
-  // Extract new data flag.
-  bool new_data = proc_pdu.codeword->new_data;
+    // Determine the number of codeblocks from the TBS and base graph.
+    unsigned nof_codeblocks = compute_nof_codeblocks(ue_pdu.tb_size.to_bits(), ue.codeword->ldpc_base_graph);
 
-  // Reserve receive buffer.
-  unique_rx_buffer rm_buffer = rm_buffer_pool.reserve(current_slot, id, nof_codeblocks, new_data);
+    // Extract new data flag.
+    bool new_data = ue.codeword->new_data;
 
-  // Skip processing if the buffer is not valid. The pool shall log the context and the reason of the failure.
-  if (!rm_buffer) {
-    notify_discard_pusch(pdu);
-    return;
+    // Reserve receive buffer.
+    unique_rx_buffer rm_buffer = rm_buffer_pool.reserve(current_slot, id, nof_codeblocks, new_data);
+
+    // Skip processing if the buffer is not valid. The pool shall log the context and the reason of the failure.
+    if (!rm_buffer) {
+      ues.clear();
+      notify_discard_pusch(pdu);
+      return;
+    }
+
+    // Retrieves transport block data.
+    span<uint8_t> data = rx_payload_pool.acquire_payload_buffer(ue_pdu.tb_size);
+    if (data.empty()) {
+      logger.warning(pdu.common.slot.sfn(),
+                     pdu.common.slot.slot_index(),
+                     "UL rnti={} h_id={}: insufficient available payload data in the buffer pool for TB of size {}",
+                     ue.context.rnti,
+                     ue.context.harq_id,
+                     ue_pdu.tb_size);
+      ues.clear();
+      notify_discard_pusch(pdu);
+      return;
+    }
+
+    ues.push_back({.grant = ue, .rm_buffer = std::move(rm_buffer), .data = data});
   }
 
-  // Retrieves transport block data and starts PUSCH processing.
-  auto data = rx_payload_pool.acquire_payload_buffer(pdu.tb_size);
-  if (data.empty()) {
-    logger.warning(pdu.pdu.slot.sfn(),
-                   pdu.pdu.slot.slot_index(),
-                   "UL rnti={} h_id={}: insufficient available payload data in the buffer pool for TB of size {}",
-                   pdu.pdu.rnti,
-                   pdu.pdu.harq_id,
-                   pdu.tb_size);
-    notify_discard_pusch(pdu);
-    return;
-  }
+  // Configure the notifier adaptor.
+  pusch_processor_result_notifier& processor_notifier = pusch_adaptors[notifier_adaptor_id].configure(
+      notifier, pdu.common.slot, ues, [this]() { state_machine.on_finish_processing_pdu(); });
 
   // Try to enqueue asynchronous processing.
-  //
   // INSTRUMENTED (dev doc 11.69): this `defer` is the grid -> lane hand-off, and the phase it starts is the
   // largest single item of the whole uplink pipeline - 680 us of a 1313 us `[ul_pipeline]` on the air legs, which
   // the metal burst's own comment identifies as the host standing still in waitUntilCompleted. The probe books
@@ -438,31 +503,25 @@ void uplink_processor_impl::process_pusch(const uplink_pdu_slot_repository::pusc
   // `computation` declaration is written from, which [ul_thread_cpu] cannot give (its windows aggregate several
   // activations and its `max` is a backlog reading).
   const uint64_t handoff_pushed_ns = handoff_probe_now_ns();
-  bool           success =
-      task_executors.pusch_executor.defer([this, data, rm_buffer2 = std::move(rm_buffer), &pdu, stop_token, handoff_pushed_ns]() mutable {
+  bool           success = task_executors.pusch_executor.defer(
+      [this, &processor_notifier, &ues, &pdu, stop_token, handoff_pushed_ns]() {
         handoff_probe_note(handoff_site::ul_to_lane, handoff_pushed_ns);
         const uint64_t cpu_begin = handoff_probe_thread_cpu_ns();
         auto           cpu_note  = make_scope_exit([cpu_begin]() {
           handoff_probe_note_cpu(handoff_site::ul_to_lane, cpu_begin);
         });
-        // Select and configure notifier adaptor.
-        // Assume that count_pusch_adaptors will not exceed MAX_PUSCH_PDUS_PER_SLOT.
-        unsigned notifier_adaptor_id = count_pusch_adaptors.fetch_add(1, std::memory_order_acq_rel);
-        pusch_processor_result_notifier& processor_notifier = pusch_adaptors[notifier_adaptor_id].configure(
-            notifier, pdu.pdu.rnti, pdu.pdu.slot, pdu.pdu.harq_id, data, pdu.pdu.n_rapid, [this]() {
-              state_machine.on_finish_processing_pdu();
-            });
-
         trace_point tp = l1_ul_tracer.now();
 
-        pusch_proc->process(data, std::move(rm_buffer2), processor_notifier, grid->get_reader(), pdu.pdu);
+    pusch_proc->process(processor_notifier, grid->get_reader(), pdu.common, ues);
 
-        l1_ul_tracer << trace_event("process_pusch", tp);
-      });
+    l1_ul_tracer << trace_event("process_pusch", tp);
+  });
 
   // Report the execution failure.
   if (!success) {
-    logger.warning(pdu.pdu.slot.sfn(), pdu.pdu.slot.slot_index(), "Failed to execute PUSCH. Ignoring processing.");
+    logger.warning(
+        pdu.common.slot.sfn(), pdu.common.slot.slot_index(), "Failed to execute PUSCH. Ignoring processing.");
+    ues.clear();
     notify_discard_pusch(pdu);
   }
 }
@@ -581,7 +640,8 @@ void uplink_processor_impl::process_pucch_f1(const uplink_pdu_slot_repository_im
 
         // Report control-related discarded result if HARQ-ACK feedback is present.
         if (nof_harq_ack > 0) {
-          ul_pucch_results discarded_results = ul_pucch_results::create_discarded(entry.context, nof_harq_ack);
+          ul_pucch_results discarded_results =
+              ul_pucch_results::create_discarded(entry.context, get_discarded_uci_config(nof_harq_ack));
           notifier.on_new_pucch_results(discarded_results);
         }
         continue;
@@ -651,18 +711,21 @@ void uplink_processor_impl::process_srs(const uplink_pdu_slot_repository::srs_pd
 
 void uplink_processor_impl::notify_discard_pusch(const uplink_pdu_slot_repository::pusch_pdu& pdu)
 {
-  // Report data-related discarded result if shared channel data is present.
-  if (pdu.pdu.codeword.has_value()) {
-    ul_pusch_results_data discarded_results =
-        ul_pusch_results_data::create_discarded(pdu.pdu.rnti, pdu.pdu.slot, pdu.pdu.harq_id);
-    notifier.on_new_pusch_results_data(discarded_results);
-  }
+  for (const uplink_pdu_slot_repository::pusch_ue_pdu& ue_pdu : pdu.ues) {
+    const pusch_processor::ue_grant& ue = ue_pdu.grant;
+    // Report data-related discarded result if shared channel data is present.
+    if (ue.codeword.has_value()) {
+      ul_pusch_results_data discarded_results =
+          ul_pusch_results_data::create_discarded(ue.context.rnti, pdu.common.slot, ue.context.harq_id);
+      notifier.on_new_pusch_results_data(discarded_results);
+    }
 
-  // Report control-related discarded result if HARQ-ACK feedback is present.
-  if (pdu.pdu.uci.nof_harq_ack > 0) {
-    ul_pusch_results_control discarded_results =
-        ul_pusch_results_control::create_discarded(pdu.pdu.rnti, pdu.pdu.slot, pdu.pdu.uci.nof_harq_ack);
-    notifier.on_new_pusch_results_control(discarded_results);
+    // Report control-related discarded result if HARQ-ACK feedback is present.
+    if (ue.uci.nof_harq_ack > 0) {
+      ul_pusch_results_control discarded_results =
+          ul_pusch_results_control::create_discarded(ue.context.rnti, pdu.common.slot, ue.uci.nof_harq_ack);
+      notifier.on_new_pusch_results_control(discarded_results);
+    }
   }
 
   state_machine.on_finish_processing_pdu();
@@ -670,12 +733,12 @@ void uplink_processor_impl::notify_discard_pusch(const uplink_pdu_slot_repositor
 
 void uplink_processor_impl::notify_discard_pucch(const uplink_pdu_slot_repository::pucch_pdu& pdu)
 {
-  // Select the number of HARQ-ACK feedback number of bits.
-  const unsigned nof_harq_ack = std::visit([](const auto& config) { return config.nof_harq_ack; }, pdu.config);
+  // Select the expected UCI field sizes.
+  const pucch_uci_message::configuration uci_cfg = get_discarded_uci_config(pdu);
 
-  // Report control-related discarded result if HARQ-ACK feedback is present.
-  if (nof_harq_ack > 0) {
-    ul_pucch_results discarded_results = ul_pucch_results::create_discarded(pdu.context, nof_harq_ack);
+  // Report control-related discarded result if HARQ-ACK, SR or CSI feedback is present.
+  if ((uci_cfg.nof_harq_ack > 0) || (uci_cfg.nof_sr > 0) || (uci_cfg.nof_csi_part1 > 0)) {
+    ul_pucch_results discarded_results = ul_pucch_results::create_discarded(pdu.context, uci_cfg);
     notifier.on_new_pucch_results(discarded_results);
   }
   state_machine.on_finish_processing_pdu();
@@ -691,7 +754,8 @@ void uplink_processor_impl::notify_discard_pucch(const uplink_pdu_slot_repositor
 
     // Report control-related discarded result if HARQ-ACK feedback is present.
     if (nof_harq_ack > 0) {
-      ul_pucch_results discarded_results = ul_pucch_results::create_discarded(entry.context, nof_harq_ack);
+      ul_pucch_results discarded_results =
+          ul_pucch_results::create_discarded(entry.context, get_discarded_uci_config(nof_harq_ack));
       notifier.on_new_pucch_results(discarded_results);
     }
   }
@@ -735,11 +799,4 @@ void uplink_processor_impl::discard_slot()
       state_machine.on_finish_processing_pdu();
     }
   }
-}
-
-std::atomic<unsigned>& uplink_processor_impl::get_grid_ref_counter()
-{
-  static std::vector<std::unique_ptr<std::atomic<unsigned>>> ref_counters;
-  ref_counters.emplace_back(std::make_unique<std::atomic<unsigned>>(0));
-  return *ref_counters.back();
 }

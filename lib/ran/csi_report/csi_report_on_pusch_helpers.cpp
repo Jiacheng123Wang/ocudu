@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,7 +14,7 @@ using namespace ocudu;
 // \brief Gets the number of <em>indicators of the number of non-zero wideband amplitude coefficients</em> present in
 // CSI Part 1.
 //
-// This is equal to the maximum number of layers according to the RI restriction, as specified in TS38.212
+// This is equal to the maximum number of layers according to the RI restriction, as specified in TS 38.212
 // Table 6.3.2.1.2-3.
 //
 // \param[in] config CSI report configuration.
@@ -30,7 +31,7 @@ static unsigned get_nof_amplitude_indicators(const csi_report_configuration& con
   return (config.ri_restriction.find_highest() >= 1) ? max_nof_typeII_layers : 1;
 }
 
-// Calculates CSI Part 1 size following TS38.212 Table 6.3.2.1.2-3.
+// Calculates CSI Part 1 size following TS 38.212 Table 6.3.2.1.2-3.
 static units::bits get_csi_report_part1_size(const csi_report_configuration& config,
                                              const ri_li_cqi_cri_sizes&      field_sizes)
 {
@@ -52,7 +53,7 @@ static units::bits get_csi_report_part1_size(const csi_report_configuration& con
   return units::bits(part1_size);
 }
 
-// Calculates CSI Part 2 size following TS38.212 Table 6.3.2.1.2-4.
+// Calculates CSI Part 2 size following TS 38.212 Table 6.3.2.1.2-4.
 static units::bits get_csi_report_part2_size(const csi_report_configuration& config,
                                              csi_report_data::ri_type        ri,
                                              const typeII_nof_amplitudes&    nof_amplitudes = {})
@@ -129,7 +130,7 @@ static std::optional<typeII_nof_amplitudes> unpack_nof_amplitudes(const csi_repo
 // \brief Fills the CSI Part 2 correspondence of a Type II CSI report.
 //
 // The Type II CSI Part 2 payload size depends on the reported rank and on the number of non-zero wideband amplitude
-// coefficients \f$M_l\f$ of each layer for which the PMI can be reported, as per TS38.212 Table 6.3.2.1.2-3.
+// coefficients \f$M_l\f$ of each layer for which the PMI can be reported, as per TS 38.212 Table 6.3.2.1.2-3.
 static void fill_typeII_part2_correspondence(csi_report_size&                result,
                                              const csi_report_configuration& config,
                                              const ri_li_cqi_cri_sizes&      part1_sizes)
@@ -181,7 +182,7 @@ static void fill_typeII_part2_correspondence(csi_report_size&                res
           nof_amplitudes.push_back(std::min(m1_value + 1, nof_coefficients));
         }
 
-        // Calculate CSI Part 2 size following TS38.212 Table 6.3.2.1.2-4.
+        // Calculate CSI Part 2 size following TS 38.212 Table 6.3.2.1.2-4.
         units::bits part2_size = get_csi_report_part2_size(config, i_rank, nof_amplitudes);
 
         entry.map.emplace_back(part2_size.value());
@@ -211,7 +212,7 @@ static csi_report_data unpack_pusch_csi_cri_ri_li_pmi_cqi(const csi_report_packe
                units::bits(csi1_packed.size()),
                csi_part1_size);
 
-  // Unpack CSI Part 1 and Part 2 bits following the order in TS38.212 Tables 6.3.2.1.2-3 and 6.3.2.1.2-4.
+  // Unpack CSI Part 1 and Part 2 bits following the order in TS 38.212 Tables 6.3.2.1.2-3 and 6.3.2.1.2-4.
   unsigned csi1_count = 0;
   unsigned csi2_count = 0;
 
@@ -334,7 +335,7 @@ csi_report_size ocudu::get_csi_report_pusch_size(const csi_report_configuration&
   ri_li_cqi_cri_sizes part1_sizes =
       get_ri_li_cqi_cri_sizes(config.pmi_codebook, config.ri_restriction, 1, config.nof_csi_rs_resources);
 
-  // Calculate CSI Part 1 size following TS38.212 Table 6.3.2.1.2-3.
+  // Calculate CSI Part 1 size following TS 38.212 Table 6.3.2.1.2-3.
   result.part1_size = get_csi_report_part1_size(config, part1_sizes);
 
   // Skip CSI Part 2 if there is one transmit port or no quantity is reported in CSI Part 2. The cri-RI-CQI quantity
@@ -363,13 +364,13 @@ csi_report_size ocudu::get_csi_report_pusch_size(const csi_report_configuration&
 
   // Fill the entry table in function of the RI.
   for (unsigned i_rank = 1; i_rank <= max_rank; ++i_rank) {
-    // As per TS38.214 Section 5.2.2.2.1, the RI can only indicate rank values allowed by the RI restriction bitset. If
+    // As per TS 38.214 Section 5.2.2.2.1, the RI can only indicate rank values allowed by the RI restriction bitset. If
     // the RI restriction bit corresponding to the current rank is not set, exclude the corresponding CSI Part 2 size.
     if (!config.ri_restriction.test(i_rank - 1)) {
       continue;
     }
 
-    // Calculate CSI Part 2 size following TS38.212 Table 6.3.2.1.2-4.
+    // Calculate CSI Part 2 size following TS 38.212 Table 6.3.2.1.2-4.
     units::bits part2_size = get_csi_report_part2_size(config, i_rank);
 
     entry.map.emplace_back(part2_size.value());
@@ -388,6 +389,15 @@ bool ocudu::validate_pusch_csi_payload(const csi_report_packed&        csi1_pack
   // CSI report configuration is invalid.
   if (!is_valid(config)) {
     return false;
+  }
+
+  // cri-RSRP and ssb-Index-RSRP reports have no codebook, RI or CSI Part 2, and only their size can be checked.
+  if ((config.quantities == csi_report_quantities::cri_rsrp) ||
+      (config.quantities == csi_report_quantities::ssb_index_rsrp)) {
+    return std::holds_alternative<std::monostate>(config.pmi_codebook) && config.ri_restriction.empty() &&
+           !config.subband.has_value() && csi2_packed.empty() &&
+           (csi1_packed.size() ==
+            get_csi_report_size_cri_ssbri_rsrp(config.nof_csi_rs_resources, config.nof_reported_rs).part1_size.value());
   }
 
   // If the PMI codebook type is for more than a single CSI-RS port and the CSI report quantities include PMI and/or LI,
@@ -409,8 +419,8 @@ bool ocudu::validate_pusch_csi_payload(const csi_report_packed&        csi1_pack
 
   unsigned ri_packed = csi1_packed.extract(sizes.cri, sizes.ri);
 
-  // The RI is out of bounds given the number of allowed rank values.
-  if (ri_packed >= config.ri_restriction.count()) {
+  // The RI is out of bounds given the number of allowed rank values. An empty RI restriction set only allows rank one.
+  if (!config.ri_restriction.empty() && (ri_packed >= config.ri_restriction.count())) {
     return false;
   }
 
@@ -430,6 +440,16 @@ bool ocudu::validate_pusch_csi_payload(const csi_report_packed&        csi1_pack
     return false;
   }
 
+  // Verify the contents of the Type II PMI, which takes the last CSI Part 2 fields.
+  if (!nof_amplitudes->empty()) {
+    unsigned pmi_size = csi_report_get_size_pmi(config.pmi_codebook, ri, *nof_amplitudes);
+    if (!csi_report_validate_pmi_typeII(csi2_packed.slice(csi2_packed.size() - pmi_size, csi2_packed.size()),
+                                        std::get<pmi_codebook_typeII>(config.pmi_codebook),
+                                        *nof_amplitudes)) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -438,6 +458,14 @@ csi_report_data ocudu::csi_report_unpack_pusch(const csi_report_packed&        c
                                                const csi_report_configuration& config)
 {
   ocudu_assert(!config.subband.has_value(), "Subbands CSI reports are not supported on PUSCH.");
+
+  // cri-RSRP and ssb-Index-RSRP reports have no PMI codebook.
+  if ((config.quantities == csi_report_quantities::cri_rsrp) ||
+      (config.quantities == csi_report_quantities::ssb_index_rsrp)) {
+    ocudu_assert(csi2_packed.empty(), "CSI Part 2 is not expected for this quantity.");
+    return csi_report_unpack_cri_ssbri_rsrp(csi1_packed, config.nof_csi_rs_resources, config.nof_reported_rs);
+  }
+
   ocudu_assert(!std::holds_alternative<std::monostate>(config.pmi_codebook), "Unsupported PMI codebook type.");
 
   [[maybe_unused]] bool is_pmi_codebook_one_port = std::holds_alternative<pmi_codebook_one_port>(config.pmi_codebook);
@@ -465,10 +493,6 @@ csi_report_data ocudu::csi_report_unpack_pusch(const csi_report_packed&        c
     case csi_report_quantities::cri_ri_cqi:
     case csi_report_quantities::cri_ri_li_pmi_cqi:
       return unpack_pusch_csi_cri_ri_li_pmi_cqi(csi1_packed, csi2_packed, config);
-    case csi_report_quantities::cri_rsrp:
-    case csi_report_quantities::ssb_index_rsrp:
-      ocudu_assert(csi2_packed.empty(), "CSI Part 2 is not expected for this quantity.");
-      return csi_report_unpack_cri_ssbri_rsrp(csi1_packed, config.nof_csi_rs_resources, config.nof_reported_rs);
     case csi_report_quantities::other:
     default:
       report_error("Invalid CSI report quantities.");

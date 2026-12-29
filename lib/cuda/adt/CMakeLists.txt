@@ -1,5 +1,5 @@
-# SPDX-FileCopyrightText: Copyright (C) 2021-2026 DeepSig Inc
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -9,7 +9,8 @@ set(SOURCES
         cuda_event.cpp
         cuda_stream.cpp
         device_vector.cpp
-        managed_vector.cpp)
+        managed_vector.cpp
+        pinned_vector.cpp)
 
 add_library(ocudu_cuda_adt ${SOURCES})
 

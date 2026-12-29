@@ -64,6 +64,7 @@ public:
 
   // See interface for documentation.
   span<const cf_t> run() override;
+  void              run(span<ci16_t> out) override;
 
   /// Number of transforms executed by one run_batch() dispatch (one threadgroup each, so they
   /// run concurrently on different GPU cores). Covers a whole slot worth of OFDM symbols.

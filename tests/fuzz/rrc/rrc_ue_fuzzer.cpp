@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -29,6 +30,7 @@
 #include "ocudu/cu_cp/cu_cp_configuration.h"
 #include "ocudu/cu_cp/cu_cp_configuration_helpers.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/ran/nr_cgi.h"
 #include "ocudu/ran/plmn_identity.h"
 #include "ocudu/ran/subcarrier_spacing.h"
 #include "ocudu/security/security.h"
@@ -38,6 +40,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -128,7 +131,8 @@ struct fuzz_state {
 private:
   static cu_cp_configuration make_cfg()
   {
-    cu_cp_configuration cfg = config_helpers::make_default_cu_cp_config();
+    cu_cp_configuration cfg;
+
     // Keep the UE pool small: the harness holds at most one UE at a time.
     cfg.admission.max_nof_ues = 4;
     return cfg;
@@ -165,7 +169,11 @@ public:
     }
     (void)state.ue_mng.set_plmn(ue_index, plmn_identity::test_value());
 
-    rrc_cell_context cell;
+    rrc_cell_context cell{};
+    cell.cgi       = nr_cell_global_id_t{plmn_identity::test_value(), nr_cell_identity::create(0x19b0).value()};
+    cell.tac       = 7;
+    cell.pci       = 1;
+    cell.ssb_arfcn = 632628;
     cell.bands.push_back(nr_band::n78);
     cell.plmn_identity_list.push_back(plmn_identity::test_value());
     cell.timers = rrc_timers_t{.t300 = std::chrono::milliseconds{400},
@@ -320,7 +328,18 @@ std::once_flag g_init_flag;
 
 void ensure_state()
 {
-  std::call_once(g_init_flag, []() { g_state = new fuzz_state(); });
+  std::call_once(g_init_flag, []() {
+    // Started here rather than in LLVMFuzzerInitialize so that the backend thread is created after AFL++ forks.
+    ocudulog::init();
+    // Construct the byte_buffer pools before registering the atexit handler below, so that they are destroyed after it
+    // has drained the log entries holding byte_buffers.
+    (void)get_default_byte_buffer_segment_pool();
+    (void)get_default_fallback_byte_buffer_segment_pool();
+    g_state = new fuzz_state();
+
+    // Drain pending log entries while the byte_buffer pool their arguments point into is still alive.
+    std::atexit([]() { ocudulog::flush(); });
+  });
 }
 
 } // namespace

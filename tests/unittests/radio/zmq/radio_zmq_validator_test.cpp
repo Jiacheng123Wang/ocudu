@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/radio/radio_factory.h"
@@ -159,7 +160,7 @@ const std::vector<test_case_t> radio_zmq_validator_test_data = {
        config.tx_streams.front().channels.front().args = "auto";
        return config;
      },
-     "Channel arguments auto does not describe a valid TCP socket.\n"},
+     "Channel address 'auto' has no transport. Valid transports are: tcp, ipc.\n"},
     {[] {
        radio_configuration::radio config = radio_base_config;
        config.tx_streams.front().args    = "some args";
@@ -201,7 +202,7 @@ const std::vector<test_case_t> radio_zmq_validator_test_data = {
        config.rx_streams.front().channels.front().args = "auto";
        return config;
      },
-     "Channel arguments auto does not describe a valid TCP socket.\n"},
+     "Channel address 'auto' has no transport. Valid transports are: tcp, ipc.\n"},
     {[] {
        radio_configuration::radio config = radio_base_config;
        config.rx_streams.front().args    = "some args";
@@ -238,6 +239,158 @@ const std::vector<test_case_t> radio_zmq_validator_test_data = {
        return config;
      },
      "Power ramping is not supported by the ZMQ radio.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "tx_connection=bind,rx_connection=connect";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.args                                     = "rx_connection=bind";
+       config.rx_streams.front().channels.front().args = "tcp://127.0.0.1:1235";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.args                                     = "tx_connection=connect,rx_connection=connect";
+       config.tx_streams.front().channels.front().args = "tcp://localhost:1234";
+       config.rx_streams.front().channels.front().args = "tcp://localhost:1235";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.args                                     = "tx_connection=connect,rx_connection=bind";
+       config.tx_streams.front().channels.front().args = "tcp://localhost:1234";
+       config.rx_streams.front().channels.front().args = "tcp://*:1235";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.args                                     = "verbose, rx_connection = bind ";
+       config.rx_streams.front().channels.front().args = "tcp://127.0.0.1:1235";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "my_tx_connection=server";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "tx_connection=server";
+       return config;
+     },
+     "Invalid value 'server' for the device argument 'tx_connection'. Valid values are: bind, connect.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "rx_connection=";
+       return config;
+     },
+     "Invalid value '' for the device argument 'rx_connection'. Valid values are: bind, connect.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "tx_connection=bind,tx_connection=bind";
+       return config;
+     },
+     "The device argument 'tx_connection' is set more than once.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "rx_connection=connect,rx_connection=connect";
+       return config;
+     },
+     "The device argument 'rx_connection' is set more than once.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.args                       = "tx_connection=connect";
+       return config;
+     },
+     "Channel address 'tcp://*:1234' cannot use the wildcard TCP host on a connecting socket.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://*:1235";
+       return config;
+     },
+     "Channel address 'tcp://*:1235' cannot use the wildcard TCP host on a connecting socket.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "ipc:///tmp/radio_zmq_validator_test";
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "ipc://*";
+       return config;
+     },
+     "Channel address 'ipc://*' cannot use the wildcard IPC path on a connecting socket.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "ipc://";
+       return config;
+     },
+     "Channel address 'ipc://' has no IPC path.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "inproc://radio";
+       return config;
+     },
+     "Channel address 'inproc://radio' has an unsupported transport 'inproc'. Valid transports are: tcp, ipc.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.tx_streams.front().channels.front().args = "tcp://*";
+       return config;
+     },
+     "Channel address 'tcp://*' has no TCP port.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://:1234";
+       return config;
+     },
+     "Channel address 'tcp://:1234' has an invalid TCP host ''.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://local host:1234";
+       return config;
+     },
+     "Channel address 'tcp://local host:1234' has an invalid TCP host 'local host'.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.tx_streams.front().channels.front().args = "tcp://*:";
+       return config;
+     },
+     "Channel address 'tcp://*:' has an invalid TCP port ''. The port must be a number in [1, 65535].\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.tx_streams.front().channels.front().args = "tcp://*:*";
+       return config;
+     },
+     "Channel address 'tcp://*:*' has an invalid TCP port '*'. The port must be a number in [1, 65535].\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://localhost:0";
+       return config;
+     },
+     "Channel address 'tcp://localhost:0' has an invalid TCP port '0'. The port must be a number in [1, 65535].\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://localhost:65536";
+       return config;
+     },
+     "Channel address 'tcp://localhost:65536' has an invalid TCP port '65536'. The port must be a number in [1, "
+     "65535].\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.rx_streams.front().channels.front().args = "tcp://localhost:+1234";
+       return config;
+     },
+     "Channel address 'tcp://localhost:+1234' has an invalid TCP port '+1234'. The port must be a number in [1, "
+     "65535].\n"},
 };
 
 class RadioZmqValidatorFixture : public ::testing::TestWithParam<test_case_t>

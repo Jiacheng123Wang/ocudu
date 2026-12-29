@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -7,10 +8,10 @@
 #include "ocudu/adt/detail/intrusive_ptr.h"
 #include "ocudu/adt/noop_functor.h"
 #include "ocudu/support/cpu_architecture_info.h"
-#include "ocudu/support/macos_compat.h"
 #include "ocudu/support/math/math_utils.h"
 #include <atomic>
 #include <memory>
+#include <sched.h>
 #include <utility>
 
 namespace ocudu {
@@ -101,7 +102,6 @@ public:
     static size_t max_size() { return 64; }
   };
 
-
   template <typename Factory, typename OnClearFunc = OnClear>
   bounded_object_pool_impl(unsigned nof_objects, const Factory& factory, OnClearFunc&& on_clear_) :
     nof_objs(nof_objects), on_clear(std::forward<OnClearFunc>(on_clear_))
@@ -145,8 +145,7 @@ public:
   /// \brief Retrieves the segment and object index of a free object in the pool.
   std::pair<unsigned, unsigned> get()
   {
-    // Platform mapping of sched_getcpu() lives in the compat layer (0 on macOS).
-    const unsigned cpuid = compat::get_current_cpu();
+    const unsigned cpuid      = std::max(::sched_getcpu(), 0);
     unsigned       seg_offset = 0;
     if (segments.size() > 1) {
       seg_offset = (cpuid * cpu_seg_offset_dist_coeff) % segments.size();
@@ -167,14 +166,10 @@ public:
       // Find the first free object.
       while (true) {
         // Convert the busy bitmap into an available bitmap, but circularly rotated by the bit_shift amount.
-        // Note: bit_shift can be zero, in which case shifting by 64 would be undefined behavior.
-        uint64_t rotated_busy;
-        if (bit_shift == 0) {
-          rotated_busy = busy_bitmap;
-        } else {
-          rotated_busy = (busy_bitmap >> bit_shift) | (busy_bitmap << (64 - bit_shift));
-        }
-        uint64_t available_rotated = ~rotated_busy;
+        // Note: Shifting a 64-bit value by 64 bits is undefined behavior, so the zero shift is handled separately.
+        uint64_t busy_rotated =
+            bit_shift == 0 ? busy_bitmap : (busy_bitmap >> bit_shift) | (busy_bitmap << (64 - bit_shift));
+        uint64_t available_rotated = ~busy_rotated;
 
         // Find the first bit set to one in the available bitmap.
         uint64_t obj_idx = find_first_lsb_one(available_rotated);

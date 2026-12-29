@@ -1,20 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "ocudu/cu_up/cu_up_types.h"
-#include "ocudu/e1ap/common/e1ap_types.h"
-#include "ocudu/ran/cu_types.h"
 #include "ocudu/ran/cu_up_types.h"
-#include "ocudu/support/format/fmt_to_c_str.h"
-#include "ocudu/support/format/prefixed_logger.h"
-#include "fmt/format.h"
-#include <string.h>
 
-namespace ocudu {
-namespace ocuup {
+namespace ocudu::ocuup {
 
 class e1ap_ue_log_prefix
 {
@@ -48,5 +41,4 @@ inline const char* format_as(const e1ap_ue_log_prefix& o)
 
 using e1ap_ue_logger = prefixed_logger<e1ap_ue_log_prefix>;
 
-} // namespace ocuup
-} // namespace ocudu
+} // namespace ocudu::ocuup

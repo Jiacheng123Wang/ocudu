@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ru_sdr_config.h"
+#include "ocudu/ran/arfcn.h"
 #include "ocudu/ran/bs_channel_bandwidth.h"
 #include "ocudu/ran/duplex_mode.h"
 #include "ocudu/ran/prach/prach_format_type.h"
@@ -23,8 +25,18 @@ struct ru_sdr_cell_validation_config {
   prach_preamble_information preamble_info;
   /// Channel bandwidth in MHz.
   bs_channel_bandwidth channel_bw_mhz;
+  /// Carrier bandwidth in resource blocks.
+  unsigned bw_rb;
   /// Duplex mode.
   duplex_mode dplx_mode;
+  /// Number of transmit antennas.
+  unsigned nof_antennas_dl;
+  /// Number of receive antennas.
+  unsigned nof_antennas_ul;
+  /// Downlink ARFCN.
+  arfcn_t dl_arfcn;
+  /// Uplink ARFCN.
+  arfcn_t ul_arfcn;
 };
 
 /// Validates the given SDR Radio Unit configuration. Returns true on success, false otherwise.

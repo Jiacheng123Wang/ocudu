@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,13 +17,6 @@ public:
   e1ap_bearer_transaction_manager(timer_factory timers) :
     context_setup_outcome(timers), context_modification_outcome(timers), context_release_complete(timers)
   {
-  }
-
-  void cancel_all()
-  {
-    context_setup_outcome.stop();
-    context_modification_outcome.stop();
-    context_release_complete.stop();
   }
 
   /// E1AP Bearer Context Setup Response/Failure Event Source.

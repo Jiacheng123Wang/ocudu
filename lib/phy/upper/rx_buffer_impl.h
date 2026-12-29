@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -65,6 +66,15 @@ private:
   static_vector<unsigned, MAX_NOF_SEGMENTS> codeblock_ids;
   /// Repetition counter - it becomes the identifier for the next reservation.
   unsigned repetition_counter = 0;
+  /// \brief New data flag.
+  ///
+  /// Set by a new-data reservation and cleared when a decode completes. A discarded reservation keeps it.
+  ///
+  /// It is not atomic, the buffer life cycle orders every access:
+  /// - a new-data reservation writes it while no other scope holds the buffer (see \ref rx_buffer_state_fsm);
+  /// - a completed decode writes it before unlocking the next repetition, through the codeblock pool mutex; and
+  /// - decoders read it from the in-sequence decode callback, after the previous repetition unlocked the buffer.
+  bool new_data = false;
 
   /// \brief Decodes enqueued callbacks for the next repetition.
   ///
@@ -169,11 +179,15 @@ public:
     // Resize CRCs.
     crc.resize(nof_codeblocks);
 
-    // Reset CRCs and repetition counters.
+    // Mark the buffer as new data until a decode completes.
+    new_data = true;
+
+    // Reset CRCs, repetition counters and data bits.
     reset_codeblocks_crc();
     repetition_counter = 0;
     for (auto cb_id : codeblock_ids) {
       codeblock_pool.reset_repetition(cb_id);
+      codeblock_pool.get_data_bits(cb_id).zero();
     }
 
     return repetition_counter;
@@ -232,6 +246,9 @@ public:
     return codeblock_pool.get_data_bits(cb_id).first(data_size);
   }
 
+  // See interface for documentation.
+  bool is_new_data() const override { return new_data; }
+
   // See the unique_rx_buffer::buffer_management interface for documentation.
   void decode_cb_in_sequence(unsigned                    retransmission,
                              unsigned                    codeblock_id,
@@ -241,7 +258,7 @@ public:
   }
 
   // See the unique_rx_buffer::buffer_management interface for documentation.
-  void unlock(unsigned retransmission) override
+  void on_discard(unsigned retransmission) override
   {
     // Decode next repetition before unlocking the FSM.
     on_unlock_buffer(retransmission);
@@ -251,8 +268,20 @@ public:
   }
 
   // See the unique_rx_buffer::buffer_management interface for documentation.
-  void release(unsigned retransmission) override
+  void on_complete_decode(unsigned retransmission) override
   {
+    // Clear the new data flag before the next repetition can read it.
+    new_data = false;
+
+    on_discard(retransmission);
+  }
+
+  // See the unique_rx_buffer::buffer_management interface for documentation.
+  void on_successful_decode(unsigned retransmission) override
+  {
+    // Clear the new data flag before the next repetition can read it.
+    new_data = false;
+
     // Decode next repetition before releasing the FSM.
     on_unlock_buffer(retransmission);
 

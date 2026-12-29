@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,8 @@
 #include "apps/units/flexible_o_du/o_du_high/o_du_high_unit_config.h"
 #include "apps/units/flexible_o_du/o_du_low/du_low_config.h"
 #include "ocudu/ran/cyclic_prefix.h"
+#include "ocudu/ran/nr_band.h"
+#include "ocudu/ran/prach/prach_format_type.h"
 #include "ocudu/ran/tdd/tdd_ul_dl_config.h"
 
 namespace ocudu {
@@ -42,13 +45,16 @@ struct flexible_o_du_ru_config {
     subcarrier_spacing                     scs;
     cyclic_prefix                          cp;
     bs_channel_bandwidth                   bw;
+    unsigned                               bw_rb;
     unsigned                               nof_rx_antennas;
     unsigned                               nof_tx_antennas;
     antenna_topology                       tx_ant_topology = antenna_topology::one_port;
     std::optional<tdd_ul_dl_config_common> tdd_config;
     arfcn_t                                dl_arfcn;
     arfcn_t                                ul_arfcn;
+    nr_band                                band;
     frequency_range                        freq_range;
+    prach_format_type                      prach_format;
   };
 
   std::vector<cell_config> cells;
@@ -59,6 +65,7 @@ struct flexible_o_du_ru_config {
   /// Keep the uplink resource grid on the device (see lower_phy_configuration::device_resource_grid).
   bool device_resource_grid = false;
   bool                     is_rt_mode_enabled;
+  std::string              dft_processor_type;
 };
 
 /// Radio Unit dependencies of the flexible O-RAN DU.

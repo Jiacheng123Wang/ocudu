@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,6 +15,7 @@
 #include "ocudu/du/du_high/du_high_factory.h"
 #include "ocudu/mac/mac_cell_timing_context.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
+#include "ocudu/support/async/sync_wait.h"
 #include "ocudu/support/io/io_broker_factory.h"
 #include <gtest/gtest.h>
 
@@ -73,22 +75,30 @@ du_high_cu_test_simulator::du_high_cu_test_simulator(const du_high_cu_cp_test_si
   timer_ctrl(odu::create_du_high_clock_controller(timers, *broker, workers.dus[0]->timer_executor()))
 {
   // Prepare CU-CP config.
-  ocucp::cu_cp_configuration cu_cfg = config_helpers::make_default_cu_cp_config();
-  cu_cfg.services.cu_cp_executor    = workers.cu_cp_exec;
-  cu_cfg.services.timers            = &timers;
-  cu_cfg.ngap.n2_gws.push_back(&n2_gw);
-  cu_cfg.ngap.ngaps.push_back(
-      ocucp::cu_cp_configuration::ngap_config{{{7, {{plmn_identity::test_value(), {{slice_service_type{1}}}}}}}});
+  ocucp::cu_cp_configuration cu_cfg;
+  cu_cfg.ngap.amfs.push_back(
+      ocucp::cu_cp_configuration::amf_configuration{{{7, {{plmn_identity::test_value(), {{slice_service_type{1}}}}}}}});
+
+  std::vector<ocucp::n2_connection_client*> n2_gws;
+  n2_gws.push_back(&n2_gw);
+
+  // Prepare CU-CP dependencies.
+  ocucp::cu_cp_dependencies cu_deps{.n2_gws            = std::move(n2_gws),
+                                    .ng_setup_notifier = nullptr,
+                                    .xnc_gws           = {},
+                                    .cu_cp_executor    = *workers.cu_cp_exec,
+                                    .timers            = timers,
+                                    .metrics_notifier  = nullptr};
 
   // Instantiate CU-CP.
-  cu_cp_inst = create_cu_cp(cu_cfg);
+  cu_cp_inst = create_cu_cp(cu_cfg, cu_deps);
 
   // Start CU-CP.
   cu_cp_inst->start();
 
   // Connect AMF by injecting a ng_setup_response
   cu_cp_inst->get_ng_handler()
-      .get_ngap_message_handler(plmn_identity::test_value())
+      .get_ngap_message_handler(uint_to_cu_cp_amf_index(0))
       ->handle_message(ocucp::generate_ng_setup_response());
 
   // Connect F1-C to CU-CP.
@@ -100,7 +110,7 @@ du_high_cu_test_simulator::~du_high_cu_test_simulator()
   logger.info("Stopping test simulator.");
 
   for (auto& du : dus) {
-    du->du_high_inst->stop();
+    sync_wait([&du](task_executor& exec) { return du->du_high_inst->stop(exec); });
   }
 
   workers.stop();
@@ -140,6 +150,8 @@ void du_high_cu_test_simulator::start_dus()
     du_hi_cfg.ran.gnb_du_id               = static_cast<gnb_du_id_t>(du_idx + 1);
     du_hi_cfg.ran.cells                   = cfg.dus[du_idx];
     du_hi_cfg.ran.sched_cfg               = config_helpers::make_default_scheduler_expert_config();
+    // Real-time timers expire before the CU-CP responds when the test runs under valgrind.
+    du_hi_cfg.f1ap.f1_setup_response_timeout = std::chrono::seconds{60};
 
     odu::du_high_dependencies du_dependencies;
     du_dependencies.exec_mapper        = &workers.dus[du_idx]->get_exec_mapper();
@@ -150,10 +162,14 @@ void du_high_cu_test_simulator::start_dus()
     du_dependencies.timer_ctrl         = timer_ctrl.get();
     du_dependencies.mac_p              = &du_ctxt.mac_pcap;
     du_dependencies.rlc_p              = &du_ctxt.rlc_pcap;
+    du_ctxt.phy_cell_op_ctrls.resize(du_hi_cfg.ran.cells.size());
+    for (auto& ctrl : du_ctxt.phy_cell_op_ctrls) {
+      du_dependencies.phy_cell_op_controllers.push_back(&ctrl);
+    }
 
     du_ctxt.du_high_inst = make_du_high(du_hi_cfg, du_dependencies);
 
-    du_ctxt.du_high_inst->start();
+    sync_wait([&du_ctxt](task_executor& exec) { return du_ctxt.du_high_inst->start(exec); });
   }
 }
 

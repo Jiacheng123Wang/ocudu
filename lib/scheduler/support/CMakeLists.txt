@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,5 +19,6 @@ add_library(sched_support STATIC
         sch_pdu_builder.cpp
         csi_report_helpers.cpp
         pusch_power_controller.cpp
-        pucch_power_controller.cpp)
+        pucch_power_controller.cpp
+        vrb_alloc.cpp)
 target_link_libraries(sched_support ocudu_ran)

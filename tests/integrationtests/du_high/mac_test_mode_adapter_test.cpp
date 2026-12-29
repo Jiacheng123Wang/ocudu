@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@
 #include "ocudu/ran/csi_report/csi_report_on_pucch_helpers.h"
 #include "ocudu/scheduler/config/ran_cell_config_helper.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/support/async/async_no_op_task.h"
 #include "ocudu/support/executors/inline_task_executor.h"
 #include "ocudu/support/timers.h"
@@ -35,6 +37,7 @@ struct mac_event_interceptor {
 
   std::optional<mac_uci_indication_message> last_uci;
   std::optional<mac_crc_indication_message> last_crc;
+  std::optional<mac_srs_indication_message> last_srs;
 };
 
 class phy_dummy : public mac_result_notifier, public mac_cell_result_notifier
@@ -87,10 +90,7 @@ public:
   std::optional<ue_con_res_id_t> resolve_msga_con_res_id(rnti_t tc_rnti) override { return std::nullopt; }
   void                           handle_crc(const mac_crc_indication_message& msg) override { events.last_crc = msg; }
   void                           handle_uci(const mac_uci_indication_message& msg) override { events.last_uci = msg; }
-  void                           handle_srs(const mac_srs_indication_message& msg) override
-  {
-    // TODO: Implement this.
-  }
+  void                           handle_srs(const mac_srs_indication_message& msg) override { events.last_srs = msg; }
   void handle_dl_buffer_state_update(const mac_dl_buffer_state_indication_message& dl_bs) override {}
   void handle_slot_indication(const mac_cell_timing_context& context) override
   {
@@ -194,14 +194,14 @@ protected:
     mac_wrapper->get_cell_manager().add_cell(test_helpers::make_default_mac_cell_config(builder));
 
     // create UE
-    mac_ue_create_request req = test_helpers::make_default_ue_creation_request(builder);
-    req.sched_cfg.cells.value()[0] =
-        config_helpers::make_default_ue_cell_config(config_helpers::make_default_ran_cell_config(builder));
+    mac_ue_create_request req      = test_helpers::make_default_ue_creation_request(builder);
+    req.sched_cfg.cells.value()[0] = make_sched_ue_cell_config(
+        config_helpers::make_default_ue_cell_config(config_helpers::make_default_ran_cell_config(builder)));
     mac_wrapper->get_ue_configurator().handle_ue_create_request(req);
     ocudu_assert(mac_events.last_ue_created.has_value(), "UE creation request was not forwarded to MAC");
 
     csi_cfg = create_csi_report_configuration(
-        *mac_events.last_ue_created->sched_cfg.cells.value()[0].serv_cell_cfg.csi_meas_cfg);
+        *mac_events.last_ue_created->sched_cfg.cells.value()[0].ded->serv_cell_cfg.csi_meas_cfg);
   }
 
   void run_slot()
@@ -257,7 +257,7 @@ TEST_F(mac_test_mode_test, when_test_mode_ue_has_pucch_grants_then_uci_indicatio
 
     mac_events.next_ul_sched_res.emplace();
     mac_events.next_ul_sched_res->slot   = next_slot.without_hyper_sfn();
-    mac_events.next_ul_sched_res->ul_res = &ul_res;
+    mac_events.next_ul_sched_res->ul_res = ul_res;
 
     // Run the slot with PUCCH scheduled.
     slot_point_extended sl_rx = next_slot;
@@ -292,13 +292,15 @@ TEST_F(mac_test_mode_test, when_test_mode_ue_has_pucch_grants_then_uci_indicatio
 TEST_F(mac_test_mode_test, when_test_mode_ue_has_pusch_grants_then_crc_indications_are_auto_forwarded_to_mac)
 {
   // PUCCH got scheduled for test mode UE.
-  ul_sched_result ul_res{};
-  ul_sched_info&  ulgrant   = ul_res.puschs.emplace_back();
-  ulgrant.pusch_cfg.rnti    = this->params.test_ue_cfg.rnti;
-  ulgrant.pusch_cfg.harq_id = to_harq_id(test_rng::uniform_int(0, 15));
+  sched_result_grid results{sched_result_grid_config{1}};
+  ul_sched_result&  ul_res  = results.slot_storage(0).ul;
+  ul_sched_info*    ulgrant = results.get_builder(0).ul().puschs().emplace_back();
+  ASSERT_NE(ulgrant, nullptr);
+  ulgrant->pusch_cfg.rnti    = this->params.test_ue_cfg.rnti;
+  ulgrant->pusch_cfg.harq_id = to_harq_id(test_rng::uniform_int(0, 15));
   mac_events.next_ul_sched_res.emplace();
   mac_events.next_ul_sched_res->slot   = next_slot.without_hyper_sfn();
-  mac_events.next_ul_sched_res->ul_res = &ul_res;
+  mac_events.next_ul_sched_res->ul_res = ul_res;
 
   // Run the slot with PUSCH scheduled.
   slot_point sl_rx = next_slot.without_hyper_sfn();
@@ -309,7 +311,7 @@ TEST_F(mac_test_mode_test, when_test_mode_ue_has_pusch_grants_then_crc_indicatio
   crc.sl_rx          = sl_rx;
   mac_crc_pdu& pdu   = crc.crcs.emplace_back();
   pdu.rnti           = this->params.test_ue_cfg.rnti;
-  pdu.harq_id        = ulgrant.pusch_cfg.harq_id;
+  pdu.harq_id        = ulgrant->pusch_cfg.harq_id;
   pdu.tb_crc_success = false;
   this->mac_wrapper->get_control_info_handler(to_du_cell_index(0)).handle_crc(crc);
 
@@ -317,9 +319,57 @@ TEST_F(mac_test_mode_test, when_test_mode_ue_has_pusch_grants_then_crc_indicatio
   ASSERT_EQ(mac_events.last_crc->sl_rx, sl_rx);
   ASSERT_EQ(mac_events.last_crc->crcs.size(), 1);
   ASSERT_EQ(mac_events.last_crc->crcs[0].rnti, this->params.test_ue_cfg.rnti);
-  ASSERT_EQ(mac_events.last_crc->crcs[0].harq_id, ulgrant.pusch_cfg.harq_id);
+  ASSERT_EQ(mac_events.last_crc->crcs[0].harq_id, ulgrant->pusch_cfg.harq_id);
   ASSERT_TRUE(mac_events.last_crc->crcs[0].tb_crc_success);
   ASSERT_TRUE(mac_events.last_crc->crcs[0].ul_sinr_dB.value() > 0);
+}
+
+TEST_F(mac_test_mode_test, when_srs_indication_is_received_then_test_mode_ue_channel_is_made_ideal)
+{
+  constexpr unsigned nof_rx_ports = 4;
+  constexpr unsigned nof_tx_ports = 2;
+  const rnti_t       other_rnti   = to_rnti(0x4602);
+
+  srs_channel_matrix measured_channel(nof_rx_ports, nof_tx_ports);
+  for (unsigned i_rx = 0; i_rx != nof_rx_ports; ++i_rx) {
+    for (unsigned i_tx = 0; i_tx != nof_tx_ports; ++i_tx) {
+      measured_channel.set_coefficient(cf_t(0.5F, -0.5F), i_rx, i_tx);
+    }
+  }
+
+  mac_srs_indication_message srs_ind;
+  srs_ind.sl_rx = next_slot.without_hyper_sfn();
+  srs_ind.srss.emplace_back(this->params.test_ue_cfg.rnti, std::nullopt, measured_channel);
+  srs_ind.srss.emplace_back(other_rnti, std::nullopt, measured_channel);
+  this->mac_wrapper->get_control_info_handler(to_du_cell_index(0)).handle_srs(srs_ind);
+
+  ASSERT_TRUE(mac_events.last_srs.has_value());
+  ASSERT_EQ(mac_events.last_srs->sl_rx, srs_ind.sl_rx);
+  ASSERT_EQ(mac_events.last_srs->srss.size(), 2);
+
+  // The test mode UE channel has one orthogonal path per UE port.
+  ASSERT_EQ(mac_events.last_srs->srss[0].rnti, this->params.test_ue_cfg.rnti);
+  const auto& test_ue_channel =
+      std::get<mac_srs_pdu::normalized_channel_iq_matrix>(mac_events.last_srs->srss[0].report).channel_matrix;
+  ASSERT_EQ(test_ue_channel.get_nof_rx_ports(), nof_rx_ports);
+  ASSERT_EQ(test_ue_channel.get_nof_tx_ports(), nof_tx_ports);
+  for (unsigned i_rx = 0; i_rx != nof_rx_ports; ++i_rx) {
+    for (unsigned i_tx = 0; i_tx != nof_tx_ports; ++i_tx) {
+      ASSERT_EQ(test_ue_channel.get_coefficient(i_rx, i_tx), i_rx == i_tx ? cf_t(1.0F, 0.0F) : cf_t(0.0F, 0.0F));
+    }
+  }
+
+  // The channel of other UEs is forwarded unchanged.
+  ASSERT_EQ(mac_events.last_srs->srss[1].rnti, other_rnti);
+  const auto& other_ue_channel =
+      std::get<mac_srs_pdu::normalized_channel_iq_matrix>(mac_events.last_srs->srss[1].report).channel_matrix;
+  ASSERT_EQ(other_ue_channel.get_nof_rx_ports(), nof_rx_ports);
+  ASSERT_EQ(other_ue_channel.get_nof_tx_ports(), nof_tx_ports);
+  for (unsigned i_rx = 0; i_rx != nof_rx_ports; ++i_rx) {
+    for (unsigned i_tx = 0; i_tx != nof_tx_ports; ++i_tx) {
+      ASSERT_EQ(other_ue_channel.get_coefficient(i_rx, i_tx), measured_channel.get_coefficient(i_rx, i_tx));
+    }
+  }
 }
 
 class mac_test_mode_auto_uci_test : public base_mac_test_mode_test, public ::testing::TestWithParam<test_params>
@@ -371,7 +421,7 @@ TEST_P(mac_test_mode_auto_uci_test, when_test_mode_ue_has_pucch_grants_then_uci_
 
   mac_events.next_ul_sched_res.emplace();
   mac_events.next_ul_sched_res->slot   = next_slot.without_hyper_sfn();
-  mac_events.next_ul_sched_res->ul_res = &ul_res;
+  mac_events.next_ul_sched_res->ul_res = ul_res;
 
   // Run the slot with PUCCH scheduled.
   slot_point sl_rx = next_slot.without_hyper_sfn();
@@ -405,13 +455,15 @@ TEST_P(mac_test_mode_auto_uci_test, when_test_mode_ue_has_pucch_grants_then_uci_
 TEST_P(mac_test_mode_auto_uci_test, when_test_mode_ue_has_pusch_grants_then_crc_indications_are_auto_forwarded_to_mac)
 {
   // PUCCH got scheduled for test mode UE.
-  ul_sched_result ul_res{};
-  ul_sched_info&  ulgrant   = ul_res.puschs.emplace_back();
-  ulgrant.pusch_cfg.rnti    = this->params.test_ue_cfg.rnti;
-  ulgrant.pusch_cfg.harq_id = to_harq_id(test_rng::uniform_int(0, 15));
+  sched_result_grid results{sched_result_grid_config{1}};
+  ul_sched_result&  ul_res  = results.slot_storage(0).ul;
+  ul_sched_info*    ulgrant = results.get_builder(0).ul().puschs().emplace_back();
+  ASSERT_NE(ulgrant, nullptr);
+  ulgrant->pusch_cfg.rnti    = this->params.test_ue_cfg.rnti;
+  ulgrant->pusch_cfg.harq_id = to_harq_id(test_rng::uniform_int(0, 15));
   mac_events.next_ul_sched_res.emplace();
   mac_events.next_ul_sched_res->slot   = next_slot.without_hyper_sfn();
-  mac_events.next_ul_sched_res->ul_res = &ul_res;
+  mac_events.next_ul_sched_res->ul_res = ul_res;
 
   // Run the slot with PUSCH scheduled.
   slot_point sl_rx = next_slot.without_hyper_sfn();
@@ -429,7 +481,7 @@ TEST_P(mac_test_mode_auto_uci_test, when_test_mode_ue_has_pusch_grants_then_crc_
   ASSERT_EQ(mac_events.last_crc->sl_rx, sl_rx);
   ASSERT_EQ(mac_events.last_crc->crcs.size(), 1);
   ASSERT_EQ(mac_events.last_crc->crcs[0].rnti, this->params.test_ue_cfg.rnti);
-  ASSERT_EQ(mac_events.last_crc->crcs[0].harq_id, ulgrant.pusch_cfg.harq_id);
+  ASSERT_EQ(mac_events.last_crc->crcs[0].harq_id, ulgrant->pusch_cfg.harq_id);
   ASSERT_TRUE(mac_events.last_crc->crcs[0].tb_crc_success);
   ASSERT_TRUE(mac_events.last_crc->crcs[0].ul_sinr_dB.value() > 0);
 }
@@ -465,7 +517,7 @@ TEST_P(mac_test_mode_auto_uci_test, when_uci_is_forwarded_to_mac_then_test_mode_
 
   mac_events.next_ul_sched_res.emplace();
   mac_events.next_ul_sched_res->slot   = next_slot.without_hyper_sfn();
-  mac_events.next_ul_sched_res->ul_res = &ul_res;
+  mac_events.next_ul_sched_res->ul_res = ul_res;
 
   // Run the slot with PUCCH scheduled.
   slot_point sl_rx = next_slot.without_hyper_sfn();

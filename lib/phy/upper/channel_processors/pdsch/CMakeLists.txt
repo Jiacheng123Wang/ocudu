@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 
 add_library(ocudu_pdsch_processor STATIC
         factories.cpp
+        pdsch_codeword_interleaver.cpp
         pdsch_block_processor_impl.cpp
         pdsch_block_processor_hw_impl.cpp
         pdsch_encoder_hw_impl.cpp

@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -53,9 +54,17 @@ add_executable(pdsch_dmrs_symbol_mask_test pdsch/pdsch_dmrs_symbol_mask_test.cpp
 target_link_libraries(pdsch_dmrs_symbol_mask_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
 add_test(pdsch_dmrs_symbol_mask_test pdsch_dmrs_symbol_mask_test)
 
+add_executable(pdsch_antenna_port_mapping_test pdsch/pdsch_antenna_port_mapping_test.cpp)
+target_link_libraries(pdsch_antenna_port_mapping_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
+add_test(pdsch_antenna_port_mapping_test pdsch_antenna_port_mapping_test)
+
 add_executable(pdsch_mcs_table_test pdsch/pdsch_mcs_table_test.cpp)
 target_link_libraries(pdsch_mcs_table_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
 add_test(pdsch_mcs_table_test pdsch_mcs_table_test)
+
+add_executable(tbs_calculator_test sch/tbs_calculator_test.cpp)
+target_link_libraries(tbs_calculator_test ocudu_ran GTest::gtest ocudu_gtest_main)
+gtest_discover_tests(tbs_calculator_test)
 
 add_executable(ra_helper_test prach/ra_helper_test.cpp)
 target_link_libraries(ra_helper_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
@@ -84,6 +93,10 @@ add_test(prach_occasion_mapping_test prach_occasion_mapping_test)
 add_executable(pucch_info_test pucch/pucch_info_test.cpp)
 target_link_libraries(pucch_info_test ocudu_ran GTest::gtest ocudu_gtest_main)
 add_test(pucch_info_test pucch_info_test)
+
+add_executable(pusch_antenna_port_mapping_test pusch/pusch_antenna_port_mapping_test.cpp)
+target_link_libraries(pusch_antenna_port_mapping_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
+add_test(pusch_antenna_port_mapping_test pusch_antenna_port_mapping_test)
 
 add_executable(pusch_dmrs_symbol_mask_test pusch/pusch_dmrs_symbol_mask_test.cpp)
 target_link_libraries(pusch_dmrs_symbol_mask_test ocudu_ran ocudulog GTest::gtest ocudu_gtest_main)
@@ -142,6 +155,14 @@ add_executable(i_rnti_test i_rnti_test.cpp)
 target_link_libraries(i_rnti_test ocudu_support GTest::gtest ocudu_gtest_main)
 add_test(i_rnti_test i_rnti_test)
 
+add_executable(bsr_buffer_size_test bsr_buffer_size_test.cpp)
+target_link_libraries(bsr_buffer_size_test ocudu_ran GTest::gtest ocudu_gtest_main)
+gtest_discover_tests(bsr_buffer_size_test)
+
+add_executable(s_nssai_test s_nssai_test.cpp)
+target_link_libraries(s_nssai_test GTest::gtest ocudu_gtest_main)
+add_test(s_nssai_test s_nssai_test)
+
 add_executable(meas_gap_config_test meas_gap_config_test.cpp)
 target_link_libraries(meas_gap_config_test ocudu_ran GTest::gtest ocudu_gtest_main)
 gtest_discover_tests(meas_gap_config_test)
@@ -188,3 +209,7 @@ add_test(precoding_matrix_resource_grid_test precoding_matrix_resource_grid_test
 add_executable(ntn_location_mapping_test ntn_location_mapping_test.cpp)
 target_link_libraries(ntn_location_mapping_test ocudu_ran GTest::gtest ocudu_gtest_main)
 gtest_discover_tests(ntn_location_mapping_test)
+
+add_executable(ul_aoa_mapping_test ul_aoa_mapping_test.cpp)
+target_link_libraries(ul_aoa_mapping_test ocudu_support GTest::gtest ocudu_gtest_main)
+gtest_discover_tests(ul_aoa_mapping_test)

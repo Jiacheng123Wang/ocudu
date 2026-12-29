@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -47,10 +48,10 @@ asn1::f1ap::drbs_to_be_setup_item_s ocudu::odu::generate_drb_am_setup_item(drb_i
   drb.qos_info.set_choice_ext().load_info_obj(ASN1_F1AP_ID_DRB_INFO);
   auto& drb_info                                                 = drb.qos_info.choice_ext()->drb_info();
   drb_info.drb_qos.qos_characteristics.set_non_dyn_5qi().five_qi = 8;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.prio_level         = 1;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.pre_emption_cap.value =
+  drb_info.drb_qos.ngran_alloc_retention_prio.prio_level         = 1;
+  drb_info.drb_qos.ngran_alloc_retention_prio.pre_emption_cap.value =
       pre_emption_cap_opts::shall_not_trigger_pre_emption;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.pre_emption_vulnerability.value =
+  drb_info.drb_qos.ngran_alloc_retention_prio.pre_emption_vulnerability.value =
       pre_emption_vulnerability_opts::not_pre_emptable;
   drb_info.drb_qos.reflective_qos_attribute_present = true;
   drb_info.drb_qos.reflective_qos_attribute.value =
@@ -77,10 +78,10 @@ asn1::f1ap::drbs_to_be_setup_mod_item_s ocudu::odu::generate_drb_am_mod_item(drb
   drb.qos_info.set_choice_ext().load_info_obj(ASN1_F1AP_ID_DRB_INFO);
   auto& drb_info                                                 = drb.qos_info.choice_ext()->drb_info();
   drb_info.drb_qos.qos_characteristics.set_non_dyn_5qi().five_qi = 8;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.prio_level         = 1;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.pre_emption_cap.value =
+  drb_info.drb_qos.ngran_alloc_retention_prio.prio_level         = 1;
+  drb_info.drb_qos.ngran_alloc_retention_prio.pre_emption_cap.value =
       pre_emption_cap_opts::shall_not_trigger_pre_emption;
-  drb_info.drb_qos.ngra_nalloc_retention_prio.pre_emption_vulnerability.value =
+  drb_info.drb_qos.ngran_alloc_retention_prio.pre_emption_vulnerability.value =
       pre_emption_vulnerability_opts::not_pre_emptable;
   drb_info.drb_qos.reflective_qos_attribute_present = true;
   drb_info.drb_qos.reflective_qos_attribute.value =
@@ -221,7 +222,7 @@ void f1ap_du_test::run_f1_removal_procedure()
   }
 }
 
-f1ap_du_test::ue_test_context* f1ap_du_test::run_f1ap_ue_create(du_ue_index_t ue_index)
+f1ap_du_test::ue_test_context* f1ap_du_test::run_f1ap_ue_create(du_ue_index_t ue_index, bool is_redcap)
 {
   unsigned srb0_idx = srb_id_to_uint(srb_id_t::srb0);
   unsigned srb1_idx = srb_id_to_uint(srb_id_t::srb1);
@@ -237,6 +238,7 @@ f1ap_du_test::ue_test_context* f1ap_du_test::run_f1ap_ue_create(du_ue_index_t ue
   msg.ue_index    = ue_index;
   msg.pcell_index = to_du_cell_index(0);
   msg.c_rnti      = test_ues[ue_index].crnti;
+  msg.is_redcap   = is_redcap;
   EXPECT_TRUE(msg.du_cu_rrc_container.append({0x1, 0x2, 0x3}));
   for (auto& f1c_bearer : test_ues[ue_index].f1c_bearers) {
     f1c_bearer_to_addmod b;

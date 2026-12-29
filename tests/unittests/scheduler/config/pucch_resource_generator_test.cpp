@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "ocudu/ran/pucch/pucch_constants.h"
 #include "ocudu/ran/pucch/pucch_mapping.h"
 #include "ocudu/scheduler/config/cell_bwp_res_config.h"
+#include "ocudu/scheduler/config/pucch_default_resource.h"
 #include "ocudu/scheduler/config/pucch_resource_builder_params.h"
 #include "ocudu/scheduler/config/pucch_resource_generator.h"
 #include "ocudu/scheduler/config/ran_cell_config.h"
@@ -36,7 +38,9 @@ public:
   pucch_resource_generator_test() :
     cell_cfg(make_custom_cell_config(GetParam())),
     params(cell_cfg.init_bwp.pucch.resources),
-    bwp_cfg(cell_cfg.ul_cfg_common.init_ul_bwp.generic_params)
+    bwp_cfg(cell_cfg.ul_cfg_common.init_ul_bwp.generic_params),
+    pucch_res_common(cell_cfg.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().pucch_resource_common),
+    dedicated_pucch_rb_start(get_pucch_default_nof_edge_prbs(pucch_res_common, bwp_cfg.crbs.length()))
   {
   }
 
@@ -44,12 +48,15 @@ protected:
   const ran_cell_config               cell_cfg;
   const pucch_resource_builder_params params;
   const bwp_configuration             bwp_cfg;
+  const unsigned                      pucch_res_common;
+  const unsigned                      dedicated_pucch_rb_start;
 };
 
 TEST_P(pucch_resource_generator_test, generated_resources_are_consistent_with_parameters)
 {
-  std::vector<pucch_resource> res_list = config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length());
-  const unsigned              nof_res_f0_f1 =
+  std::vector<pucch_resource> res_list =
+      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length(), dedicated_pucch_rb_start).resources;
+  const unsigned nof_res_f0_f1 =
       params.nof_cell_sr_resources + params.nof_cell_res_set_configs * params.res_set_size.value();
   const unsigned nof_res_f2_f3_f4 =
       params.nof_cell_csi_resources + params.nof_cell_res_set_configs * params.res_set_size.value();
@@ -75,7 +82,8 @@ TEST_P(pucch_resource_generator_test, generated_resources_are_consistent_with_pa
 
 TEST_P(pucch_resource_generator_test, successful_generation_results_in_no_collisions)
 {
-  std::vector<pucch_resource> res_list = config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length());
+  std::vector<pucch_resource> res_list =
+      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length(), dedicated_pucch_rb_start).resources;
   ASSERT_FALSE(res_list.empty());
 
   // Not all resources are checked for the F0+F2 case, since the extra resources there (SR_F0 and CSI_F2) are generated
@@ -91,10 +99,91 @@ TEST_P(pucch_resource_generator_test, successful_generation_results_in_no_collis
   }
 }
 
+/// Returns the PRBs (first and second hop) occupied by a PUCCH resource.
+static std::vector<unsigned> get_res_prbs(const pucch_resource& res)
+{
+  std::vector<unsigned> prbs;
+  const prb_interval    first_hop = res.prbs();
+  for (unsigned prb = first_hop.start(); prb != first_hop.stop(); ++prb) {
+    prbs.push_back(prb);
+  }
+  if (res.second_hop_prb.has_value()) {
+    for (unsigned prb = *res.second_hop_prb; prb != *res.second_hop_prb + first_hop.length(); ++prb) {
+      prbs.push_back(prb);
+    }
+  }
+  return prbs;
+}
+
+/// Checks that no dedicated resource shares PRBs with the common resources.
+static void assert_no_prb_overlap_with_common(span<const pucch_resource> ded_res_list,
+                                              unsigned                   pucch_res_common,
+                                              unsigned                   bwp_size_rbs)
+{
+  std::vector<bool> common_prbs(bwp_size_rbs, false);
+  for (const auto& res : config_helpers::generate_cell_common_pucch_res_list(pucch_res_common, bwp_size_rbs)) {
+    for (unsigned prb : get_res_prbs(res)) {
+      common_prbs[prb] = true;
+    }
+  }
+  for (const auto& res : ded_res_list) {
+    for (unsigned prb : get_res_prbs(res)) {
+      ASSERT_LT(prb, bwp_size_rbs);
+      ASSERT_FALSE(common_prbs[prb]) << fmt::format(
+          "Dedicated resource ded_id={} overlaps common prb={}", res.res_id.ded_id(), prb);
+    }
+  }
+}
+
+TEST_P(pucch_resource_generator_test, dedicated_resources_do_not_overlap_common_resources)
+{
+  const std::vector<pucch_resource> res_list =
+      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length(), dedicated_pucch_rb_start).resources;
+  ASSERT_FALSE(res_list.empty());
+  assert_no_prb_overlap_with_common(res_list, pucch_res_common, bwp_cfg.crbs.length());
+}
+
+TEST(pucch_resource_generator_common_res_test, dedicated_resources_do_not_overlap_any_common_resource_row)
+{
+  static constexpr unsigned bwp_size_rbs = 106;
+  for (unsigned pucch_res_common = 0; pucch_res_common != 16; ++pucch_res_common) {
+    const std::vector<pucch_resource> res_list =
+        config_helpers::generate_cell_pucch_res_list(pucch_resource_builder_params{},
+                                                     bwp_size_rbs,
+                                                     get_pucch_default_nof_edge_prbs(pucch_res_common, bwp_size_rbs))
+            .resources;
+    ASSERT_FALSE(res_list.empty());
+    assert_no_prb_overlap_with_common(res_list, pucch_res_common, bwp_size_rbs);
+  }
+}
+
+TEST(pucch_resource_generator_edge_prbs_test, dedicated_resources_leave_configured_edge_prbs_free)
+{
+  ran_cell_config cell_cfg          = config_helpers::make_default_ran_cell_config(cell_config_builder_params{});
+  const unsigned  bwp_size_rbs      = cell_cfg.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
+  const unsigned  default_edge_prbs = get_pucch_default_nof_edge_prbs(
+      cell_cfg.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common, bwp_size_rbs);
+  const unsigned nof_edge_prbs                    = default_edge_prbs + 3;
+  cell_cfg.init_bwp.pucch.resources.nof_edge_prbs = nof_edge_prbs;
+
+  const std::vector<pucch_resource> res_list = make_cell_rrm_config(cell_cfg).pucch.res.resources;
+  ASSERT_FALSE(res_list.empty());
+  unsigned min_prb = bwp_size_rbs;
+  unsigned max_prb = 0;
+  for (const auto& res : res_list) {
+    for (unsigned prb : get_res_prbs(res)) {
+      min_prb = std::min(min_prb, prb);
+      max_prb = std::max(max_prb, prb);
+    }
+  }
+  ASSERT_EQ(min_prb, nof_edge_prbs);
+  ASSERT_EQ(max_prb, bwp_size_rbs - 1 - nof_edge_prbs);
+}
+
 TEST_P(pucch_resource_generator_test, f1_resources_have_valid_occ_indices)
 {
   const std::vector<pucch_resource> res_list =
-      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length());
+      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length(), dedicated_pucch_rb_start).resources;
   ASSERT_FALSE(res_list.empty());
 
   for (const auto& res : res_list) {
@@ -106,13 +195,63 @@ TEST_P(pucch_resource_generator_test, f1_resources_have_valid_occ_indices)
     const unsigned nof_occs = res.second_hop_prb.has_value() ? nof_syms / 4 : nof_syms / 2;
     const auto&    f1_cfg   = std::get<pucch_resource::f1_config>(res.format_params);
     ASSERT_LT(f1_cfg.time_domain_occ, nof_occs)
-        << fmt::format("Invalid OCC index for cell_res_id={} with nof_syms={}", res.res_id.ded().cell_res_id, nof_syms);
+        << fmt::format("Invalid OCC index for ded_id={} with nof_syms={}", res.res_id.ded_id(), nof_syms);
+  }
+}
+
+TEST_P(pucch_resource_generator_test, tables_reference_the_resources_of_the_right_format)
+{
+  const cell_pucch_resources cell_res =
+      config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length(), dedicated_pucch_rb_start);
+  ASSERT_FALSE(cell_res.resources.empty());
+  ASSERT_EQ(cell_res.harq.size(), params.nof_cell_res_set_configs);
+  ASSERT_EQ(cell_res.sr.size(), params.nof_cell_sr_resources);
+  ASSERT_EQ(cell_res.csi.size(), params.nof_cell_csi_resources);
+  const bool using_02 = params.format_01() == pucch_format::FORMAT_0 and params.format_234() == pucch_format::FORMAT_2;
+
+  // Every table entry references a different resource, with the ID of the resource and the expected format.
+  std::set<unsigned> referenced;
+  const auto         check = [&](pucch_res_id_t id, pucch_format format) {
+    ASSERT_LT(id.ded_id(), cell_res.resources.size());
+    EXPECT_EQ(cell_res.get(id).res_id, id);
+    EXPECT_EQ(cell_res.get(id).format(), format);
+    EXPECT_TRUE(referenced.insert(id.ded_id()).second)
+        << fmt::format("Cell resource {} is referenced twice", id.ded_id());
+  };
+
+  for (const auto& sets : cell_res.harq) {
+    ASSERT_EQ(sets.set_0.size(), params.res_set_size.value());
+    ASSERT_EQ(sets.set_1.size(), params.res_set_size.value());
+    for (pucch_res_id_t id : sets.set_0) {
+      check(id, params.format_01());
+    }
+    for (pucch_res_id_t id : sets.set_1) {
+      check(id, params.format_234());
+    }
+  }
+  for (const auto& sr : cell_res.sr) {
+    check(sr.res_id, params.format_01());
+    ASSERT_EQ(sr.alt_res_id.has_value(), using_02);
+    if (using_02) {
+      // The SR_F2 resource overlaps in symbols with the SR resource.
+      check(*sr.alt_res_id, pucch_format::FORMAT_2);
+      EXPECT_TRUE(cell_res.get(*sr.alt_res_id).syms.overlaps(cell_res.get(sr.res_id).syms));
+    }
+  }
+  for (const auto& csi : cell_res.csi) {
+    check(csi.res_id, params.format_234());
+    ASSERT_EQ(csi.alt_res_id.has_value(), using_02);
+    if (using_02) {
+      // The CSI_F0 resource overlaps in symbols with the CSI resource.
+      check(*csi.alt_res_id, pucch_format::FORMAT_0);
+      EXPECT_TRUE(cell_res.get(*csi.alt_res_id).syms.overlaps(cell_res.get(csi.res_id).syms));
+    }
   }
 }
 
 TEST_P(pucch_resource_generator_test, ue_pucch_config_builder_test)
 {
-  const auto cell_res_list = config_helpers::generate_cell_pucch_res_list(params, bwp_cfg.crbs.length());
+  const cell_rrm_config cell_rrm = make_cell_rrm_config(cell_cfg);
   const bool using_02 = params.format_01() == pucch_format::FORMAT_0 and params.format_234() == pucch_format::FORMAT_2;
 
   for (auto res_set_cfg_id     = pucch_resource_set_config_id(0),
@@ -126,16 +265,12 @@ TEST_P(pucch_resource_generator_test, ue_pucch_config_builder_test)
                 csi_res_id_end = pucch_csi_resource_id(params.nof_cell_csi_resources);
            csi_res_id != csi_res_id_end;
            ++csi_res_id) {
-        const ue_bwp_config ue_bwp_cfg{
-            .ul =
-                {
-                    .pucch               = {.res_set_cfg_id = res_set_cfg_id, .sr_res_id = sr_res_id},
-                    .periodic_csi_report = ue_periodic_csi_config{.pucch_res_id = csi_res_id},
-                },
+        const ue_rrm_config ue_rrm_cfg{
+            .pucch = {.res_set_cfg_id = res_set_cfg_id, .sr_res_id = sr_res_id},
+            .csi   = {.periodic_report = ue_periodic_csi_rrm_config{.res_id = csi_res_id}},
         };
 
-        const auto pucch_cfg =
-            config_helpers::build_pucch_config(cell_cfg, make_cell_bwp_res_config(cell_cfg).ul, ue_bwp_cfg);
+        const auto layout = config_helpers::make_ue_pucch_res_layout(cell_rrm.pucch.res, ue_rrm_cfg);
 
         static constexpr unsigned nof_sr_res_per_ue  = 1;
         const unsigned            nof_csi_res_per_ue = params.nof_cell_csi_resources != 0 ? 1 : 0;
@@ -148,69 +283,58 @@ TEST_P(pucch_resource_generator_test, ue_pucch_config_builder_test)
 
         ASSERT_EQ(params.res_set_size.value() + nof_sr_res_per_ue + params.res_set_size.value() + nof_csi_res_per_ue +
                       extra_res_in_res_list,
-                  pucch_cfg.pucch_res_list.size());
+                  layout.res_list.size());
 
-        auto are_cell_and_ue_resources_equal = [&cell_res_list, &pucch_cfg](const pucch_res_id_t& res_id) {
-          return cell_res_list[res_id.ded().cell_res_id] == pucch_cfg.pucch_res_list[res_id.ded().ue_res_id];
+        // Checks that a UE resource ID points to the UE resource list entry of the given cell resource.
+        auto is_ue_res_of = [&layout](unsigned ue_res_id, pucch_res_id_t cell_id) {
+          return ue_res_id < layout.res_list.size() and layout.res_list[ue_res_id] == cell_id;
         };
 
         // Check the SR resource.
-        const pucch_res_id_t expected_sr_res_id = params.sr_res_id(sr_res_id);
-        ASSERT_EQ(1U, pucch_cfg.sr_res_list.size());
-        ASSERT_EQ(pucch_cfg.sr_res_list.front().pucch_res_id, expected_sr_res_id);
-        ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_sr_res_id));
+        const unsigned ue_sr_res_id = layout.sr_res_id;
+        ASSERT_TRUE(is_ue_res_of(ue_sr_res_id, cell_rrm.pucch.res.get_sr(sr_res_id).res_id));
 
         // Check the CSI resource (if configured).
-        const auto csi_meas_cfg =
-            config_helpers::build_csi_meas_config(cell_cfg, make_cell_bwp_res_config(cell_cfg).ul, ue_bwp_cfg);
+        const auto csi_meas_cfg = config_helpers::build_csi_meas_config(cell_cfg, cell_rrm.pucch.res, ue_rrm_cfg);
         ASSERT_EQ(params.nof_cell_csi_resources != 0, csi_meas_cfg.has_value());
+        std::optional<unsigned> ue_csi_res_id;
         if (params.nof_cell_csi_resources != 0) {
-          const pucch_res_id_t expected_csi_res_id = params.csi_res_id(csi_res_id);
           ASSERT_EQ(1U, csi_meas_cfg->csi_report_cfg_list.size());
           const auto& periodic_report_cfg = std::get<csi_report_config::periodic_or_semi_persistent_report_on_pucch>(
               csi_meas_cfg->csi_report_cfg_list.front().report_cfg_type);
           ASSERT_EQ(1U, periodic_report_cfg.pucch_csi_res_list.size());
-          ASSERT_EQ(expected_csi_res_id, periodic_report_cfg.pucch_csi_res_list.front().pucch_res_id);
-          ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_csi_res_id));
+          ue_csi_res_id = periodic_report_cfg.pucch_csi_res_list.front().pucch_res_id;
+          ASSERT_EQ(layout.csi_res_id, ue_csi_res_id);
+          ASSERT_TRUE(is_ue_res_of(*ue_csi_res_id, cell_rrm.pucch.res.get_csi(csi_res_id).res_id));
         }
 
         // Check Resource Set ID 0.
-        const auto& res_set_0 = pucch_cfg.pucch_res_set[0];
-        ASSERT_EQ(pucch_res_set_id::set_0, res_set_0.id);
-        ASSERT_EQ(params.res_set_size.value() + extra_res_per_res_set, res_set_0.resources.size());
+        const auto& res_set_0 = layout.res_set_0;
+        ASSERT_EQ(params.res_set_size.value() + extra_res_per_res_set, res_set_0.size());
 
         for (unsigned pri = 0; pri != params.res_set_size.value(); ++pri) {
-          const pucch_res_id_t expected_res_id = params.harq_res_id<0>(res_set_cfg_id, pri);
-          ASSERT_EQ(expected_res_id, res_set_0.resources[pri]);
-          ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_res_id));
+          ASSERT_TRUE(is_ue_res_of(res_set_0[pri], cell_rrm.pucch.res.get_harq(res_set_cfg_id).set_0[pri]));
         }
 
         // Check Resource Set ID 1.
-        const auto& res_set_1 = pucch_cfg.pucch_res_set[1];
-        ASSERT_EQ(pucch_res_set_id::set_1, res_set_1.id);
-        ASSERT_EQ(params.res_set_size.value() + extra_res_per_res_set, res_set_1.resources.size());
+        const auto& res_set_1 = layout.res_set_1;
+        ASSERT_EQ(params.res_set_size.value() + extra_res_per_res_set, res_set_1.size());
 
         for (unsigned pri = 0; pri != params.res_set_size.value(); ++pri) {
-          const pucch_res_id_t expected_res_id = params.harq_res_id<1>(res_set_cfg_id, pri);
-          ASSERT_EQ(expected_res_id, res_set_1.resources[pri]);
-          ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_res_id));
+          ASSERT_TRUE(is_ue_res_of(res_set_1[pri], cell_rrm.pucch.res.get_harq(res_set_cfg_id).set_1[pri]));
         }
 
         if (using_02) {
           // Check SR_F0 and SR_F2.
-          ASSERT_EQ(expected_sr_res_id, res_set_0.resources[params.res_set_size.value()]);
-          const pucch_res_id_t expected_id_sr_f2 = params.sr_f2_res_id(sr_res_id);
-          ASSERT_EQ(expected_id_sr_f2, res_set_1.resources[params.res_set_size.value()]);
-          ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_id_sr_f2));
+          ASSERT_EQ(ue_sr_res_id, res_set_0[params.res_set_size.value()]);
+          ASSERT_TRUE(
+              is_ue_res_of(res_set_1[params.res_set_size.value()], *cell_rrm.pucch.res.get_sr(sr_res_id).alt_res_id));
 
-          if (params.nof_cell_csi_resources != 0) {
+          if (ue_csi_res_id.has_value()) {
             // Check CSI_F0 and CSI_F2.
-            const pucch_res_id_t expected_id_csi_f0 = params.csi_f0_res_id(csi_res_id);
-            ASSERT_EQ(expected_id_csi_f0, res_set_0.resources[params.res_set_size.value() + 1U]);
-            ASSERT_TRUE(are_cell_and_ue_resources_equal(expected_id_csi_f0));
-
-            const pucch_res_id_t expected_csi_res_id = params.csi_res_id(csi_res_id);
-            ASSERT_EQ(expected_csi_res_id, res_set_1.resources[params.res_set_size.value() + 1U]);
+            ASSERT_TRUE(is_ue_res_of(res_set_0[params.res_set_size.value() + 1U],
+                                     *cell_rrm.pucch.res.get_csi(csi_res_id).alt_res_id));
+            ASSERT_EQ(*ue_csi_res_id, res_set_1[params.res_set_size.value() + 1U]);
           }
         }
       }

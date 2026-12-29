@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ng_setup_procedure.h"
 #include "../ngap_asn1_validators.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/ngap/common.h"
 #include "ocudu/ngap/ngap_setup.h"
 #include "ocudu/support/async/async_timer.h"
@@ -55,7 +56,7 @@ void ng_setup_procedure::operator()(coro_context<async_task<ngap_ng_setup_result
     }
 
     // Await timer.
-    logger.debug("Reinitiating NG setup in {}s (retry={}/{}). Received NGSetupFailure with Time to Wait IE",
+    logger.debug("Reinitiating NG setup in {}ms (retry={}/{}). Received NGSetupFailure with Time to Wait IE",
                  time_to_wait.count(),
                  ng_setup_retry_no,
                  max_setup_retries);
@@ -77,14 +78,12 @@ bool ng_setup_procedure::retry_required()
   if (transaction_sink.timeout_expired()) {
     // Timeout case.
     logger.warning("\"{}\" timed out after {}ms", name(), context.procedure_timeout.count());
-    fmt::print("\"{}\" timed out after {}ms\n", name(), context.procedure_timeout.count());
     return false;
   }
 
   if (!transaction_sink.failed()) {
     // No response received.
     logger.warning("\"{}\" failed. No response received", name());
-    fmt::print("\"{}\" failed. No response received\n", name());
     return false;
   }
 
@@ -94,7 +93,6 @@ bool ng_setup_procedure::retry_required()
   if (is_failure_misconfiguration(ng_fail->cause)) {
     logger.warning("\"{}\": Stopping procedure. Cause: misconfiguration between gNB and AMF", name());
     logger.warning("\"{}\" failed. AMF NGAP cause: \"{}\"", name(), asn1_utils::get_cause_str(ng_fail->cause));
-    fmt::print("\"{}\" failed. AMF NGAP cause: \"{}\"\n", name(), asn1_utils::get_cause_str(ng_fail->cause));
     return false;
   }
 
@@ -102,7 +100,6 @@ bool ng_setup_procedure::retry_required()
     // AMF didn't command a waiting time.
     logger.warning("\"{}\": Stopping procedure. Cause: AMF did not set any retry waiting time", name());
     logger.warning("\"{}\" failed. AMF NGAP cause: \"{}\"", name(), asn1_utils::get_cause_str(ng_fail->cause));
-    fmt::print("\"{}\" failed. AMF NGAP cause: \"{}\"\n", name(), asn1_utils::get_cause_str(ng_fail->cause));
     return false;
   }
   if (ng_setup_retry_no++ >= max_setup_retries) {
@@ -111,7 +108,6 @@ bool ng_setup_procedure::retry_required()
                    name(),
                    max_setup_retries);
     logger.warning("\"{}\" failed. AMF NGAP cause: \"{}\"", name(), asn1_utils::get_cause_str(ng_fail->cause));
-    fmt::print("\"{}\" failed. AMF NGAP cause: \"{}\"\n", name(), asn1_utils::get_cause_str(ng_fail->cause));
     return false;
   }
 
@@ -137,16 +133,18 @@ ngap_ng_setup_result ng_setup_procedure::create_ng_setup_result()
 
   ngap_ng_setup_response response = create_ngap_ng_setup_response(transaction_sink.response());
 
-  for (const auto& guami_item : response.served_guami_list) {
-    context.served_guami_list.push_back(guami_item.guami);
-  }
-  context.amf_name = response.amf_name;
+  context.served_guami_list     = response.served_guami_list;
+  context.relative_amf_capacity = response.relative_amf_capacity;
+  context.plmn_support_list     = response.plmn_support_list;
+  context.amf_name              = response.amf_name;
+  context.unavailable_guami_list.clear();
+  context.overload.reset();
 
   // Capture packed request bytes.
   {
     byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(packed);
-    if (request.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, request.pdu) == asn1::OCUDUASN_SUCCESS) {
       response.packed_ng_setup_request = std::move(packed);
     } else {
       logger.debug("\"{}\": failed to pack NGSetupRequest", name());
@@ -160,7 +158,7 @@ ngap_ng_setup_result ng_setup_procedure::create_ng_setup_result()
     resp_pdu.successful_outcome().value.ng_setup_resp() = transaction_sink.response();
     byte_buffer   packed{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(packed);
-    if (resp_pdu.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, resp_pdu) == asn1::OCUDUASN_SUCCESS) {
       response.packed_ng_setup_response = std::move(packed);
     } else {
       logger.debug("\"{}\": failed to pack NGSetupResponse", name());
@@ -200,36 +198,13 @@ ng_setup_procedure::create_ngap_ng_setup_response(const asn1::ngap::ng_setup_res
   response.amf_name = asn1_response->amf_name.to_string();
 
   // Fill served GUAMI list.
-  for (const auto& asn1_served_guami_item : asn1_response->served_guami_list) {
-    ngap_served_guami_item served_guami_item = {};
-    // Note: The GUAMI is checked in the validation function, so it is safe to access it here.
-    served_guami_item.guami = asn1_to_guami(asn1_served_guami_item.guami).value();
-    if (asn1_served_guami_item.backup_amf_name_present) {
-      served_guami_item.backup_amf_name = asn1_served_guami_item.backup_amf_name.to_string();
-    }
-    response.served_guami_list.push_back(served_guami_item);
-  }
+  response.served_guami_list = asn1_to_served_guami_list(asn1_response->served_guami_list);
 
   // Fill relative AMF capacity.
   response.relative_amf_capacity = asn1_response->relative_amf_capacity;
 
   // Fill PLMN support list.
-  for (const auto& asn1_plmn_support_item : asn1_response->plmn_support_list) {
-    ngap_plmn_support_item plmn_support_item = {};
-    plmn_support_item.plmn_id                = asn1_plmn_support_item.plmn_id.to_string();
-
-    for (const auto& asn1_slice_support_item : asn1_plmn_support_item.slice_support_list) {
-      slice_support_item_t slice_support_item = {};
-      slice_support_item.s_nssai.sst = slice_service_type{(uint8_t)asn1_slice_support_item.s_nssai.sst.to_number()};
-      if (asn1_slice_support_item.s_nssai.sd_present) {
-        // Note: The SD is checked in the validation function, so it is safe to access it here.
-        slice_support_item.s_nssai.sd =
-            slice_differentiator::create(asn1_slice_support_item.s_nssai.sd.to_number()).value();
-      }
-      plmn_support_item.slice_support_list.push_back(slice_support_item);
-    }
-    response.plmn_support_list.push_back(plmn_support_item);
-  }
+  response.plmn_support_list = asn1_to_plmn_support_list(asn1_response->plmn_support_list);
 
   // TODO: Add missing optional values.
 
@@ -243,6 +218,9 @@ ngap_ng_setup_failure ng_setup_procedure::create_ngap_ng_setup_failure(const asn
 {
   ngap_ng_setup_failure fail;
   fail.cause = asn1_to_cause(asn1_fail->cause);
+  if (asn1_fail->time_to_wait_present) {
+    fail.time_to_wait = std::chrono::seconds{asn1_fail->time_to_wait.to_number()};
+  }
 
   return fail;
 }

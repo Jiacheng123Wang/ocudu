@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,7 +14,7 @@ namespace ocudu {
 
 /// \brief Collects the PBCH message contents for the Master Information Block (MIB) parameters.
 ///
-/// The MIB is defined by Information Element \e MIB in TS38.331 Section 6.2.2.
+/// The MIB is defined by Information Element \e MIB in TS 38.331 Section 6.2.2.
 struct pbch_mib_message {
   /// System Frame Number (0..1023). Parameter \e systemFrameNumber.
   uint32_t sfn;

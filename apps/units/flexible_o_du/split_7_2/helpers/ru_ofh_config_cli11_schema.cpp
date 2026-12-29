@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -39,6 +40,15 @@ static void configure_cli11_ru_ofh_beamforming_args(CLI::App& app, std::optional
     }
     config.emplace(*bf_cfg);
   });
+}
+
+/// Returns the PRACH Ta4 parameters of the given configuration, creating them when they are not set.
+static ru_ofh_prach_ta4_config& get_or_create_prach_ta4(ru_ofh_unit_base_cell_config& config)
+{
+  if (!config.prach_Ta4.has_value()) {
+    config.prach_Ta4.emplace();
+  }
+  return *config.prach_Ta4;
 }
 
 static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_base_cell_config& config)
@@ -86,30 +96,51 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
       });
 
   // Note: For the timing parameters, worst case is 2 slots for scs 15KHz and 14 symbols. Implementation defined.
-  add_option(app, "--t1a_max_cp_dl", config.T1a_max_cp_dl, "T1a maximum value for downlink Control-Plane")
+  add_option(
+      app, "--t1a_max_cp_dl", config.T1a_max_cp_dl, "T1a maximum value for downlink Control-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--t1a_min_cp_dl", config.T1a_min_cp_dl, "T1a minimum value for downlink Control-Plane")
+  add_option(
+      app, "--t1a_min_cp_dl", config.T1a_min_cp_dl, "T1a minimum value for downlink Control-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--t1a_max_cp_ul", config.T1a_max_cp_ul, "T1a maximum value for uplink Control-Plane")
+  add_option(app, "--t1a_max_cp_ul", config.T1a_max_cp_ul, "T1a maximum value for uplink Control-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--t1a_min_cp_ul", config.T1a_min_cp_ul, "T1a minimum value for uplink Control-Plane")
+  add_option(app, "--t1a_min_cp_ul", config.T1a_min_cp_ul, "T1a minimum value for uplink Control-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--t1a_max_up", config.T1a_max_up, "T1a maximum value for User-Plane")
+  add_option(app, "--t1a_max_up", config.T1a_max_up, "T1a maximum value for User-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--t1a_min_up", config.T1a_min_up, "T1a minimum value for User-Plane")
+  add_option(app, "--t1a_min_up", config.T1a_min_up, "T1a minimum value for User-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--ta4_max", config.Ta4_max, "Ta4 maximum value for User-Plane")
+  add_option(app, "--ta4_max", config.Ta4_max, "Ta4 maximum value for User-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
-  add_option(app, "--ta4_min", config.Ta4_min, "Ta4 minimum value for User-Plane")
+  add_option(app, "--ta4_min", config.Ta4_min, "Ta4 minimum value for User-Plane in microseconds")
       ->capture_default_str()
       ->range(0, 1960);
+  // Ta4 range extended by the longest long format PRACH sequence (format 2, 3200 us).
+  CLI::Option* prach_ta4_max_opt =
+      add_option_function<unsigned>(
+          app,
+          "--prach_ta4_max",
+          [&config](unsigned value) { get_or_create_prach_ta4(config).Ta4_max = std::chrono::microseconds(value); },
+          "Ta4 maximum value for long format PRACH User-Plane in microseconds. Must be set together with "
+          "prach_ta4_min. If not set, ta4_max plus the PRACH sequence duration is used")
+          ->check(CLI::Range(0, 5160));
+  CLI::Option* prach_ta4_min_opt =
+      add_option_function<unsigned>(
+          app,
+          "--prach_ta4_min",
+          [&config](unsigned value) { get_or_create_prach_ta4(config).Ta4_min = std::chrono::microseconds(value); },
+          "Ta4 minimum value for long format PRACH User-Plane in microseconds. Must be set together with "
+          "prach_ta4_max. If not set, ta4_min is used")
+          ->check(CLI::Range(0, 5160));
+  prach_ta4_max_opt->needs(prach_ta4_min_opt);
+  prach_ta4_min_opt->needs(prach_ta4_max_opt);
 
   if (config.T1a_min_cp_dl > config.T1a_max_cp_dl) {
     report_error("Invalid Open Fronthaul Radio Unit configuration detected. T1a maximum value must be greater than "
@@ -124,7 +155,12 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
                  "minimum value for User-Plane.\n");
   }
 
-  add_option(app, "--is_prach_cp_enabled", config.is_prach_control_plane_enabled, "PRACH Control-Plane enabled flag")
+  add_option(app, "--is_prach_cp_enabled", config.is_prach_control_plane_enabled, "Enable PRACH Control-Plane messages")
+      ->capture_default_str();
+  add_option(app,
+             "--prach_multiple_td_occasions",
+             config.is_prach_multiple_td_occasions_enabled,
+             "Requests every PRACH time-domain occasion of a slot from the RU")
       ->capture_default_str();
   add_option(app, "--ignore_ecpri_seq_id", config.ignore_ecpri_seq_id_field, "Ignore eCPRI sequence id field value")
       ->capture_default_str();
@@ -136,7 +172,7 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
   add_option(app,
              "--ignore_prach_start_symbol",
              config.ignore_prach_start_symbol,
-             "Ignore the start symbol field in the PRACH U-Plane packets")
+             "Ignore the start symbol field in the PRACH U-Plane packets and disable their RX window statistics")
       ->capture_default_str();
 
   add_option(app, "--log_lates_as_warnings", config.enable_log_warnings_for_lates, "Log late events as warnings")
@@ -148,7 +184,7 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
       [&config](const std::string& value) {
         config.log_unreceived_ru_frames = ofh::to_warn_unreceived_ru_frames(value).value();
       },
-      "Warn of unreceived Radio Unit frames")
+      "Policy for warning about unreceived Radio Unit frames")
       ->default_function([&config]() { return to_string(config.log_unreceived_ru_frames); })
       ->capture_default_str()
       ->check([](const std::string& value) -> std::string {
@@ -192,13 +228,27 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
   add_option(app,
              "--enable_ul_static_compr_hdr",
              config.is_uplink_static_comp_hdr_enabled,
-             "Uplink static compression header enabled flag")
+             "Enable the uplink static compression header")
       ->capture_default_str();
   add_option(app,
              "--enable_dl_static_compr_hdr",
              config.is_downlink_static_comp_hdr_enabled,
-             "Downlink static compression header enabled flag")
+             "Enable the downlink static compression header")
       ->capture_default_str();
+  add_option(app,
+             "--fs_offset_dl",
+             config.fs_offset_dl,
+             "O-RAN FS_Offset of the downlink IQ full scale in 3 dB steps. Must match the RU. If not set, no scaling "
+             "is applied and the OCUDU native full scale is used, i.e., 0 without compression and 2*(bitwidth-1) for "
+             "BFP (16 for BFP9). Not setting it differs from setting it to the O-RAN default of 0")
+      ->range(0, 255);
+  add_option(app,
+             "--fs_offset_ul",
+             config.fs_offset_ul,
+             "O-RAN FS_Offset of the uplink and PRACH IQ full scale in 3 dB steps. Must match the RU. If not set, no "
+             "scaling is applied and the OCUDU native full scale is used, i.e., 0 without compression and "
+             "2*(bitwidth-1) for BFP (16 for BFP9). Not setting it differs from setting it to the O-RAN default of 0")
+      ->range(0, 255);
 
   add_option_function<float>(
       app,
@@ -209,7 +259,8 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
         }
         std::get<ru_ofh_scaling_config>(config.iq_scaling_config).ru_reference_level_dBFS = value;
       },
-      "RU IQ reference level mapped to the maximum RF power")
+      "IQ power of a single subcarrier mapped to the RU maximum RF power (O-RAN Reference_Level). 0 dBFS is the "
+      "I or Q full scale before compression set in accordance with fs_offset_dl")
       ->range(-std::numeric_limits<float>::infinity(), 0.0f)
       ->check([&config](const std::string& value) -> std::string {
         if (std::holds_alternative<ru_ofh_legacy_scaling_config>(config.iq_scaling_config)) {
@@ -233,7 +284,7 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
           std::get<ru_ofh_scaling_config>(config.iq_scaling_config).subcarrier_rms_backoff_dB = backoff;
         }
       },
-      "Power back-off attenuation applied to all subcarriers with respect to the RU reference level")
+      "Subcarrier RMS power back-off with respect to the RU reference level. 'auto' sets it to 10*log10(12*N_RB)")
       ->check(CLI::Range(0.0f, std::numeric_limits<float>::infinity()) | CLI::IsMember({"auto"}))
       ->check([&config](const std::string& value) -> std::string {
         if (std::holds_alternative<ru_ofh_legacy_scaling_config>(config.iq_scaling_config)) {
@@ -251,7 +302,7 @@ static void configure_cli11_ru_ofh_base_cell_args(CLI::App& app, ru_ofh_unit_bas
         }
         std::get<ru_ofh_legacy_scaling_config>(config.iq_scaling_config).iq_scaling = value;
       },
-      "Linear IQ scaling factor. It replaces the RU reference level and subarrier back-off")
+      "Linear IQ scaling factor. It replaces the RU reference level and subcarrier back-off")
       ->range(0.0, 100.0)
       ->check([&config](const std::string& value) -> std::string {
         if (std::holds_alternative<ru_ofh_scaling_config>(config.iq_scaling_config)) {
@@ -340,11 +391,15 @@ static void configure_cli11_ru_ofh_cells_args(CLI::App& app, ru_ofh_unit_cell_co
              config.network_interface,
              "Network interface name for raw sockets. PCIe (or other bus) port identifier when using DPDK")
       ->capture_default_str();
-  add_option(app, "--enable_promiscuous", config.enable_promiscuous_mode, "Promiscuous mode flag")
+  add_option(
+      app, "--enable_promiscuous", config.enable_promiscuous_mode, "Enable promiscuous mode on the network interface")
       ->capture_default_str();
-  add_option(app, "--check_link_status", config.check_link_status, "Ethernet link status checking flag")
+  add_option(
+      app, "--check_link_status", config.check_link_status, "Check the Ethernet link status at startup (DPDK only)")
       ->capture_default_str();
-  add_option(app, "--mtu", config.mtu_size, "NIC interface MTU size")->capture_default_str()->range(1500, 9600);
+  add_option(app, "--mtu", config.mtu_size, "NIC interface MTU size in bytes")
+      ->capture_default_str()
+      ->range(1500, 9600);
   add_option(app, "--ru_mac_addr", config.ru_mac_address, "Radio Unit MAC address")->capture_default_str();
   add_option(app, "--du_mac_addr", config.du_mac_address, "Distributed Unit MAC address")->capture_default_str();
 
@@ -355,18 +410,19 @@ static void configure_cli11_ru_ofh_cells_args(CLI::App& app, ru_ofh_unit_cell_co
                                      ->capture_default_str()
                                      ->range(1, 4094);
 
-  add_option(app, "--vlan_pcp_cp", config.vlan_pcp_cp, "C-Plane VLAN PCP")
+  add_option(app, "--vlan_pcp_cp", config.vlan_pcp_cp, "C-Plane VLAN PCP. Requires vlan_tag_cp")
       ->capture_default_str()
       ->range(0, 7)
       ->needs(vlan_tag_cp_opt);
-  add_option(app, "--vlan_pcp_up", config.vlan_pcp_up, "U-Plane VLAN PCP")
+  add_option(app, "--vlan_pcp_up", config.vlan_pcp_up, "U-Plane VLAN PCP. Requires vlan_tag_up")
       ->capture_default_str()
       ->range(0, 7)
       ->needs(vlan_tag_up_opt);
 
-  add_option(app, "--prach_port_id", config.ru_prach_port_id, "RU PRACH port identifier")->capture_default_str();
-  add_option(app, "--dl_port_id", config.ru_dl_port_id, "RU downlink port identifier")->capture_default_str();
-  add_option(app, "--ul_port_id", config.ru_ul_port_id, "RU uplink port identifier")->capture_default_str();
+  add_option(app, "--prach_port_id", config.ru_prach_port_id, "RU PRACH eAxC port IDs")->capture_default_str();
+  add_option(app, "--dl_port_id", config.ru_dl_port_id, "RU downlink eAxC port IDs, one per downlink antenna")
+      ->capture_default_str();
+  add_option(app, "--ul_port_id", config.ru_ul_port_id, "RU uplink eAxC port IDs")->capture_default_str();
 }
 
 static void configure_cli11_ru_ofh_args(CLI::App& app, ru_ofh_unit_parsed_config& config)
@@ -396,7 +452,7 @@ static void configure_cli11_ru_ofh_args(CLI::App& app, ru_ofh_unit_parsed_config
       "--cells",
       ofh_cfg.cells,
       configure_cli11_ru_ofh_cells_args,
-      "Sets the cell configuration on a per cell basis, overwriting the default configuration defined by cell_cfg",
+      "Per-cell Open Fronthaul configuration. Each cell starts from the parameters set directly under ru_ofh",
       [&config](ru_ofh_unit_cell_config& cell) { cell.cell = config.base_cell_cfg; });
 }
 
@@ -411,7 +467,7 @@ static void configure_cli11_cell_affinity_args(CLI::App& app, ru_ofh_unit_cpu_af
       app,
       "--ru_cpus",
       [&config](const std::string& value) { parse_affinity_mask(config.ru_cpu_cfg.mask, value, "ru_cpus"); },
-      "Number of CPUs used for the Radio Unit tasks");
+      "CPU cores used for the Radio Unit tasks, as comma-separated CPU IDs or ranges (e.g. 0-3,5)");
 
   add_option_function<std::string>(
       app,
@@ -435,7 +491,7 @@ static void configure_cli11_expert_execution_args(CLI::App& app, ru_ofh_unit_exp
       *ofh_subcmd,
       "--timing_cpu",
       [&config](const std::string& value) { parse_affinity_mask(config.ru_timing_cpu, value, "timing_cpu"); },
-      "CPU used for timing in the Radio Unit");
+      "CPU used for timing in the Radio Unit, as comma-separated CPU IDs or ranges (e.g. 0-3,5)");
 
   // RU txrx affinity section. A list of CPU-mask strings (one per tx-rx thread), each custom-parsed; recorded in
   // the schema as a string array.
@@ -449,17 +505,15 @@ static void configure_cli11_expert_execution_args(CLI::App& app, ru_ofh_unit_exp
           parse_affinity_mask(config.txrx_affinities[i], values[i], "txrx_cpus");
         }
       },
-      "Sets the CPU affinities configuration for RU cells tx-rx threads. Number of entries specified defines the "
-      "number of tx-rx threads created. By default if no entries is specifies, the number of tx-rx threads equals the "
-      "number of RU cells");
+      "CPU affinities of the RU cells tx-rx threads, one entry per thread, each as comma-separated CPU IDs or "
+      "ranges (e.g. 0-3,5). If empty, one tx-rx thread is created per RU cell");
 
   // Cell affinity section.
-  add_option_object_list<ru_ofh_unit_cpu_affinities_cell_config>(
-      app,
-      "--cell_affinities",
-      config.cell_affinities,
-      configure_cli11_cell_affinity_args,
-      "Sets the cell CPU affinities configuration on a per cell basis");
+  add_option_object_list<ru_ofh_unit_cpu_affinities_cell_config>(app,
+                                                                 "--cell_affinities",
+                                                                 config.cell_affinities,
+                                                                 configure_cli11_cell_affinity_args,
+                                                                 "Per-cell CPU affinities configuration");
 
   // Threads section.
   CLI::App* threads_subcmd = add_subcommand(app, "threads", "Threads configuration")->configurable();
@@ -482,7 +536,12 @@ static void configure_cli11_metrics_args(CLI::App& app, ru_ofh_unit_metrics_conf
 void ocudu::configure_cli11_with_ru_ofh_config_schema(CLI::App& app, ru_ofh_unit_parsed_config& parsed_cfg)
 {
   // OFH RU section.
-  CLI::App* ru_ofh_subcmd = add_subcommand(app, "ru_ofh", "Open Fronthaul Radio Unit configuration")->configurable();
+  CLI::App* ru_ofh_subcmd =
+      add_subcommand(app,
+                     "ru_ofh",
+                     "Open Fronthaul Radio Unit configuration. Set these parameters to match the RU in use, even "
+                     "those with defaults: wrong values may prevent the RU from connecting to the DU")
+          ->configurable();
   configure_cli11_ru_ofh_args(*ru_ofh_subcmd, parsed_cfg);
 
   // Loggers section.

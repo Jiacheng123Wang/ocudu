@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "../../../lib/phy/upper/uplink_processor_impl.h"
-#include <chrono>
-#include <thread>
-#include "../../support/task_executor_test_doubles.h"
 #include "../support/prach_buffer_test_doubles.h"
 #include "../support/resource_grid_test_doubles.h"
 #include "channel_processors/prach_detector_test_doubles.h"
@@ -14,15 +12,22 @@
 #include "phy_tap_test_doubles.h"
 #include "rx_buffer_pool_test_doubles.h"
 #include "signal_processors/srs/srs_estimator_test_doubles.h"
+#include "task_executor_test_doubles.h"
 #include "upper_phy_rx_results_notifier_test_doubles.h"
-#include "ocudu/adt/format.h"
-#include "ocudu/phy/phy_pipeline_ul_slot_plan.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
 
 namespace {
+
+/// Creates a DM-RS port mask that selects the first \c nof_ports ports.
+dmrs_port_mask make_dmrs_ports(unsigned nof_ports)
+{
+  dmrs_port_mask ports(DMRS_MAX_NPORTS);
+  ports.fill(0, nof_ports);
+  return ports;
+}
 
 class UplinkProcessorFixture : public ::testing::Test
 {
@@ -81,41 +86,85 @@ public:
   }
 
 protected:
-  static constexpr unsigned   max_nof_tasks_per_test_case = 5;
-  static constexpr unsigned   max_nof_prb                 = 15;
-  static constexpr unsigned   max_nof_layers              = 1;
-  static constexpr unsigned   max_nof_symbols             = 14;
-  static constexpr unsigned   pucch_f0_start_symb         = 0;
-  static constexpr unsigned   pucch_f0_nof_symb           = 1;
-  static constexpr unsigned   pusch_csi2_size             = 3;
-  static constexpr unsigned   slot_end_symbol_index       = MAX_NSYMB_PER_SLOT - 1;
-  static constexpr slot_point slot                        = {0, 9};
+  /// Asserts that every given PUCCH result is a discarded result of the fixture PDU with the same format.
+  static void assert_discarded_pucch_results(span<const ul_pucch_results> results)
+  {
+    for (const ul_pucch_results& result : results) {
+      const pucch_uci_message& message = result.processor_result.message;
+      ASSERT_EQ(message.get_status(), uci_status::invalid) << "Format " << to_string(result.context.format);
+
+      // Expected number of bits of each field.
+      pucch_uci_message::configuration uci_cfg = {};
+      switch (result.context.format) {
+        case pucch_format::FORMAT_0:
+          uci_cfg = {.nof_sr = 0, .nof_harq_ack = pucch_f0_nof_harq_ack, .nof_csi_part1 = 0, .nof_csi_part2 = 0};
+          break;
+        case pucch_format::FORMAT_1:
+          uci_cfg = {.nof_sr = 0, .nof_harq_ack = pucch_f1_nof_harq_ack, .nof_csi_part1 = 0, .nof_csi_part2 = 0};
+          break;
+        case pucch_format::FORMAT_2:
+        case pucch_format::FORMAT_3:
+        case pucch_format::FORMAT_4:
+          uci_cfg = {.nof_sr        = pucch_f2_f3_f4_nof_sr,
+                     .nof_harq_ack  = pucch_f2_f3_f4_nof_harq_ack,
+                     .nof_csi_part1 = pucch_f2_f3_f4_nof_csi_part1,
+                     .nof_csi_part2 = 0};
+          break;
+        default:
+          FAIL() << "Unexpected PUCCH format.";
+      }
+
+      const char* format = to_string(result.context.format);
+      ASSERT_EQ(message.get_expected_nof_sr_bits(), uci_cfg.nof_sr) << "Format " << format;
+      ASSERT_EQ(message.get_expected_nof_harq_ack_bits(), uci_cfg.nof_harq_ack) << "Format " << format;
+      ASSERT_EQ(message.get_expected_nof_csi_part1_bits(), uci_cfg.nof_csi_part1) << "Format " << format;
+      ASSERT_EQ(message.get_expected_nof_csi_part2_bits(), uci_cfg.nof_csi_part2) << "Format " << format;
+    }
+  }
+
+  static constexpr unsigned   max_nof_tasks_per_test_case  = 5;
+  static constexpr unsigned   max_nof_prb                  = 15;
+  static constexpr unsigned   max_nof_layers               = 1;
+  static constexpr unsigned   max_nof_symbols              = 14;
+  static constexpr unsigned   pucch_f0_start_symb          = 0;
+  static constexpr unsigned   pucch_f0_nof_symb            = 1;
+  static constexpr unsigned   pusch_csi2_size              = 3;
+  static constexpr unsigned   pucch_f0_nof_harq_ack        = 1;
+  static constexpr unsigned   pucch_f1_nof_harq_ack        = 2;
+  static constexpr unsigned   pucch_f2_f3_f4_nof_harq_ack  = 2;
+  static constexpr unsigned   pucch_f2_f3_f4_nof_sr        = 1;
+  static constexpr unsigned   pucch_f2_f3_f4_nof_csi_part1 = 7;
+  static constexpr unsigned   slot_end_symbol_index        = MAX_NSYMB_PER_SLOT - 1;
+  static constexpr slot_point slot                         = {0, 9};
 
   const uplink_pdu_slot_repository::pusch_pdu pusch_pdu = {
-      .tb_size = units::bytes(8),
-      .pdu     = {.harq_id       = to_harq_id(0),
-                  .slot          = slot,
-                  .rnti          = to_rnti(8323),
-                  .bwp_size_rb   = 25,
-                  .bwp_start_rb  = 0,
-                  .cp            = cyclic_prefix::NORMAL,
-                  .mcs_descr     = {modulation_scheme::PI_2_BPSK, 0.1},
-                  .codeword      = {{0, ldpc_base_graph_type::BG2, true}},
-                  .uci           = {1, 20, uci_part2_size_description(pusch_csi2_size), 1, 20, 6.25, 6.25},
-                  .n_id          = 935,
-                  .nof_tx_layers = 1,
-                  .rx_ports      = {0, 1, 2, 3},
-                  .dmrs_symbol_mask =
-                      {false, false, true, false, false, false, false, false, false, false, false, true, false, false},
-                  .dmrs               = pusch_processor::dmrs_configuration{.dmrs                        = dmrs_config_type::type1,
-                                                                            .scrambling_id               = 0,
-                                                                            .n_scid                      = false,
-                                                                            .nof_cdm_groups_without_data = 2},
-                  .freq_alloc         = rb_allocation::make_type1(15, 1),
-                  .start_symbol_index = 0,
-                  .nof_symbols        = max_nof_symbols,
-                  .tbs_lbrm           = units::bytes(ldpc::MAX_CODEBLOCK_SIZE / 8),
-                  .dc_position        = std::nullopt}};
+      .common =
+          {
+              .slot         = slot,
+              .slot_offset  = 0,
+              .bwp_size_rb  = 25,
+              .bwp_start_rb = 0,
+              .cp           = cyclic_prefix::NORMAL,
+              .rx_ports     = {0, 1, 2, 3},
+              .dmrs_symbol_mask =
+                  {false, false, true, false, false, false, false, false, false, false, false, true, false, false},
+              .dmrs               = pusch_processor::dmrs_configuration{.dmrs                        = dmrs_config_type::type1,
+                                                                        .scrambling_id               = 0,
+                                                                        .n_scid                      = false,
+                                                                        .nof_cdm_groups_without_data = 2},
+              .freq_alloc         = rb_allocation::make_type1(15, 1),
+              .start_symbol_index = 0,
+              .nof_symbols        = max_nof_symbols,
+              .dc_position        = std::nullopt,
+          },
+      .ues = {{.grant   = {.context    = {.rnti = to_rnti(8323), .harq_id = to_harq_id(0), .n_rapid = std::nullopt},
+                           .mcs_descr  = {modulation_scheme::PI_2_BPSK, 0.1},
+                           .codeword   = {{0, ldpc_base_graph_type::BG2, true}},
+                           .uci        = {1, 20, uci_part2_size_description(pusch_csi2_size), 1, 20, 6.25, 6.25},
+                           .n_id       = 935,
+                           .tbs_lbrm   = units::bytes(ldpc::MAX_CODEBLOCK_SIZE / 8),
+                           .dmrs_ports = make_dmrs_ports(1)},
+               .tb_size = units::bytes(8)}}};
 
   const uplink_pdu_slot_repository::srs_pdu srs_pdu = {
       .context = {.slot                                             = slot,
@@ -154,7 +203,7 @@ protected:
                                                         .nof_symbols          = pucch_f0_nof_symb,
                                                         .initial_cyclic_shift = 0,
                                                         .n_id                 = 0,
-                                                        .nof_harq_ack         = 1,
+                                                        .nof_harq_ack         = pucch_f0_nof_harq_ack,
                                                         .sr_opportunity       = true,
                                                         .ports                = {0}}};
 
@@ -172,7 +221,7 @@ protected:
                                                         .starting_prb         = 0,
                                                         .second_hop_prb       = std::nullopt,
                                                         .n_id                 = 0,
-                                                        .nof_harq_ack         = 2,
+                                                        .nof_harq_ack         = pucch_f1_nof_harq_ack,
                                                         .ports                = {0},
                                                         .initial_cyclic_shift = 0,
                                                         .nof_symbols          = 4,
@@ -193,7 +242,7 @@ protected:
                                                         .starting_prb         = 0,
                                                         .second_hop_prb       = std::nullopt,
                                                         .n_id                 = 0,
-                                                        .nof_harq_ack         = 2,
+                                                        .nof_harq_ack         = pucch_f1_nof_harq_ack,
                                                         .ports                = {0},
                                                         .initial_cyclic_shift = 2,
                                                         .nof_symbols          = 4,
@@ -219,9 +268,9 @@ protected:
                                                         .rnti               = static_cast<uint16_t>(to_rnti(0x4603)),
                                                         .n_id               = 0,
                                                         .n_id_0             = 0,
-                                                        .nof_harq_ack       = 2,
-                                                        .nof_sr             = 0,
-                                                        .nof_csi_part1      = 0,
+                                                        .nof_harq_ack       = pucch_f2_f3_f4_nof_harq_ack,
+                                                        .nof_sr             = pucch_f2_f3_f4_nof_sr,
+                                                        .nof_csi_part1      = pucch_f2_f3_f4_nof_csi_part1,
                                                         .csi_part2_size     = uci_part2_size_description(1),
                                                         .max_code_rate      = 0.5}};
 
@@ -244,9 +293,9 @@ protected:
                                                         .rnti               = static_cast<uint16_t>(to_rnti(0x4604)),
                                                         .n_id_hopping       = 0,
                                                         .n_id_scrambling    = 0,
-                                                        .nof_harq_ack       = 2,
-                                                        .nof_sr             = 0,
-                                                        .nof_csi_part1      = 0,
+                                                        .nof_harq_ack       = pucch_f2_f3_f4_nof_harq_ack,
+                                                        .nof_sr             = pucch_f2_f3_f4_nof_sr,
+                                                        .nof_csi_part1      = pucch_f2_f3_f4_nof_csi_part1,
                                                         .csi_part2_size     = uci_part2_size_description(1),
                                                         .additional_dmrs    = false,
                                                         .pi2_bpsk           = false,
@@ -271,9 +320,9 @@ protected:
                                                         .rnti               = static_cast<uint16_t>(to_rnti(0x4605)),
                                                         .n_id_hopping       = 0,
                                                         .n_id_scrambling    = 0,
-                                                        .nof_harq_ack       = 2,
-                                                        .nof_sr             = 0,
-                                                        .nof_csi_part1      = 0,
+                                                        .nof_harq_ack       = pucch_f2_f3_f4_nof_harq_ack,
+                                                        .nof_sr             = pucch_f2_f3_f4_nof_sr,
+                                                        .nof_csi_part1      = pucch_f2_f3_f4_nof_csi_part1,
                                                         .csi_part2_size     = uci_part2_size_description(1),
                                                         .additional_dmrs    = false,
                                                         .pi2_bpsk           = false,
@@ -299,14 +348,24 @@ protected:
   phy_tap_spy*             tap_spy;
 };
 
+/// Returns a long preamble PRACH context with its only time-domain occasion.
+prach_buffer_context make_long_prach_context()
+{
+  prach_buffer_context context = {};
+  context.format               = prach_format_type::zero;
+  context.nof_td_occasions     = 1;
+  context.ports.push_back(0);
+  return context;
+}
+
 TEST_F(UplinkProcessorFixture, concurrent_prach_stop_workflow)
 {
   ul_processor->get_pdu_slot_repository(slot);
 
-  auto prach_buffer_pool = create_spy_prach_buffer_pool();
+  auto prach_buffer_pool = create_spy_prach_buffer_pool(true, 1, 1);
 
   // Request PRACH processing.
-  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), {});
+  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), make_long_prach_context());
 
   // Create asynchronous task - it will block until all tasks are completed.
   std::atomic<bool> stop_thread_started = false;
@@ -335,6 +394,39 @@ TEST_F(UplinkProcessorFixture, concurrent_prach_stop_workflow)
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 }
 
+TEST_F(UplinkProcessorFixture, prach_detection_runs_once_per_time_domain_occasion)
+{
+  ul_processor->get_pdu_slot_repository(slot);
+
+  auto prach_buffer_pool = create_spy_prach_buffer_pool(false, 1, 3);
+
+  prach_buffer_context context = {};
+  context.format               = prach_format_type::A1;
+  context.nof_td_occasions     = 3;
+  context.ports.push_back(0);
+
+  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), context);
+
+  // Each occasion is detected in its own task, so the occasions can be detected in parallel.
+  ASSERT_TRUE(prach_executor.try_run_next());
+  ASSERT_EQ(prach_spy->get_td_occasions(), (std::vector<unsigned>{0}));
+  ASSERT_TRUE(prach_executor.try_run_next());
+  ASSERT_EQ(prach_spy->get_td_occasions(), (std::vector<unsigned>{0, 1}));
+  ASSERT_TRUE(prach_executor.try_run_next());
+  ASSERT_EQ(prach_spy->get_td_occasions(), (std::vector<unsigned>{0, 1, 2}));
+  ASSERT_FALSE(prach_executor.has_pending_tasks());
+
+  // Each result is notified with the occasion it was detected in, and carries that occasion's detection.
+  std::vector<unsigned> notified_td_occasions;
+  for (const ul_prach_results& result : results_notifier.get_prach_results()) {
+    notified_td_occasions.push_back(result.context.td_occasion);
+    ASSERT_EQ(result.result.preambles.size(), 1U);
+    EXPECT_EQ(result.result.preambles.front().preamble_index,
+              prach_detector_spy::preamble_index_offset + result.context.td_occasion);
+  }
+  ASSERT_EQ(notified_td_occasions, (std::vector<unsigned>{0, 1, 2}));
+}
+
 TEST_F(UplinkProcessorFixture, prach_fail_defer_workflow)
 {
   ul_processor->get_pdu_slot_repository(slot);
@@ -342,10 +434,10 @@ TEST_F(UplinkProcessorFixture, prach_fail_defer_workflow)
   // Stop PRACH executor.
   prach_executor.stop();
 
-  auto prach_buffer_pool = create_spy_prach_buffer_pool();
+  auto prach_buffer_pool = create_spy_prach_buffer_pool(true, 1, 1);
 
   // Request PRACH processing.
-  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), {});
+  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), make_long_prach_context());
 
   // Request processor to stop. There is no pending task, so it should not block.
   ul_processor->stop();
@@ -366,10 +458,10 @@ TEST_F(UplinkProcessorFixture, prach_request_after_stop)
   // Request processor to stop. There is no pending task, so it should not block.
   ul_processor->stop();
 
-  auto prach_buffer_pool = create_spy_prach_buffer_pool();
+  auto prach_buffer_pool = create_spy_prach_buffer_pool(true, 1, 1);
 
   // Request PRACH processing.
-  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), {});
+  ul_processor->get_slot_processor(slot).process_prach(prach_buffer_pool->get(), make_long_prach_context());
 
   // The UL processor must not create an asynchronous task.
   ASSERT_FALSE(prach_executor.run_pending_tasks());
@@ -383,49 +475,6 @@ TEST_F(UplinkProcessorFixture, prach_request_after_stop)
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 }
 
-TEST_F(UplinkProcessorFixture, stop_gives_up_on_a_grid_that_is_still_in_use)
-{
-  // A UL resource grid that is still referenced carries the processor's stop token (the token is handed to
-  // uplink_resource_grid_controller::create_shared_grid and released when the grid leaves its last scope), so a grid
-  // nobody releases is a stop that nobody can finish. Measured 2026-10-16 on a flown leg: the unbounded version of
-  // this wait held the whole gNB shutdown for the full 30-second termination timeout and the process was SIGKILLed
-  // ("只能 kill"). What is asserted here is the contract that replaced it: the wait HAPPENS (the token is honoured),
-  // it is BOUNDED, and giving up also releases the token -- because that token gates the processor's DESTRUCTION
-  // too, and leaving it outstanding would move the same hang a few milliseconds later.
-  shared_resource_grid grid = ul_processor->get_pdu_slot_repository(slot).release();
-
-  std::atomic<bool> stopped{false};
-  const auto        t0 = std::chrono::steady_clock::now();
-  std::thread       stopper([&]() {
-    ul_processor->stop();
-    stopped = true;
-  });
-
-  // It must not return while the grid is alive: that is the reason the token exists.
-  std::this_thread::sleep_for(std::chrono::milliseconds{100});
-  EXPECT_FALSE(stopped) << "the stop must wait for the grid that carries its token";
-
-  // ... but it must return on its own, without anything releasing the grid.
-  for (unsigned i = 0; i != 1000 && !stopped; ++i) {
-    std::this_thread::sleep_for(std::chrono::milliseconds{10});
-  }
-  const auto elapsed = std::chrono::steady_clock::now() - t0;
-  ASSERT_TRUE(stopped) << "the stop never returned: the wait is unbounded again";
-  EXPECT_LT(elapsed, std::chrono::seconds{10}) << "the stop waited for " << std::chrono::duration<double>(elapsed).count() << " s";
-
-  stopper.join();
-
-  // The grid is released BEFORE the processor is destroyed, and that order is not negotiable: a shared grid holds
-  // raw pointers into the processor (its pool interface and its reference counter), so a grid that outlives the
-  // processor releases into freed memory. This test used to destroy the processor with the grid still alive and
-  // passed on macOS; on Ubuntu it SEGFAULTed every time (2026-10-19), which is the same hazard an abnormal shutdown
-  // would meet in the field. The upstream ownership model says the grid does not outlive the processor, so the
-  // test honours it and asserts what it actually needs to: that the stop released its token, which is only
-  // observable as "the destruction that calls the UNBOUNDED stop does not hang".
-  grid    = shared_resource_grid();
-  ul_processor.reset();
-}
-
 TEST_F(UplinkProcessorFixture, pusch_normal_workflow)
 {
   // Get PDU repository, add PDU and release repository. Keep the grid alive until the end of the test.
@@ -433,10 +482,10 @@ TEST_F(UplinkProcessorFixture, pusch_normal_workflow)
   repository->add_pusch_pdu(pusch_pdu);
   shared_resource_grid grid = repository.release();
 
-  unsigned pusch_end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned pusch_end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Notify reception of the previous reception symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pusch_end_symbol_index - 1, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pusch_end_symbol_index - 1, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), pusch_end_symbol_index);
 
   // Check that nothing happened.
@@ -446,7 +495,7 @@ TEST_F(UplinkProcessorFixture, pusch_normal_workflow)
   ASSERT_FALSE(results_notifier.has_pusch_uci_result_been_notified());
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pusch_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pusch_end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), pusch_end_symbol_index + 1);
 
   // Check PUSCH processing has been enqueued and the processor was not called.
@@ -468,11 +517,11 @@ TEST_F(UplinkProcessorFixture, pusch_normal_workflow)
   ASSERT_TRUE(pusch_uci.has_value()) << "PUSCH UCI result must be present";
 
   ASSERT_TRUE(pusch_uci->harq_ack.has_value()) << "HARQ-ACK field must be present";
-  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.pdu.uci.nof_harq_ack)
+  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.ues.front().grant.uci.nof_harq_ack)
       << "HARQ-ACK payload bit count must match";
 
   ASSERT_TRUE(pusch_uci->csi1.has_value()) << "CSI Part 1 field must be present";
-  ASSERT_EQ(pusch_uci->csi1->payload.size(), pusch_pdu.pdu.uci.nof_csi_part1)
+  ASSERT_EQ(pusch_uci->csi1->payload.size(), pusch_pdu.ues.front().grant.uci.nof_csi_part1)
       << "CSI Part 1 payload bit count must match";
 
   ASSERT_TRUE(pusch_uci->csi2.has_value()) << "CSI Part 2 field must be present";
@@ -497,7 +546,7 @@ TEST_F(UplinkProcessorFixture, pucch_normal_workflow)
 
   // The PUCCH Format 0 PDU ends at symbol 0 (start=0, length=1).
   // handle_rx_symbol(0) triggers processing since the end symbol is reached.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, true);
 
   // Check PUCCH processing has been enqueued.
   ASSERT_TRUE(pucch_executor.has_pending_tasks());
@@ -523,7 +572,7 @@ TEST_F(UplinkProcessorFixture, srs_normal_workflow)
   shared_resource_grid grid = repository.release();
 
   // Notify reception of the SRS OFDM symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, true);
 
   // Check SRS processing has been enqueued and the processor was not called.
   ASSERT_TRUE(srs_executor.has_pending_tasks());
@@ -550,7 +599,7 @@ TEST_F(UplinkProcessorFixture, phy_tap_normal_workflow)
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
   // The PUCCH Format 0 PDU ends at symbol 0. Process only that symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_f0_nof_symb - 1, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_f0_nof_symb - 1, true);
 
   // Tap should have been called for symbol 0.
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 1);
@@ -562,7 +611,7 @@ TEST_F(UplinkProcessorFixture, phy_tap_normal_workflow)
 
   // Continue processing the remaining symbols (1..max_nof_symbols-1).
   for (unsigned sym = 1; sym < max_nof_symbols; ++sym) {
-    ul_processor->get_slot_processor(slot).handle_rx_symbol(sym, shared_resource_grid{}, true);
+    ul_processor->get_slot_processor(slot).handle_rx_symbol(sym, true);
     ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), sym + 1);
   }
 
@@ -581,71 +630,17 @@ TEST_F(UplinkProcessorFixture, phy_tap_quiet_workflow)
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
   // Feed one symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index - 1, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index - 1, true);
 
   // Tap should have been called for symbol 0.
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 0);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
   // Notify the last symbol within the slot. Check the processor fed the remaining symbols (1..max_nof_symbols-1).
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, true);
 
   // The quiet grid shall be reported once.
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 1);
-}
-
-// D1 multi-PUSCH (design document 5.9.44 ⑤ step 0): the count that decides whether open item #1 is worth
-// doing has to SEE a two-hop slot. A probe that is added but never fires is the failure mode 5.9.19 and
-// 5.9.44 are both about ("judging a mechanism without confirming the judgement fires"), so this asserts
-// the histogram moves for a slot that really carries two hops AND that it moves the SLOT, not each hop.
-TEST_F(UplinkProcessorFixture, ul_slot_hop_counts_sees_a_two_hop_slot)
-{
-  const ul_slot_hop_counts::counts_t before = ul_slot_hop_counts::counts();
-
-  // Two PUSCH PDUs of the SAME slot, with the same last symbol - the shape a multi-UE or multi-TB slot
-  // has. The repository keys its PUSCH PDUs by end symbol, so both reach process_symbol_pdus() in ONE
-  // call and the slot's hop plan is published with hop_count = 2.
-  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
-  repository->add_pusch_pdu(pusch_pdu);
-  uplink_pdu_slot_repository::pusch_pdu second = pusch_pdu;
-  second.pdu.rnti                               = to_rnti(8324);
-  repository->add_pusch_pdu(second);
-  shared_resource_grid grid = repository.release();
-
-  const unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
-  pusch_executor.run_pending_tasks();
-
-  const ul_slot_hop_counts::counts_t after = ul_slot_hop_counts::counts();
-
-  // ONE more slot with TWO hops ...
-  ASSERT_EQ(after.slots - before.slots, 1U);
-  ASSERT_EQ(after.hops - before.hops, 2U);
-  ASSERT_EQ(after.by_hops[2] - before.by_hops[2], 1U);
-  ASSERT_EQ(after.multi_hop_slots() - before.multi_hop_slots(), 1U);
-  // ... and NOT two slots of one hop, which is what counting `pusch_pdus.size()` per call would say.
-  ASSERT_EQ(after.by_hops[1] - before.by_hops[1], 0U);
-}
-
-// The other half of the same judgement: a single-hop slot must NOT be counted as multi-hop. Without this
-// the test above passes for a probe that reports every slot as two hops.
-TEST_F(UplinkProcessorFixture, ul_slot_hop_counts_keeps_a_one_hop_slot_at_one)
-{
-  const ul_slot_hop_counts::counts_t before = ul_slot_hop_counts::counts();
-
-  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
-  repository->add_pusch_pdu(pusch_pdu);
-  shared_resource_grid grid = repository.release();
-
-  const unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
-  pusch_executor.run_pending_tasks();
-
-  const ul_slot_hop_counts::counts_t after = ul_slot_hop_counts::counts();
-  ASSERT_EQ(after.slots - before.slots, 1U);
-  ASSERT_EQ(after.hops - before.hops, 1U);
-  ASSERT_EQ(after.by_hops[1] - before.by_hops[1], 1U);
-  ASSERT_EQ(after.multi_hop_slots() - before.multi_hop_slots(), 0U);
 }
 
 TEST_F(UplinkProcessorFixture, rx_symbol_bad_order)
@@ -655,13 +650,13 @@ TEST_F(UplinkProcessorFixture, rx_symbol_bad_order)
   repository->add_pusch_pdu(pusch_pdu);
   shared_resource_grid grid = repository.release();
 
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Notify reception of the previous reception symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index - 1, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index - 1, true);
 
   // Notify reception of the symbol before the previous.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index - 2, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index - 2, true);
 
   // Check that nothing happened.
   ASSERT_FALSE(pusch_executor.has_pending_tasks());
@@ -670,7 +665,7 @@ TEST_F(UplinkProcessorFixture, rx_symbol_bad_order)
   ASSERT_FALSE(results_notifier.has_pusch_uci_result_been_notified());
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
@@ -696,10 +691,10 @@ TEST_F(UplinkProcessorFixture, pusch_wrong_slot)
   repository->add_pusch_pdu(pusch_pdu);
   shared_resource_grid grid = repository.release();
 
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Notify reception of receive symbol for the wrong slot.
-  ul_processor->get_slot_processor(slot - 1).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot - 1).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 0);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 1);
 
@@ -710,7 +705,7 @@ TEST_F(UplinkProcessorFixture, pusch_wrong_slot)
   ASSERT_FALSE(results_notifier.has_pusch_uci_result_been_notified());
 
   // Notify reception of receive symbol for the right slot.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 1);
 
@@ -733,17 +728,17 @@ TEST_F(UplinkProcessorFixture, pusch_exceed_tb_size)
 {
   // Create PDU with a larger TB than the one the pool contains.
   uplink_pdu_slot_repository::pusch_pdu pusch_pdu_large = pusch_pdu;
-  pusch_pdu_large.tb_size                               = units::bytes(2 * max_nof_layers * 156 * max_nof_prb);
+  pusch_pdu_large.ues.front().tb_size                   = units::bytes(2 * max_nof_layers * 156 * max_nof_prb);
 
   // Get PDU repository, add PDU and release repository. Keep the grid alive until the end of the test.
-  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(pusch_pdu_large.pdu.slot);
+  unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(pusch_pdu_large.common.slot);
   repository->add_pusch_pdu(pusch_pdu_large);
   shared_resource_grid grid = repository.release();
 
-  unsigned end_symbol_index = pusch_pdu_large.pdu.start_symbol_index + pusch_pdu_large.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu_large.common.start_symbol_index + pusch_pdu_large.common.nof_symbols - 1;
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(pusch_pdu_large.pdu.slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(pusch_pdu_large.common.slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
@@ -763,13 +758,13 @@ TEST_F(UplinkProcessorFixture, pusch_locked_rx_buffer)
   repository->add_pusch_pdu(pusch_pdu);
   shared_resource_grid grid = repository.release();
 
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Lock buffer pool to ensure it fails to retrieve a buffer.
   ASSERT_TRUE(buffer_pool_spy.try_lock());
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 
@@ -799,10 +794,10 @@ TEST_F(UplinkProcessorFixture, pdu_fail_defer_workflow)
   pusch_executor.stop();
   srs_executor.stop();
 
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
 
   // PHY tap should be called as normal.
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
@@ -819,6 +814,7 @@ TEST_F(UplinkProcessorFixture, pdu_fail_defer_workflow)
 
   // Validate notifiers.
   ASSERT_EQ(results_notifier.get_nof_pucch_results(), 5);
+  assert_discarded_pucch_results(results_notifier.get_pucch_results());
   ASSERT_TRUE(results_notifier.has_pusch_data_result_been_notified());
   ASSERT_TRUE(results_notifier.has_pusch_uci_result_been_notified());
   ASSERT_FALSE(results_notifier.has_srs_result_been_notified());
@@ -842,7 +838,7 @@ TEST_F(UplinkProcessorFixture, discard_slot_before_first_rx)
   // Discard twice from and release grid from different threads.
   std::thread discard_slot_thread  = std::thread([&slot_processor]() {
     slot_processor.discard_slot();
-    slot_processor.handle_rx_symbol(max_nof_symbols - 1, shared_resource_grid{}, true);
+    slot_processor.handle_rx_symbol(max_nof_symbols - 1, true);
   });
   std::thread discard_slot_thread2 = std::thread([&slot_processor]() { slot_processor.discard_slot(); });
   std::thread release_grid_thread  = std::thread([grid_ = std::move(grid)]() {});
@@ -868,13 +864,14 @@ TEST_F(UplinkProcessorFixture, discard_slot_before_first_rx)
   const auto& pusch_uci = results_notifier.get_last_pusch_uci_result();
   ASSERT_TRUE(pusch_uci.has_value());
   ASSERT_TRUE(pusch_uci->harq_ack.has_value());
-  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.pdu.uci.nof_harq_ack);
+  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.ues.front().grant.uci.nof_harq_ack);
   ASSERT_EQ(pusch_uci->harq_ack->status, uci_status::unknown);
   ASSERT_FALSE(pusch_uci->csi1.has_value());
   ASSERT_FALSE(pusch_uci->csi2.has_value());
 
   // Validate PUCCH results.
   ASSERT_EQ(results_notifier.get_nof_pucch_results(), 5);
+  assert_discarded_pucch_results(results_notifier.get_pucch_results());
 
   // Assert tap handles were not invoked.
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 0);
@@ -918,17 +915,21 @@ TEST_F(UplinkProcessorFixture, invalid_first_symbol)
 
   // Notify an invalid symbol.
   uplink_slot_processor& slot_processor = ul_processor->get_slot_processor(slot);
-  slot_processor.handle_rx_symbol(0, shared_resource_grid{}, false);
+  slot_processor.handle_rx_symbol(0, false);
 
   // Assert PUSCH PDU was discarded.
   ASSERT_TRUE(results_notifier.has_pusch_data_result_been_notified());
   const auto& pusch_uci = results_notifier.get_last_pusch_uci_result();
   ASSERT_TRUE(pusch_uci.has_value());
   ASSERT_TRUE(pusch_uci->harq_ack.has_value());
-  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.pdu.uci.nof_harq_ack);
+  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.ues.front().grant.uci.nof_harq_ack);
   ASSERT_EQ(pusch_uci->harq_ack->status, uci_status::unknown);
   ASSERT_FALSE(pusch_uci->csi1.has_value());
   ASSERT_FALSE(pusch_uci->csi2.has_value());
+
+  // Assert PUCCH PDUs were discarded.
+  ASSERT_EQ(results_notifier.get_nof_pucch_results(), 5);
+  assert_discarded_pucch_results(results_notifier.get_pucch_results());
 
   // The uplink processor shall be available again.
   ASSERT_TRUE(ul_processor->get_pdu_slot_repository(slot + 1).is_valid());
@@ -946,18 +947,18 @@ TEST_F(UplinkProcessorFixture, invalid_middle_symbol_with_pusch)
   unsigned               nof_valid_symbols = 3;
   uplink_slot_processor& slot_processor    = ul_processor->get_slot_processor(slot);
   for (unsigned i_symbol = 0; i_symbol != nof_valid_symbols; ++i_symbol) {
-    slot_processor.handle_rx_symbol(i_symbol, shared_resource_grid{}, true);
+    slot_processor.handle_rx_symbol(i_symbol, true);
   }
 
   // Notify an invalid symbol.
-  slot_processor.handle_rx_symbol(nof_valid_symbols, shared_resource_grid{}, false);
+  slot_processor.handle_rx_symbol(nof_valid_symbols, false);
 
   // Assert PUSCH PDU was discarded.
   ASSERT_TRUE(results_notifier.has_pusch_data_result_been_notified());
   const auto& pusch_uci = results_notifier.get_last_pusch_uci_result();
   ASSERT_TRUE(pusch_uci.has_value());
   ASSERT_TRUE(pusch_uci->harq_ack.has_value());
-  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.pdu.uci.nof_harq_ack);
+  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.ues.front().grant.uci.nof_harq_ack);
   ASSERT_EQ(pusch_uci->harq_ack->status, uci_status::unknown);
   ASSERT_FALSE(pusch_uci->csi1.has_value());
   ASSERT_FALSE(pusch_uci->csi2.has_value());
@@ -965,7 +966,7 @@ TEST_F(UplinkProcessorFixture, invalid_middle_symbol_with_pusch)
   // Clear notifier, complete symbol reception for the entire slot. No new notification should be reported.
   results_notifier.clear();
   for (unsigned i_symbol = nof_valid_symbols; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
-    slot_processor.handle_rx_symbol(i_symbol, shared_resource_grid{}, true);
+    slot_processor.handle_rx_symbol(i_symbol, true);
   }
   ASSERT_FALSE(results_notifier.has_pusch_data_result_been_notified());
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), nof_valid_symbols);
@@ -987,19 +988,19 @@ TEST_F(UplinkProcessorFixture, invalid_middle_symbol_with_pucch_f0)
   unsigned               nof_valid_symbols = slot_end_symbol_index - 1;
   uplink_slot_processor& slot_processor    = ul_processor->get_slot_processor(slot);
   for (unsigned i_symbol = 0; i_symbol != nof_valid_symbols; ++i_symbol) {
-    slot_processor.handle_rx_symbol(i_symbol, shared_resource_grid{}, true);
+    slot_processor.handle_rx_symbol(i_symbol, true);
   }
 
   // Process PUCCH requests that fall within the valid OFDM symbols.
   ASSERT_TRUE(pucch_executor.run_pending_tasks());
 
   // Notify an invalid symbol.
-  slot_processor.handle_rx_symbol(nof_valid_symbols, shared_resource_grid{}, false);
+  slot_processor.handle_rx_symbol(nof_valid_symbols, false);
 
   // Clear notifier, complete symbol reception for the entire slot. No new notification should be reported.
   results_notifier.clear();
   for (unsigned i_symbol = nof_valid_symbols; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
-    slot_processor.handle_rx_symbol(i_symbol, shared_resource_grid{}, true);
+    slot_processor.handle_rx_symbol(i_symbol, true);
   }
   ASSERT_FALSE(results_notifier.has_pusch_data_result_been_notified());
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), nof_valid_symbols);
@@ -1014,7 +1015,7 @@ TEST_F(UplinkProcessorFixture, discard_invalid_symbol_twice)
   // The PUCCH PDU ends at the first symbol of the slot and the PUSCH PDU ends later. Two invalid OFDM symbols must fit
   // in between.
   static constexpr unsigned pucch_end_symbol_index = 0;
-  const unsigned            pusch_end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  const unsigned pusch_end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
   ASSERT_GT(pusch_end_symbol_index, pucch_end_symbol_index + 2);
 
   // Get PDU repository, add PDUs and release repository. Keep the grid alive until the end of the test.
@@ -1028,26 +1029,26 @@ TEST_F(UplinkProcessorFixture, discard_invalid_symbol_twice)
   shared_resource_grid grid = repository.release();
 
   // Notify the PUCCH last OFDM symbol as valid. It enqueues the PUCCH processing task.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index, true);
 
   // The PUCCH task is left enqueued: the PUCCH PDU remains in execution and keeps the processor out of idle.
   ASSERT_TRUE(pucch_executor.has_pending_tasks());
   ASSERT_FALSE(results_notifier.has_pucch_result_been_notified());
 
   // Notify an invalid OFDM symbol. It discards the PUSCH PDU, which has not been processed yet.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index + 1, shared_resource_grid{}, false);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index + 1, false);
   EXPECT_EQ(results_notifier.get_nof_pusch_data_results(), 1);
   EXPECT_EQ(results_notifier.get_nof_pucch_results(), 4);
 
   // Notify a second invalid OFDM symbol for the same slot. The PUSCH PDU has already been discarded, so it must not be
   // discarded again.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index + 2, shared_resource_grid{}, false);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(pucch_end_symbol_index + 2, false);
   EXPECT_EQ(results_notifier.get_nof_pusch_data_results(), 1);
   EXPECT_EQ(results_notifier.get_nof_pucch_results(), 4);
 
   // Advance to the last OFDM symbol as valid. The all PDUs have already been discarded, so it must not be discarded
   // again.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(slot_end_symbol_index, true);
   EXPECT_EQ(results_notifier.get_nof_pusch_data_results(), 1);
   EXPECT_EQ(results_notifier.get_nof_pucch_results(), 4);
 
@@ -1056,7 +1057,7 @@ TEST_F(UplinkProcessorFixture, discard_invalid_symbol_twice)
   const auto& pusch_uci = results_notifier.get_last_pusch_uci_result();
   ASSERT_TRUE(pusch_uci.has_value());
   ASSERT_TRUE(pusch_uci->harq_ack.has_value());
-  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.pdu.uci.nof_harq_ack);
+  ASSERT_EQ(pusch_uci->harq_ack->payload.size(), pusch_pdu.ues.front().grant.uci.nof_harq_ack);
   ASSERT_EQ(pusch_uci->harq_ack->status, uci_status::unknown);
   ASSERT_FALSE(pusch_uci->csi1.has_value());
   ASSERT_FALSE(pusch_uci->csi2.has_value());
@@ -1090,7 +1091,7 @@ TEST_F(UplinkProcessorFixture, pusch_execute_after_stop)
     repository->add_pusch_pdu(pusch_pdu);
   }
 
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Get processor before stopping. Otherwise, the processor will not be available.
   uplink_slot_processor& processor = ul_processor->get_slot_processor(slot);
@@ -1099,7 +1100,7 @@ TEST_F(UplinkProcessorFixture, pusch_execute_after_stop)
   ul_processor->stop();
 
   // Notify reception of receive symbol.
-  processor.handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  processor.handle_rx_symbol(end_symbol_index, true);
 
   // Check PUSCH processing has been enqueued and the processor was not called.
   ASSERT_FALSE(pusch_executor.has_pending_tasks());
@@ -1159,7 +1160,7 @@ TEST_F(UplinkProcessorFixture, reserve_slot_twice_with_request)
 
 TEST_F(UplinkProcessorFixture, reserve_slot_twice_pending_exec)
 {
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
 
   // Get PDU repository, add PDU and release repository. Keep the grid alive until the end of the test.
   unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
@@ -1167,7 +1168,7 @@ TEST_F(UplinkProcessorFixture, reserve_slot_twice_pending_exec)
   shared_resource_grid grid = repository.release();
 
   // Notify reception of receive symbol and release grid.
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
   grid.release();
@@ -1205,8 +1206,8 @@ TEST_F(UplinkProcessorFixture, reserve_slot_twice_no_request_grid_alive)
   ASSERT_FALSE(repository.is_valid());
 
   // Notify reception of a receiving symbol - an asynchronous task is not expected (because there are no request).
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 0);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 1);
   ASSERT_FALSE(pusch_executor.has_pending_tasks());
@@ -1261,8 +1262,8 @@ TEST_F(UplinkProcessorFixture, stop_while_pending_task)
   shared_resource_grid grid = repository.release();
 
   // Notify reception of receive symbol - an asynchronous task is expected.
-  unsigned end_symbol_index = pusch_pdu.pdu.start_symbol_index + pusch_pdu.pdu.nof_symbols - 1;
-  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  unsigned end_symbol_index = pusch_pdu.common.start_symbol_index + pusch_pdu.common.nof_symbols - 1;
+  ul_processor->get_slot_processor(slot).handle_rx_symbol(end_symbol_index, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
   ASSERT_TRUE(pusch_executor.has_pending_tasks());
@@ -1332,6 +1333,63 @@ TEST_F(UplinkProcessorFixture, pusch_discard_after_stop)
   // Assert tap handles were not invoked.
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), 0);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
+}
+
+TEST_F(UplinkProcessorFixture, pucch_discard_after_stop)
+{
+  // Add PDUs to the repository.
+  {
+    unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
+    repository->add_pucch_pdu(pucch_f0_pdu);
+    repository->add_pucch_pdu(pucch_f1_pdu);
+    repository->add_pucch_pdu(pucch_f2_pdu);
+    repository->add_pucch_pdu(pucch_f3_pdu);
+    repository->add_pucch_pdu(pucch_f4_pdu);
+  }
+
+  uplink_slot_processor& slot_processor = ul_processor->get_slot_processor(slot);
+
+  // Stop.
+  ul_processor->stop();
+
+  // Receive the last symbol of the slot.
+  slot_processor.handle_rx_symbol(slot_end_symbol_index, true);
+
+  // Assert no PUCCH was processed and all were reported as discarded.
+  ASSERT_FALSE(pucch_executor.has_pending_tasks());
+  ASSERT_FALSE(pucch_spy->has_format0_been_called());
+  ASSERT_FALSE(pucch_spy->has_format1_been_called());
+  ASSERT_FALSE(pucch_spy->has_format2_been_called());
+  ASSERT_FALSE(pucch_spy->has_format3_been_called());
+  ASSERT_FALSE(pucch_spy->has_format4_been_called());
+  ASSERT_EQ(results_notifier.get_nof_pucch_results(), 5);
+  assert_discarded_pucch_results(results_notifier.get_pucch_results());
+}
+
+TEST_F(UplinkProcessorFixture, pucch_discard_without_harq_ack)
+{
+  // PUCCH Format 2 carrying SR and CSI Part 1 only.
+  uplink_pdu_slot_repository::pucch_pdu pdu                                 = pucch_f2_pdu;
+  std::get<pucch_processor::format2_configuration>(pdu.config).nof_harq_ack = 0;
+
+  // Add PDU to the repository.
+  {
+    unique_uplink_pdu_slot_repository repository = ul_processor->get_pdu_slot_repository(slot);
+    repository->add_pucch_pdu(pdu);
+  }
+
+  // Discard the slot.
+  ul_processor->get_slot_processor(slot).discard_slot();
+
+  // Assert the PUCCH was reported as discarded with the SR and CSI Part 1 fields.
+  ASSERT_FALSE(pucch_spy->has_format2_been_called());
+  ASSERT_EQ(results_notifier.get_nof_pucch_results(), 1);
+  const pucch_uci_message& message = results_notifier.get_pucch_results().front().processor_result.message;
+  ASSERT_EQ(message.get_status(), uci_status::invalid);
+  ASSERT_EQ(message.get_expected_nof_sr_bits(), pucch_f2_f3_f4_nof_sr);
+  ASSERT_EQ(message.get_expected_nof_harq_ack_bits(), 0);
+  ASSERT_EQ(message.get_expected_nof_csi_part1_bits(), pucch_f2_f3_f4_nof_csi_part1);
+  ASSERT_EQ(message.get_expected_nof_csi_part2_bits(), 0);
 }
 
 TEST_F(UplinkProcessorFixture, simultaneous_pusch_discard_and_stop)

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_session_zmq_impl.h"
@@ -31,6 +32,17 @@ radio_session_zmq_impl::radio_session_zmq_impl(const radio_configuration::radio&
     return;
   }
 
+  // Select whether the transmit and receive sockets bind or connect from the device arguments.
+  expected<radio_zmq_connection_mode, std::string> tx_connection = parse_radio_zmq_tx_connection(config.args);
+  expected<radio_zmq_connection_mode, std::string> rx_connection = parse_radio_zmq_rx_connection(config.args);
+  if (!tx_connection.has_value() || !rx_connection.has_value()) {
+    const std::string& error = tx_connection.has_value() ? rx_connection.error() : tx_connection.error();
+    // A session created without the configuration validator only reports that it failed, so print the reason too.
+    fmt::println("{}", error);
+    logger.error("{}", error);
+    return;
+  }
+
   unsigned nof_streams = config.tx_streams.size();
 
   // Debug log level is only available if verbose keyword is in the device arguments.
@@ -50,6 +62,7 @@ radio_session_zmq_impl::radio_session_zmq_impl(const radio_configuration::radio&
     // Prepare transmit stream configuration.
     radio_zmq_tx_stream::stream_description tx_stream_config = {
         .socket_type = ZMQ_REP,
+        .connection  = *tx_connection,
         .address =
             [&tx_radio_stream_config]() {
               std::vector<std::string> address;
@@ -71,6 +84,7 @@ radio_session_zmq_impl::radio_session_zmq_impl(const radio_configuration::radio&
     // Prepare receive stream configuration.
     radio_zmq_rx_stream::stream_description rx_stream_config = {
         .socket_type = ZMQ_REQ,
+        .connection  = *rx_connection,
         .address =
             [&rx_radio_stream_config]() {
               std::vector<std::string> address;
@@ -183,14 +197,4 @@ void radio_session_zmq_impl::start(baseband_gateway_timestamp start_time)
 baseband_gateway_timestamp radio_session_zmq_impl::read_current_time()
 {
   return 0;
-}
-
-bool radio_session_zmq_impl::set_tx_freq(unsigned stream_id, double center_freq_Hz)
-{
-  return false;
-}
-
-bool radio_session_zmq_impl::set_rx_freq(unsigned stream_id, double center_freq_Hz)
-{
-  return false;
 }

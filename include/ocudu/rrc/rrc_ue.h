@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,8 @@
 #include "ocudu/adt/span.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/cu_cp/cu_cp_ue_messages.h"
+#include "ocudu/ran/amf_selection_request.h"
+#include "ocudu/ran/cause/common.h"
 #include "ocudu/ran/cause/ngap_cause.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/ran/cu_cp_ue_context_release.h"
@@ -22,7 +25,9 @@
 #include "ocudu/rrc/rrc_ue_config.h"
 #include "ocudu/security/security.h"
 #include "ocudu/support/async/async_task.h"
+#include "ocudu/support/async/protocol_transaction_manager.h"
 #include <chrono>
+#include <optional>
 #include <variant>
 
 namespace asn1::rrc_nr {
@@ -89,7 +94,9 @@ public:
   virtual byte_buffer get_packed_ue_radio_access_cap_info() const = 0;
 
   /// \brief Get the packed Handover Preparation Message.
-  virtual byte_buffer get_packed_handover_preparation_message() = 0;
+  /// \param[in] master_cell_group The cellGroupConfig of the UE at the source DU. If empty, the AS-Config contains no
+  /// masterCellGroup.
+  virtual byte_buffer get_packed_handover_preparation_message(const byte_buffer& master_cell_group) = 0;
 };
 
 /// Interface to notify F1AP about a new SRB PDU.
@@ -182,6 +189,10 @@ public:
   /// Resume and re-establishment activate security without a Security Mode Command, so this is what tells the RRC UE
   /// that anything gated on AS security may now run.
   virtual void on_as_security_activated() = 0;
+
+  /// \brief Send a NAS PDU from the UE to the AMF.
+  /// \param[in] nas_pdu The NAS PDU.
+  virtual void on_ul_nas_pdu(byte_buffer nas_pdu) = 0;
 };
 
 /// Interface to notify about NGAP messages.
@@ -220,6 +231,14 @@ struct rrc_ue_release_context {
 struct rrc_ue_handover_reconfiguration_context {
   unsigned    transaction_id;
   byte_buffer rrc_ue_handover_reconfiguration_pdu;
+};
+
+/// RRC Reconfiguration a source UE has to receive for an inter-CU handover, taken from the target's HandoverCommand.
+struct rrc_ue_handover_command_context {
+  /// Packed RRC Reconfiguration to send to the UE. Empty if the HandoverCommand is invalid.
+  byte_buffer rrc_reconfig_pdu;
+  /// T304 of the reconfigurationWithSync, if the RRC Reconfiguration carries one.
+  std::optional<std::chrono::milliseconds> t304;
 };
 
 struct rrc_ue_cond_reconfiguration_context {
@@ -278,8 +297,9 @@ public:
 
   /// \brief Handle an RRC Reconfiguration Request.
   /// \param[in] msg The new RRC Reconfiguration Request.
-  /// \returns The result of the rrc reconfiguration.
-  virtual async_task<bool> handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg) = 0;
+  /// \returns The outcome of the RRC Reconfiguration.
+  virtual async_task<rrc_procedure_outcome>
+  handle_rrc_reconfiguration_request(const rrc_reconfiguration_procedure_request& msg) = 0;
 
   /// \brief Get the RRC Reconfiguration context for a handover.
   /// \param[in] msg The new RRC Reconfiguration Request.
@@ -294,13 +314,17 @@ public:
   get_rrc_ue_cond_reconfiguration_context(const rrc_reconfiguration_procedure_request& request) = 0;
 
   /// \brief Await a RRC Reconfiguration Complete for a handover.
+  ///
+  /// A UE that is not in connected state enters connected state on reception and counts as a new RRC connection.
   /// \param[in] transaction_id The transaction ID of the RRC Reconfiguration Complete.
   /// \param[in] timeout_ms The timeout for the RRC Reconfiguration Complete.
   /// \param[in] release_on_failure If true, trigger a UE release when the transaction fails.
-  /// \returns True if the RRC Reconfiguration Complete was received, false otherwise.
-  virtual async_task<bool> handle_handover_reconfiguration_complete_expected(uint8_t                   transaction_id,
-                                                                             std::chrono::milliseconds timeout_ms,
-                                                                             bool release_on_failure = true) = 0;
+  /// \returns Success if the RRC Reconfiguration Complete was received, the failure cause otherwise. Another message
+  /// with the transaction ID gives protocol_transaction_failure::abnormal.
+  virtual async_task<error_type<protocol_transaction_failure>>
+  handle_handover_reconfiguration_complete_expected(uint8_t                   transaction_id,
+                                                    std::chrono::milliseconds timeout_ms,
+                                                    bool                      release_on_failure = true) = 0;
 
   /// \brief Store UE capabilities received from the NGAP.
   /// \param[in] ue_capabilities The UE capabilities.
@@ -323,10 +347,10 @@ public:
   /// release context, see section 5.3.15 in TS 38.331. Otherwise, a RrcRelease message is contained in the release
   /// context.
   virtual rrc_ue_release_context
-  get_rrc_ue_release_context(bool                                          requires_rrc_msg,
-                             std::optional<std::chrono::seconds>           release_wait_time  = std::nullopt,
-                             std::optional<rrc_inactivity_context>         inactivity_context = std::nullopt,
-                             std::optional<cu_cp_release_redirect_nr_info> redirect_nr_info   = std::nullopt) = 0;
+  get_rrc_ue_release_context(bool                                       requires_rrc_msg,
+                             std::optional<std::chrono::seconds>        release_wait_time  = std::nullopt,
+                             std::optional<rrc_inactivity_context>      inactivity_context = std::nullopt,
+                             std::optional<cu_cp_release_redirect_info> redirect_info      = std::nullopt) = 0;
 
   /// \brief Retrieve RRC context of a UE to perform mobility (handover, reestablishment).
   /// \return Transfer context including UP context, security, SRBs, HO preparation, etc.
@@ -359,13 +383,17 @@ public:
   /// \brief Get the measurement config currently stored for the UE, if any.
   virtual std::optional<rrc_meas_cfg> get_meas_config() = 0;
 
+  /// \brief Get the packed LocationMeasurementInfo of the ongoing location measurements of the UE (TS 38.331 section
+  /// 5.5.6), if any.
+  virtual std::optional<byte_buffer> get_packed_location_meas_info() const = 0;
+
   /// \brief Get the serving cell measurement object for the current serving cell of the UE.
   virtual std::optional<uint8_t> get_serving_cell_mo() = 0;
 
   /// \brief Handle the handover command RRC PDU.
   /// \param[in] cmd The handover command RRC PDU.
-  /// \returns The handover RRC Reconfiguration PDU. If the handover command is invalid, the PDU is empty.
-  virtual byte_buffer handle_rrc_handover_command(byte_buffer cmd) = 0;
+  /// \returns The handover RRC Reconfiguration PDU and its T304. If the handover command is invalid, the PDU is empty.
+  virtual rrc_ue_handover_command_context handle_rrc_handover_command(byte_buffer cmd) = 0;
 
   /// \brief Handle the handover preparation info RRC PDU.
   /// \param[in] pdu The handover preparation info RRC PDU.
@@ -379,7 +407,9 @@ public:
                                                unsigned                                     transaction_id) = 0;
 
   /// \brief Get the packed RRC Handover Preparation Message.
-  virtual byte_buffer get_packed_handover_preparation_message() = 0;
+  /// \param[in] master_cell_group The cellGroupConfig of the UE at the source DU. If empty, the AS-Config contains no
+  /// masterCellGroup.
+  virtual byte_buffer get_packed_handover_preparation_message(const byte_buffer& master_cell_group) = 0;
 
   /// \brief Instruct the RRC UE to create a new SRB. It creates all
   /// required intermediate objects (e.g. PDCP) and connects them with one another.
@@ -401,7 +431,8 @@ public:
   virtual void cancel_handover_reconfiguration_transaction(uint8_t transaction_id) = 0;
 
   /// \brief Cancel all ongoing transactions.
-  virtual void cancel_all_transactions() = 0;
+  /// \param[in] cause Reason recorded for the cancellation. Defaults to \c cancel when no input is given.
+  virtual void cancel_all_transactions(protocol_transaction_failure cause = protocol_transaction_failure::cancel) = 0;
 };
 
 class rrc_ue_cu_cp_ue_notifier
@@ -414,6 +445,9 @@ public:
 
   /// \brief Get the task executor for the UE.
   virtual task_executor& get_executor() = 0;
+
+  /// \brief Get the PLMN identity of the UE, for the User Location Information of the UE-associated NGAP messages.
+  virtual plmn_identity get_plmn() const = 0;
 
   /// \brief Schedule an async task for the UE.
   virtual bool schedule_async_task(async_task<void> task) = 0;
@@ -454,6 +488,11 @@ struct rrc_ue_reestablishment_context_response {
   up_context                                     up_ctx;
   bool                                           old_ue_fully_attached   = false;
   bool                                           reestablishment_ongoing = false;
+  /// Packed LocationMeasurementInfo of the ongoing location measurements of the UE (TS 38.331 section 5.5.6).
+  std::optional<byte_buffer> location_meas_info;
+  /// Measurement configuration of the old UE, which the UE keeps across the reestablishment except for the measIds
+  /// of conditional triggers (TS 38.331 section 5.3.7.3).
+  std::optional<rrc_meas_cfg> meas_cfg;
 };
 
 /// \brief Identity of a UE that reestablished at this node, as it appeared in the RRCReestablishmentRequest. The peer
@@ -516,20 +555,22 @@ public:
   virtual ~rrc_ue_context_update_notifier() = default;
 
   /// \brief Notifies that a new RRC UE needs to be setup.
+  /// \param[in] establishment_cause The establishment cause of the RRC Setup Request.
   /// \return True if the UE is accepted.
-  virtual bool on_ue_setup_request() = 0;
+  virtual bool on_ue_setup_request(establishment_cause_t establishment_cause) = 0;
 
   /// \brief Notifies that the RRC UE setup complete is received.
-  /// \param[in] plmn The selected PLMN of the UE.
+  /// \param[in] request The selected PLMN of the UE and the identities that the AMF selection uses.
   /// \return True if the UE setup complete is accepted.
-  virtual bool on_ue_setup_complete_received(const plmn_identity& plmn) = 0;
+  virtual bool on_ue_setup_complete_received(const amf_selection_request& request) = 0;
 
   /// \brief Notify about the reception of an RRC Reestablishment Request.
   /// \param[in] old_pci The old PCI contained in the RRC Reestablishment Request.
   /// \param[in] old_c_rnti The old C-RNTI contained in the RRC Reestablishment Request.
-  /// \param[in] ue_index The new UE index of the UE that sent the Reestablishment Request.
+  /// \param[in] reest_cause The reestablishment cause contained in the RRC Reestablishment Request.
   /// \returns The RRC Reestablishment UE context for the old UE.
-  virtual rrc_ue_reestablishment_context_response on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti) = 0;
+  virtual rrc_ue_reestablishment_context_response
+  on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti, reest_cause_t reest_cause) = 0;
 
   /// \brief Notify the CU-CP to retrieve the UE context from the peer NG-RAN node that still holds it, over Xn
   /// (TS 38.423 section 8.2.4). Used when no local UE context matches the reestablishment identity, but a peer serves
@@ -540,7 +581,7 @@ public:
   on_ue_context_retrieval_required(const rrc_ue_context_retrieval_request& request) = 0;
 
   /// \brief Notify about a required reestablishment context modification.
-  virtual async_task<bool> on_rrc_reestablishment_context_modification_required() = 0;
+  virtual async_task<rrc_procedure_outcome> on_rrc_reestablishment_context_modification_required() = 0;
 
   /// \brief Notify that a UE whose context was retrieved from a peer has confirmed Msg4, so the user plane can be
   /// moved to this node and the context released at the peer.
@@ -563,13 +604,25 @@ public:
   /// \param[in] request The release request.
   virtual async_task<void> on_ue_release_required(const cu_cp_ue_context_release_request& request) = 0;
 
-  /// \brief Notify the CU-CP to setup an UP context.
-  /// \param[in] ctxt The UP context to setup.
-  virtual void on_up_context_setup_required(const up_context& ctxt) = 0;
+  /// \brief Checks whether an imported UP context is compatible without changing the UE state.
+  /// \param[in] ctxt The UP context to validate.
+  /// \param[in] capabilities The decoded capabilities of the UE.
+  /// \return True if the context satisfies the configured limits and UE capabilities.
+  virtual bool on_up_context_validation_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) = 0;
+
+  /// \brief Sets up an imported UP context if it satisfies the configured limits and UE capabilities.
+  /// \param[in] ctxt The UP context to set up.
+  /// \param[in] capabilities The decoded capabilities of the UE.
+  /// \return True on success; false leaves the existing UP context unchanged.
+  virtual bool on_up_context_setup_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) = 0;
 
   /// \brief Notifies the CU-CP that the location the UE reports has changed, so that a Location Report is sent when
   /// the AMF configured location reporting.
   virtual void on_ue_location_update() = 0;
+
+  /// \brief Notifies the CU-CP that the UE starts or stops location measurements that need measurement gaps (TS 38.331
+  /// section 5.5.6).
+  virtual void on_location_measurement_indication() = 0;
 
   /// \brief Get the UP context of the UE.
   /// \returns The UP context of the UE.
@@ -639,6 +692,9 @@ class rrc_ue_capability_handler
 public:
   virtual ~rrc_ue_capability_handler() = default;
 
+  /// Returns the decoded UE capabilities.
+  virtual const rrc_ue_capabilities_t& get_capabilities() const = 0;
+
   /// \brief Check if RRC Inactive is supported by the UE.
   virtual bool is_rrc_inactive_supported() const = 0;
 
@@ -656,6 +712,9 @@ public:
 
   /// \brief Check if time-based CHO (Rel-17) is supported by the UE.
   virtual bool is_conditional_handover_time_based_supported() const = 0;
+
+  /// \brief Check if the UE supports the given E-UTRA band.
+  virtual bool is_eutra_band_supported(uint16_t band) const = 0;
 };
 
 class rrc_ue_event_notifier
@@ -666,25 +725,26 @@ public:
   /// \brief Notify the RRC DU about a new RRC connection.
   virtual void on_new_rrc_connection() = 0;
 
-  /// \brief Notify the RRC DU about a new RRC connection establishment attempt.
-  /// \param[in] cause The establishment cause of the RRC connection.
-  virtual void on_attempted_rrc_connection_establishment(establishment_cause_t cause) = 0;
-
   /// \brief Notify the RRC DU about a successful RRC connection establishment.
   /// \param[in] cause The establishment cause of the RRC connection.
-  virtual void on_successful_rrc_connection_establishment(establishment_cause_t cause) = 0;
+  /// \param[in] setup_time The time from the reception of the RRCSetupRequest to the reception of the RRCSetupComplete.
+  virtual void on_successful_rrc_connection_establishment(establishment_cause_t     cause,
+                                                          std::chrono::milliseconds setup_time) = 0;
 
   /// \brief Notify the RRC DU about a failed RRC connection establishment.
   virtual void on_failed_rrc_connection_establishment(establishment_fail_cause_t cause) = 0;
 
-  /// \brief Notify the RRC DU about the attempted RRC connection re-establishment.
-  virtual void on_attempted_rrc_connection_reestablishment() = 0;
+  /// \brief Notify the RRC DU about an idle-state RRCRelease sent to the UE without a suspend configuration.
+  virtual void on_idle_state_rrc_release_without_suspend_config() = 0;
 
   /// \brief Notify the RRC DU about the successful RRC connection re-establishment.
   virtual void on_successful_rrc_connection_reestablishment() = 0;
 
   /// \brief Notify the RRC DU about the successful RRC connection re-establishment fallback.
   virtual void on_successful_rrc_connection_reestablishment_fallback() = 0;
+
+  /// \brief Notify the RRC DU about the RRC connection re-establishment attempt that falls back to RRC Setup.
+  virtual void on_attempted_rrc_connection_reestablishment_followed_by_rrc_setup() = 0;
 
   /// \brief Notify the RRC DU about the successful RRC connection resume.
   virtual void on_successful_rrc_connection_resume(resume_cause_t cause) = 0;
@@ -697,6 +757,9 @@ public:
 
   /// \brief Notify the RRC DU about the attempted RRC connection resume followed by RRC setup.
   virtual void on_attempted_rrc_connection_resume_followed_by_rrc_setup(resume_cause_t cause) = 0;
+
+  /// \brief Notify the RRC DU about an RRC release with redirection for the EPS fallback.
+  virtual void on_eps_fallback_redirection() = 0;
 };
 
 /// Result of a PDCP TX (encryption) operation on an RRC PDU.

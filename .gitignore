@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 # Reminder: this file should only be used to ignore files generated as part of the project build
@@ -28,3 +29,6 @@ __pycache__/
 
 # Claude Code's local permission cache: machine-specific, and it embeds absolute paths.
 .claude/settings.local.json
+
+# Personal agent instructions (see docs/agents/README.md).
+CLAUDE.local.md

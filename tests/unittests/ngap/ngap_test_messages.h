@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,6 +13,7 @@
 #include "ocudu/ngap/ngap_types.h"
 #include "ocudu/ran/cause/ngap_cause.h"
 #include "ocudu/ran/gtpu/gtpu_teid.h"
+#include "ocudu/ran/guami.h"
 #include "ocudu/ran/nr_cgi.h"
 #include "ocudu/ran/tai.h"
 
@@ -81,7 +83,40 @@ static const uint8_t ng_setup_request_packed[] = {
     0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0xf1, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00, 0x15, 0x40, 0x01, 0x60};
 
 /// \brief Generate a dummy NG Setup Response.
-ngap_message generate_ng_setup_response(plmn_identity plmn = plmn_identity::test_value());
+/// \param[in] plmn PLMN of the served GUAMI and of the PLMN support item.
+/// \param[in] amf_pointer AMF Pointer of the served GUAMI, whose AMF Region ID is 2.
+/// \param[in] relative_amf_capacity Relative AMF Capacity of the AMF.
+/// \param[in] amf_set_id AMF Set ID of the served GUAMI.
+ngap_message generate_ng_setup_response(plmn_identity plmn                  = plmn_identity::test_value(),
+                                        uint8_t       amf_pointer           = 0,
+                                        uint16_t      relative_amf_capacity = 255,
+                                        uint16_t      amf_set_id            = 1);
+
+/// \brief Generate an AMF Configuration Update message without any IE.
+ngap_message generate_amf_configuration_update();
+
+/// \brief Generate an AMF Status Indication message with one unavailable GUAMI.
+/// \param[in] guami The unavailable GUAMI.
+/// \param[in] backup_amf_name The Backup AMF Name of the GUAMI, if any.
+ngap_message generate_amf_status_indication(const guami_t&                    guami,
+                                            const std::optional<std::string>& backup_amf_name = std::nullopt);
+
+/// \brief Generate an Overload Start message.
+/// \param[in] overload_action The AMF Overload Response, if any.
+/// \param[in] traffic_load_reduction The AMF Traffic Load Reduction Indication, if any.
+ngap_message
+generate_overload_start(std::optional<asn1::ngap::overload_action_opts::options> overload_action        = std::nullopt,
+                        std::optional<uint8_t>                                   traffic_load_reduction = std::nullopt);
+
+/// \brief Generate an Overload Stop message.
+ngap_message generate_overload_stop();
+
+/// \brief Generate a Reroute NAS Request message.
+/// \param[in] ran_ue_id The RAN UE NGAP ID of the UE.
+/// \param[in] initial_ue_message The INITIAL UE MESSAGE to reroute.
+/// \param[in] amf_set_id The AMF Set ID of the AMF to reroute to.
+ngap_message
+generate_reroute_nas_request(ran_ue_id_t ran_ue_id, const ngap_message& initial_ue_message, uint16_t amf_set_id);
 
 /// \brief Generate a dummy NG Setup Failure.
 ngap_message generate_ng_setup_failure();
@@ -147,7 +182,9 @@ ngap_message generate_valid_ue_context_modification_request_message(
 ngap_message generate_invalid_ue_context_modification_request_message(amf_ue_id_t amf_ue_id, ran_ue_id_t ran_ue_id);
 
 /// \brief Generate an valid dummy UE Context Release Command Message with AMF UE NGAP ID.
-ngap_message generate_valid_ue_context_release_command_with_amf_ue_ngap_id(amf_ue_id_t amf_ue_id);
+ngap_message generate_valid_ue_context_release_command_with_amf_ue_ngap_id(
+    amf_ue_id_t                       amf_ue_id,
+    asn1::ngap::cause_radio_network_e cause = asn1::ngap::cause_radio_network_opts::radio_conn_with_ue_lost);
 
 /// \brief Generate an valid dummy UE Context Release Command Message with UE NGAP ID pair.
 ngap_message generate_valid_ue_context_release_command_with_ue_ngap_id_pair(amf_ue_id_t amf_ue_id,
@@ -225,7 +262,8 @@ ngap_message generate_valid_pdu_session_resource_modify_request_message(
     ran_ue_id_t                       ran_ue_id,
     pdu_session_id_t                  pdu_session_id,
     const std::vector<qos_flow_id_t>& qos_flow_add_or_modify_list = {uint_to_qos_flow_id(1)},
-    const std::vector<qos_flow_id_t>& qos_flow_to_release_list    = {});
+    const std::vector<qos_flow_id_t>& qos_flow_to_release_list    = {},
+    uint16_t                          five_qi                     = 9);
 
 /// \brief Generate an invalid dummy PDU Session Resource Modify Request Message.
 ngap_message generate_invalid_pdu_session_resource_modify_request_message(amf_ue_id_t      amf_ue_id,
@@ -261,6 +299,14 @@ struct handover_request_params {
   bool propose_dl_data_forwarding = false;
   /// Whether the 5GC rules out data forwarding for the PDU session (TS 38.413 section 9.3.1.63).
   bool data_forwarding_not_possible = false;
+  /// Whether the 5GC reports a direct forwarding path towards this target (TS 38.413 section 9.3.1.64).
+  bool direct_forwarding_path_available = false;
+  /// Whether the target cell ID in the Source to Target Transparent Container carries a PLMN identity that is not valid
+  /// BCD.
+  bool invalid_target_cell_plmn_id = false;
+  /// If not empty, the masterCellGroup in the AS-Config of the HandoverPreparationInformation (TS 38.331 section
+  /// 11.2.2).
+  byte_buffer master_cell_group;
 };
 
 /// \brief Generate a valid dummy Handover Request message.

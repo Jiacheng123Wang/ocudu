@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -38,6 +39,8 @@ set(SOURCES
         byte_buffer.cpp
         byte_buffer_chain.cpp
         pool_memory_region.cpp
+        resource_usage/energy_based_power_reader_impl.cpp
+        resource_usage/hwmon_power_reader_impl.cpp
         resource_usage/perf_event_powercap_reader_impl.cpp
         resource_usage/powercap_energy_reader_impl.cpp
         resource_usage/rapl_msr_energy_reader_impl.cpp

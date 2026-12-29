@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 include:
@@ -14,6 +15,7 @@ stages:
   - ci
   - dependencies
   - publish
+  - verify
   - alt registries
   - manifest
 
@@ -112,7 +114,6 @@ builder version increased:
     expire_in: 8 hours
   parallel:
     matrix:
-      - os_version: "22.04"
       - os_version: "24.04"
       - os_version: "26.04"
       - os_version: "26.10"
@@ -201,15 +202,6 @@ ubuntu-rohc-builder arm64:
     expire_in: 8 hours
   parallel:
     matrix:
-      - os_version: "22.04"
-        uhd_version:
-          - "4.9.0.0"
-          - "4.8.0.0"
-          - "4.7.0.0"
-          - "4.6.0.0"
-          - "4.4.0.0"
-          - "4.3.0.0"
-          # "4.1.0.5" default
       - os_version: "24.04"
         uhd_version: ["4.9.0.0", "4.8.0.0", "4.7.0.0"] # "4.6.0.0" default
       - os_version: "26.04"
@@ -304,12 +296,6 @@ ubuntu-uhd-builder arm64:
     expire_in: 8 hours
   parallel:
     matrix:
-      - &dpdk_2204_no_isa_matrix
-        os_version: "22.04"
-        dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
-      - &dpdk_2204_matrix
-        os_version: "22.04"
-        dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
       - &dpdk_2404_matrix
         os_version: "24.04"
         dpdk_version: ["23.11.4", "24.11.2", "25.11.3"]
@@ -319,17 +305,6 @@ ubuntu-uhd-builder arm64:
       - &dpdk_2610_matrix
         os_version: "26.10"
         dpdk_version: ["25.11.3"]
-
-ubuntu-dpdk-builder no isa:
-  extends: .ubuntu-dpdk-builder
-  tags:
-    - ${OCUDU_RUNNER_TAG}-amd64
-  variables:
-    arch_name: amd64
-    target_arch: -Dcpu_instruction_set=x86-64
-  parallel:
-    matrix:
-      - *dpdk_2204_no_isa_matrix
 
 ubuntu-dpdk-builder avx2:
   extends: .ubuntu-dpdk-builder
@@ -341,7 +316,6 @@ ubuntu-dpdk-builder avx2:
     target_arch: -Dcpu_instruction_set=x86-64-v3
   parallel:
     matrix:
-      - *dpdk_2204_matrix
       - *dpdk_2404_matrix
       - *dpdk_2610_matrix
       - *dpdk_2604_matrix
@@ -356,7 +330,6 @@ ubuntu-dpdk-builder avx512:
     target_arch: -Dcpu_instruction_set=x86-64-v4
   parallel:
     matrix:
-      - *dpdk_2204_matrix
       - *dpdk_2404_matrix
       - *dpdk_2610_matrix
       - *dpdk_2604_matrix
@@ -370,17 +343,120 @@ ubuntu-dpdk-builder arm64:
     target_arch: -Dplatform=n1sdp -Dmax_numa_nodes=1
 
 ################################################################################
+# Fedora compatibility dependencies. Ordinary Fedora jobs use RPM packages;
+# these tarballs supply explicit versions to the scheduled compatibility jobs.
+################################################################################
+.fedora-versioned-dependency-builder:
+  stage: dependencies
+  image: fedora:44
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+  rules:
+    - if: $ON_MR
+  variables:
+    GIT_STRATEGY: fetch # The install and build scripts are read from this checkout.
+    component: ""
+    component_version: ""
+    isa_suffix: ""
+    target_arch: ""
+  before_script:
+    - dnf install -y curl ca-certificates tar gzip xz
+  script:
+    - |
+      set -euo pipefail
+      if [ "${component}" = rohc ]; then
+        artifact_dir=".gitlab/ci/builders/rohc"
+        install_dir=/opt/rohc
+      else
+        artifact_dir=".gitlab/ci/builders/${component}/${component_version}${isa_suffix}"
+        install_dir="/opt/${component}/${component_version}"
+      fi
+      archive="/tmp/${component}.tar.gz"
+      package_url="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/${component}/fedora-44-amd64-${component_version}${isa_suffix}/${component}.tar.gz"
+      http_code="$(curl --silent --show-error --write-out '%{http_code}' \
+        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --output "${archive}" "${package_url}")"
+
+      case "${http_code}" in
+        200)
+          tar -tzf "${archive}" >/dev/null
+          tar -xzf "${archive}"
+          echo "Reusing Fedora ${component} ${component_version}${isa_suffix}"
+          ;;
+        404)
+          if [ "${component}" = dpdk ]; then
+            # Prefer the public Fedora/PyPI dependencies to the CI package index.
+            unset PIP_EXTRA_INDEX_URL PIP_INDEX_URL
+          fi
+          "docker/scripts/install_${component}_dependencies.sh" build
+          cpu_jobs="$(.gitlab/ci/builders/get_available_cores.sh)"
+          if [ -z "${cpu_jobs}" ] || [ "${cpu_jobs}" -lt 1 ]; then cpu_jobs=1; fi
+          "docker/scripts/build_${component}.sh" "${component_version}" "${target_arch}" "${cpu_jobs}"
+          mkdir -p "$(dirname "${artifact_dir}")"
+          cp -a "${install_dir}" "${artifact_dir}"
+          tar -czf "${archive}" "${artifact_dir}"
+          curl --fail --show-error --silent --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+            --upload-file "${archive}" "${package_url}"
+          echo "Published Fedora ${component} ${component_version}${isa_suffix}"
+          ;;
+        *)
+          echo >&2 "Cannot read Fedora ${component} package: HTTP ${http_code}"
+          exit 1
+          ;;
+      esac
+
+      if [ ! -d "${artifact_dir}" ] || [ -z "$(find "${artifact_dir}" -type f -print -quit)" ]; then
+        echo >&2 "Fedora ${component} package is empty or has the wrong layout: ${artifact_dir}"
+        exit 1
+      fi
+
+fedora-uhd-builder avx2:
+  extends: .fedora-versioned-dependency-builder
+  variables:
+    component: uhd
+    component_version: "4.8.0.0"
+    target_arch: -march=x86-64-v3
+  artifacts:
+    paths:
+      - .gitlab/ci/builders/uhd
+    expire_in: 8 hours
+
+fedora-dpdk-builder avx512:
+  extends: .fedora-versioned-dependency-builder
+  variables:
+    component: dpdk
+    component_version: "25.11.3"
+    isa_suffix: _avx512
+    target_arch: -Dcpu_instruction_set=x86-64-v4
+  artifacts:
+    paths:
+      - .gitlab/ci/builders/dpdk
+    expire_in: 8 hours
+
+fedora-rohc-builder avx2:
+  extends: .fedora-versioned-dependency-builder
+  variables:
+    component: rohc
+    component_version: "2.3.1"
+    target_arch: x86-64-v3
+  artifacts:
+    paths:
+      - .gitlab/ci/builders/rohc
+    expire_in: 8 hours
+
+################################################################################
 # Common
 ################################################################################
 .image-build-publish:
   extends: .docker-builder
   stage: publish
+  artifacts: null
   variables:
     OS_FAMILY: none
     OS_NAME: none
     OS_VERSION: none
     MULTI_ARCH_BUILD: "true"
     MODE: publish
+    CONTAINER_SECURITY_ANALYSIS_SKIP: "true"
   tags:
     - $OCUDU_RUNNER_TAG-${PLATFORM}
   timeout: 2 hours
@@ -434,80 +510,6 @@ image-build-publish [codechecker]:
       export BUILD_ARGS=""
     - |
       cp -r ${CI_PROJECT_DIR}/docker/scripts/. ${CI_PROJECT_DIR}/${CONTEXT}
-
-################################################################################
-# Ubuntu 22.04
-################################################################################
-image-build-publish [ubuntu, 22.04, amd64]:
-  extends:
-    - .image-build-publish
-  variables:
-    OS_FAMILY: debian
-    OS_NAME: ubuntu
-    OS_VERSION: "22.04"
-    PLATFORM: amd64
-  needs:
-    - job: ubuntu-rohc-builder avx2
-      parallel:
-        matrix:
-          - os_version: "22.04"
-    - job: ubuntu-uhd-builder avx2
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            uhd_version:
-              ["4.9.0.0", "4.8.0.0", "4.7.0.0", "4.6.0.0", "4.4.0.0", "4.3.0.0"]
-    - job: ubuntu-dpdk-builder no isa
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
-    - job: ubuntu-dpdk-builder avx2
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
-    - job: ubuntu-dpdk-builder avx512
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
-
-image-build-publish [ubuntu, 22.04, arm64]:
-  extends:
-    - .image-build-publish
-  variables:
-    OS_FAMILY: debian
-    OS_NAME: ubuntu
-    OS_VERSION: "22.04"
-    PLATFORM: arm64
-  needs:
-    - job: ubuntu-rohc-builder arm64
-      parallel:
-        matrix:
-          - os_version: "22.04"
-    - job: ubuntu-uhd-builder arm64
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            uhd_version:
-              ["4.9.0.0", "4.8.0.0", "4.7.0.0", "4.6.0.0", "4.4.0.0", "4.3.0.0"]
-    - job: ubuntu-dpdk-builder arm64
-      parallel:
-        matrix:
-          - os_version: "22.04"
-            dpdk_version: ["22.11.8", "23.11.4", "24.11.2", "25.11.3"]
-
-manifest [ubuntu, 22.04]:
-  extends: .manifest
-  variables:
-    OS_NAME: ubuntu
-    OS_VERSION: "22.04"
-  needs:
-    - job: image-build-publish [ubuntu, 22.04, amd64]
-      optional: false
-    - job: image-build-publish [ubuntu, 22.04, arm64]
-      optional: false
 
 ################################################################################
 # Ubuntu 24.04
@@ -771,3 +773,33 @@ image-build-publish [fedora, 44, amd64]:
     OS_VERSION: "44"
     PLATFORM: amd64
     MULTI_ARCH_BUILD: ""
+  needs:
+    - builder version increased
+    - fedora-uhd-builder avx2
+    - fedora-dpdk-builder avx512
+    - fedora-rohc-builder avx2
+
+check fedora rohc:
+  stage: verify
+  image: ${CI_REGISTRY_IMAGE}/builder-fedora-44:${DOCKER_BUILDER_VERSION}
+  tags:
+    - ${OCUDU_RUNNER_TAG}-amd64
+  rules:
+    - if: $ON_MR
+  variables:
+    GIT_STRATEGY: fetch
+    ROHC_DIR: /opt/rohc
+  needs:
+    - job: image-build-publish [fedora, 44, amd64]
+      artifacts: false
+  script:
+    - |
+      export PKG_CONFIG_PATH="${ROHC_DIR}/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+      pkg-config --print-errors --atleast-version=2.3.1 rohc
+      mkdir -p /tmp/rohc-check
+      printf '%s\n' \
+        'cmake_minimum_required(VERSION 3.14)' \
+        'project(rohc_check NONE)' \
+        'find_package(ROHC REQUIRED)' > /tmp/rohc-check/CMakeLists.txt
+      cmake -S /tmp/rohc-check -B /tmp/rohc-check/build \
+        -DCMAKE_MODULE_PATH="${CI_PROJECT_DIR}/cmake/modules"

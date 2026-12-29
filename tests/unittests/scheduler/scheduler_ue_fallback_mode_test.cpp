@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,11 +14,18 @@
 #include "tests/test_doubles/scheduler/cell_config_builder_profiles.h"
 #include "tests/test_doubles/scheduler/scheduler_config_helper.h"
 #include "tests/test_doubles/utils/test_rng.h"
+#include "ocudu/ran/configured_grant/cg_parameters.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/ran/duplex_mode.h"
+#include "ocudu/ran/harq_id.h"
 #include "ocudu/ran/prach/prach_time_mapping.h"
+#include "ocudu/scheduler/config/cg_builder_params.h"
+#include "ocudu/scheduler/config/ran_cell_config_helper.h"
+#include <algorithm>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
+#include <set>
 
 using namespace ocudu;
 
@@ -41,16 +49,21 @@ public:
     builder_params = cell_config_builder_profiles::create(duplx_mode);
   }
 
+  /// Runs slots until a common PUCCH with HARQ bits is scheduled for \c rnti_to_find. The returned pointer stays
+  /// valid until the next slot runs.
   const pucch_info* run_until_common_pucch_with_harq(rnti_t rnti_to_find)
   {
     const pucch_info* first_conres_msg4_pucch = nullptr;
     run_slot_until([this, &first_conres_msg4_pucch, rnti_to_find]() {
-      span<const pucch_info> pucchs = this->last_sched_result()->ul.pucchs.unsorted();
-      return std::any_of(
-          pucchs.begin(), pucchs.end(), [&first_conres_msg4_pucch, rnti_to_find](const pucch_info& pucch) mutable {
-            first_conres_msg4_pucch = &pucch;
-            return pucch.crnti == rnti_to_find and is_f1_pucch_with_harq_bits(pucch, true, false);
-          });
+      span<const pucch_info> pucchs = this->last_sched_result()->ul.pucchs;
+      auto                   it = std::find_if(pucchs.begin(), pucchs.end(), [rnti_to_find](const pucch_info& pucch) {
+        return pucch.crnti == rnti_to_find and is_f1_pucch_with_harq_bits(pucch, true, false);
+      });
+      if (it == pucchs.end()) {
+        return false;
+      }
+      first_conres_msg4_pucch = &*it;
+      return true;
     });
     return first_conres_msg4_pucch;
   }
@@ -131,9 +144,10 @@ public:
     // Create cell config with space for two PDCCHs in the SearchSpace#1.
     add_cell(sched_config_helper::make_default_sched_cell_configuration_request(builder_params));
 
-    ocudu_assert(not this->cell_cfg(to_du_cell_index(0)).nzp_csi_rs_list.empty(),
+    const auto& csi_cfg = this->cell_cfg(to_du_cell_index(0)).bwp_res[to_bwp_id(0)].dl().csi;
+    ocudu_assert(csi_cfg.has_value() and not csi_cfg->nzp_csi_rs_list.empty(),
                  "This test assumes a setup with NZP CSI-RS enabled");
-    ocudu_assert(not this->cell_cfg(to_du_cell_index(0)).zp_csi_rs_list.empty(),
+    ocudu_assert(csi_cfg.has_value() and not csi_cfg->zp_csi_rs_list.empty(),
                  "This test assumes a setup with ZP CSI-RS enabled");
 
     // Create a UE with a DRB active.
@@ -166,6 +180,49 @@ TEST_F(scheduler_conres_without_pdu_test, when_conres_ce_is_enqueued_and_no_msg4
   ASSERT_EQ(find_ue_dl_pdcch(rnti)->dci.type(), dci_dl_rnti_config_type::tc_rnti_f1_0);
   ASSERT_TRUE(this->last_sched_result()->dl.csi_rs.empty());
 }
+
+/// \brief Test to verify that the UE leaves fallback mode and is scheduled with dedicated resources regardless of the
+/// order in which the ConRes CE ACK and the UE config applied events are processed.
+class scheduler_fallback_exit_test : public base_single_ue_scheduler_conres_test, public ::testing::TestWithParam<bool>
+{
+protected:
+  bool config_applied_before_conres_ack() const { return GetParam(); }
+};
+
+TEST_P(scheduler_fallback_exit_test, when_ue_exits_fallback_then_it_is_scheduled_with_dedicated_resources)
+{
+  static constexpr unsigned msg4_size = 128;
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{this->ue_index, LCID_SRB1, msg4_size});
+
+  ASSERT_TRUE(run_until_conres_msg4_scheduled(rnti, lcid_dl_sch_t::UE_CON_RES_ID)) << "ConRes not scheduled";
+  if (get_msg4_msg_lc_info(rnti, LCID_SRB1) == nullptr) {
+    // The ConRes CE was scheduled alone, so the Msg4 needs its own PDSCH, which requires the ConRes CE ACK.
+    ASSERT_TRUE(run_until_pucch_scheduled_and_received(rnti, ue_index, /* ACK */ true));
+    ASSERT_TRUE(run_until_conres_msg4_scheduled(rnti, LCID_SRB1)) << "Msg4 not scheduled";
+  }
+
+  if (config_applied_before_conres_ack()) {
+    this->sched->handle_ue_config_applied(ue_index);
+  }
+  ASSERT_TRUE(run_until_pucch_scheduled_and_received(rnti, ue_index, /* ACK */ true));
+  if (not config_applied_before_conres_ack()) {
+    this->sched->handle_ue_config_applied(ue_index);
+  }
+
+  // Outside fallback mode, SRB1 data is scheduled with a UE-dedicated DCI format.
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{this->ue_index, LCID_SRB1, msg4_size});
+  ASSERT_TRUE(this->run_slot_until([this]() {
+    const pdcch_dl_information* dl_pdcch = find_ue_dl_pdcch(rnti);
+    return dl_pdcch != nullptr and dl_pdcch->dci.type() == dci_dl_rnti_config_type::c_rnti_f1_1;
+  })) << "UE not scheduled with dedicated resources after leaving fallback";
+}
+
+INSTANTIATE_TEST_SUITE_P(scheduler_fallback_exit_test,
+                         scheduler_fallback_exit_test,
+                         ::testing::Values(false, true),
+                         [](const ::testing::TestParamInfo<bool>& param_info) {
+                           return param_info.param ? "config_applied_first" : "conres_ack_first";
+                         });
 
 // ------------------------------------------------------------------------------------------------------------------ //
 
@@ -294,7 +351,7 @@ TEST_P(scheduler_con_res_msg4_test, while_ue_is_in_fallback_then_common_pucch_is
     // - 1 PUCCH F1 ded. with 1 HARQ-ACK bit and NO SR and 1 PUCCH F1 ded. with 1 HARQ-ACK bit and SR.
     // - 1 PUCCH F2 ded. with 1 HARQ-ACK bit and CSI, with optional SR.
 
-    const auto& pucchs     = this->last_sched_result()->ul.pucchs.unsorted();
+    const auto& pucchs     = this->last_sched_result()->ul.pucchs;
     unsigned    nof_pucchs = pucchs.size();
 
     if (nof_pucchs == 1) {
@@ -409,13 +466,15 @@ INSTANTIATE_TEST_SUITE_P(scheduler_con_res_msg4_test_with_different_srb,
 
 struct conres_expiry_params {
   subcarrier_spacing max_scs        = subcarrier_spacing::kHz15;
-  unsigned           ntn_cs_koffset = 0;
+  unsigned           ntn_cs_koffset = 0; // in ms (slots at 15 kHz)
+  unsigned           ntn_k_mac      = 0; // in ms (slots at 15 kHz)
 };
 
 /// Formatter for test params.
 void PrintTo(const conres_expiry_params& value, ::std::ostream* os)
 {
-  *os << fmt::format("SCS={}, Cell-Specific-K-Offset={}", to_string(value.max_scs), value.ntn_cs_koffset);
+  *os << fmt::format(
+      "SCS={}, Cell-Specific-K-Offset={}, K-mac={}", to_string(value.max_scs), value.ntn_cs_koffset, value.ntn_k_mac);
 }
 
 class scheduler_conres_expiry_test : public scheduler_test_simulator,
@@ -431,12 +490,18 @@ protected:
 
     // Create cell.
     auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
-    if (ntn_cs_koffset != std::chrono::milliseconds{0}) {
+    if (ntn_cs_koffset != std::chrono::milliseconds{0} || GetParam().ntn_k_mac != 0) {
       cell_cfg_req.ran.ntn_params.emplace();
-      cell_cfg_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = ntn_cs_koffset;
+      if (ntn_cs_koffset != std::chrono::milliseconds{0}) {
+        cell_cfg_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = ntn_cs_koffset;
+      }
+      if (GetParam().ntn_k_mac != 0) {
+        cell_cfg_req.ran.ntn_params->ntn_cfg.k_mac = std::chrono::milliseconds{GetParam().ntn_k_mac};
+      }
     }
     add_cell(cell_cfg_req);
-    nof_rtt_slots    = ntn_cs_koffset.count() * next_slot.nof_slots_per_subframe();
+    // No PRACH slot for this UE, so the window is anchored on the Msg3 reception slot, already on the gNB DL clock,
+    // and is the plain timer. With a PRACH slot it would move with the K-offset and k_mac.
     conres_win_slots = cell_cfg(cell_index).params.ul_cfg_common.init_ul_bwp.rach_cfg_common->ra_con_res_timer.count() *
                        next_slot.nof_slots_per_subframe();
   }
@@ -450,14 +515,13 @@ protected:
     ul_ccch_slot_rx           = next_slot.without_hyper_sfn() - ue_creation_delay_slots;
     ue_cfg.ul_ccch_slot_rx    = ul_ccch_slot_rx;
     scheduler_test_simulator::add_ue(ue_cfg, false);
-    conres_expiry_slot = ul_ccch_slot_rx + conres_win_slots + nof_rtt_slots;
+    conres_expiry_slot = ul_ccch_slot_rx + conres_win_slots;
   }
 
   cell_config_builder_params builder_params{cell_config_builder_profiles::create(duplex_mode::TDD)};
   const du_cell_index_t      cell_index = to_du_cell_index(0);
   const du_ue_index_t        ue_index   = to_du_ue_index(0);
   const rnti_t               rnti       = to_rnti(0x4601);
-  unsigned                   nof_rtt_slots;
   unsigned                   conres_win_slots;
   slot_point                 ul_ccch_slot_rx;
   slot_point                 conres_expiry_slot;
@@ -467,7 +531,7 @@ TEST_P(scheduler_conres_expiry_test, when_conres_ce_arrives_after_conres_timer_e
 {
   // Create UE with a delay large enough that the ConRes timer is already expired at creation time. The
   // auto-injected ConRes CE should be immediately discarded by the scheduler.
-  create_ue(conres_win_slots + nof_rtt_slots + test_rng::uniform_int<unsigned>(0, 10));
+  create_ue(conres_win_slots + test_rng::uniform_int<unsigned>(0, 10));
 
   // Ensure the ConRes CE is not scheduled.
   ASSERT_FALSE(this->run_slot_until(
@@ -477,7 +541,7 @@ TEST_P(scheduler_conres_expiry_test, when_conres_ce_arrives_after_conres_timer_e
 TEST_P(scheduler_conres_expiry_test, when_conres_retx_goes_after_conres_timer_expiry_it_is_not_scheduled)
 {
   // Create UE with a delay close to the ConRes window so the first newTx is scheduled near expiry.
-  create_ue(conres_win_slots + nof_rtt_slots - 10);
+  create_ue(conres_win_slots - 10);
   auto pdsch_is_sched = [this]() { return find_ue_pdsch(rnti, *this->last_sched_result(cell_index)) != nullptr; };
 
   // Get closer to the conRes expiry slot (0 iterations with the chosen delay).
@@ -510,12 +574,12 @@ TEST_P(scheduler_conres_expiry_test, when_conres_retx_goes_after_conres_timer_ex
   ASSERT_FALSE(this->run_slot_until(pdsch_is_sched, 100));
 }
 
-TEST_P(scheduler_conres_expiry_test, when_ntn_cell_conres_timer_extended_with_rtt)
+TEST_P(scheduler_conres_expiry_test, when_conres_ce_arrives_within_conres_timer_then_pdsch_is_scheduled)
 {
   OCUDU_TEST_REQUIREMENTS("DU-NTN-TIM-1");
 
-  // Create UE with a delay equal to conres_win_slots when NTN RTT extension is enabled.
-  create_ue(nof_rtt_slots > 0 ? conres_win_slots : 0);
+  // Create the UE with no delay, so the ConRes window is wide open in both terrestrial and NTN cells.
+  create_ue();
   static constexpr unsigned msg4_size = 128;
   auto pdsch_is_sched = [this]() { return find_ue_pdsch(rnti, *this->last_sched_result(cell_index)) != nullptr; };
 
@@ -527,9 +591,290 @@ TEST_P(scheduler_conres_expiry_test, when_ntn_cell_conres_timer_extended_with_rt
 
 INSTANTIATE_TEST_SUITE_P(scheduler_conres_expiry_test,
                          scheduler_conres_expiry_test,
-                         ::testing::Values(conres_expiry_params{subcarrier_spacing::kHz30, 0},
-                                           conres_expiry_params{subcarrier_spacing::kHz30, 240},
-                                           conres_expiry_params{subcarrier_spacing::kHz30, 480}));
+                         ::testing::Values(
+                             // Non-NTN baseline.
+                             conres_expiry_params{subcarrier_spacing::kHz30, 0, 0},
+                             // NTN with koffset only.
+                             conres_expiry_params{subcarrier_spacing::kHz30, 240, 0},
+                             conres_expiry_params{subcarrier_spacing::kHz30, 480, 0},
+                             // NTN with k_mac only (DL/UL timing offset at gNB, koffset absent).
+                             conres_expiry_params{subcarrier_spacing::kHz30, 0, 10},
+                             // NTN with both koffset and k_mac.
+                             conres_expiry_params{subcarrier_spacing::kHz30, 240, 10}));
+
+/// Fallback DL scheduling in an NTN cell, with HARQ-ACKs k1 + Koffset slots after the PDSCH, as per TS 38.213,
+/// Section 9.
+class scheduler_ntn_fallback_test : public scheduler_test_simulator, public ::testing::Test
+{
+protected:
+  scheduler_ntn_fallback_test() :
+    scheduler_test_simulator(
+        scheduler_test_sim_config{.auto_uci = true, .ntn_cs_koffset = std::chrono::milliseconds{koffset_ms}})
+  {
+    auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request(
+        cell_config_builder_profiles::create(duplex_mode::FDD));
+    cell_cfg_req.ran.ntn_params.emplace();
+    cell_cfg_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = std::chrono::milliseconds{koffset_ms};
+    add_cell(cell_cfg_req);
+
+    auto ue_cfg               = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, {});
+    ue_cfg.ue_index           = ue_index;
+    ue_cfg.crnti              = rnti;
+    ue_cfg.starts_in_fallback = true;
+    ue_cfg.ul_ccch_slot_rx    = next_slot.without_hyper_sfn();
+    scheduler_test_simulator::add_ue(ue_cfg, false);
+  }
+
+  /// Koffset of a GEO cell.
+  static constexpr unsigned koffset_ms = 240;
+  const du_ue_index_t       ue_index   = to_du_ue_index(0);
+  const rnti_t              rnti       = to_rnti(0x4601);
+};
+
+TEST_F(scheduler_ntn_fallback_test, pdsch_is_not_held_back_by_the_koffset_of_the_previous_harq_ack)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-NTN-TIM-1");
+
+  // Enough SRB1 data for several fallback PDSCHs.
+  static constexpr unsigned srb1_bytes = 10000;
+  static constexpr unsigned nof_pdschs = 4;
+  // Slack for slots taken by SSB, SIB or CSI-RS.
+  static constexpr int    max_pdsch_gap = 10;
+  const unsigned          koffset       = cell_cfg().ntn_cs_koffset;
+  const unsigned          max_nof_slots = 4 * koffset + 1000;
+  std::vector<slot_point> pdsch_slots;
+  // HARQ-ACK slots the DCIs indicate, and slots with a HARQ-ACK PUCCH of the UE.
+  std::vector<slot_point> harq_ack_slots;
+  std::vector<slot_point> harq_ack_pucch_slots;
+  bool                    first_pdsch_has_conres = false;
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{ue_index, LCID_SRB1, srb1_bytes});
+
+  for (unsigned count = 0;
+       count != max_nof_slots and (pdsch_slots.size() != nof_pdschs or last_result_slot() < harq_ack_slots.back());
+       ++count) {
+    run_slot();
+    const auto& pucchs = last_sched_result()->ul.pucchs;
+    if (std::any_of(pucchs.begin(), pucchs.end(), [this](const pucch_info& pucch) {
+          return pucch.crnti == rnti and pucch.uci_bits.harq_ack_nof_bits > 0;
+        })) {
+      harq_ack_pucch_slots.push_back(last_result_slot());
+    }
+
+    const dl_msg_alloc* pdsch = find_ue_pdsch(rnti, *last_sched_result());
+    if (pdsch == nullptr or pdsch_slots.size() == nof_pdschs) {
+      continue;
+    }
+    if (pdsch_slots.empty()) {
+      const auto& lcs        = pdsch->tb_list.front().lc_chs_to_sched;
+      first_pdsch_has_conres = std::any_of(
+          lcs.begin(), lcs.end(), [](const dl_msg_lc_info& lc) { return lc.lcid == lcid_dl_sch_t::UE_CON_RES_ID; });
+    }
+
+    // DCI 1_0 shares the slot of its PDSCH. Its PDSCH-to-HARQ_feedback timing indicator maps to k1 in {1, ..., 8}, as
+    // per TS 38.213, Section 9.2.3.
+    const pdcch_dl_information* pdcch = find_ue_dl_pdcch(rnti);
+    ASSERT_NE(pdcch, nullptr) << fmt::format("No DCI for the PDSCH in slot {}", last_result_slot());
+    const dci_dl_rnti_config_type dci_type = pdcch->dci.type();
+    ASSERT_TRUE(dci_type == dci_dl_rnti_config_type::tc_rnti_f1_0 or dci_type == dci_dl_rnti_config_type::c_rnti_f1_0);
+    const unsigned k1 = 1 + (dci_type == dci_dl_rnti_config_type::tc_rnti_f1_0
+                                 ? pdcch->dci.as_tc_rnti_f1_0().pdsch_harq_fb_timing_indicator
+                                 : pdcch->dci.as_c_rnti_f1_0().pdsch_harq_fb_timing_indicator);
+    pdsch_slots.push_back(last_result_slot());
+    harq_ack_slots.push_back(last_result_slot() + k1 + koffset);
+  }
+  ASSERT_EQ(pdsch_slots.size(), nof_pdschs) << "The SRB1 data was not scheduled";
+
+  // Every indicated HARQ-ACK has its PUCCH.
+  for (const slot_point harq_ack_slot : harq_ack_slots) {
+    ASSERT_NE(std::find(harq_ack_pucch_slots.begin(), harq_ack_pucch_slots.end(), harq_ack_slot),
+              harq_ack_pucch_slots.end())
+        << fmt::format("No HARQ-ACK PUCCH in slot {}, which the DCI indicates", harq_ack_slot);
+  }
+
+  // Nothing follows the ConRes CE before its HARQ-ACK.
+  ASSERT_TRUE(first_pdsch_has_conres) << "The first PDSCH does not carry the ConRes CE";
+  ASSERT_GT(pdsch_slots[1], harq_ack_slots[0]) << fmt::format(
+      "PDSCH in slot {} scheduled before the HARQ-ACK in slot {} of the ConRes CE", pdsch_slots[1], harq_ack_slots[0]);
+
+  // HARQ-ACKs keep the PDSCH order, as per TS 38.214, Section 5.1, one per slot in fallback, as per TS 38.213,
+  // Section 9.2.1.
+  for (unsigned i = 1; i != harq_ack_slots.size(); ++i) {
+    ASSERT_GT(harq_ack_slots[i], harq_ack_slots[i - 1])
+        << fmt::format("HARQ-ACK of the PDSCH in slot {} does not follow the one of the PDSCH in slot {}",
+                       pdsch_slots[i],
+                       pdsch_slots[i - 1]);
+  }
+
+  // The Koffset delays every HARQ-ACK alike, so keeping their order never holds a PDSCH back.
+  for (unsigned i = 2; i != pdsch_slots.size(); ++i) {
+    ASSERT_LE(pdsch_slots[i] - pdsch_slots[i - 1], max_pdsch_gap)
+        << fmt::format("PDSCH in slot {} was held back since the PDSCH in slot {}", pdsch_slots[i], pdsch_slots[i - 1]);
+  }
+}
+
+/// \brief Fallback DL scheduling in an NTN cell while an RRC Reconfiguration adds a Configured Grant.
+///
+/// Until the UE confirms the CG, its HARQ-ACKs, k1 + Koffset slots after the PDSCH, stay off the CG slots. The CG
+/// scheduler moves a HARQ-ACK on a CG slot onto the CG PUSCH, so both channels are checked.
+class scheduler_ntn_fallback_cg_test : public scheduler_test_simulator, public ::testing::Test
+{
+protected:
+  scheduler_ntn_fallback_cg_test() :
+    scheduler_test_simulator(
+        scheduler_test_sim_config{.auto_uci = true, .ntn_cs_koffset = std::chrono::milliseconds{koffset_ms}})
+  {
+    auto cell_req = sched_config_helper::make_default_sched_cell_configuration_request(
+        cell_config_builder_profiles::create(duplex_mode::FDD));
+    cell_req.ran.ntn_params.emplace();
+    cell_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = std::chrono::milliseconds{koffset_ms};
+    cell_req.ran.init_bwp.cg_cfg                           = cg_builder_params{.periodicity = cg_period};
+    cell_req.rrm.cg                                        = make_cell_cg_rrm_config(cell_req.ran);
+    add_cell(cell_req);
+
+    auto ue_req     = sched_config_helper::create_default_sched_ue_creation_request(cell_req.ran);
+    ue_req.ue_index = ue_index;
+    ue_req.crnti    = rnti;
+    auto& ue_cg     = ue_req.cfg.cells->front().ded->rrm.cg;
+    ocudu_assert(ue_cg.has_value(), "The UE was not given the CG of the cell");
+    ue_cg->cg_offset = cg_offset;
+
+    // An RRC Reconfiguration adds the CG.
+    auto ue_req_no_cg = ue_req;
+    ue_req_no_cg.cfg.cells->front().ded->rrm.cg.reset();
+    add_ue(ue_req_no_cg, /*wait_notification=*/true);
+
+    // Left unconfirmed, so the UE stays in fallback.
+    sched_ue_reconfiguration_message reconf;
+    reconf.ue_index = ue_index;
+    reconf.crnti    = rnti;
+    reconf.cfg      = ue_req.cfg;
+    reconf.cs_rnti  = cs_rnti;
+    sched->handle_ue_reconfiguration_request(reconf);
+  }
+
+  bool is_cg_slot(slot_point sl) const { return sl.count() % static_cast<unsigned>(cg_period) == cg_offset; }
+
+  /// Returns whether the last slot has a HARQ-ACK of the UE, on PUCCH or PUSCH.
+  bool has_harq_ack() const
+  {
+    const auto& ul       = last_sched_result()->ul;
+    const auto& pucchs   = ul.pucchs;
+    const bool  on_pucch = std::any_of(pucchs.begin(), pucchs.end(), [this](const pucch_info& pucch) {
+      return pucch.crnti == rnti and pucch.uci_bits.harq_ack_nof_bits > 0;
+    });
+    const bool  on_pusch = std::any_of(ul.puschs.begin(), ul.puschs.end(), [this](const ul_sched_info& pusch) {
+      return (pusch.pusch_cfg.rnti == rnti or pusch.pusch_cfg.rnti == cs_rnti) and pusch.uci.has_value() and
+             pusch.uci->harq.has_value() and pusch.uci->harq->harq_ack_nof_bits > 0;
+    });
+    return on_pucch or on_pusch;
+  }
+
+  /// Not a multiple of the CG period, so the Koffset shifts the CG phase.
+  static constexpr unsigned       koffset_ms = 240;
+  static constexpr cg_periodicity cg_period  = cg_periodicity::sl32;
+  static constexpr unsigned       cg_offset  = 3;
+  const du_ue_index_t             ue_index   = to_du_ue_index(0);
+  const rnti_t                    rnti       = to_rnti(0x4601);
+  const rnti_t                    cs_rnti    = to_rnti(0xe0ef);
+};
+
+TEST_F(scheduler_ntn_fallback_cg_test, harq_ack_is_not_placed_in_a_cg_slot_past_the_koffset)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-NTN-TIM-1");
+
+  // Enough SRB1 data for HARQ-ACKs in every slot of a CG period.
+  static constexpr unsigned srb1_bytes        = 200000;
+  const unsigned            min_nof_harq_acks = 2 * static_cast<unsigned>(cg_period);
+  const unsigned            max_nof_slots     = 8 * cell_cfg().ntn_cs_koffset + 2000;
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{ue_index, LCID_SRB1, srb1_bytes});
+
+  unsigned nof_harq_acks = 0;
+  for (unsigned count = 0; count != max_nof_slots and nof_harq_acks != min_nof_harq_acks; ++count) {
+    run_slot();
+    if (has_harq_ack()) {
+      ASSERT_FALSE(is_cg_slot(last_result_slot()))
+          << fmt::format("HARQ-ACK in slot {}, which is a CG slot", last_result_slot());
+      ++nof_harq_acks;
+    }
+  }
+  ASSERT_EQ(nof_harq_acks, min_nof_harq_acks) << "Too few HARQ-ACKs were scheduled";
+}
+
+/// Fallback DL scheduling in an NTN cell that disables the DL HARQ feedback of all but the first HARQ processes, as
+/// per TS 38.331, \c downlinkHARQ-FeedbackDisabled.
+class scheduler_ntn_fallback_dl_feedback_disabled_test : public scheduler_test_simulator, public ::testing::Test
+{
+protected:
+  scheduler_ntn_fallback_dl_feedback_disabled_test() :
+    scheduler_test_simulator(
+        scheduler_test_sim_config{.auto_uci = true, .ntn_cs_koffset = std::chrono::milliseconds{koffset_ms}})
+  {
+    auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request(
+        cell_config_builder_profiles::create(duplex_mode::FDD));
+    cell_cfg_req.ran.ntn_params.emplace();
+    cell_cfg_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = std::chrono::milliseconds{koffset_ms};
+    add_cell(cell_cfg_req);
+
+    auto ue_cfg               = sched_config_helper::create_default_sched_ue_creation_request(cell_cfg().params, {});
+    ue_cfg.ue_index           = ue_index;
+    ue_cfg.crnti              = rnti;
+    ue_cfg.starts_in_fallback = true;
+    ue_cfg.ul_ccch_slot_rx    = next_slot.without_hyper_sfn();
+    scheduler_test_simulator::add_ue(ue_cfg, /*wait_notification=*/true);
+
+    // An RRC Reconfiguration disables the DL HARQ feedback, which the UE reports it supports. Left unconfirmed, so the
+    // UE stays in fallback.
+    auto& dl_feedback_disabled = ue_cfg.cfg.cells->front().ded->rrm.pdsch.harq_feedback_disabled;
+    dl_feedback_disabled.fill(true);
+    dl_feedback_disabled.fill(0, nof_feedback_enabled_harqs, false);
+
+    sched_ue_reconfiguration_message reconf;
+    reconf.ue_index = ue_index;
+    reconf.crnti    = rnti;
+    reconf.cfg      = ue_cfg.cfg;
+    sched->handle_ue_reconfiguration_request(reconf);
+  }
+
+  /// Koffset of a GEO cell.
+  static constexpr unsigned koffset_ms = 240;
+  /// HARQ processes the configuration value "true" leaves with the feedback enabled.
+  static constexpr unsigned nof_feedback_enabled_harqs = 4;
+  const du_ue_index_t       ue_index                   = to_du_ue_index(0);
+  const rnti_t              rnti                       = to_rnti(0x4601);
+};
+
+TEST_F(scheduler_ntn_fallback_dl_feedback_disabled_test, srb_grants_do_not_reuse_a_harq_process_awaiting_its_ack)
+{
+  OCUDU_TEST_REQUIREMENTS("DU-NTN-HARQ-2");
+
+  // Enough SRB1 data to keep the fallback scheduler asking for HARQ processes.
+  static constexpr unsigned srb1_bytes = 200000;
+  // Several rounds of the feedback-enabled processes, so one has to be released and reused.
+  const unsigned min_nof_pdschs = 3 * nof_feedback_enabled_harqs;
+  const unsigned max_nof_slots  = 8 * cell_cfg().ntn_cs_koffset + 2000;
+  // Slot of the HARQ-ACK of the last new transmission of each HARQ process, as its DCI indicates it.
+  std::vector<slot_point> ack_slots(MAX_NOF_HARQS);
+  this->push_dl_buffer_state(dl_buffer_state_indication_message{ue_index, LCID_SRB1, srb1_bytes});
+
+  unsigned nof_pdschs = 0;
+  for (unsigned count = 0; count != max_nof_slots and nof_pdschs != min_nof_pdschs; ++count) {
+    run_slot();
+    const dl_msg_alloc* pdsch = find_ue_pdsch(rnti, *last_sched_result());
+    if (pdsch == nullptr or pdsch->context.nof_retxs != 0) {
+      continue;
+    }
+    const auto h_id = static_cast<unsigned>(pdsch->pdsch_cfg.harq_id);
+    ASSERT_FALSE(ack_slots[h_id].valid() and ack_slots[h_id] > last_result_slot())
+        << fmt::format("New transmission in slot {} takes HARQ process {}, whose HARQ-ACK of a previous transmission "
+                       "is due in slot {}",
+                       last_result_slot(),
+                       h_id,
+                       ack_slots[h_id]);
+    ack_slots[h_id] = last_result_slot() + pdsch->context.k1 + cell_cfg().ntn_cs_koffset;
+    ++nof_pdschs;
+  }
+  ASSERT_EQ(nof_pdschs, min_nof_pdschs) << "The fallback scheduler stopped delivering the SRB1 data";
+}
 
 class scheduler_ue_no_config_test : public base_scheduler_conres_test, public ::testing::Test
 {
@@ -540,7 +885,7 @@ protected:
     auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request(builder_params);
     add_cell(cell_cfg_req);
 
-    // Create a UE without serv cell config.
+    // Create a UE without dedicated config.
     auto ue_cfg     = sched_config_helper::create_empty_spcell_cfg_sched_ue_creation_request(cell_cfg_req.ran);
     ue_cfg.ue_index = ue_index;
     ue_cfg.crnti    = rnti;
@@ -555,7 +900,7 @@ protected:
   const unsigned        msg4_size  = 128;
 };
 
-TEST_F(scheduler_ue_no_config_test, when_ue_has_no_serv_cell_cfg_then_msg4_and_conres_are_still_scheduled)
+TEST_F(scheduler_ue_no_config_test, when_ue_has_no_dedicated_cfg_then_msg4_and_conres_are_still_scheduled)
 {
   this->push_dl_buffer_state(dl_buffer_state_indication_message{this->ue_index, LCID_SRB0, msg4_size});
 
@@ -583,6 +928,48 @@ TEST_F(scheduler_ue_no_config_test, when_ue_has_no_serv_cell_cfg_then_msg4_and_c
   ASSERT_TRUE(this->run_slot_until([this]() { return find_ue_dl_pdcch(rnti) != nullptr; }));
   const dl_msg_alloc* msg4_retx_alloc = find_ue_pdsch(rnti, *this->last_sched_result());
   ASSERT_FALSE(msg4_retx_alloc->pdsch_cfg.codewords[0].new_data);
+}
+
+/// UE without dedicated configuration in an NTN cell. In an NTN cell, a reconfiguration of the HARQ processes reads
+/// the HARQ modes of the dedicated configuration.
+class scheduler_ue_no_config_ntn_test : public scheduler_test_simulator, public ::testing::Test
+{
+protected:
+  scheduler_ue_no_config_ntn_test() : scheduler_test_simulator(scheduler_test_sim_config{.ntn_cs_koffset = koffset})
+  {
+    auto cell_cfg_req = sched_config_helper::make_default_sched_cell_configuration_request();
+    cell_cfg_req.ran.ntn_params.emplace();
+    cell_cfg_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = koffset;
+    add_cell(cell_cfg_req);
+
+    auto ue_cfg     = sched_config_helper::create_empty_spcell_cfg_sched_ue_creation_request(cell_cfg_req.ran);
+    ue_cfg.ue_index = ue_index;
+    ue_cfg.crnti    = rnti;
+    ue_cfg.starts_in_fallback = true;
+    ue_cfg.ul_ccch_slot_rx    = next_slot.without_hyper_sfn();
+    add_ue(ue_cfg, /*wait_notification=*/true);
+  }
+
+  static constexpr std::chrono::milliseconds koffset{20};
+  const du_ue_index_t                        ue_index = to_du_ue_index(0);
+  const rnti_t                               rnti     = to_rnti(0x4601);
+};
+
+TEST_F(scheduler_ue_no_config_ntn_test, when_ue_has_no_dedicated_cfg_then_a_reconfiguration_without_cells_is_applied)
+{
+  ASSERT_EQ(notif.last_ue_index_cfg, ue_index) << "UE not created";
+
+  // A RIC request changes the RRM policy of a UE without a change to its cells.
+  sched_ue_reconfiguration_message reconf;
+  reconf.ue_index  = ue_index;
+  reconf.crnti     = rnti;
+  reconf.cfg.cause = sched_ue_config_request::causes::not_rrc_proc;
+  reconf.cfg.res_alloc_cfg.emplace();
+  notif.last_ue_index_cfg.reset();
+  sched->handle_ue_reconfiguration_request(reconf);
+
+  ASSERT_TRUE(run_slot_until([this]() { return notif.last_ue_index_cfg == ue_index; }))
+      << "Reconfiguration not applied";
 }
 
 // ------------------------------------------------------------------------------------------------------------------ //
@@ -653,7 +1040,7 @@ TEST_F(cfra_scheduler_test, no_pucch_in_msg3_slot_while_cfra_pending)
     const auto& puschs = last_sched_result()->ul.puschs;
     for (const auto& pusch : puschs) {
       if (pusch.pusch_cfg.rnti == cfra_tc_rnti) {
-        EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, last_sched_result()->ul.pucchs.unsorted()), nullptr)
+        EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, last_sched_result()->ul.pucchs), nullptr)
             << "PUCCH scheduled for CFRA UE in the same slot as Msg3 PUSCH";
         msg3_found = true;
         return true;
@@ -687,6 +1074,73 @@ TEST_F(cfra_scheduler_test, scheduler_is_stable_after_msg3_ack)
   // Run several more slots to confirm no assertions fire after UCI scheduling is activated.
   for (unsigned i = 0; i < 30; ++i) {
     run_slot();
+  }
+}
+
+/// Verify that a UE switched to a RACH-less handover while its Msg3 is in the RA scheduler gets no first-PUSCH grant
+/// before the Msg3 HARQ concludes, as the HARQ process 0 would otherwise have two owners.
+TEST_F(cfra_scheduler_test, rach_less_ho_grants_wait_for_the_msg3_of_the_ra_scheduler)
+{
+  sched->handle_rach_indication(create_cfra_rach_indication());
+  ASSERT_TRUE(run_slot_until([this]() {
+    const auto& puschs = last_sched_result()->ul.puschs;
+    return std::any_of(
+        puschs.begin(), puschs.end(), [this](const ul_sched_info& p) { return p.pusch_cfg.rnti == cfra_tc_rnti; });
+  })) << "Msg3 PUSCH was not scheduled within the timeout";
+
+  // The handover command arrives with RACH-less handover enabled, while the Msg3 awaits its CRC.
+  auto ue_req = sched_config_helper::create_default_sched_ue_creation_request(
+      cell_cfg().params, std::array<lcid_t, 3>{lcid_t::LCID_SRB1, lcid_t::LCID_SRB2, lcid_t::LCID_MIN_DRB});
+  sched_ue_reconfiguration_message reconf;
+  reconf.ue_index         = cfra_ue_index;
+  reconf.crnti            = cfra_tc_rnti;
+  reconf.cfg              = ue_req.cfg;
+  reconf.cfg.rach_less_ho = rach_less_ho_config{};
+  sched->handle_ue_reconfiguration_request(reconf);
+
+  for (unsigned i = 0; i != 100; ++i) {
+    run_slot();
+    ASSERT_EQ(find_ue_ul_pdcch(cfra_tc_rnti), nullptr) << "A first-PUSCH grant was issued with the Msg3 outstanding";
+  }
+}
+
+/// Verify that a Msg3 CRC that arrives after the UE switched to a RACH-less handover completes the access of the UE,
+/// and that the first-PUSCH grants then start without waiting for the contention resolution timer.
+TEST_F(cfra_scheduler_test, rach_less_ho_msg3_crc_completes_the_access)
+{
+  sched->handle_rach_indication(create_cfra_rach_indication());
+  const ul_sched_info* msg3 = nullptr;
+  ASSERT_TRUE(run_slot_until([this, &msg3]() {
+    const auto& puschs = last_sched_result()->ul.puschs;
+    auto        it     = std::find_if(
+        puschs.begin(), puschs.end(), [this](const ul_sched_info& p) { return p.pusch_cfg.rnti == cfra_tc_rnti; });
+    msg3 = it != puschs.end() ? &*it : nullptr;
+    return msg3 != nullptr;
+  })) << "Msg3 PUSCH was not scheduled within the timeout";
+
+  auto ue_req = sched_config_helper::create_default_sched_ue_creation_request(
+      cell_cfg().params, std::array<lcid_t, 3>{lcid_t::LCID_SRB1, lcid_t::LCID_SRB2, lcid_t::LCID_MIN_DRB});
+  sched_ue_reconfiguration_message reconf;
+  reconf.ue_index         = cfra_ue_index;
+  reconf.crnti            = cfra_tc_rnti;
+  reconf.cfg              = ue_req.cfg;
+  reconf.cfg.rach_less_ho = rach_less_ho_config{};
+  sched->handle_ue_reconfiguration_request(reconf);
+
+  // The Msg3 CRC is OK: the UE is in the cell, so no first-PUSCH grant is issued for it.
+  ul_crc_indication crc_ind;
+  crc_ind.cell_index = to_du_cell_index(0);
+  crc_ind.sl_rx      = last_result_slot();
+  auto& pdu          = crc_ind.crcs.emplace_back();
+  pdu.rnti           = cfra_tc_rnti;
+  pdu.ue_index       = cfra_ue_index;
+  pdu.harq_id        = msg3->pusch_cfg.harq_id;
+  pdu.tb_crc_success = true;
+  sched->handle_crc_indication(crc_ind);
+
+  for (unsigned i = 0; i != 100; ++i) {
+    run_slot();
+    ASSERT_EQ(find_ue_ul_pdcch(cfra_tc_rnti), nullptr) << "A first-PUSCH grant was issued after the Msg3 was decoded";
   }
 }
 
@@ -770,14 +1224,14 @@ TEST_P(cfra_csi_collision_test, msg3_pusch_never_shares_slot_with_csi_pucch)
   for (unsigned i = 0; i != 40; ++i) {
     run_slot();
     const auto& res = *last_sched_result();
-    if (find_ue_pucch_with_csi(cfra_tc_rnti, res.ul.pucchs.unsorted()) != nullptr) {
+    if (find_ue_pucch_with_csi(cfra_tc_rnti, res.ul.pucchs) != nullptr) {
       csi_pucch_seen = true;
     }
     if (find_ue_pusch(cfra_tc_rnti, res.ul.puschs) != nullptr) {
       // While pending CFRA the only PUSCH for this RNTI is Msg3 (initial or retx). No PUCCH for the UE may
       // share its slot (a coincident CSI would otherwise be multiplexed onto the UCI-free Msg3 grant).
       msg3_seen = true;
-      EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, res.ul.pucchs.unsorted()), nullptr)
+      EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, res.ul.pucchs), nullptr)
           << "PUCCH coincides with Msg3 PUSCH (rach_lead=" << GetParam() << ")";
     }
   }
@@ -817,7 +1271,7 @@ TEST_P(cfra_csi_collision_test, msg3_retx_never_shares_slot_with_pucch)
   ASSERT_TRUE(run_slot_until([this, &retx_found]() {
     const ul_sched_info* pusch = find_ue_pusch(cfra_tc_rnti, last_sched_result()->ul.puschs);
     if (pusch != nullptr and pusch->context.nof_retxs > 0) {
-      EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, last_sched_result()->ul.pucchs.unsorted()), nullptr)
+      EXPECT_EQ(find_ue_pucch(cfra_tc_rnti, last_sched_result()->ul.pucchs), nullptr)
           << "PUCCH coincides with Msg3 retx (rach_lead=" << GetParam() << ")";
       retx_found = true;
       return true;
@@ -887,7 +1341,7 @@ public:
     for (unsigned i = 0; i != 40; ++i) {
       run_slot();
       const auto& res            = *last_sched_result();
-      const bool  cfra_has_pucch = find_ue_pucch(cfra_tc_rnti, res.ul.pucchs.unsorted()) != nullptr;
+      const bool  cfra_has_pucch = find_ue_pucch(cfra_tc_rnti, res.ul.pucchs) != nullptr;
       if (find_ue_pusch(cfra_tc_rnti, res.ul.puschs) != nullptr) {
         cfra_msg3_seen = true;
         EXPECT_FALSE(cfra_has_pucch) << "CFRA Msg3 shares a slot with the CFRA UE's PUCCH (rach_lead=" << rach_lead
@@ -1065,3 +1519,435 @@ TEST_P(two_step_ra_fallback_scheduler_test, ue_with_pending_traffic_not_schedule
 }
 
 INSTANTIATE_TEST_SUITE_P(srb0_srb1_gating_test, two_step_ra_fallback_scheduler_test, ::testing::Values(true, false));
+
+/// A UE handed over into the cell without random access, as per TS 38.321, Section 5.33. The UE is created as a
+/// handover target, and the reconfiguration that carries the handover command enables RACH-less handover.
+/// Expert config with a PUSCH RV sequence, to tell the RV of a retransmission from the one of a new transmission.
+static scheduler_expert_config make_rv_cycling_sched_cfg()
+{
+  auto cfg                 = config_helpers::make_default_scheduler_expert_config();
+  cfg.ue.pusch_rv_sequence = {0, 2, 3, 1};
+  return cfg;
+}
+
+class rach_less_ho_scheduler_test : public scheduler_test_simulator, public ::testing::TestWithParam<bool>
+{
+protected:
+  /// Slots between two unprompted grants with the default configuration, see \c ue_fallback_scheduler.
+  unsigned default_grant_period_slots() const
+  {
+    return rach_less_ho_config{}.min_grant_period.count() * last_result_slot().nof_slots_per_subframe();
+  }
+
+  rach_less_ho_scheduler_test() : scheduler_test_simulator(make_rv_cycling_sched_cfg())
+  {
+    cell_config_builder_params bparams;
+    auto                       cell_req = sched_config_helper::make_default_sched_cell_configuration_request(bparams);
+    add_cell(cell_req);
+
+    auto ue_req = sched_config_helper::create_default_sched_ue_creation_request(
+        cell_cfg().params, std::array<lcid_t, 3>{lcid_t::LCID_SRB1, lcid_t::LCID_SRB2, lcid_t::LCID_MIN_DRB});
+    ue_req.crnti              = rnti;
+    ue_req.ue_index           = ue_index;
+    ue_req.starts_in_fallback = true;
+    // The test parameter selects whether the UE was created for a contention-free or a contention-based handover.
+    ue_req.cfra_enabled    = GetParam();
+    ue_req.ul_ccch_slot_rx = std::nullopt;
+    // add_ue() would send the C-RNTI CE of a contention-based handover right away, so the UE is created directly.
+    notif.last_ue_index_cfg.reset();
+    sched->handle_ue_creation_request(ue_req);
+    report_fatal_error_if_not(run_slot_until([this]() { return notif.last_ue_index_cfg == ue_index; }, 100),
+                              "UE creation was not notified");
+    ue_cfg = ue_req.cfg;
+  }
+
+  /// Applies the UE configuration of the handover command.
+  void start_handover(std::optional<rach_less_ho_config> rach_less_ho)
+  {
+    sched_ue_reconfiguration_message reconf;
+    reconf.ue_index         = ue_index;
+    reconf.crnti            = rnti;
+    reconf.cfg              = ue_cfg;
+    reconf.cfg.rach_less_ho = rach_less_ho;
+    sched->handle_ue_reconfiguration_request(reconf);
+  }
+
+  /// Returns the UL PDCCH of the UE in the last slot, if any.
+  const pdcch_ul_information* ul_pdcch() const { return find_ue_ul_pdcch(rnti); }
+
+  /// Runs slots until a PUSCH of the UE is scheduled, and returns it.
+  std::optional<ul_sched_info> run_until_pusch()
+  {
+    if (not run_slot_until([this]() { return find_ue_pusch(rnti, *last_sched_result()) != nullptr; })) {
+      return std::nullopt;
+    }
+    return *find_ue_pusch(rnti, *last_sched_result());
+  }
+
+  /// SINR of a PUSCH that the UE did not transmit, below the threshold that tells a DTX from a decoding failure.
+  static constexpr float dtx_sinr_dB = -20.0F;
+  /// SINR of a PUSCH that the UE transmitted but the gNB failed to decode.
+  static constexpr float ko_sinr_dB = 5.0F;
+
+  /// Reports the CRC of the PUSCH of the UE in the last slot.
+  /// \param sl_rx Slot of the PUSCH, if it is not the last one.
+  void send_crc(const ul_sched_info& pusch,
+                bool                 success,
+                std::optional<float> sinr_dB = std::nullopt,
+                slot_point           sl_rx   = slot_point{})
+  {
+    ul_crc_indication crc_ind;
+    crc_ind.cell_index = to_du_cell_index(0);
+    crc_ind.sl_rx      = sl_rx.valid() ? sl_rx : last_result_slot();
+    auto& pdu          = crc_ind.crcs.emplace_back();
+    pdu.rnti           = rnti;
+    pdu.ue_index       = ue_index;
+    pdu.harq_id        = pusch.pusch_cfg.harq_id;
+    pdu.tb_crc_success = success;
+    pdu.ul_sinr_dB     = sinr_dB;
+    sched->handle_crc_indication(crc_ind);
+  }
+
+  /// Counts the UL PDCCHs of the UE over the given number of slots.
+  unsigned count_ul_pdcchs(unsigned nof_slots)
+  {
+    unsigned count = 0;
+    for (unsigned i = 0; i != nof_slots; ++i) {
+      run_slot();
+      if (ul_pdcch() != nullptr) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  const du_ue_index_t     ue_index = to_du_ue_index(0);
+  const rnti_t            rnti     = to_rnti(0x4601);
+  sched_ue_config_request ue_cfg;
+};
+
+TEST_P(rach_less_ho_scheduler_test, first_pusch_is_granted_without_prach_sr_or_bsr)
+{
+  start_handover(rach_less_ho_config{});
+
+  // Several periodic grants, each a C-RNTI DCI 0_0 in the common search space of the cell, for a new transmission.
+  const search_space_id ra_ss_id = cell_cfg().params.dl_cfg_common.init_dl_bwp.pdcch_common.ra_search_space_id;
+  slot_point            last_grant_slot;
+  unsigned              nof_grants = 0;
+  for (unsigned i = 0; i != 200 and nof_grants != 4; ++i) {
+    run_slot();
+    const pdcch_ul_information* pdcch = ul_pdcch();
+    if (pdcch == nullptr) {
+      continue;
+    }
+    ASSERT_EQ(pdcch->dci.type(), dci_ul_rnti_config_type::c_rnti_f0_0);
+    ASSERT_EQ(pdcch->ctx.context.ss_id, ra_ss_id);
+    if (last_grant_slot.valid()) {
+      ASSERT_GE(last_result_slot() - last_grant_slot, static_cast<int>(default_grant_period_slots()));
+    }
+    last_grant_slot = last_result_slot();
+    ++nof_grants;
+  }
+  ASSERT_EQ(nof_grants, 4) << "The UE was not granted its first PUSCH periodically";
+}
+
+TEST_P(rach_less_ho_scheduler_test, grants_follow_the_configured_period_and_size)
+{
+  const rach_less_ho_config rach_less_cfg{.min_grant_period = std::chrono::milliseconds{12}, .grant_size = 100};
+  start_handover(rach_less_cfg);
+
+  const unsigned min_period_slots =
+      rach_less_cfg.min_grant_period.count() * last_result_slot().nof_slots_per_subframe();
+  slot_point last_grant_slot;
+  unsigned   nof_grants = 0;
+  unsigned   nof_puschs = 0;
+  unsigned   max_tbs    = 0;
+  for (unsigned i = 0; i != 300 and nof_grants != 4; ++i) {
+    run_slot();
+    if (const ul_sched_info* pusch = find_ue_pusch(rnti, *last_sched_result()); pusch != nullptr) {
+      // The PUCCH of the UE, scheduled from the start of the handover, can take PRBs of a grant and make it smaller.
+      max_tbs = std::max(max_tbs, pusch->pusch_cfg.tb_size_bytes.value());
+      ++nof_puschs;
+    }
+    if (ul_pdcch() == nullptr) {
+      continue;
+    }
+    if (last_grant_slot.valid()) {
+      ASSERT_GE(last_result_slot() - last_grant_slot, static_cast<int>(min_period_slots))
+          << "Two first-PUSCH grants are closer than the configured period";
+    }
+    last_grant_slot = last_result_slot();
+    ++nof_grants;
+  }
+  ASSERT_EQ(nof_grants, 4) << "The UE was not granted its first PUSCH periodically";
+  ASSERT_GT(nof_puschs, 0U);
+  ASSERT_GE(max_tbs, rach_less_cfg.grant_size) << "No first-PUSCH grant reaches the configured size";
+}
+
+TEST_P(rach_less_ho_scheduler_test, uci_scheduling_starts_with_the_handover)
+{
+  start_handover(rach_less_ho_config{});
+
+  // The UE applies its dedicated SR and CSI configuration with the handover command and has valid timing, so its
+  // periodic PUCCHs are scheduled before its first PUSCH is decoded (TS 38.331, Section 5.3.5.5.1).
+  ASSERT_TRUE(run_slot_until([this]() { return find_ue_pucch(rnti, *last_sched_result()) != nullptr; }, 500))
+      << "No PUCCH was scheduled for the UE before its first PUSCH";
+}
+
+TEST_P(rach_less_ho_scheduler_test, no_grant_is_issued_for_a_handover_with_random_access)
+{
+  start_handover(std::nullopt);
+
+  // Without SR, BSR or random access, a fallback UE gets no UL grant.
+  ASSERT_EQ(count_ul_pdcchs(100), 0);
+}
+
+TEST_P(rach_less_ho_scheduler_test, unprompted_grants_stop_once_the_first_pusch_is_decoded)
+{
+  start_handover(rach_less_ho_config{});
+
+  std::optional<ul_sched_info> pusch = run_until_pusch();
+  ASSERT_TRUE(pusch.has_value()) << "The UE was not granted its first PUSCH";
+  ASSERT_TRUE(pusch->pusch_cfg.new_data);
+  send_crc(*pusch, true);
+
+  // The grants already issued may still reach their PUSCH, but no PDCCH is sent for a new one.
+  ASSERT_EQ(count_ul_pdcchs(100), 0) << "The UE kept getting unprompted grants after its first PUSCH";
+
+  // The UE accessed the cell, so the SRB1 reply that completes the handover at the UE is scheduled (TS 38.321,
+  // Section 5.33).
+  push_dl_buffer_state(dl_buffer_state_indication_message{ue_index, LCID_SRB1, 100});
+  ASSERT_TRUE(run_slot_until([this]() { return find_ue_dl_pdcch(rnti) != nullptr; }))
+      << "No DL assignment followed the first PUSCH";
+}
+
+TEST_P(rach_less_ho_scheduler_test, missed_grants_do_not_stop_the_stream)
+{
+  start_handover(rach_less_ho_config{});
+
+  // The UE misses the first grants: the CRCs fail. A missed grant says nothing about the channel, so every grant keeps
+  // the Msg3 MCS.
+  for (unsigned i = 0; i != 6; ++i) {
+    std::optional<ul_sched_info> pusch = run_until_pusch();
+    ASSERT_TRUE(pusch.has_value()) << "The UE stopped getting grants after a failed CRC";
+    ASSERT_EQ(pusch->pusch_cfg.mcs_index, cell_cfg().expert_cfg.ra.msg3_mcs_index)
+        << "The link adaptation changed the MCS of a first-PUSCH grant";
+    send_crc(*pusch, false, dtx_sinr_dB);
+  }
+
+  // And keeps getting grants.
+  ASSERT_GT(count_ul_pdcchs(50), 0);
+}
+
+/// The unprompted grants never present a new transmission on a HARQ process that an earlier grant used, whatever
+/// happened to its PUSCH, including after the process exhausted its retransmissions. Such a grant on the HARQ process
+/// of the first PUSCH of the UE would tell it that the handover succeeded.
+TEST_P(rach_less_ho_scheduler_test, harq_process_of_a_grant_is_only_reused_for_retransmissions)
+{
+  start_handover(rach_less_ho_config{});
+
+  // Fail every PUSCH, with and without a transmission by the UE, for long enough to exhaust the retransmissions of the
+  // first HARQ process.
+  std::map<unsigned, unsigned> nof_txs_per_harq;
+  unsigned                     nof_grants = 0;
+  for (unsigned i = 0; i != 4000; ++i) {
+    run_slot();
+    const ul_sched_info* pusch = find_ue_pusch(rnti, *last_sched_result());
+    if (pusch == nullptr) {
+      continue;
+    }
+    const unsigned harq_id = fmt::underlying(pusch->pusch_cfg.harq_id);
+    if (nof_txs_per_harq.count(harq_id) != 0) {
+      ASSERT_FALSE(pusch->pusch_cfg.new_data) << "New transmission on the reused HARQ process " << harq_id;
+    }
+    ++nof_txs_per_harq[harq_id];
+    send_crc(*pusch, false, nof_grants % 2 == 0 ? ko_sinr_dB : dtx_sinr_dB);
+    ++nof_grants;
+  }
+  const unsigned max_nof_txs =
+      std::max_element(nof_txs_per_harq.begin(), nof_txs_per_harq.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.second < rhs.second;
+      })->second;
+  ASSERT_GT(max_nof_txs, 255U) << "The retransmissions of a HARQ process were not exhausted";
+}
+
+/// A reconfiguration of the UE, or a CQI report of 0, does not free the HARQ process of a failed first PUSCH, as its
+/// next grant would be a new transmission.
+TEST_P(rach_less_ho_scheduler_test, failed_first_pusch_keeps_its_harq_process_across_a_reconfiguration)
+{
+  start_handover(rach_less_ho_config{});
+
+  std::optional<ul_sched_info> first = run_until_pusch();
+  ASSERT_TRUE(first.has_value());
+  send_crc(*first, false, ko_sinr_dB);
+
+  // A UE reconfiguration arrives, as for a UE context modification.
+  start_handover(rach_less_ho_config{});
+
+  std::optional<ul_sched_info> next = run_until_pusch();
+  ASSERT_TRUE(next.has_value());
+  ASSERT_EQ(next->pusch_cfg.harq_id, first->pusch_cfg.harq_id);
+  ASSERT_FALSE(next->pusch_cfg.new_data) << "The reconfiguration freed the HARQ process of the failed first PUSCH";
+}
+
+/// The retransmissions of the first-PUSCH grants use RV 0, as the UE may transmit the PUSCH for the first time in one.
+TEST_P(rach_less_ho_scheduler_test, retransmissions_of_first_pusch_grants_use_rv_0)
+{
+  start_handover(rach_less_ho_config{});
+
+  for (unsigned i = 0; i != 8; ++i) {
+    std::optional<ul_sched_info> pusch = run_until_pusch();
+    ASSERT_TRUE(pusch.has_value());
+    ASSERT_EQ(pusch->pusch_cfg.rv_index, 0U) << "grant " << i;
+    // Every PUSCH fails after the UE transmitted it, so the same HARQ process is retransmitted again and again.
+    send_crc(*pusch, false, ko_sinr_dB);
+  }
+}
+
+/// A failed first-PUSCH grant that was in flight when the UE accessed the cell is not retransmitted.
+TEST_P(rach_less_ho_scheduler_test, grants_in_flight_are_not_retransmitted_after_the_access)
+{
+  start_handover(rach_less_ho_config{});
+
+  std::optional<ul_sched_info> first = run_until_pusch();
+  ASSERT_TRUE(first.has_value());
+  const slot_point             first_slot = last_result_slot();
+  std::optional<ul_sched_info> second     = run_until_pusch();
+  ASSERT_TRUE(second.has_value());
+  ASSERT_NE(second->pusch_cfg.harq_id, first->pusch_cfg.harq_id);
+
+  // The second PUSCH is decoded, and then the first one is reported as failed.
+  send_crc(*second, true);
+  send_crc(*first, false, ko_sinr_dB, first_slot);
+
+  for (unsigned i = 0; i != 200; ++i) {
+    run_slot();
+    ASSERT_EQ(ul_pdcch(), nullptr) << "The UE kept getting grants after its access";
+    ASSERT_EQ(find_ue_pusch(rnti, *last_sched_result()), nullptr) << "The UE kept getting PUSCHs after its access";
+  }
+}
+
+/// A first PUSCH that the UE sent but the gNB failed to decode keeps its HARQ process for a retransmission. Otherwise,
+/// the next grant would reuse the process with a toggled NDI, which tells the UE that the handover succeeded.
+TEST_P(rach_less_ho_scheduler_test, failed_first_pusch_is_retransmitted_on_its_harq_process)
+{
+  start_handover(rach_less_ho_config{});
+
+  std::optional<ul_sched_info> first = run_until_pusch();
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(first->pusch_cfg.new_data);
+  send_crc(*first, false, ko_sinr_dB);
+
+  // The next PUSCH is the retransmission of the same HARQ process, without a toggled NDI.
+  std::optional<ul_sched_info> next = run_until_pusch();
+  ASSERT_TRUE(next.has_value());
+  ASSERT_EQ(next->pusch_cfg.harq_id, first->pusch_cfg.harq_id);
+  ASSERT_FALSE(next->pusch_cfg.new_data) << "The failed first PUSCH was not retransmitted";
+  ASSERT_EQ(next->pusch_cfg.tb_size_bytes, first->pusch_cfg.tb_size_bytes);
+
+  // Once the retransmission is decoded, the access is completed and the grants stop.
+  send_crc(*next, true, ko_sinr_dB);
+  ASSERT_EQ(count_ul_pdcchs(100), 0);
+}
+
+TEST_P(rach_less_ho_scheduler_test, unprompted_grants_stop_when_the_ue_sends_a_c_rnti_ce)
+{
+  start_handover(rach_less_ho_config{});
+  ASSERT_TRUE(run_until_pusch().has_value());
+
+  // The UE accessed the cell through a random access instead of its first grant.
+  sched->handle_crnti_ce_received(ue_index);
+
+  ASSERT_EQ(count_ul_pdcchs(100), 0) << "The UE kept getting unprompted grants after its C-RNTI CE";
+}
+
+TEST_P(rach_less_ho_scheduler_test, unprompted_grants_stop_when_the_ue_is_removed)
+{
+  start_handover(rach_less_ho_config{});
+  ASSERT_TRUE(run_until_pusch().has_value());
+
+  // The CU gives up on the handover, for instance at T304 expiry.
+  rem_ue(ue_index);
+
+  ASSERT_EQ(count_ul_pdcchs(100), 0) << "A removed UE kept getting grants";
+}
+
+INSTANTIATE_TEST_SUITE_P(rach_less_ho_scheduler, rach_less_ho_scheduler_test, ::testing::Values(false, true));
+
+/// RACH-less handover into a GEO cell, where each grant holds a UL HARQ process for hundreds of slots.
+class rach_less_ho_geo_scheduler_test : public scheduler_test_simulator, public ::testing::Test
+{
+protected:
+  rach_less_ho_geo_scheduler_test() :
+    scheduler_test_simulator(scheduler_test_sim_config{.ntn_cs_koffset = std::chrono::milliseconds{koffset_ms}})
+  {
+    auto cell_req = sched_config_helper::make_default_sched_cell_configuration_request(
+        cell_config_builder_profiles::create(duplex_mode::FDD));
+    cell_req.ran.ntn_params.emplace();
+    cell_req.ran.ntn_params->ntn_cfg.cell_specific_koffset = std::chrono::milliseconds{koffset_ms};
+    add_cell(cell_req);
+
+    // A handover target UE, created directly so that no C-RNTI CE is sent.
+    auto ue_req = sched_config_helper::create_default_sched_ue_creation_request(
+        cell_cfg().params, std::array<lcid_t, 3>{lcid_t::LCID_SRB1, lcid_t::LCID_SRB2, lcid_t::LCID_MIN_DRB});
+    ue_req.crnti              = rnti;
+    ue_req.ue_index           = ue_index;
+    ue_req.starts_in_fallback = true;
+    ue_req.ul_ccch_slot_rx    = std::nullopt;
+    notif.last_ue_index_cfg.reset();
+    sched->handle_ue_creation_request(ue_req);
+    report_fatal_error_if_not(run_slot_until([this]() { return notif.last_ue_index_cfg == ue_index; }, 100),
+                              "UE creation was not notified");
+
+    sched_ue_reconfiguration_message reconf;
+    reconf.ue_index         = ue_index;
+    reconf.crnti            = rnti;
+    reconf.cfg              = ue_req.cfg;
+    reconf.cfg.rach_less_ho = rach_less_ho_config{};
+    sched->handle_ue_reconfiguration_request(reconf);
+  }
+
+  /// Koffset of a GEO cell.
+  static constexpr unsigned koffset_ms = 240;
+  const du_ue_index_t       ue_index   = to_du_ue_index(0);
+  const rnti_t              rnti       = to_rnti(0x4601);
+};
+
+TEST_F(rach_less_ho_geo_scheduler_test, grants_never_pause_for_a_round_trip)
+{
+  // The UE has not reached the cell, so every PUSCH is reported as a DTX, a CRC KO with a very low SINR. Its HARQ
+  // process then waits for a retransmission, which holds the process for the rest of the handover.
+  slot_point last_grant_slot;
+  int        max_gap_slots = 0;
+  unsigned   nof_grants    = 0;
+  for (unsigned i = 0; i != 3 * koffset_ms; ++i) {
+    run_slot();
+    if (const ul_sched_info* pusch = find_ue_pusch(rnti, *last_sched_result()); pusch != nullptr) {
+      ul_crc_indication crc_ind;
+      crc_ind.cell_index = to_du_cell_index(0);
+      crc_ind.sl_rx      = last_result_slot();
+      auto& pdu          = crc_ind.crcs.emplace_back();
+      pdu.rnti           = rnti;
+      pdu.ue_index       = ue_index;
+      pdu.harq_id        = pusch->pusch_cfg.harq_id;
+      pdu.tb_crc_success = false;
+      pdu.ul_sinr_dB     = -20.0F;
+      sched->handle_crc_indication(crc_ind);
+    }
+    if (find_ue_ul_pdcch(rnti) == nullptr) {
+      continue;
+    }
+    if (last_grant_slot.valid()) {
+      max_gap_slots = std::max(max_gap_slots, last_result_slot() - last_grant_slot);
+    }
+    last_grant_slot = last_result_slot();
+    ++nof_grants;
+  }
+  // The silence after the last grant counts too, otherwise a grant stream that stops for good goes unnoticed.
+  ASSERT_TRUE(last_grant_slot.valid()) << "The UE was never granted its first PUSCH";
+  max_gap_slots = std::max(max_gap_slots, last_result_slot() - last_grant_slot);
+
+  ASSERT_GT(nof_grants, 10U);
+  ASSERT_LT(max_gap_slots, static_cast<int>(koffset_ms / 4))
+      << "The grants paused for a large part of a round trip, as the HARQ processes ran out";
+}

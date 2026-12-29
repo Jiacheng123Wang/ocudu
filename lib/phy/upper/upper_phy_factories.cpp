@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -490,7 +491,8 @@ public:
           std::make_shared<rx_resource_grid_printer_backend>(logger,
                                                              factory_config.rx_symbol_printer.filename,
                                                              factory_config.ul_bw_rb,
-                                                             factory_config.rx_symbol_printer.ul_ports);
+                                                             factory_config.rx_symbol_printer.ul_ports,
+                                                             factory_config.rx_symbol_printer.triggers);
 
       rx_symbol_handler_factory = std::make_shared<upper_phy_rx_symbol_handler_printer_decorator_factory>(
           std::move(rx_symbol_handler_factory), backend);
@@ -669,12 +671,13 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
       create_low_papr_sequence_generator_sw_factory();
   report_fatal_error_if_not(sequence_factory, "Invalid sequence factory.");
 
-  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory();
-  report_fatal_error_if_not(dft_factory, "Invalid DFT factory.");
-  // Which CPU implementation this lane's transforms run on (dev doc 6.231): "vdsp" (Apple's Accelerate,
-  // the platform default) or one of the in-tree ones. Printed because an A/B between them is one binary.
+  report_fatal_error_if_not(!config.dft_processor_type.empty(), "Upper PHY DFT processor type is not set.");
+  std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory(config.dft_processor_type);
+  report_fatal_error_if_not(dft_factory, "Invalid upper PHY DFT factory of type '{}'.", config.dft_processor_type);
   ocudulog::fetch_basic_logger("PHY").info("[upper_phy] DFT processor backend: {}",
-                                          create_dft_processor_factory_backend_name());
+                                          (config.dft_processor_type == "auto")
+                                              ? create_dft_processor_factory_backend_name()
+                                              : config.dft_processor_type);
 
   std::shared_ptr<time_alignment_estimator_factory> ta_est_factory =
       create_time_alignment_estimator_dft_factory(dft_factory);
@@ -690,6 +693,23 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   std::shared_ptr<prach_detector_factory> prach_factory =
       create_prach_detector_factory_sw(dft_factory, prach_gen_factory, prach_detector_factory_cfg);
   report_fatal_error_if_not(prach_factory, "Invalid PRACH detector factory.");
+
+  // The accelerated factory decorates the software one, and each detector it creates owns its device
+  // resources. Wrapping before the pool therefore gives one stream and one set of device buffers per
+  // pooled detector.
+  if (config.prach_acceleration_mode != "disabled") {
+    // The threshold scaling reaches the device as well, so an occasion detected there is compared
+    // against the same threshold as one detected on the CPU side.
+    prach_detector_cuda_configuration prach_detector_cuda_cfg;
+    prach_detector_cuda_cfg.threshold_scaling = config.prach_th_correction_factor;
+    std::shared_ptr<prach_detector_factory> accelerated_prach_factory =
+        create_prach_detector_factory_cuda(prach_factory, prach_gen_factory, prach_detector_cuda_cfg);
+    report_fatal_error_if_not(accelerated_prach_factory || (config.prach_acceleration_mode != "enabled"),
+                              "PRACH detection acceleration is not available.");
+    if (accelerated_prach_factory) {
+      prach_factory = std::move(accelerated_prach_factory);
+    }
+  }
 
   // Create PRACH detector pool factory if more than one thread is used.
   if (dependencies.executors.prach_executor.max_concurrency > 1) {

@@ -34,15 +34,21 @@ bool enabled();
 bool llr_enabled();
 
 /// Captures the PDU configuration and the received grid of one PUSCH reception.
-void capture_grid(const resource_grid_reader& grid, const pusch_processor::pdu_t& pdu);
+void capture_grid(const resource_grid_reader&                    grid,
+                  const pusch_processor::common_parameters&     common,
+                  const pusch_processor::ue_grant&              ue);
 
 /// Captures the channel estimator scalars of one PUSCH reception.
-void capture_ce(const dmrs_pusch_estimator_results& est_results, const pusch_processor::pdu_t& pdu);
+void capture_ce(const dmrs_pusch_estimator_results&       est_results,
+                const pusch_processor::common_parameters& common,
+                const pusch_processor::ue_grant&          ue);
 
 /// \brief Captures the estimated channel coefficients of the whole bandwidth, layer by layer and
 /// symbol by symbol (<prefix>_<slot>_<rnti>_h.bin). This is the quantity the equalizer turns into
 /// the equalized symbols, so a scale or interpolation difference between two estimators shows here.
-void capture_h(const dmrs_pusch_estimator_results& est_results, const pusch_processor::pdu_t& pdu);
+void capture_h(const dmrs_pusch_estimator_results&       est_results,
+               const pusch_processor::common_parameters& common,
+               const pusch_processor::ue_grant&          ue);
 
 /// \brief Marks the reception the following captures belong to (the demodulator receives no PDU,
 /// so the key is carried per thread).

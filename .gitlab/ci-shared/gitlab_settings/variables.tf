@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -89,6 +90,16 @@ variable "allow_merge_on_skipped_pipeline" {
   description = "Allow merge on skipped pipeline"
   type        = bool
   default     = false
+}
+
+variable "reviewer_assignment_strategy" {
+  description = "Automatic reviewer assignment for merge requests (Premium/Ultimate), null leaves it unmanaged"
+  type        = string
+  default     = null
+  validation {
+    condition     = var.reviewer_assignment_strategy == null || contains(["disabled", "code_owners"], coalesce(var.reviewer_assignment_strategy, "disabled"))
+    error_message = "Reviewer assignment strategy must be null, disabled or code_owners."
+  }
 }
 
 # CI/CD Configuration

@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "intra_slice_scheduler.h"
 #include "../logging/cell_metrics_handler.h"
+#include "../support/sched_result_helpers.h"
 #include "../ue_context/ue_cell_repository.h"
 #include "ocudu/ran/pdcch/search_space.h"
 #include "ocudu/support/math/mod_math_utils.h"
@@ -38,6 +40,28 @@ static unsigned compute_expected_pdschs_per_slot(const cell_configuration& cell_
 
   pdschs_per_slot = std::max(1U, pdschs_per_slot);
   return pdschs_per_slot;
+}
+
+/// \brief Determines whether there is any pending UL retx in the cell, or any UE of the cell served by the RAN slices
+/// with pending UL newTx data or SR.
+static bool has_pending_ul(const ue_repository&      ues,
+                           cell_harq_manager&        cell_harqs,
+                           const cell_configuration& cell_cfg,
+                           unsigned                  nof_ran_slices)
+{
+  auto retxs = cell_harqs.pending_ul_retxs();
+  if (retxs.begin() != retxs.end()) {
+    return true;
+  }
+  // Note: The RAN slice IDs are the ones of the inter-slice scheduler, from 0 to its highest one. An ID without a slice
+  // has no UEs with pending data.
+  for (unsigned i = 0; i != nof_ran_slices; ++i) {
+    if (ues.get_ues_with_pending_newtx_data(ran_slice_id_t{static_cast<uint8_t>(i)}, cell_cfg.cell_index, false)
+            .any()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // class intra_slice_scheduler::slice_ue_group_scheduler
@@ -83,35 +107,34 @@ void intra_slice_scheduler::slice_ue_group_scheduler::fill_ue_candidate_group(
   }
   last_pdcch_tx = parent->pdcch_slot;
 
-  // Build list of candidates, starting from the UE group offset.
-  unsigned                             count                = 0;
+  // Build list of candidates, visiting the UEs with pending data in circular order, starting from the UE group offset.
   unsigned                             last_candidate_count = 0;
   const unsigned                       group_size = std::min(nof_ues, parent->expert_cfg.pre_policy_rr_ue_group_size);
   const bounded_bitset<MAX_NOF_DU_UES> ues_with_data = slice_ues.get_ues_with_pending_newtx_data(is_dl);
-  for (unsigned sz = ues_with_data.size(), ueidx = group_offset % sz; count != sz; ++ueidx, ++count) {
-    if (ueidx == sz) {
-      // wrap-around.
-      ueidx = 0;
-    }
-    if (not ues_with_data.test(ueidx)) {
-      // No pending data for this UE in this slice.
-      continue;
-    }
+  const unsigned                       sz            = ues_with_data.size();
+  const unsigned                       start         = sz > 0 ? group_offset % sz : 0;
 
-    auto ue_it = slice_ues.find(to_du_ue_index(ueidx));
-    if (ue_it == slice_ues.end()) {
-      // ues_with_data may return true due to pending SR/CE even if the slice is not active.
-      continue;
-    }
-    std::optional<ue_newtx_candidate> ue_candidate =
-        is_dl ? parent->create_newtx_dl_candidate(*ue_it) : parent->create_newtx_ul_candidate(*ue_it);
-    if (ue_candidate.has_value()) {
-      candidates.push_back(ue_candidate.value());
-      last_candidate_count = count;
-      if (candidates.size() >= group_size) {
-        break;
+  // Adds the UEs with pending data in [begin, end) as candidates. Returns false once the group is full.
+  auto add_candidates = [&](unsigned begin, unsigned end) {
+    for (int next = begin < end ? ues_with_data.find_lowest(begin, end, true) : -1; next >= 0;
+         next     = static_cast<unsigned>(next) + 1 < end ? ues_with_data.find_lowest(next + 1, end, true) : -1) {
+      const du_ue_index_t ue_idx = to_du_ue_index(next);
+      ocudu_sanity_check(slice_ues.contains(ue_idx), "UE with pending data is not a slice member");
+      std::optional<ue_newtx_candidate> ue_candidate = is_dl ? parent->create_newtx_dl_candidate(slice_ues[ue_idx])
+                                                             : parent->create_newtx_ul_candidate(slice_ues[ue_idx]);
+      if (ue_candidate.has_value()) {
+        candidates.push_back(ue_candidate.value());
+        // Count the accepted UE, so that the next UE group starts after it.
+        last_candidate_count = (static_cast<unsigned>(next) + sz - start) % sz + 1;
+        if (candidates.size() >= group_size) {
+          return false;
+        }
       }
     }
+    return true;
+  };
+  if (add_candidates(start, sz)) {
+    add_candidates(0, start);
   }
 
   // Update the next UE group offset, if the last UE index went beyond next group offset.
@@ -139,19 +162,20 @@ intra_slice_scheduler::intra_slice_scheduler(const scheduler_ue_expert_config& e
   ues(ues_),
   logger(logger_),
   expected_pdschs_per_slot(compute_expected_pdschs_per_slot(cell_alloc.cfg)),
-  ue_alloc(expert_cfg, ues, pdcch_alloc, uci_alloc, srs_alloc, cell_alloc_, logger_)
+  ue_alloc(expert_cfg, ues, pdcch_alloc, uci_alloc, srs_alloc, cell_alloc_, logger_),
+  pdcch_cce_budget(cell_alloc_)
 {
   // Pre-reserve memory for UE candidates.
   newtx_candidates.reserve(MAX_NOF_DU_UES);
   pending_dl_newtxs.reserve(MAX_UE_PDUS_PER_SLOT);
   pending_ul_newtxs.reserve(MAX_UE_PDUS_PER_SLOT);
 
-  // Pre-reserve memory for slice context.
-  constexpr unsigned max_expected_ran_slices = 8;
-  slice_ctxt_list.reserve(max_expected_ran_slices);
+  // Pre-reserve memory for slice context. Slices can be created at runtime with any ID, so the context of a slice does
+  // not grow the vectors in the slot processing.
+  slice_ctxt_list.reserve(MAX_NOF_RAN_SLICE_IDS);
 }
 
-void intra_slice_scheduler::slot_indication(slot_point sl_tx)
+void intra_slice_scheduler::slot_indication(slot_point sl_tx, unsigned nof_ran_slices)
 {
   pdcch_slot = sl_tx;
   // Reset slots to ensure used RB bitmaps are updated when scheduling the next slot, as allocations could have been
@@ -160,6 +184,7 @@ void intra_slice_scheduler::slot_indication(slot_point sl_tx)
   pusch_slot.clear();
   dl_attempts_count = 0;
   ul_attempts_count = 0;
+  pdcch_cce_budget.slot_indication(sl_tx, has_pending_ul(ues, cell_harqs, cell_alloc.cfg, nof_ran_slices));
 }
 
 void intra_slice_scheduler::post_process_results()
@@ -203,8 +228,12 @@ void intra_slice_scheduler::ul_sched(ul_ran_slice_candidate slice, scheduler_pol
     return;
   }
 
-  if (slice.get_slot_tx() != pusch_slot) {
-    pusch_slot = slice.get_slot_tx();
+  // The used VRBs follow from the symbols of the candidate k2, so a candidate reaching the same slot from another k2
+  // needs them computed again.
+  if (slice.get_slot_tx() != pusch_slot or slice.get_k2() != pusch_k2) {
+    pusch_slot        = slice.get_slot_tx();
+    pusch_k2          = slice.get_k2();
+    pusch_ntn_koffset = slice.get_ntn_koffset();
     update_used_ul_vrbs(slice);
   }
 
@@ -228,10 +257,10 @@ void intra_slice_scheduler::ul_sched(ul_ran_slice_candidate slice, scheduler_pol
 /// \brief Helper function that returns a pair with the remaining number of RBs to allocate in this slice scheduling
 /// opportunity and the recommended number of RBs per UE grant.
 template <typename SliceCandidate>
-static std::pair<unsigned, unsigned> get_max_grants_and_rb_grant_size(span<const ue_newtx_candidate> ue_candidates,
-                                                                      const cell_resource_allocator& cell_alloc,
-                                                                      const SliceCandidate&          slice,
-                                                                      const vrb_bitmap&              used_vrbs,
+static std::pair<unsigned, unsigned> get_max_grants_and_rb_grant_size(span<const ue_newtx_candidate>  ue_candidates,
+                                                                      const pdcch_cce_budget_tracker& pdcch_cce_budget,
+                                                                      const SliceCandidate&           slice,
+                                                                      const vrb_bitmap&               used_vrbs,
                                                                       unsigned max_ue_grants_to_alloc)
 {
   constexpr bool is_dl = std::is_same_v<dl_ran_slice_candidate, SliceCandidate>;
@@ -254,20 +283,11 @@ static std::pair<unsigned, unsigned> get_max_grants_and_rb_grant_size(span<const
   ues_to_alloc =
       std::min({ues_to_alloc, std::max(static_cast<unsigned>(ue_candidates.size()) / 4U, 1U), MAX_UE_GRANT_PER_SLOT});
 
-  // > Compute maximum nof. PDCCH candidates allowed for each direction.
-  // [Implementation-defined]
-  // - Assume aggregation level 2 while computing nof. candidates that can be fit in CORESET.
-  // - CORESET CCEs are divided by 2 to provide equal PDCCH resources to DL and UL.
-  unsigned max_nof_candidates = (ss_info->coreset->cfg().get_nof_cces() / 2) / to_nof_cces(aggregation_level::n2);
-
-  // > Subtract already scheduled PDCCHs.
-  unsigned pdcchs_in_grid = is_dl ? cell_alloc[0].result.dl.dl_pdcchs.size() : cell_alloc[0].result.dl.ul_pdcchs.size();
-  max_nof_candidates -= std::min(pdcchs_in_grid, max_nof_candidates);
-
-  // > Ensure fairness in PDCCH allocation between DL and UL.
-  // [Implementation-defined] To avoid running out of PDCCH candidates for UL allocation in multi-UE scenario and short
-  // BW (e.g. TDD and 10Mhz BW), apply further limits on nof. UEs to be scheduled per slot.
-  ues_to_alloc = std::min(max_nof_candidates, ues_to_alloc);
+  // [Implementation-defined] Assume aggregation level 2 to derive the nof. PDCCHs that fit in the remaining CCEs.
+  const unsigned remaining_cces =
+      is_dl ? pdcch_cce_budget.remaining_dl_cces() : pdcch_cce_budget.remaining_ul_cces(slice.get_slot_tx());
+  const unsigned max_nof_candidates = remaining_cces / to_nof_cces(aggregation_level::n2);
+  ues_to_alloc                      = std::min(max_nof_candidates, ues_to_alloc);
   if (ues_to_alloc == 0) {
     return std::make_pair(0, 0);
   }
@@ -316,14 +336,14 @@ unsigned intra_slice_scheduler::schedule_dl_retx_candidates(dl_ran_slice_candida
     }
 
     if (result.has_value()) {
-      vrb_interval alloc_vrbs = result.value().vrbs;
-      used_dl_vrbs.fill(alloc_vrbs.start(), alloc_vrbs.stop());
-      slice.store_grant(alloc_vrbs.length());
+      const vrb_alloc& alloc_vrbs = result.value().vrbs;
+      mark_used_dl_vrbs(alloc_vrbs);
+      slice.store_grant(alloc_vrbs.nof_vrbs());
       // PDSCH repetition occasions land in future slots that are not covered by this slice candidate's own
       // remaining_rbs() budget (scoped to pdsch_slot); register their RB usage against the slice's budget for those
       // slots directly.
       for (slot_point occasion_slot : result.value().repetition_slots) {
-        slice.store_grant(alloc_vrbs.length(), occasion_slot);
+        slice.store_grant(alloc_vrbs.nof_vrbs(), occasion_slot);
       }
       if (++alloc_count >= max_ue_grants_to_alloc or slice.remaining_rbs() == 0) {
         // Maximum number of allocations reached.
@@ -467,8 +487,12 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
   }
 
   // Recompute max number of UE grants that can be scheduled in this slot and the number of RBs per grant.
-  auto [rbs_to_alloc, max_rbs_per_grant] = get_max_grants_and_rb_grant_size(
-      newtx_candidates, cell_alloc, slice, used_dl_vrbs, std::min(max_ue_grants_to_alloc, expected_pdschs_per_slot));
+  auto [rbs_to_alloc, max_rbs_per_grant] =
+      get_max_grants_and_rb_grant_size(newtx_candidates,
+                                       pdcch_cce_budget,
+                                       slice,
+                                       used_dl_vrbs,
+                                       std::min(max_ue_grants_to_alloc, expected_pdschs_per_slot));
   if (max_rbs_per_grant == 0) {
     return 0;
   }
@@ -488,14 +512,27 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
       }
     }
 
+    // A grant with resource allocation type 0 only takes whole RBGs, which may not fit in the RBs left in the slice.
+    // [Implementation-defined] UE DL grants of this scheduler always use SearchSpace 2.
+    static constexpr search_space_id ue_ded_ss_id      = to_search_space_id(2);
+    const unsigned                   min_grant_nof_rbs = sched_helper::get_min_newtx_dl_nof_vrbs(
+        ue_candidate.ue->get_cc().cfg().search_space(ue_ded_ss_id), enable_pdsch_interleaving);
+    if (rbs_to_alloc - rb_count < min_grant_nof_rbs) {
+      continue;
+    }
+
     // Create DL grant builder.
-    auto result =
-        ue_alloc.allocate_dl_grant(ue_newtx_dl_grant_request{*ue_candidate.ue, pdsch_slot, ue_candidate.pending_bytes});
+    const ue_newtx_dl_grant_request request{.user                 = *ue_candidate.ue,
+                                            .pdsch_slot           = pdsch_slot,
+                                            .pending_bytes        = ue_candidate.pending_bytes,
+                                            .interleaving_enabled = enable_pdsch_interleaving,
+                                            .restrictions         = ue_candidate.dl_restrictions};
+    auto                            result = ue_alloc.allocate_dl_grant(request);
 
     if (result.has_value()) {
       // Allocation was successful. Move grant builder to list of pending newTx grants.
       auto& grant_builder = result.value();
-      rb_count += std::min(grant_builder.context().expected_nof_rbs, max_rbs_per_grant);
+      rb_count += std::max(std::min(grant_builder.context().expected_nof_rbs, max_rbs_per_grant), min_grant_nof_rbs);
 
       pending_dl_newtxs.push_back(std::move(grant_builder));
       if (rb_count >= rbs_to_alloc) {
@@ -504,6 +541,11 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
       }
       if (pending_dl_newtxs.size() >= max_ue_grants_to_alloc) {
         // Maximum number of allocations reached. Move to stage 2.
+        break;
+      }
+      if (pdcch_cce_budget.remaining_dl_cces() == 0) {
+        // DL PDCCH CCE budget exhausted. Move to stage 2.
+        // Note: The last grant may exceed the budget, in which case it borrows CCEs from the reserved UL shares.
         break;
       }
     } else if (result.error() == dl_alloc_failure_cause::skip_slot) {
@@ -539,37 +581,38 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
     } else {
       max_grant_size = max_rbs_per_grant + rbs_missing;
     }
-    ocudu_assert(max_grant_size > 0, "Invalid grant size.");
+    if (max_grant_size <= 0) {
+      // Earlier type 0 grants exceeded their share by more than this grant's share, to fit whole RBGs.
+      logger.debug("ue={} c-rnti={}: Skipping PDSCH grant at slot={}. Cause: RB share taken by earlier RBG grants",
+                   grant_builder.ue().ue_index(),
+                   grant_builder.ue().crnti(),
+                   slice.get_slot_tx());
+      grant_builder.set_pdsch_params(vrb_interval{}, enable_pdsch_interleaving);
+      // The skipped grant takes no RBs, so its share carries over to the next grants.
+      rbs_missing = max_grant_size;
+      continue;
+    }
 
-    // Derive recommended parameters for the DL newTx grant.
-    vrb_interval alloc_vrbs = grant_builder.recommended_vrbs(used_dl_vrbs, max_grant_size);
+    // Derive recommended parameters for the DL newTx grant. A type 0 grant may exceed its share to fit whole RBGs, as
+    // long as it fits in the RBs left in the slice.
+    const vrb_alloc alloc_vrbs = grant_builder.recommended_vrbs(
+        used_dl_vrbs, max_grant_size, rbs_to_alloc - rb_count, enable_pdsch_interleaving);
     if (alloc_vrbs.empty()) {
       logger.warning("ue={} c-rnti={}: Failed to allocate RBs for PDSCH grant at slot={}",
                      grant_builder.ue().ue_index(),
                      grant_builder.ue().crnti(),
                      slice.get_slot_tx());
       // We let the grant be empty. It will be skipped in the post-processing scheduling step.
-      grant_builder.set_pdsch_params({}, {}, enable_pdsch_interleaving);
+      grant_builder.set_pdsch_params(vrb_interval{}, enable_pdsch_interleaving);
       continue;
     }
 
-    // Compute the corresponding CRBs.
-    static constexpr search_space_id      ue_ded_ss_id = to_search_space_id(2);
-    const auto&                           ss_info      = grant_builder.ue().get_cc().cfg().search_space(ue_ded_ss_id);
-    std::pair<crb_interval, crb_interval> alloc_crbs;
-    if (enable_pdsch_interleaving) {
-      const auto prbs = ss_info.interleaved_mapping.value().vrb_to_prb(alloc_vrbs);
-      alloc_crbs      = {prb_to_crb(ss_info.dl_crb_lims, prbs.first), prb_to_crb(ss_info.dl_crb_lims, prbs.second)};
-    } else {
-      alloc_crbs = {prb_to_crb(ss_info.dl_crb_lims, alloc_vrbs.convert_to<prb_interval>()), {}};
-    }
-
     // Save CRBs, MCS and RI.
-    auto committed_repetition_slots = grant_builder.set_pdsch_params(alloc_vrbs, alloc_crbs, enable_pdsch_interleaving);
+    auto committed_repetition_slots = grant_builder.set_pdsch_params(alloc_vrbs, enable_pdsch_interleaving);
 
     // Fill used VRBs.
-    const unsigned nof_rbs_alloc = alloc_vrbs.length();
-    used_dl_vrbs.fill(alloc_vrbs.start(), alloc_vrbs.stop());
+    const unsigned nof_rbs_alloc = alloc_vrbs.nof_vrbs();
+    mark_used_dl_vrbs(alloc_vrbs);
 
     // Update slice state.
     slice.store_grant(nof_rbs_alloc);
@@ -580,7 +623,7 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
       slice.store_grant(nof_rbs_alloc, occasion_slot);
     }
     rb_count += nof_rbs_alloc;
-    rbs_missing = (max_grant_size - nof_rbs_alloc);
+    rbs_missing = max_grant_size - static_cast<int>(nof_rbs_alloc);
   }
 
   // Clear grant builders.
@@ -588,8 +631,8 @@ unsigned intra_slice_scheduler::schedule_dl_newtx_candidates(dl_ran_slice_candid
   pending_dl_newtxs.clear();
 
   // Update policy with final allocation results.
-  const auto& pdschs = cell_alloc[pdsch_slot].result.dl.ue_grants;
-  dl_policy.save_dl_newtx_grants(span<const dl_msg_alloc>(pdschs.end() - alloc_count, pdschs.end()));
+  const auto pdschs = cell_alloc[pdsch_slot].result_reader().dl().ue_grants();
+  dl_policy.save_dl_newtx_grants(pdschs.last(alloc_count));
 
   return alloc_count;
 }
@@ -606,7 +649,7 @@ unsigned intra_slice_scheduler::schedule_ul_newtx_candidates(ul_ran_slice_candid
 
   // Recompute max number of UE grants that can be scheduled in this slot and the number of RBs per grant.
   auto [rbs_to_alloc, expected_rbs_per_grant] =
-      get_max_grants_and_rb_grant_size(newtx_candidates, cell_alloc, slice, used_ul_vrbs, max_ue_grants_to_alloc);
+      get_max_grants_and_rb_grant_size(newtx_candidates, pdcch_cce_budget, slice, used_ul_vrbs, max_ue_grants_to_alloc);
   if (expected_rbs_per_grant == 0) {
     return 0;
   }
@@ -617,8 +660,12 @@ unsigned intra_slice_scheduler::schedule_ul_newtx_candidates(ul_ran_slice_candid
     // Create UL grant builder.
     // NOTE: the symbols passed to the grant are the symbols that are available for PUSCH and for which the used VRBs
     // have been computed.
-    auto result = ue_alloc.allocate_ul_grant(ue_newtx_ul_grant_request{
-        *ue_candidate.ue, pusch_slot, ue_candidate.pending_bytes, ofdm_symbol_range{0, min_srs_symbol}});
+    auto result =
+        ue_alloc.allocate_ul_grant(ue_newtx_ul_grant_request{.user            = *ue_candidate.ue,
+                                                             .pusch_slot      = pusch_slot,
+                                                             .pending_bytes   = ue_candidate.pending_bytes,
+                                                             .allowed_symbols = ofdm_symbol_range{0, min_srs_symbol},
+                                                             .restrictions    = ue_candidate.ul_restrictions});
 
     if (result.has_value()) {
       // Allocation was successful. Move grant builder to list of pending newTx grants.
@@ -631,6 +678,11 @@ unsigned intra_slice_scheduler::schedule_ul_newtx_candidates(ul_ran_slice_candid
       }
       if (pending_ul_newtxs.size() >= max_ue_grants_to_alloc) {
         // Maximum number of allocations reached. Move to stage 2.
+        break;
+      }
+      if (pdcch_cce_budget.remaining_ul_cces(pusch_slot) == 0) {
+        // UL PDCCH CCE budget for this PUSCH slot exhausted. Move to stage 2.
+        // Note: The last grant may exceed the budget, in which case it borrows CCEs from the later PUSCH slots.
         break;
       }
     } else if (result.error() == alloc_status::skip_slot) {
@@ -699,8 +751,8 @@ unsigned intra_slice_scheduler::schedule_ul_newtx_candidates(ul_ran_slice_candid
   pending_ul_newtxs.clear();
 
   // Update policy with allocation results.
-  const auto& puschs = cell_alloc[pusch_slot].result.ul.puschs;
-  ul_policy.save_ul_newtx_grants(span<const ul_sched_info>(puschs.end() - alloc_count, puschs.end()));
+  const auto puschs = cell_alloc[pusch_slot].result_reader().ul().puschs();
+  ul_policy.save_ul_newtx_grants(puschs.last(alloc_count));
 
   return alloc_count;
 }
@@ -716,6 +768,11 @@ bool intra_slice_scheduler::can_allocate_pdsch(const slice_ue& u, const ue_cell&
 
 bool intra_slice_scheduler::can_allocate_pusch(const slice_ue& u, const ue_cell& ue_cc) const
 {
+  // A UE on another Koffset reaches this slot from a different k2, so the used VRBs, computed for the k2 of the
+  // candidate, do not describe the grant it would be given. It waits for the candidate built for its own Koffset.
+  if (ue_cc.ntn_koffset() != pusch_ntn_koffset) {
+    return false;
+  }
   // Check if PDCCH/PUSCH are possible for the provided slots (e.g. not in UL slot or measGap)
   return ue_cc.is_pusch_enabled(pdcch_slot, pusch_slot);
 }
@@ -725,7 +782,9 @@ std::optional<ue_newtx_candidate> intra_slice_scheduler::create_newtx_dl_candida
   ocudu_assert(ue_cc.is_active() and not ue_cc.is_in_fallback_mode(), "Invalid slice UE state");
 
   // Check if the UE has pending data to transmit.
-  units::bytes pending_bytes{u.pending_dl_newtx_bytes()};
+  // The block carries only the channels its restrictions allow, so the grant is sized for those alone.
+  const auto   tb_sel = u.select_dl_transport_block();
+  units::bytes pending_bytes{tb_sel.pending_bytes};
   if (pending_bytes.value() == 0) {
     return std::nullopt;
   }
@@ -734,11 +793,13 @@ std::optional<ue_newtx_candidate> intra_slice_scheduler::create_newtx_dl_candida
     return std::nullopt;
   }
 
-  if (not ue_cc.harqs.has_empty_dl_harqs()) {
-    // No available HARQs.
-    if (not ue_cc.harqs.find_pending_dl_retx().has_value()) {
-      // All HARQs are waiting for their respective HARQ-ACK. This may be a symptom of a long RTT for the PDSCH
-      // and HARQ-ACK.
+  // A process is only usable when it carries the feedback the logical channels of the slice need, so the grant is
+  // dropped here rather than after a PDCCH and a PUCCH have been booked for it.
+  if (not ue_cc.harqs.has_empty_dl_harqs(harq_utils::to_harq_mode(tb_sel.restrictions.harq_feedback))) {
+    // No available HARQs. A process free in the other mode owes no HARQ-ACK, so the feedback only runs late once no
+    // process at all is free.
+    if (not ue_cc.harqs.has_empty_dl_harqs() and not ue_cc.harqs.find_pending_dl_retx().has_value()) {
+      // A long PDSCH to HARQ-ACK round trip can leave every process waiting for its feedback.
       logger.info(
           "ue={} rnti={} PDSCH allocation skipped. Cause: All the HARQs are allocated and waiting for their "
           "respective HARQ-ACK. Check if any HARQ-ACK went missing in the lower layers or is arriving too late to "
@@ -750,25 +811,32 @@ std::optional<ue_newtx_candidate> intra_slice_scheduler::create_newtx_dl_candida
     return std::nullopt;
   }
 
-  return ue_newtx_candidate{&u, forbid_sched_priority, pending_bytes};
+  return ue_newtx_candidate{.ue              = &u,
+                            .priority        = forbid_sched_priority,
+                            .pending_bytes   = pending_bytes,
+                            .dl_restrictions = tb_sel.restrictions};
 }
 std::optional<ue_newtx_candidate> intra_slice_scheduler::create_newtx_ul_candidate(const slice_ue& u) const
 {
   const ue_cell& ue_cc = u.get_cc();
   ocudu_assert(ue_cc.is_active() and not ue_cc.is_in_fallback_mode(), "Invalid slice UE state");
 
-  units::bytes pending_bytes{u.pending_ul_newtx_bytes()};
-  if (pending_bytes.value() == 0) {
-    return std::nullopt;
-  }
-
   if (not can_allocate_pusch(u, ue_cc)) {
     return std::nullopt;
   }
 
-  if (not ue_cc.harqs.has_empty_ul_harqs()) {
-    // No available HARQs.
-    if (not ue_cc.harqs.find_pending_ul_retx().has_value()) {
+  // The grant is built on a process that is free, and the UE only serves the channels that process allows on it, so
+  // the grant is sized for those alone.
+  const auto   grant_sel = u.select_ul_grant();
+  units::bytes pending_bytes{grant_sel.pending_bytes};
+  if (pending_bytes.value() == 0) {
+    return std::nullopt;
+  }
+
+  if (not ue_cc.harqs.has_empty_ul_harqs(harq_utils::to_harq_mode(grant_sel.restrictions.harq_mode))) {
+    // No available HARQs. A process free in the other mode is not waiting for a CRC, so the UE only runs late once
+    // no process at all is free.
+    if (not ue_cc.harqs.has_empty_ul_harqs() and not ue_cc.harqs.find_pending_ul_retx().has_value()) {
       // All HARQs are waiting for their respective CRC. This may be a symptom of a slow PUSCH processing chain.
       logger.info("ue={} rnti={} PUSCH allocation skipped. Cause: All the UE HARQs are busy waiting for "
                   "their respective CRC result. Check if any CRC PDU went missing in the lower layers or is "
@@ -780,7 +848,10 @@ std::optional<ue_newtx_candidate> intra_slice_scheduler::create_newtx_ul_candida
     return std::nullopt;
   }
 
-  return ue_newtx_candidate{&u, forbid_sched_priority, pending_bytes};
+  return ue_newtx_candidate{.ue              = &u,
+                            .priority        = forbid_sched_priority,
+                            .pending_bytes   = pending_bytes,
+                            .ul_restrictions = grant_sel.restrictions};
 }
 
 unsigned intra_slice_scheduler::max_pdschs_to_alloc(const dl_ran_slice_candidate& slice) const
@@ -789,17 +860,18 @@ unsigned intra_slice_scheduler::max_pdschs_to_alloc(const dl_ran_slice_candidate
   int pdschs_to_alloc = slice.get_slice_ues().size();
 
   // Determine how many UE DL PDUs can be allocated in this slot.
-  const auto& pdsch_res = cell_alloc[pdsch_slot].result;
-  pdschs_to_alloc = std::min(pdschs_to_alloc, static_cast<int>(MAX_UE_PDUS_PER_SLOT - pdsch_res.dl.ue_grants.size()));
+  const auto pdsch_res = cell_alloc[pdsch_slot].result_reader();
+  pdschs_to_alloc =
+      std::min(pdschs_to_alloc, static_cast<int>(MAX_UE_PDUS_PER_SLOT - pdsch_res.dl().ue_grants().size()));
   if (pdschs_to_alloc <= 0) {
     return 0;
   }
 
   // Determine how many PDCCHs can be allocated in this slot.
-  const auto& pdcch_res  = cell_alloc[pdcch_slot].result;
-  const int   max_pdcchs = std::min(static_cast<int>(MAX_DL_PDCCH_PDUS_PER_SLOT - pdcch_res.dl.dl_pdcchs.size()),
+  const auto pdcch_res  = cell_alloc[pdcch_slot].result_reader();
+  const int  max_pdcchs = std::min(static_cast<int>(MAX_DL_PDCCH_PDUS_PER_SLOT - pdcch_res.dl().dl_pdcchs().size()),
                                   static_cast<int>(expert_cfg.max_pdcch_alloc_attempts_per_slot - dl_attempts_count));
-  pdschs_to_alloc        = std::min(pdschs_to_alloc, max_pdcchs);
+  pdschs_to_alloc       = std::min(pdschs_to_alloc, max_pdcchs);
   if (pdschs_to_alloc <= 0) {
     return 0;
   }
@@ -807,8 +879,8 @@ unsigned intra_slice_scheduler::max_pdschs_to_alloc(const dl_ran_slice_candidate
   // Determine how many PDSCHs can be allocated in this slot.
   const int max_pdschs =
       std::min(static_cast<int>(MAX_PDSCH_PDUS_PER_SLOT), static_cast<int>(expert_cfg.max_pdschs_per_slot));
-  int allocated_pdschs = pdsch_res.dl.ue_grants.size() + pdsch_res.dl.bc.sibs.size() + pdsch_res.dl.rar_grants.size() +
-                         pdsch_res.dl.paging_grants.size();
+  int allocated_pdschs = pdsch_res.dl().ue_grants().size() + pdsch_res.dl().sibs().size() +
+                         pdsch_res.dl().rar_grants().size() + pdsch_res.dl().paging_grants().size();
   pdschs_to_alloc = std::min(pdschs_to_alloc, max_pdschs - allocated_pdschs);
   if (pdschs_to_alloc <= 0) {
     return 0;
@@ -830,28 +902,32 @@ unsigned intra_slice_scheduler::max_puschs_to_alloc(const ul_ran_slice_candidate
   int puschs_to_alloc = slice.get_slice_ues().size();
 
   // Determine how many PUSCHs can be allocated in this slot.
-  const auto& pusch_res = cell_alloc[pusch_slot].result;
+  const auto pusch_res = cell_alloc[pusch_slot].result_reader();
   // The max PUSCHs-per-slot limit cannot be exceeded.
   // Note: We use signed integer to avoid unsigned overflow.
   const int max_puschs = std::min(static_cast<unsigned>(MAX_PUSCH_PDUS_PER_SLOT), expert_cfg.max_puschs_per_slot);
-  puschs_to_alloc      = std::min(puschs_to_alloc, max_puschs - static_cast<int>(pusch_res.ul.puschs.size()));
+  puschs_to_alloc      = std::min(puschs_to_alloc, max_puschs - static_cast<int>(pusch_res.ul().puschs().size()));
   if (puschs_to_alloc <= 0) {
     return 0;
   }
 
   // The max UL grants-per-slot limit cannot be exceeded.
-  puschs_to_alloc = std::min(
-      puschs_to_alloc,
-      static_cast<int>(expert_cfg.max_ul_grants_per_slot - pusch_res.ul.puschs.size() - pusch_res.ul.pucchs.size()));
+  // Note: The grants reserved for the common PUCCH HARQ-ACKs of fallback UEs are kept free.
+  const int nof_reserved_grants = static_cast<int>(
+      get_nof_ul_grants_reserved_for_common_pucch(expert_cfg.max_pucchs_per_slot, expert_cfg.max_ul_grants_per_slot));
+  puschs_to_alloc = std::min(puschs_to_alloc,
+                             static_cast<int>(expert_cfg.max_ul_grants_per_slot - pusch_res.ul().puschs().size() -
+                                              pusch_res.ul().pucchs().size()) -
+                                 nof_reserved_grants);
   if (puschs_to_alloc <= 0) {
     return 0;
   }
 
   // Determine how many PDCCHs can be allocated in this slot.
-  const auto& pdcch_res  = cell_alloc[pdcch_slot].result;
-  const auto  max_pdcchs = std::min(static_cast<int>(MAX_UL_PDCCH_PDUS_PER_SLOT - pdcch_res.dl.ul_pdcchs.size()),
+  const auto pdcch_res  = cell_alloc[pdcch_slot].result_reader();
+  const auto max_pdcchs = std::min(static_cast<int>(MAX_UL_PDCCH_PDUS_PER_SLOT - pdcch_res.dl().ul_pdcchs().size()),
                                    static_cast<int>(expert_cfg.max_pdcch_alloc_attempts_per_slot - ul_attempts_count));
-  puschs_to_alloc        = std::min(puschs_to_alloc, max_pdcchs);
+  puschs_to_alloc       = std::min(puschs_to_alloc, max_pdcchs);
   if (puschs_to_alloc <= 0) {
     return 0;
   }
@@ -880,7 +956,7 @@ void intra_slice_scheduler::update_used_dl_vrbs(const dl_ran_slice_candidate& sl
 
   enable_pdsch_interleaving = ss_info.interleaved_mapping.has_value();
   if (enable_pdsch_interleaving) {
-    for (const auto& pdsch : cell_alloc[pdsch_slot].result.dl.ue_grants) {
+    for (const auto& pdsch : cell_alloc[pdsch_slot].result_reader().dl().ue_grants()) {
       // [Implementation defined] Disable interleaving if there are non-interleaved PDSCH grants already allocated on
       // that slot, to avoid wasting resources.
       if (pdsch.pdsch_cfg.vrb_prb_mapping == vrb_to_prb::mapping_type::non_interleaved) {
@@ -910,12 +986,21 @@ void intra_slice_scheduler::update_used_dl_vrbs(const dl_ran_slice_candidate& sl
   }
 }
 
+void intra_slice_scheduler::mark_used_dl_vrbs(const vrb_alloc& vrbs)
+{
+  if (vrbs.is_type0()) {
+    used_dl_vrbs |= vrbs.type0();
+  } else {
+    used_dl_vrbs |= vrbs.type1();
+  }
+}
+
 void intra_slice_scheduler::update_used_ul_vrbs(const ul_ran_slice_candidate& slice)
 {
   // Update the min SRS symbol before checking the used VRBs.
   // NOTE: Reset to max symbol index before looking for the min.
   min_srs_symbol = NOF_OFDM_SYM_PER_SLOT_NORMAL_CP;
-  for (const auto& srs : cell_alloc[pusch_slot - pdcch_slot].result.ul.srss) {
+  for (const auto& srs : cell_alloc[pusch_slot - pdcch_slot].result_reader().ul().srss()) {
     min_srs_symbol = std::min(static_cast<unsigned>(srs.symbols.start()), min_srs_symbol);
   }
 
@@ -930,8 +1015,7 @@ void intra_slice_scheduler::update_used_ul_vrbs(const ul_ran_slice_candidate& sl
   // for PDSCH. This assumes that these resources are not colliding with SRS.
   const auto& init_ul_bwp = cell_alloc.cfg.params.ul_cfg_common.init_ul_bwp;
   ocudu_assert(slice.get_slot_tx() - cell_alloc[0].slot > 0, "PUSCH slot cannot precede its corresponding PDCCH slot");
-  // Note: In NTN mode, the slot offset includes ntn_cs_koffset, but td_res.k2 is the base k2.
-  const unsigned    slice_candidate_k2 = slice.get_slot_tx() - cell_alloc[0].slot - cell_alloc.cfg.ntn_cs_koffset;
+  const unsigned    slice_candidate_k2 = slice.get_k2();
   ofdm_symbol_range symbols_to_check   = {0, 0};
   // Find the max symbols such that symbols.stop() <= min_srs_symbol;
   for (const auto& td_res : init_ul_bwp.pusch_cfg_common->pusch_td_alloc_list) {
@@ -955,7 +1039,14 @@ void intra_slice_scheduler::update_used_ul_vrbs(const ul_ran_slice_candidate& sl
     return;
   }
 
-  used_ul_vrbs = cell_alloc[pusch_slot]
-                     .ul_res_grid.used_prbs(init_ul_bwp.generic_params.scs, ul_crb_lims, symbols_to_check)
-                     .convert_to<vrb_bitmap>();
+  prb_bitmap used_prbs =
+      cell_alloc[pusch_slot].ul_res_grid.used_prbs(init_ul_bwp.generic_params.scs, ul_crb_lims, symbols_to_check);
+  // Mark as used the PRBs that fall outside the CRB limits, as for PDSCH.
+  const auto prb_lims = crb_to_prb(
+      ul_crb_lims, slice_ues.begin()->get_cc().cfg().cell_cfg_common.expert_cfg.ue.pusch_crb_limits & ul_crb_lims);
+  if (not prb_lims.empty()) {
+    used_prbs.fill(0, prb_lims.start());
+    used_prbs.fill(prb_lims.stop(), used_prbs.size());
+  }
+  used_ul_vrbs = used_prbs.convert_to<vrb_bitmap>();
 }

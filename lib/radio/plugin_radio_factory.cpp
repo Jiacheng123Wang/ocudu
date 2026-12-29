@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "plugin_radio_factory.h"
@@ -40,8 +41,8 @@ public:
     handler.reset();
   }
 
-  radio_management_plane& get_management_plane() override { return session->get_management_plane(); }
-  baseband_gateway&       get_baseband_gateway(unsigned stream_id) override
+  radio_capabilities_registry& get_capabilities_registry() override { return session->get_capabilities_registry(); }
+  baseband_gateway&            get_baseband_gateway(unsigned stream_id) override
   {
     return session->get_baseband_gateway(stream_id);
   }

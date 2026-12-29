@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@ set(SOURCES
         ue_manager.cpp
         pdu_session_manager_impl.cpp
         ngu_session_manager_impl.cpp
+        xnu_session_manager_impl.cpp
         routines/cu_up_setup_routine.cpp
         routines/cu_up_e1_connection_loss_routine.cpp
         routines/cu_up_bearer_context_modification_routine.cpp
@@ -30,6 +32,7 @@ target_link_libraries(ocudu_cu_up
         ocudu_sdap
         ocudu_security
         ocudu_support
+        ocudu_pcap
         ocudulog)
 
 add_library(ocudu_o_cu_up STATIC

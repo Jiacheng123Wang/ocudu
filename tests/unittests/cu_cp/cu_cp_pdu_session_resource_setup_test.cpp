@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "tests/test_doubles/f1ap/f1ap_test_message_validators.h"
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
 #include "tests/test_doubles/ngap/ngap_test_message_validators.h"
+#include "tests/test_doubles/rrc/redcap_ue_capability_fixture.h"
 #include "tests/test_doubles/rrc/rrc_test_message_validators.h"
 #include "tests/unittests/cu_cp/test_helpers.h"
 #include "tests/unittests/ngap/ngap_test_messages.h"
@@ -27,7 +29,8 @@ using namespace ocucp;
 class cu_cp_pdu_session_resource_setup_test : public cu_cp_test_environment, public ::testing::Test
 {
 public:
-  cu_cp_pdu_session_resource_setup_test() : cu_cp_test_environment(cu_cp_test_env_params{})
+  explicit cu_cp_pdu_session_resource_setup_test(std::optional<byte_buffer> nr_capabilities = std::nullopt) :
+    cu_cp_test_environment(cu_cp_test_env_params{})
   {
     // Run NG setup to completion.
     run_ng_setup();
@@ -47,7 +50,8 @@ public:
     // Connect UE 0x4601.
     EXPECT_TRUE(connect_new_ue(du_idx, du_ue_id, crnti));
     EXPECT_TRUE(authenticate_ue(du_idx, du_ue_id, amf_ue_id));
-    EXPECT_TRUE(setup_ue_security_and_ue_capabilities(du_idx, du_ue_id));
+    EXPECT_TRUE(setup_ue_security_and_ue_capabilities(
+        du_idx, du_ue_id, std::nullopt, true, std::nullopt, std::move(nr_capabilities)));
     ue_ctx = this->find_ue_context(du_idx, du_ue_id);
 
     EXPECT_TRUE(finish_ue_registration(du_idx, cu_up_idx, du_ue_id));
@@ -317,10 +321,96 @@ TEST_F(cu_cp_pdu_session_resource_setup_test,
   get_cu_up(cu_up_idx).push_tx_pdu(generate_bearer_context_setup_response(
       ue_ctx->cu_cp_e1ap_id.value(), cu_up_e1ap_id, {{psi2, {drb_test_params{drb_id_t::drb2, qfi2}}}}));
 
-  // Expect immediate failed setup response.
+  // The CU-UP has set up the bearer context, so the CU-CP releases it.
+  ASSERT_TRUE(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_bearer_context_release_command(e1ap_pdu));
+  get_cu_up(cu_up_idx).push_tx_pdu(
+      generate_bearer_context_release_complete(ue_ctx->cu_cp_e1ap_id.value(), cu_up_e1ap_id));
+
+  // Expect a failed setup response.
   ASSERT_TRUE(this->wait_for_ngap_tx_pdu(ngap_pdu));
   ASSERT_TRUE(test_helpers::is_valid_pdu_session_resource_setup_response(ngap_pdu));
   ASSERT_TRUE(test_helpers::is_expected_pdu_session_resource_setup_response(ngap_pdu, {}, {psi}));
+}
+
+TEST_F(cu_cp_pdu_session_resource_setup_test,
+       when_bearer_context_setup_response_fails_unrequested_session_then_setup_fails_early)
+{
+  // Request setup for PSI=1 and await Bearer Context Setup Request.
+  ASSERT_TRUE(send_pdu_session_resource_setup_request_and_await_bearer_context_setup_request(
+      generate_valid_pdu_session_resource_setup_request_message(
+          ue_ctx->amf_ue_id.value(), ue_ctx->ran_ue_id.value(), {{psi, {pdu_session_type_t::ipv4, {{qfi, 9}}}}})));
+
+  // The CU-UP sets up PSI=1, and lists PSI=255, which the AMF never requested, as failed.
+  get_cu_up(cu_up_idx).push_tx_pdu(
+      generate_bearer_context_setup_response(ue_ctx->cu_cp_e1ap_id.value(),
+                                             cu_up_e1ap_id,
+                                             {{psi, {drb_test_params{drb_id_t::drb1, qfi}}}},
+                                             {uint_to_pdu_session_id(255)}));
+
+  // The CU-UP has set up the bearer context, so the CU-CP releases it.
+  ASSERT_TRUE(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_bearer_context_release_command(e1ap_pdu));
+  get_cu_up(cu_up_idx).push_tx_pdu(
+      generate_bearer_context_release_complete(ue_ctx->cu_cp_e1ap_id.value(), cu_up_e1ap_id));
+
+  // Expect a failed setup response, which only lists the requested session.
+  ASSERT_TRUE(this->wait_for_ngap_tx_pdu(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_pdu_session_resource_setup_response(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_expected_pdu_session_resource_setup_response(ngap_pdu, {}, {psi}));
+}
+
+TEST_F(cu_cp_pdu_session_resource_setup_test,
+       when_bearer_context_modification_response_fails_to_modify_unrequested_session_then_setup_fails)
+{
+  // Setup first PDU session.
+  ASSERT_TRUE(setup_pdu_session(psi, drb_id_t::drb1, qfi));
+
+  // Request setup for PSI=2 and await Bearer Context Modification Request.
+  ASSERT_TRUE(send_pdu_session_resource_setup_request_and_await_bearer_context_modification_request(
+      generate_valid_pdu_session_resource_setup_request_message(
+          ue_ctx->amf_ue_id.value(), ue_ctx->ran_ue_id.value(), {{psi2, {pdu_session_type_t::ipv4, {{qfi2, 9}}}}})));
+
+  // The CU-UP sets up PSI=2, and lists PSI=255, which the AMF never requested, as failed to modify.
+  get_cu_up(cu_up_idx).push_tx_pdu(
+      generate_bearer_context_modification_response(ue_ctx->cu_cp_e1ap_id.value(),
+                                                    ue_ctx->cu_up_e1ap_id.value(),
+                                                    {{psi2, drb_test_params{drb_id_t::drb2, qfi2}}},
+                                                    {},
+                                                    {uint_to_pdu_session_id(255)}));
+
+  // Expect a failed setup response, which only lists the requested session.
+  ASSERT_TRUE(this->wait_for_ngap_tx_pdu(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_pdu_session_resource_setup_response(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_expected_pdu_session_resource_setup_response(ngap_pdu, {}, {psi2}));
+}
+
+TEST_F(cu_cp_pdu_session_resource_setup_test,
+       when_bearer_context_modification_response_fails_to_modify_session_to_set_up_then_setup_fails)
+{
+  // Setup first PDU session.
+  ASSERT_TRUE(setup_pdu_session(psi, drb_id_t::drb1, qfi));
+
+  // Request setup for PSI=2 and await Bearer Context Modification Request.
+  ASSERT_TRUE(send_pdu_session_resource_setup_request_and_await_bearer_context_modification_request(
+      generate_valid_pdu_session_resource_setup_request_message(
+          ue_ctx->amf_ue_id.value(), ue_ctx->ran_ue_id.value(), {{psi2, {pdu_session_type_t::ipv4, {{qfi2, 9}}}}})));
+
+  // The CU-UP lists PSI=2 as failed to modify, although the CU-CP asked it to set up the session.
+  get_cu_up(cu_up_idx).push_tx_pdu(generate_bearer_context_modification_response(
+      ue_ctx->cu_cp_e1ap_id.value(), ue_ctx->cu_up_e1ap_id.value(), {}, {}, {psi2}));
+
+  // The setup fails with a protocol cause, instead of reporting the cause of the CU-UP.
+  ASSERT_TRUE(this->wait_for_ngap_tx_pdu(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_pdu_session_resource_setup_response(ngap_pdu));
+  ASSERT_TRUE(test_helpers::is_expected_pdu_session_resource_setup_response(ngap_pdu, {}, {psi2}));
+  const auto& failed_item = ngap_pdu.pdu.successful_outcome()
+                                .value.pdu_session_res_setup_resp()
+                                ->pdu_session_res_failed_to_setup_list_su_res[0];
+  asn1::ngap::pdu_session_res_setup_unsuccessful_transfer_s unsuccessful_transfer;
+  asn1::cbit_ref bref(failed_item.pdu_session_res_setup_unsuccessful_transfer);
+  ASSERT_EQ(asn1::unpack(unsuccessful_transfer, bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(unsuccessful_transfer.cause.type().value, asn1::ngap::cause_c::types_opts::protocol);
 }
 
 TEST_F(cu_cp_pdu_session_resource_setup_test, when_ue_context_modification_failure_received_then_setup_fails)
@@ -449,6 +539,30 @@ TEST_F(cu_cp_pdu_session_resource_setup_test, when_rrc_reconfiguration_fails_the
       [&]() { return false; },
       false));
   ASSERT_TRUE(await_pdu_session_setup_response_and_ue_context_release_request({}, {psi}));
+}
+
+TEST_F(cu_cp_pdu_session_resource_setup_test,
+       when_f1_removal_interrupts_rrc_reconfiguration_then_bearers_are_not_removed_with_bearer_context_modification)
+{
+  // Run the PDU session setup until the CU-CP sends the RRC Reconfiguration. The UE never acknowledges it.
+  ASSERT_TRUE(send_pdu_session_resource_setup_request_and_await_bearer_context_setup_request(
+      generate_valid_pdu_session_resource_setup_request_message(
+          ue_ctx->amf_ue_id.value(), ue_ctx->ran_ue_id.value(), {{psi, {pdu_session_type_t::ipv4, {{qfi, 9}}}}})));
+  ASSERT_TRUE(send_bearer_context_setup_response_and_await_ue_context_modification_request());
+  ASSERT_TRUE(send_ue_context_modification_response_and_await_bearer_context_modification_request());
+  ASSERT_TRUE(send_bearer_context_modification_response_and_await_rrc_reconfiguration(
+      {}, {{psi, drb_id_t::drb1}}, std::vector<srb_id_t>{srb_id_t::srb2}, std::vector<drb_id_t>{drb_id_t::drb1}));
+
+  // The DU removes the F1 interface.
+  get_du(du_idx).push_ul_pdu(test_helpers::generate_f1_removal_request(0));
+  ASSERT_TRUE(wait_for_f1ap_tx_pdu(du_idx, f1ap_pdu));
+
+  // The CU-CP resets the bearer context, and sends no Bearer Context Modification for the interrupted setup.
+  ASSERT_TRUE(wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu));
+  do {
+    ASSERT_FALSE(test_helpers::is_valid_bearer_context_modification_request(e1ap_pdu))
+        << "Bearer Context Modification sent during the F1 removal";
+  } while (get_cu_up(cu_up_idx).try_pop_rx_pdu(e1ap_pdu));
 }
 
 TEST_F(cu_cp_pdu_session_resource_setup_test,
@@ -754,4 +868,41 @@ TEST_F(cu_cp_pdu_session_resource_setup_test,
       {}, {{psi2, drb_id_t::drb2}}, std::vector<srb_id_t>{}, std::vector<drb_id_t>{drb_id_t::drb2}));
   ASSERT_TRUE(send_rrc_reconfiguration_complete_and_await_pdu_session_setup_response(
       generate_rrc_reconfiguration_complete_pdu(1, 9), {psi2}, {}));
+}
+
+class cu_cp_redcap_pdu_session_setup_test : public cu_cp_pdu_session_resource_setup_test
+{
+public:
+  cu_cp_redcap_pdu_session_setup_test() :
+    cu_cp_pdu_session_resource_setup_test(test_helpers::make_redcap_nr_capability(false))
+  {
+  }
+};
+
+TEST_F(cu_cp_redcap_pdu_session_setup_test,
+       when_redcap_ue_reports_no_long_sn_support_then_e1ap_bearers_use_12_bit_pdcp_sn)
+{
+  const auto& default_pdcp = get_cu_cp_cfg().bearers.drb_config.at(uint_to_five_qi(9)).pdcp;
+  ASSERT_EQ(default_pdcp.tx.sn_size, pdcp_sn_size::size18bits);
+  ASSERT_EQ(default_pdcp.rx.sn_size, pdcp_sn_size::size18bits);
+
+  auto result = send_pdu_session_resource_setup_request_and_await_bearer_context_setup_request(
+      generate_valid_pdu_session_resource_setup_request_message(
+          ue_ctx->amf_ue_id.value(), ue_ctx->ran_ue_id.value(), {{psi, {pdu_session_type_t::ipv4, {{qfi, 9}}}}}));
+  ASSERT_TRUE(result.has_value());
+  const auto& sessions = result.value()
+                             .pdu.init_msg()
+                             .value.bearer_context_setup_request()
+                             ->sys_bearer_context_setup_request.ng_ran_bearer_context_setup_request()
+                             .pdu_session_res_to_setup_list;
+  ASSERT_EQ(sessions.size(), 1U);
+  ASSERT_EQ(sessions[0].drb_to_setup_list_ng_ran.size(), 1U);
+  const auto& drb = sessions[0].drb_to_setup_list_ng_ran[0];
+  EXPECT_EQ(drb.pdcp_cfg.pdcp_sn_size_dl, asn1::e1ap::pdcp_sn_size_opts::s_neg12);
+  EXPECT_EQ(drb.pdcp_cfg.pdcp_sn_size_ul, asn1::e1ap::pdcp_sn_size_opts::s_neg12);
+  ASSERT_TRUE(send_bearer_context_setup_response_and_await_ue_context_modification_request());
+  ASSERT_TRUE(send_ue_context_modification_response_and_await_bearer_context_modification_request());
+  ASSERT_TRUE(send_bearer_context_modification_response_and_await_rrc_reconfiguration({}, {{psi, drb_id_t::drb1}}));
+  ASSERT_TRUE(send_rrc_reconfiguration_complete_and_await_pdu_session_setup_response(
+      generate_rrc_reconfiguration_complete_pdu(3, 7), {psi}, {}));
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -48,6 +49,12 @@ struct worker_manager_config {
 
   /// RU dummy worker configuration.
   struct ru_dummy_config {};
+
+  /// FAPI dummy worker configuration.
+  struct fapi_dummy_config {
+    /// Number of cells.
+    unsigned nof_cells;
+  };
 
   /// DU low worker configuration.
   struct du_low_config {
@@ -104,6 +111,7 @@ struct worker_manager_config {
     bool is_e2ap_enabled = false;
     bool is_ngu_enabled  = false;
     bool is_f1u_enabled  = false;
+    bool is_xnu_enabled  = false;
     bool is_mac_enabled  = false;
     bool is_rlc_enabled  = false;
   };
@@ -138,6 +146,8 @@ struct worker_manager_config {
   std::optional<ru_ofh_config> ru_ofh_cfg;
   /// RU dummy configuration.
   std::optional<ru_dummy_config> ru_dummy_cfg;
+  /// FAPI dummy configuration.
+  std::optional<fapi_dummy_config> fapi_dummy_cfg;
   /// Executor metrics channel registry.
   executor_metrics_channel_registry* exec_metrics_channel_registry;
 };

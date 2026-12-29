@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "lib/du/du_high/du_manager/du_cell_manager.h"
 #include "lib/du/du_high/du_manager/ran_resource_management/du_ran_resource_manager.h"
 #include "lib/gtpu/gtpu_teid_pool_impl.h"
+#include "tests/test_doubles/mac/dummy_phy_cell_operation_controller.h"
 #include "ocudu/du/du_high/du_manager/du_manager_mem_resources.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
 #include "ocudu/gtpu/gtpu_teid_pool.h"
@@ -56,6 +58,7 @@ public:
   task_executor& f1u_dl_pdu_executor(du_ue_index_t ue_index) override { return exec; }
   task_executor& f1c_dl_sdu_executor(du_ue_index_t ue_index) override { return exec; }
   task_executor& mac_ul_pdu_executor(du_ue_index_t ue_index) override { return exec; }
+  task_executor& rlc_shared_low_prio_exec() override { return exec; }
 
   task_executor& exec;
 };
@@ -197,10 +200,11 @@ public:
   odu::f1u_du_gateway_bearer_rx_notifier& du_rx;
 
   std::optional<nru_ul_message> last_sdu;
+  bool                          stopped = false;
 
   f1u_gw_bearer_dummy(odu::f1u_du_gateway_bearer_rx_notifier& du_rx_) : du_rx(du_rx_) {}
 
-  void stop() override {}
+  void stop() override { stopped = true; }
 
   expected<std::string> get_bind_address() const override { return "127.0.0.1"; }
 
@@ -356,7 +360,8 @@ public:
 
   mac_cell_controller& add_cell(const mac_cell_creation_request& cell_cfg) override
   {
-    last_cell_creation_req.emplace();
+    last_cell_creation_req.emplace(
+        mac_cell_creation_request{.phy_cell_op_controller = cell_cfg.phy_cell_op_controller});
     last_cell_creation_req->cell_index                      = cell_cfg.cell_index;
     last_cell_creation_req->sys_info.si_sched_cfg           = cell_cfg.sys_info.si_sched_cfg;
     last_cell_creation_req->sys_info.sib1_contains_hypersfn = cell_cfg.sys_info.sib1_contains_hypersfn;
@@ -414,10 +419,13 @@ public:
 
   void handle_paging_information(const paging_information& msg) override {}
 
+  std::optional<mac_positioning_measurement_request> last_positioning_meas_request;
+  mac_positioning_measurement_response               next_positioning_meas_response;
   async_task<mac_positioning_measurement_response>
   handle_positioning_measurement_request(const mac_positioning_measurement_request& msg) override
   {
-    return launch_no_op_task(mac_positioning_measurement_response{});
+    last_positioning_meas_request = msg;
+    return launch_no_op_task(mac_positioning_measurement_response{next_positioning_meas_response});
   }
 };
 
@@ -467,6 +475,11 @@ public:
   {
     return max_nof_rejected_ue_ctxts;
   }
+
+  const cell_rrm_config& get_cell_rrm_config(du_cell_index_t cell_index) const override { return cell_rrm; }
+
+  /// Resources that the dummy returns for all the cells.
+  cell_rrm_config cell_rrm;
 };
 
 f1ap_ue_context_update_request create_f1ap_ue_context_update_request(du_ue_index_t                   ue_idx,
@@ -474,10 +487,18 @@ f1ap_ue_context_update_request create_f1ap_ue_context_update_request(du_ue_index
                                                                      std::initializer_list<drb_id_t> drbs_to_add,
                                                                      std::initializer_list<drb_id_t> drbs_to_mod = {});
 
+class du_manager;
+
 class du_manager_test_bench
 {
 public:
   du_manager_test_bench(span<const du_cell_config> cells);
+
+  /// Starts a DU manager and runs the DU manager executor until the start completes.
+  void start(du_manager& du_mng);
+
+  /// Stops a DU manager and runs the DU manager executor until the stop completes.
+  void stop(du_manager& du_mng);
 
   std::vector<du_cell_config> du_cells;
   timer_manager               timers;
@@ -490,11 +511,14 @@ public:
   f1u_gateway_dummy   f1u_gw;
   mac_test_dummy      mac;
   null_rlc_pcap       rlc_pcap;
-  du_manager_params   params;
-  du_manager_mem_resources               mem_resources;
-  du_cell_manager                        cell_mng;
-  dummy_ue_resource_configurator_factory cell_res_alloc;
-  ocudulog::basic_logger&                logger;
+  /// One PHY cell operation controller per cell, declared before the params that point at them.
+  std::vector<dummy_phy_cell_operation_controller> phy_cell_op_ctrls;
+  std::vector<phy_cell_operation_controller*>      phy_cell_op_ctrl_ptrs;
+  du_manager_params                                params;
+  du_manager_mem_resources                         mem_resources;
+  du_cell_manager                                  cell_mng;
+  dummy_ue_resource_configurator_factory           cell_res_alloc;
+  ocudulog::basic_logger&                          logger;
 };
 
 } // namespace odu

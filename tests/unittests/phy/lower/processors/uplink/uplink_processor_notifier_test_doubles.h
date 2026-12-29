@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,7 +8,6 @@
 #include "../../../../gateways/baseband/baseband_gateway_buffer_test_doubles.h"
 #include "prach/prach_processor_test_doubles.h"
 #include "puxch/puxch_processor_test_doubles.h"
-#include "ocudu/phy/lower/lower_phy_baseband_metrics.h"
 #include "ocudu/phy/lower/lower_phy_timing_context.h"
 #include "ocudu/phy/lower/processors/lower_phy_cfo_controller.h"
 #include "ocudu/phy/lower/processors/uplink/uplink_processor.h"
@@ -24,25 +24,19 @@ public:
 
   void on_full_slot(const lower_phy_timing_context& context) override { full_slots.emplace_back(context); }
 
-  void on_new_metrics(const lower_phy_baseband_metrics& metrics) override { baseband_metrics.emplace_back(metrics); }
-
   const std::vector<lower_phy_timing_context>& get_half_slots() const { return half_slots; }
 
   const std::vector<lower_phy_timing_context>& get_full_slots() const { return full_slots; }
-
-  const std::vector<lower_phy_baseband_metrics>& get_metrics() const { return baseband_metrics; }
 
   void clear_notifications()
   {
     half_slots.clear();
     full_slots.clear();
-    baseband_metrics.clear();
   }
 
 private:
-  std::vector<lower_phy_timing_context>  half_slots;
-  std::vector<lower_phy_timing_context>  full_slots;
-  std::vector<lower_phy_baseband_metrics> baseband_metrics;
+  std::vector<lower_phy_timing_context> half_slots;
+  std::vector<lower_phy_timing_context> full_slots;
 };
 
 class uplink_processor_baseband_spy : public uplink_processor_baseband
@@ -51,51 +45,31 @@ public:
   struct entry_t {
     baseband_gateway_buffer_read_only buffer;
     baseband_gateway_timestamp        timestamp;
-    /// Handle the caller passed with the samples (see uplink_processor_baseband::rx_buffer_handle).
-    rx_buffer_handle owner;
   };
 
-  void process(const baseband_gateway_buffer_reader& buffer,
-               baseband_gateway_timestamp            timestamp,
-               rx_buffer_handle                      owner) override
+  void process(baseband_gateway_buffer_ptr buffer, baseband_gateway_timestamp timestamp) override
   {
     entries.emplace_back();
     entry_t& entry  = entries.back();
     entry.timestamp = timestamp;
-    entry.buffer    = buffer;
-    entry.owner     = std::move(owner);
-  }
+    entry.buffer    = buffer->get_reader();
 
-  /// \brief Size in samples of every symbol of the grid this spy describes, or 0 for "no grid".
-  ///
-  /// The receive side asks the radio for whole symbols only when the uplink processor describes the
-  /// grid (see lower_phy_baseband_processor::ul_process), and a uniform grid is enough to exercise that
-  /// policy: the real, uneven grid is asserted in the uplink processor's own test.
-  void set_symbol_size(unsigned size) { symbol_size = size; }
-
-  // See interface for documentation.
-  symbol_grid_position locate_symbols(baseband_gateway_timestamp timestamp, unsigned nof_symbols) const override
-  {
-    symbol_grid_position position;
-    if ((symbol_size == 0) || (nof_symbols == 0)) {
-      return position;
+    if (keep_last) {
+      last_buffer = std::move(buffer);
     }
-    const unsigned offset = static_cast<unsigned>(timestamp % symbol_size);
-    if (offset != 0) {
-      position.nof_samples_to_boundary = symbol_size - offset;
-    }
-    position.nof_samples = nof_symbols * symbol_size;
-    position.nof_symbols = nof_symbols;
-    return position;
   }
 
   const std::vector<entry_t>& get_entries() const { return entries; }
 
+  /// Keeps the last processed buffer until the spy is destroyed.
+  void keep_last_buffer() { keep_last = true; }
+
   void clear() { entries.clear(); }
 
 private:
-  std::vector<entry_t> entries;
-  unsigned              symbol_size = 0;
+  std::vector<entry_t>        entries;
+  bool                        keep_last = false;
+  baseband_gateway_buffer_ptr last_buffer;
 };
 
 class lower_phy_cfo_controller_spy : public lower_phy_cfo_controller
@@ -140,8 +114,8 @@ public:
 
   const uplink_processor_baseband_spy& get_uplink_proc_baseband_spy() const { return uplink_proc_baseband_spy; }
 
-  /// Describes an OFDM symbol grid to the receive side (see uplink_processor_baseband_spy).
-  void set_uplink_proc_baseband_symbol_size(unsigned size) { uplink_proc_baseband_spy.set_symbol_size(size); }
+  /// Keeps the last processed baseband buffer until the spy is destroyed.
+  void keep_last_baseband_buffer() { uplink_proc_baseband_spy.keep_last_buffer(); }
 
   const prach_processor_request_handler_spy& get_prach_req_handler_spy() const { return prach_req_handler_spy; }
 
@@ -173,7 +147,8 @@ private:
 class lower_phy_uplink_processor_factory_spy : public lower_phy_uplink_processor_factory
 {
 public:
-  std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config) override
+  std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config,
+                                                     task_executor& demodulation_executor) override
   {
     std::unique_ptr<lower_phy_uplink_processor_spy> proc = std::make_unique<lower_phy_uplink_processor_spy>(config);
     entries.emplace_back(proc.get());

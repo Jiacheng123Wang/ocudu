@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/scheduler/config/pucch_default_resource.h"
+#include "ocudu/support/math/math_utils.h"
 
 using namespace ocudu;
 
@@ -37,7 +39,7 @@ unsigned ocudu::get_pucch_default_cyclic_shift(unsigned r_pucch, unsigned nof_cs
   return result;
 }
 
-/// TS38.213 Table 9.2.1-1.
+/// TS 38.213 Table 9.2.1-1.
 static const std::array<pucch_default_resource, 16> resource_table = {
     {{pucch_format::FORMAT_0, 12, 2, 0, {0, 3}},
      {pucch_format::FORMAT_0, 12, 2, 0, {0, 4, 8}},
@@ -70,4 +72,18 @@ pucch_default_resource ocudu::get_pucch_default_resource(unsigned index, unsigne
   }
 
   return result;
+}
+
+unsigned ocudu::get_pucch_default_nof_edge_prbs(unsigned row_index, unsigned N_bwp_size)
+{
+  // Row 15 places the common resources at N_bwp/4 from the edges, leaving the edges free. The DU cell config validator
+  // rejects the dedicated resources that reach them.
+  if (row_index == 15) {
+    return 0;
+  }
+  const pucch_default_resource res    = get_pucch_default_resource(row_index, N_bwp_size);
+  const unsigned               nof_cs = res.cs_indexes.size();
+  // Resources r_PUCCH = 0..7 hop from the low edge, and 8..15 mirror them from the high edge.
+  static constexpr unsigned nof_res_per_edge = 8;
+  return res.rb_bwp_offset + divide_ceil(nof_res_per_edge, nof_cs);
 }

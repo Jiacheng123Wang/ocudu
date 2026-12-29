@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -37,7 +38,8 @@ public:
   ~sctp_network_gateway_common_impl();
 
 protected:
-  static constexpr uint32_t network_gateway_sctp_max_len = 9100;
+  /// Maximum length of a PDU over SCTP, which splits a PDU longer than the path MTU into chunks.
+  static constexpr uint32_t network_gateway_sctp_max_len = 65535;
 
   // Close socket and unsubscribe it from the io_broker.
   bool close_socket();

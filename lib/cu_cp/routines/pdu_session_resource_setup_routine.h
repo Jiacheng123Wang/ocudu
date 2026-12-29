@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -59,6 +60,9 @@ private:
   ngap_pdu_session_resource_setup_response
   handle_pdu_session_resource_setup_result(bool success, ngap_cause_t cause = ngap_cause_radio_network_t::unspecified);
 
+  e1ap_bearer_context_modification_request generate_bearer_context_removal_request() const;
+  f1ap_ue_context_modification_request     generate_drb_release_request() const;
+
   const ngap_pdu_session_resource_setup_request setup_msg;
   const ue_configuration                        ue_cfg;
   const ocudu::security::sec_as_config          security_cfg;
@@ -86,8 +90,9 @@ private:
   e1ap_bearer_context_setup_response       bearer_context_setup_response;    // to initially setup the DRBs at the CU-UP
   f1ap_ue_context_modification_response    ue_context_modification_response; // to inform DU about the new DRBs
   e1ap_bearer_context_modification_response
-       bearer_context_modification_response; // to inform CU-UP about the new TEID for UL F1u traffic
-  bool rrc_reconfig_result = false;          // the final UE reconfiguration
+                        bearer_context_modification_response; // to inform CU-UP about the new TEID for UL F1u traffic
+  rrc_procedure_outcome rrc_reconfig_result = rrc_procedure_outcome::failure; // the final UE reconfiguration
+  bool                  bearers_removed     = false; // the removal of the new bearers after a cancellation
 };
 
 } // namespace ocudu::ocucp

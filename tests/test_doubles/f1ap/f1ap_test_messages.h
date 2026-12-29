@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,6 +19,7 @@
 #include "ocudu/ran/nr_cell_identity.h"
 #include "ocudu/ran/pci.h"
 #include "ocudu/ran/plmn_identity.h"
+#include "ocudu/ran/positioning/common.h"
 #include "ocudu/ran/positioning/positioning_ids.h"
 #include "ocudu/ran/rb_id.h"
 #include "ocudu/ran/rnti.h"
@@ -39,14 +41,17 @@ struct served_cell_item_info {
     subcarrier_spacing scs          = subcarrier_spacing::kHz30;
   };
 
-  plmn_identity      plmn_id  = plmn_identity::test_value();
-  nr_cell_identity   nci      = nr_cell_identity::create(gnb_id_t{411, 22}, 0U).value();
-  pci_t              pci      = 0;
-  tac_t              tac      = 7;
-  nr_band            band     = nr_band::n78;
-  arfcn_t            nr_arfcn = 620688;
-  meas_timing_config meas_timing_cfg;
-  std::string        sib1_str = create_sib1_hex_string(plmn_identity::test_value());
+  plmn_identity plmn_id = plmn_identity::test_value();
+  /// PLMNs served by the cell in addition to \c plmn_id (MOCN). The first 5 are reported in the Served PLMNs list, and
+  /// the rest (at most 6) in the Extended Served PLMNs List.
+  std::vector<plmn_identity> additional_plmns;
+  nr_cell_identity           nci      = nr_cell_identity::create(gnb_id_t{411, 22}, 0U).value();
+  pci_t                      pci      = 0;
+  tac_t                      tac      = 7;
+  nr_band                    band     = nr_band::n78;
+  arfcn_t                    nr_arfcn = 620688;
+  meas_timing_config         meas_timing_cfg;
+  std::string                sib1_str = create_sib1_hex_string(plmn_identity::test_value());
 };
 
 /// \brief Generates dummy F1 RESET message, sent by the CU to the DU, as per TS 38.473 section 8.2.1.1.
@@ -252,14 +257,6 @@ f1ap_message generate_positioning_information_response(gnb_du_ue_f1ap_id_t du_ue
 /// TS 38.473 section 8.13.9.3.
 f1ap_message generate_positioning_information_failure(gnb_du_ue_f1ap_id_t du_ue_id, gnb_cu_ue_f1ap_id_t cu_ue_id);
 
-/// \brief Generates an F1AP E-CID MEASUREMENT INITIATION REQUEST, as per TS 38.473, Section 9.2.12.20.
-///
-/// The request asks for the NR Angle of Arrival on demand.
-f1ap_message generate_e_cid_measurement_initiation_request(gnb_cu_ue_f1ap_id_t cu_ue_id,
-                                                           gnb_du_ue_f1ap_id_t du_ue_id,
-                                                           uint16_t            lmf_ue_meas_id,
-                                                           uint16_t            ran_ue_meas_id);
-
 /// \brief Generates an F1AP E-CID MEASUREMENT INITIATION RESPONSE, as per TS 38.473, Section 9.2.12.21.
 /// \param[in] azimuth_aoa Azimuth Angle of Arrival carried in the E-CID Measurement Result IE, in units of 0.1
 /// degrees. When empty, the message carries no E-CID Measurement Result IE.
@@ -269,6 +266,19 @@ f1ap_message generate_e_cid_measurement_initiation_response(gnb_du_ue_f1ap_id_t 
                                                             uint16_t                ran_ue_meas_id,
                                                             std::optional<uint16_t> azimuth_aoa,
                                                             std::optional<uint16_t> zenith_aoa = std::nullopt);
+
+/// \brief Generates an F1AP E-CID MEASUREMENT REPORT, as per TS 38.473, Section 9.2.12.24.
+f1ap_message generate_e_cid_measurement_report(gnb_du_ue_f1ap_id_t du_ue_id,
+                                               gnb_cu_ue_f1ap_id_t cu_ue_id,
+                                               uint16_t            lmf_ue_meas_id,
+                                               uint16_t            ran_ue_meas_id,
+                                               uint16_t            azimuth_aoa);
+
+/// \brief Generates an F1AP E-CID MEASUREMENT FAILURE INDICATION, as per TS 38.473, Section 9.2.12.23.
+f1ap_message generate_e_cid_measurement_failure_indication(gnb_du_ue_f1ap_id_t du_ue_id,
+                                                           gnb_cu_ue_f1ap_id_t cu_ue_id,
+                                                           uint16_t            lmf_ue_meas_id,
+                                                           uint16_t            ran_ue_meas_id);
 
 /// \brief Generates an F1AP E-CID MEASUREMENT INITIATION FAILURE, as per TS 38.473, Section 9.2.12.22.
 f1ap_message generate_e_cid_measurement_initiation_failure(gnb_du_ue_f1ap_id_t du_ue_id,
@@ -284,6 +294,27 @@ f1ap_message generate_positioning_activation_response(gnb_du_ue_f1ap_id_t du_ue_
 /// TS 38.473 section 8.13.10.3.
 f1ap_message generate_positioning_activation_failure(gnb_du_ue_f1ap_id_t du_ue_id, gnb_cu_ue_f1ap_id_t cu_ue_id);
 
+/// \brief Generates dummy F1AP E-CID MEASUREMENT INITIATION REQUEST message, sent by the CU to the DU, as per
+/// TS 38.473 section 8.13.12.
+f1ap_message generate_e_cid_measurement_initiation_request(
+    gnb_cu_ue_f1ap_id_t                                                        cu_ue_id,
+    gnb_du_ue_f1ap_id_t                                                        du_ue_id,
+    const std::vector<asn1::f1ap::e_c_id_meas_quantities_value_opts::options>& quantities =
+        {asn1::f1ap::e_c_id_meas_quantities_value_opts::options::angle_of_arrival_nr},
+    asn1::f1ap::e_c_id_report_characteristics_opts::options report_characteristics =
+        asn1::f1ap::e_c_id_report_characteristics_opts::options::on_demand,
+    uint16_t                                                              lmf_ue_meas_id          = 1,
+    uint16_t                                                              ran_ue_meas_id          = 2,
+    std::optional<asn1::f1ap::pos_meas_periodicity_nr_ao_a_opts::options> meas_periodicity_nr_aoa = std::nullopt,
+    std::optional<asn1::f1ap::meas_periodicity_opts::options>             e_cid_meas_periodicity  = std::nullopt);
+
+/// \brief Generates dummy F1AP E-CID MEASUREMENT TERMINATION COMMAND message, sent by the CU to the DU, as per
+/// TS 38.473 section 8.13.15.
+f1ap_message generate_e_cid_measurement_termination_command(gnb_cu_ue_f1ap_id_t cu_ue_id,
+                                                            gnb_du_ue_f1ap_id_t du_ue_id,
+                                                            uint16_t            lmf_ue_meas_id = 1,
+                                                            uint16_t            ran_ue_meas_id = 2);
+
 /// \brief Generates dummy F1AP POSITIONING MEASUREMENT REQUEST message, sent by the CU to the DU, as per
 /// TS 38.473 section 8.13.3.2.
 f1ap_message
@@ -293,7 +324,9 @@ generate_positioning_measurement_request(const std::vector<trp_id_t>& trp_ids,
                                          const std::vector<asn1::f1ap::pos_meas_type_opts::options>&
                                              pos_meas_type_list = {asn1::f1ap::pos_meas_type_opts::options::ul_rtoa},
                                          subcarrier_spacing scs = subcarrier_spacing::kHz15,
-                                         unsigned           srs_offset = 0U);
+                                         unsigned           srs_offset = 0U,
+                                         /// Response Time in units of ten milliseconds. Empty leaves the IE out.
+                                         std::optional<uint8_t> resp_time_ten_msec = std::nullopt);
 
 /// \brief Generates dummy F1AP POSITIONING MEASUREMENT RESPONSE message, sent by the DU to the CU, as per
 /// TS 38.473 section 8.13.3.2.
@@ -310,6 +343,17 @@ f1ap_message generate_positioning_measurement_response_with_aoa(lmf_meas_id_t   
                                                                 const std::vector<trp_id_t>& trp_ids,
                                                                 uint16_t                     azimuth_ao_a,
                                                                 unsigned                     transaction_id = 1);
+
+/// \brief Generates dummy F1AP POSITIONING MEASUREMENT RESPONSE message containing a Zenith Angle of Arrival
+/// Information measurement result for each TRP, sent by the DU to the CU, as per TS 38.473 section 8.13.3.2 and
+/// section 9.3.1.239 (Zenith Angle of Arrival Information).
+f1ap_message
+generate_positioning_measurement_response_with_zoa(lmf_meas_id_t                           lmf_meas_id,
+                                                   ran_meas_id_t                           ran_meas_id,
+                                                   const std::vector<trp_id_t>&            trp_ids,
+                                                   uint16_t                                zenith_ao_a,
+                                                   std::optional<lcs_to_gcs_translation_t> lcs_to_gcs_translation,
+                                                   unsigned                                transaction_id = 1);
 
 /// \brief Generates dummy F1AP POSITIONING MEASUREMENT FAILURE message, sent by the DU to the CU, as per
 /// TS 38.473 section 8.13.3.3.

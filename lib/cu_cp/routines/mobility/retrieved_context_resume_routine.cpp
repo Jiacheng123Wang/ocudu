@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -43,8 +44,24 @@ void retrieved_context_resume_routine::operator()(coro_context<async_task<rrc_re
     up_old_drb_association old_drb_association;
     merge_old_drb_association_from_as_config(old_drb_association, retrieval_context.rrc_context, logger);
 
-    next_config = ue.get_up_resource_manager().calculate_update(retrieval_context.pdu_session_res_to_be_setup_list,
-                                                                old_drb_association);
+    auto capabilities = retrieval_context.rrc_context.empty()
+                            ? std::optional<rrc_ue_capabilities_t>{ue.get_rrc_ue()->get_capabilities()}
+                            : decode_handover_capabilities(retrieval_context.rrc_context);
+    if (not capabilities.has_value()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: Invalid forwarded UE capabilities", ue_index, name());
+      CORO_EARLY_RETURN(response_msg);
+    }
+    // The peer reported the PDU sessions, so they are checked like those of an AMF request.
+    if (not ue.get_up_resource_manager().validate_request(retrieval_context.pdu_session_res_to_be_setup_list)) {
+      logger.warning("ue={}: \"{}\" failed. Cause: Invalid retrieved PDU sessions", ue_index, name());
+      CORO_EARLY_RETURN(response_msg);
+    }
+    next_config = ue.get_up_resource_manager().calculate_update(
+        retrieval_context.pdu_session_res_to_be_setup_list, *capabilities, old_drb_association);
+    if (next_config.pdu_sessions_to_setup_list.empty()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: No PDU sessions admitted", ue_index, name());
+      CORO_EARLY_RETURN(response_msg);
+    }
   }
 
   // Establish the bearers at the CU-UP from the retrieved PDU session list.

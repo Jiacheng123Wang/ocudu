@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -38,6 +39,12 @@ inline void fill_nrppa_e_cid_meas_initiation_request(nrppa_e_cid_meas_initiation
   for (const auto& asn1_meas_quantities_item : asn1_request->meas_quantities) {
     request.meas_quantities.push_back(asn1_to_meas_quantities_item(asn1_meas_quantities_item->meas_quantities_item()));
   }
+
+  // NR Angle of Arrival carries its own reporting periodicity, as per TS 38.455 section 9.1.1.1.
+  if (asn1_request->meas_periodicity_nr_ao_a_present) {
+    request.meas_periodicity_nr_aoa =
+        static_cast<meas_periodicity_nr_aoa_t>(asn1_request->meas_periodicity_nr_ao_a.to_number());
+  }
 }
 
 /// \brief Fills the common type \c nrppa_otdoa_information_request struct.
@@ -46,13 +53,11 @@ inline void fill_nrppa_e_cid_meas_initiation_request(nrppa_e_cid_meas_initiation
 inline void fill_nrppa_otdoa_information_request(nrppa_otdoa_information_request&         request,
                                                  const asn1::nrppa::otdoa_info_request_s& asn1_request)
 {
-  for (const auto& asn1_item : *asn1_request) {
-    for (const auto& asn1_info_type_item : asn1_item.value().otdoa_info_type_group()) {
-      if (asn1_info_type_item.value().otdoa_info_type_item().otdoa_info_item.value !=
-          asn1::nrppa::otdoa_info_item_opts::nulltype) {
-        request.otdoa_info_type.push_back({static_cast<nrppa_otdoa_info_item>(
-            asn1_info_type_item.value().otdoa_info_type_item().otdoa_info_item.value)});
-      }
+  for (const auto& asn1_info_type_item : asn1_request->otdoa_info_type_group) {
+    if (asn1_info_type_item.value().otdoa_info_type_item().otdoa_info_item.value !=
+        asn1::nrppa::otdoa_info_item_opts::nulltype) {
+      request.otdoa_info_type.push_back({static_cast<nrppa_otdoa_info_item>(
+          asn1_info_type_item.value().otdoa_info_type_item().otdoa_info_item.value)});
     }
   }
 }
@@ -157,6 +162,11 @@ fill_meas_results(const nrppa_meas_quantities_item&                             
                   const cell_measurement_positioning_info::cell_measurement_item_t& cell_meas_item)
 {
   nrppa_measured_results_value meas_results_value;
+
+  // The NR PCI is mandatory in all the result items, but optional in the RRC measurement result.
+  if (!cell_meas_item.meas_result.pci.has_value()) {
+    return meas_results_value;
+  }
 
   // Fill SS RSRP.
   if (meas_quantity.meas_quantities_value == nrppa_meas_quantities_value::ss_rsrp) {
@@ -436,14 +446,21 @@ inline void fill_positioning_activation_request(positioning_activation_request_t
 /// \brief Fills the common type \c measurement_request_t struct.
 /// \param[out] request The common type \c measurement_request_t struct to fill.
 /// \param[in] asn1_request The ASN.1 type MeasurementRequest.
-inline void fill_measurement_request(measurement_request_t& request, const asn1::nrppa::meas_request_s& asn1_request)
+/// \return False if a TRP measurement request item is invalid, e.g. its NR CGI.
+[[nodiscard]] inline bool fill_measurement_request(measurement_request_t&             request,
+                                                   const asn1::nrppa::meas_request_s& asn1_request)
 {
   // Fill LMF meas ID.
   request.lmf_meas_id = uint_to_lmf_meas_id(asn1_request->lmf_meas_id);
 
   // Fill TRP meas request list.
   for (const auto& asn1_trp_meas_request_item : asn1_request->trp_meas_request_list) {
-    request.trp_meas_request_list.push_back(asn1_to_trp_meas_request_item(asn1_trp_meas_request_item));
+    std::optional<trp_meas_request_item_t> trp_meas_request_item =
+        asn1_to_trp_meas_request_item(asn1_trp_meas_request_item);
+    if (not trp_meas_request_item.has_value()) {
+      return false;
+    }
+    request.trp_meas_request_list.push_back(*trp_meas_request_item);
   }
 
   // Fill report characteristics.
@@ -473,8 +490,8 @@ inline void fill_measurement_request(measurement_request_t& request, const asn1:
   }
 
   // Fill SRS configuration.
-  if (asn1_request->srs_configuration_present) {
-    request.srs_config = asn1_to_srs_configuration(asn1_request->srs_configuration);
+  if (asn1_request->srs_cfg_present) {
+    request.srs_config = asn1_to_srs_configuration(asn1_request->srs_cfg);
   }
 
   // Fill measurement beam info request.
@@ -520,6 +537,8 @@ inline void fill_measurement_request(measurement_request_t& request, const asn1:
   if (asn1_request->meas_amount_present) {
     request.meas_amount = asn1_request->meas_amount.to_number();
   }
+
+  return true;
 }
 
 } // namespace ocudu::ocucp

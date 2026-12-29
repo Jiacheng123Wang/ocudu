@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "../slicing/ran_slice_id.h"
 #include "scheduler_metrics_ue_configurator.h"
 #include "ocudu/adt/flat_map.h"
 #include "ocudu/adt/slotted_vector.h"
 #include "ocudu/ran/slot_point_extended.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/scheduler/scheduler_configurator.h"
 #include "ocudu/scheduler/scheduler_dl_buffer_state_indication_handler.h"
 #include "ocudu/scheduler/scheduler_feedback_handler.h"
@@ -113,8 +116,16 @@ class cell_metrics_handler final : public sched_metrics_ue_configurator
     std::optional<float>                   last_ul_olla;
     non_persistent_data                    data;
 
-    scheduler_ue_metrics compute_report(std::chrono::milliseconds metric_report_period, unsigned nof_slots_per_sf);
+    scheduler_ue_metrics compute_report(std::chrono::microseconds metric_report_period, unsigned nof_slots_per_sf);
     void                 reset();
+  };
+
+  /// Metrics of a RAN slice, which get reset on every report.
+  struct slice_metric_context {
+    ran_slice_id_t                   slice_id;
+    std::optional<rrm_policy_member> member;
+    unsigned                         tot_pdsch_prbs_used = 0;
+    unsigned                         tot_pusch_prbs_used = 0;
   };
 
   /// Counters for scheduler cell metrics that get reset on every report.
@@ -159,6 +170,8 @@ class cell_metrics_handler final : public sched_metrics_ue_configurator
     unsigned nof_msg3_ok = 0;
     // Number of MSG3 KOs.
     unsigned nof_msg3_nok = 0;
+    // Number of MSG3 KOs considered DTX.
+    unsigned nof_msg3_dtx = 0;
     // Number of ra-ContentionResolutionTimer expiries that occurred before the ConRes CE could be scheduled.
     unsigned nof_conres_timer_expired = 0;
     // Number of ra-ContentionResolutionTimer expiries where the ConRes CE was scheduled but never positively ACKed.
@@ -192,6 +205,11 @@ class cell_metrics_handler final : public sched_metrics_ue_configurator
   std::vector<unsigned>                               ul_prbs_used_per_tdd_slot_idx;
   std::vector<unsigned>                               dl_prbs_used_per_tdd_slot_idx;
 
+  /// RAN slices of the cell.
+  slotted_id_vector<ran_slice_id_t, slice_metric_context> slices;
+  /// Metrics of the slices removed since the last report, which are reported with the next one.
+  std::vector<scheduler_slice_metrics> removed_slices;
+
   /// Metrics tracked that are reset on every report.
   non_persistent_data data;
 
@@ -206,6 +224,13 @@ public:
   /// \brief Register creation of a UE.
   void handle_ue_creation(du_ue_index_t ue_index, rnti_t rnti, pci_t pcell_pci) override;
 
+  /// \brief Register the creation of a RAN slice. The PRBs used by its grants are reported from now on.
+  /// \param[in] member PLMN and S-NSSAI of the slice. Unset for the slices that the scheduler creates itself.
+  void handle_slice_creation(ran_slice_id_t slice_id, const std::optional<rrm_policy_member>& member);
+
+  /// \brief Register the removal of a RAN slice. Its metrics since the last report are reported with the next one.
+  void handle_slice_removal(ran_slice_id_t slice_id);
+
   /// \brief Register UE reconfiguration.
   void handle_ue_reconfiguration(du_ue_index_t ue_index) override;
 
@@ -217,6 +242,9 @@ public:
 
   /// \brief Register MSG3 CRC indication.
   void handle_msg3_crc_indication(const ul_crc_pdu_indication& crc_pdu);
+
+  /// \brief Register a MSG3 CRC KO considered DTX, whose retransmissions were dropped.
+  void handle_msg3_dtx();
 
   /// \brief Register a ra-ContentionResolutionTimer expiry that occurred before the ConRes CE could be scheduled.
   void handle_conres_timer_expired();
@@ -269,7 +297,7 @@ public:
 
   /// \brief Handle results stored in the scheduler result and push new entry.
   void push_result(slot_point_extended       sl_tx,
-                   const sched_result&       slot_result,
+                   sched_slot_result_reader  slot_result,
                    std::chrono::microseconds slot_decision_latency);
 
   /// \brief Checks whether the metrics reporting is active.
@@ -279,11 +307,14 @@ public:
   void handle_cell_deactivation();
 
 private:
+  /// Returns the metrics of the RAN slice a grant was scheduled for, or nullptr if the grant belongs to no known slice.
+  slice_metric_context* find_slice(std::optional<uint8_t> ran_slice_id);
+
   void handle_pucch_sinr(ue_metric_context& u, float sinr);
   void handle_csi_report(ue_metric_context& u, const csi_report_data& csi);
   void report_metrics();
   void handle_slot_result(slot_point_extended       sl_tx,
-                          const sched_result&       slot_result,
+                          sched_slot_result_reader  slot_result,
                           std::chrono::microseconds slot_decision_latency);
 
   std::vector<scheduler_cell_event> pending_events;

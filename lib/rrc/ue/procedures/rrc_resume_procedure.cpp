@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -115,6 +116,15 @@ void rrc_resume_procedure::operator()(coro_context<async_task<void>>& ctx)
   CORO_AWAIT(transaction);
 
   if (transaction.has_response()) {
+    if (not is_rrc_resume_complete(transaction.response())) {
+      logger.log_warning("\"{}\" failed. Cause: Unexpected UL-DCCH message. Requesting UE context release", name());
+      // Close the transaction, because the UE release removes the transaction manager of the RRC UE.
+      transaction = {};
+      CORO_AWAIT(handle_rrc_resume_failure());
+      CORO_EARLY_RETURN();
+    }
+    rrc_resume_complete_msg = transaction.response().msg.c1().rrc_resume_complete();
+
     context.state = rrc_state::connected;
 
     // Notify metrics about successful RRC connection resume.
@@ -127,12 +137,20 @@ void rrc_resume_procedure::operator()(coro_context<async_task<void>>& ctx)
       CORO_AWAIT_VALUE(path_switch_success, cu_cp_notifier.on_retrieved_context_path_switch_required());
       if (not path_switch_success) {
         logger.log_warning("\"{}\" failed. Requesting UE context release", name());
-        ue_context_release_request.ue_index = context.ue_index;
-        ue_context_release_request.cause    = ngap_cause_radio_network_t::unspecified;
-        CORO_AWAIT(cu_cp_notifier.on_ue_release_required(ue_context_release_request));
+
+        // Notify metrics about RRC connection resume followed by network release.
+        metrics_notifier.on_rrc_connection_resume_followed_by_network_release(
+            asn1_to_resume_cause(resume_request.rrc_resume_request.resume_cause));
+
+        // Close the transaction, because the UE release removes the transaction manager of the RRC UE.
+        transaction = {};
+        CORO_AWAIT(cu_cp_notifier.on_ue_release_required(
+            {.ue_index = context.ue_index, .cause = ngap_cause_radio_network_t::unspecified}));
         CORO_EARLY_RETURN();
       }
     }
+
+    send_ul_nas();
 
     for (auto& nas_pdu : context.pending_dl_nas_transport_messages) {
       // If there is a pending DL NAS Transport message, send it to the UE now that it is resumed.
@@ -143,11 +161,23 @@ void rrc_resume_procedure::operator()(coro_context<async_task<void>>& ctx)
 
     logger.log_info("\"{}\" finished successfully", name());
 
-  } else {
+  } else if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
     logger.log_warning("\"{}\" failed. Cause: Timeout after {}ms", name(), procedure_timeout.count());
+  } else {
+    logger.log_info("\"{}\" cancelled", name());
   }
 
   CORO_RETURN();
+}
+
+bool rrc_resume_procedure::is_rrc_resume_complete(const asn1::rrc_nr::ul_dcch_msg_s& msg)
+{
+  using namespace asn1::rrc_nr;
+
+  return msg.msg.type().value == ul_dcch_msg_type_c::types_opts::c1 and
+         msg.msg.c1().type().value == ul_dcch_msg_type_c::c1_c_::types_opts::rrc_resume_complete and
+         msg.msg.c1().rrc_resume_complete().crit_exts.type().value ==
+             rrc_resume_complete_s::crit_exts_c_::types_opts::rrc_resume_complete;
 }
 
 async_task<void> rrc_resume_procedure::handle_rrc_resume_failure()
@@ -212,12 +242,13 @@ bool rrc_resume_procedure::transfer_retrieved_context_and_update_keys()
   }
   logger.log_debug("Initialized the security context retrieved from the peer. pci={}", context.cell.pci);
 
-  // SRB1 carries the RRCResume, so it is created before Msg4 is sent.
+  // SRB1 carries the RRCResume, so it is created before Msg4 is sent. The UE applies integrity protection and ciphering
+  // to everything that follows the RRCResumeRequest (TS 38.331 section 5.3.13.3), so both are enabled from the start.
   srb_creation_message srb1_msg{};
-  srb1_msg.ue_index = context.ue_index;
-  srb1_msg.srb_id   = srb_id_t::srb1;
+  srb1_msg.ue_index        = context.ue_index;
+  srb1_msg.srb_id          = srb_id_t::srb1;
+  srb1_msg.enable_security = true;
   srb_notifier.create_srb(srb1_msg);
-  rrc_ue_resume_notifier.on_new_as_security_context(/* security_mode_active */ true);
   rrc_ue_resume_notifier.on_as_security_activated();
 
   return true;
@@ -326,6 +357,19 @@ void rrc_resume_procedure::send_rrc_resume()
   fill_asn1_rrc_resume_msg(dl_dcch_msg.msg.c1().rrc_resume(), transaction.id(), rrc_resume_context);
 
   rrc_ue_resume_notifier.on_new_dl_dcch(srb_id_t::srb1, dl_dcch_msg);
+}
+
+void rrc_resume_procedure::send_ul_nas()
+{
+  // The UE includes a NAS PDU from its upper layers in the RRCResumeComplete, see TS 38.331 section 5.3.13.4.
+  const asn1::rrc_nr::rrc_resume_complete_ies_s& resume_complete =
+      rrc_resume_complete_msg.crit_exts.rrc_resume_complete();
+  if (resume_complete.ded_nas_msg.empty()) {
+    return;
+  }
+
+  logger.log_debug("Forwarding the NAS message of the RRC Resume Complete to the AMF");
+  rrc_ue_resume_notifier.on_ul_nas_pdu(resume_complete.ded_nas_msg.copy());
 }
 
 void rrc_resume_procedure::send_pending_dl_nas(byte_buffer& nas_pdu)

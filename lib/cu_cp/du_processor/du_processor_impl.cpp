@@ -1,19 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_processor_impl.h"
-#include "ocudu/adt/expected.h"
-#include "ocudu/adt/format.h"
-#include "ocudu/cu_cp/cu_cp_ref_time_report_notifier.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_factory.h"
-#include "ocudu/ran/cause/f1ap_cause.h"
 #include "ocudu/ran/cause/f1ap_cause_converters.h"
-#include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/rrc/rrc_du_factory.h"
-#include "ocudu/support/async/coroutine.h"
 #include "ocudu/support/cpu_architecture_info.h"
-#include <algorithm>
 
 using namespace ocudu;
 using namespace ocucp;
@@ -22,7 +16,7 @@ class du_processor_impl::f1ap_du_processor_adapter : public f1ap_du_processor_no
 {
 public:
   f1ap_du_processor_adapter(du_processor_impl& parent_, async_task_scheduler& common_task_sched_) :
-    parent(parent_), common_task_sched(&common_task_sched_)
+    parent(parent_), common_task_sched(common_task_sched_)
   {
   }
 
@@ -58,12 +52,24 @@ public:
   void on_access_success(const f1ap_access_success& msg) override { parent.handle_access_success(msg); }
 
   // See interface for documentation.
-  bool schedule_async_task(async_task<void> task) override { return common_task_sched->schedule(std::move(task)); }
+  bool schedule_async_task(async_task<void> task) override { return common_task_sched.schedule(std::move(task)); }
 
   // See interface for documentation.
   async_task<void> on_transaction_info_loss(const ue_transaction_info_loss_event& ev) override
   {
     return parent.cu_cp_notifier.on_transaction_info_loss(ev);
+  }
+
+  // See interface for documentation.
+  void on_e_cid_measurement_report(const e_cid_measurement_report_t& report) override
+  {
+    parent.cu_cp_notifier.on_e_cid_measurement_report(report);
+  }
+
+  // See interface for documentation.
+  void on_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind) override
+  {
+    parent.cu_cp_notifier.on_e_cid_measurement_failure_indication(ind);
   }
 
   // See interface for documentation.
@@ -84,7 +90,7 @@ public:
 
     cu_cp_ref_time_report_notifier& notifier = parent.ref_time_report_notifier;
     const du_configuration_context* du_ctx   = parent.get_context();
-    if (du_ctx == nullptr) {
+    if (!du_ctx) {
       return;
     }
     std::vector<nr_cell_global_id_t> served_cells;
@@ -98,7 +104,7 @@ public:
 
 private:
   du_processor_impl&    parent;
-  async_task_scheduler* common_task_sched = nullptr;
+  async_task_scheduler& common_task_sched;
 };
 
 // du_processor_impl
@@ -113,7 +119,12 @@ du_processor_impl::du_processor_impl(const du_processor_config& cfg_, du_process
   ue_mng(dependencies.ue_mng),
   ref_time_report_notifier(dependencies.ref_time_report_notifier),
   f1ap_ev_notifier(std::make_unique<f1ap_du_processor_adapter>(*this, dependencies.common_task_sched)),
-  f1ap(create_f1ap(cfg.f1ap, f1ap_pdu_notifier, *f1ap_ev_notifier, dependencies.timers, dependencies.cu_cp_executor)),
+  f1ap(create_f1ap(cfg.f1ap,
+                   f1ap_pdu_notifier,
+                   *f1ap_ev_notifier,
+                   dependencies.cu_ue_f1ap_id_alloc,
+                   dependencies.timers,
+                   dependencies.cu_cp_executor)),
   rrc(create_rrc_du(rrc_cfg_t{.gnb_id                         = cfg.gnb_id,
                               .srb2_cfg                       = cfg.srb2_cfg,
                               .drb_config                     = cfg.drb_config,
@@ -173,12 +184,16 @@ du_setup_result du_processor_impl::handle_du_setup_request(const du_setup_reques
 
   // Update cell config in cell measurement manager.
   for (const auto& [cgi, cell_info] : cell_info_db) {
-    serving_cell_meas_config meas_cfg;
-    meas_cfg.nci               = cgi.nci;
-    meas_cfg.gnb_id_bit_length = cfg.gnb_id.bit_length;
-    meas_cfg.plmn              = cgi.plmn_id;
-    meas_cfg.pci               = cell_info.nr_pci;
-    meas_cfg.band              = cell_info.band;
+    // Fill cell meas config.
+    serving_cell_meas_config meas_cfg{.nci               = cgi.nci,
+                                      .gnb_id_bit_length = cfg.gnb_id.bit_length,
+                                      .plmn              = cgi.plmn_id,
+                                      .tac               = std::nullopt,
+                                      .pci               = cell_info.nr_pci,
+                                      .band              = cell_info.band,
+                                      .ssb_mtc           = std::nullopt,
+                                      .ssb_arfcn         = std::nullopt,
+                                      .ssb_scs           = std::nullopt};
     if (!cell_info.meas_timings.empty() && cell_info.meas_timings.begin()->freq_and_timing.has_value()) {
       // TODO: which meas timing to use when multiple are present?
       const auto& freq_timing = cell_info.meas_timings.begin()->freq_and_timing.value();
@@ -188,6 +203,8 @@ du_setup_result du_processor_impl::handle_du_setup_request(const du_setup_reques
     }
 
     if (!cu_cp_notifier.on_cell_config_update_request(cgi.nci, meas_cfg)) {
+      // Leave no DU configuration behind, since the RRC DU has no cell info of the DU.
+      du_cfg_hdlr->remove_du_config();
       res.result =
           du_setup_result::rejected{f1ap_cause_transport_t::unspecified, "Could not update cell measurement config"};
       return res;
@@ -463,26 +480,29 @@ bool du_processor_impl::create_rrc_ue(cu_cp_ue&                              ue,
   const du_cell_configuration& cell = *du_cfg_hdlr->get_context().find_cell(cgi);
 
   // Create new RRC UE entity.
-  rrc_ue_creation_message rrc_ue_create_msg{};
-  rrc_ue_create_msg.ue_index              = ue_index;
-  rrc_ue_create_msg.c_rnti                = c_rnti;
-  rrc_ue_create_msg.cell.cgi              = cgi;
-  rrc_ue_create_msg.cell.tac              = cell.tac;
-  rrc_ue_create_msg.cell.tac_list         = cell.tac_list;
-  rrc_ue_create_msg.cell.pci              = cell.pci;
-  rrc_ue_create_msg.cell.bands            = cell.bands;
-  rrc_ue_create_msg.cell.location_mapping = cell.location_mapping;
-  rrc_ue_create_msg.f1ap_pdu_notifier     = &rrc_ue_f1ap_adapters.at(ue_index);
-  rrc_ue_create_msg.ngap_notifier         = &ue.get_rrc_ue_ngap_adapter();
-  rrc_ue_create_msg.rrc_ue_cu_cp_notifier = &ue.get_rrc_ue_context_update_notifier();
-  rrc_ue_create_msg.measurement_notifier  = &ue.get_rrc_ue_measurement_notifier();
-  rrc_ue_create_msg.cu_cp_ue_notifier     = &ue.get_rrc_ue_cu_cp_ue_notifier();
-  rrc_ue_create_msg.pdcp_manager          = &srb_pdcp_contexts.at(ue_index);
-  rrc_ue_create_msg.du_to_cu_container    = std::move(du_to_cu_rrc_container);
-  rrc_ue_create_msg.rrc_context           = std::move(rrc_context);
-  rrc_ue_create_msg.remote_resume_context = std::move(remote_resume_context);
-  auto* rrc_ue                            = rrc->add_ue(rrc_ue_create_msg);
-  if (rrc_ue == nullptr) {
+  rrc_ue_creation_message rrc_ue_create_msg{.ue_index              = ue_index,
+                                            .c_rnti                = c_rnti,
+                                            .cell                  = rrc_cell_context{.cgi                = cgi,
+                                                                                      .tac                = cell.tac,
+                                                                                      .tac_list           = cell.tac_list,
+                                                                                      .pci                = cell.pci,
+                                                                                      .ssb_arfcn          = {},
+                                                                                      .bands              = cell.bands,
+                                                                                      .timers             = {},
+                                                                                      .plmn_identity_list = {},
+                                                                                      .location_mapping   = cell.location_mapping},
+                                            .f1ap_pdu_notifier     = &rrc_ue_f1ap_adapters.at(ue_index),
+                                            .ngap_notifier         = &ue.get_rrc_ue_ngap_adapter(),
+                                            .rrc_ue_cu_cp_notifier = &ue.get_rrc_ue_context_update_notifier(),
+                                            .measurement_notifier  = &ue.get_rrc_ue_measurement_notifier(),
+                                            .cu_cp_ue_notifier     = &ue.get_rrc_ue_cu_cp_ue_notifier(),
+                                            .pdcp_manager          = &srb_pdcp_contexts.at(ue_index),
+                                            .du_to_cu_container    = std::move(du_to_cu_rrc_container),
+                                            .rrc_context           = std::move(rrc_context),
+                                            .remote_resume_context = std::move(remote_resume_context)};
+
+  auto* rrc_ue = rrc->add_ue(rrc_ue_create_msg);
+  if (!rrc_ue) {
     logger.warning("Could not create RRC UE");
     pdcp_removal.remove_ue_context(ue_index);
     remove_ue_context(ue_index);
@@ -511,14 +531,22 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
 {
   ocudu_assert(req.c_rnti != rnti_t::INVALID_RNTI, "ue={} c-rnti={}: Invalid C-RNTI", req.ue_index, req.c_rnti);
 
+  std::optional<ul_ccch_msg_info_t> ccch_info;
+
   // Lambda to release the UE context in case of any failure during the creation procedure.
-  auto release_ue = [this](cu_cp_ue_index_t ue_index) {
+  auto release_ue = [this, &ccch_info](cu_cp_ue_index_t ue_index) {
+    // Each RRCReject message transmitted from gNB to UE is added to the subcounter for the cause 'NetworkReject'.
+    // TS 28.552 section 5.1.1.15.3.
+    if (ccch_info.has_value() && std::holds_alternative<establishment_cause_t>(*ccch_info)) {
+      rrc->handle_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
+    }
+
     cu_cp_ue_context_release_request release_request;
     release_request.ue_index = ue_index;
     release_request.cause    = ngap_cause_radio_network_t::radio_res_not_available;
 
     cu_cp_ue* ue = ue_mng.find_ue(ue_index);
-    if (ue == nullptr) {
+    if (!ue) {
       logger.warning("ue={}: UE to release not found", ue_index);
       return;
     }
@@ -532,6 +560,14 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
         }));
   };
 
+  // A DU that did not complete the F1 Setup has no cells to serve the UE.
+  if (!du_cfg_hdlr->has_context()) {
+    logger.warning(
+        "ue={} c-rnti={}: Rejecting UE. Cause: The DU did not complete the F1 Setup", req.ue_index, req.c_rnti);
+    release_ue(req.ue_index);
+    return make_unexpected(default_error_t{});
+  }
+
   bool is_resume_request = false;
 
   cu_cp_ue* ue = nullptr;
@@ -541,64 +577,84 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
   std::optional<rrc_resume_context_t> remote_resume_context;
 
   // Check if this is a RRC Resume request for an existing UE.
-  if (not req.rrc_container.empty()) {
-    std::optional<rrc_resume_context_t> resume_context = rrc->get_rrc_resume_context(req.rrc_container.copy());
-    if (!resume_context.has_value()) {
-      logger.warning("ue={}: Could not extract RRC Resume context from UL CCCH Message", req.ue_index);
+  if (!req.rrc_container.empty()) {
+    ccch_info = rrc->parse_ul_ccch_msg(req.rrc_container.copy());
+    if (!ccch_info.has_value()) {
+      logger.warning("ue={}: Could not parse UL CCCH Message", req.ue_index);
       // Schedule UE context release and return error response.
       release_ue(req.ue_index);
       return make_unexpected(default_error_t{});
     }
 
-    if (resume_context->is_resume && resume_context->rrc_resume_id.has_value()) {
+    auto*                               resume_context_ptr = std::get_if<rrc_resume_context_t>(&*ccch_info);
+    std::optional<rrc_resume_context_t> resume_context =
+        resume_context_ptr != nullptr ? std::optional<rrc_resume_context_t>(*resume_context_ptr) : std::nullopt;
+    if (resume_context.has_value() && resume_context->rrc_resume_id.has_value()) {
       cu_cp_ue_index_t resume_ue_index;
-      if (std::holds_alternative<short_i_rnti_t>(resume_context->rrc_resume_id.value())) {
-        resume_ue_index = ue_mng.get_ue_index(std::get<short_i_rnti_t>(resume_context->rrc_resume_id.value()));
-        logger.debug("ue={}: RRC Resume Request with {}",
-                     resume_ue_index,
-                     std::get<short_i_rnti_t>(resume_context->rrc_resume_id.value()));
+      if (const auto* full_i_rnti = std::get_if<full_i_rnti_t>(&(*resume_context->rrc_resume_id))) {
+        resume_ue_index = ue_mng.get_ue_index(*full_i_rnti);
+        logger.debug("ue={}: RRC Resume Request with {}", resume_ue_index, *full_i_rnti);
+      } else if (const auto* short_i_rnti = std::get_if<short_i_rnti_t>(&(*resume_context->rrc_resume_id))) {
+        resume_ue_index = ue_mng.get_ue_index(*short_i_rnti);
+        logger.debug("ue={}: RRC Resume Request with {}", resume_ue_index, *short_i_rnti);
       } else {
-        resume_ue_index = ue_mng.get_ue_index(std::get<full_i_rnti_t>(resume_context->rrc_resume_id.value()));
-        logger.debug("ue={}: RRC Resume Request with {}",
-                     resume_ue_index,
-                     std::get<full_i_rnti_t>(resume_context->rrc_resume_id.value()));
+        resume_ue_index = cu_cp_ue_index_t::invalid;
       }
 
       if (resume_ue_index == cu_cp_ue_index_t::invalid) {
         // The I-RNTI matched no local UE, so the node that suspended it holds the context.
         remote_resume_context = resume_context;
       } else {
-        if (cfg.force_resume_fallback) {
+        const cu_cp_ue* resume_ue = ue_mng.find_du_ue(resume_ue_index);
+        if (resume_ue != nullptr and resume_ue->get_du_index() != cfg.du_index) {
+          // The RRC context of the UE is in the DU processor of another DU. The new UE falls back to RRC Setup
+          // (TS 38.401 section 8.6.2). The CU-CP keeps the suspended UE until its release.
+          logger.info("ue={}: RRC Resume through another DU. Falling back to RRC Setup", resume_ue_index);
+        } else if (resume_ue == nullptr) {
+          // The UE context is only resumed once the ResumeMAC-I is verified (TS 33.501 section 6.8.2.1.3). Each case
+          // that can't verify it leaves the suspended UE untouched, and the new UE falls back to RRC Setup.
+          logger.info("ue={}: RRC Resume Request for a UE without a DU context. Falling back to RRC Setup",
+                      resume_ue_index);
+        } else if (resume_ue->get_rrc_ue() == nullptr) {
+          logger.info("ue={}: RRC Resume Request for a UE without an RRC context. Falling back to RRC Setup",
+                      resume_ue_index);
+        } else if (not resume_ue->get_rrc_ue()->get_rrc_ue_control_message_handler().verify_resume_mac_i(
+                       resume_context->resume_mac_i, req.cgi.nci)) {
+          logger.info("ue={}: RRC Resume Request with an invalid ResumeMAC-I. Falling back to RRC Setup",
+                      resume_ue_index);
+        } else if (cfg.force_resume_fallback) {
           // RRC Resume fallback forced - do not resume. The DU doesn't have a F1AP UE context, so we also remove it
           // here.
           logger.info("ue={}: RRC Resume fallback forced. Removing F1AP UE context", resume_ue_index);
           f1ap->get_f1ap_ue_context_removal_handler().remove_ue_context(resume_ue_index);
+        } else if (resume_context->resume_cause.has_value() and
+                   not cu_cp_notifier.on_ue_resume_admission_request(resume_ue_index,
+                                                                     resume_context->resume_cause.value())) {
+          // The UE gets an RRCReject and stays in RRC_INACTIVE (TS 38.331 section 5.3.15.2), so the CU-CP keeps the
+          // context of the UE. The release of the new UE context sends the RRCReject.
+          logger.info("ue={}: Rejecting RRC Resume Request. Cause: The AMF of the UE is overloaded", resume_ue_index);
+          release_ue(req.ue_index);
+          return make_unexpected(default_error_t{});
         } else {
           ue = ue_mng.find_du_ue(resume_ue_index);
           ue_mng.set_active(resume_ue_index);
           is_resume_request = true;
 
-          // Remove the new UE context that was created for this request since it's a resume request, and we should
-          // reuse the existing context.
+          // Remove the new UE that was created for this request, since the resumed UE takes its place. The F1AP gives
+          // the new F1-connection to the resumed UE.
           logger.debug("ue={}: RRC Resume detected, removing newly created UE context", req.ue_index);
           ue_mng.remove_ue(req.ue_index);
-          f1ap->get_f1ap_ue_context_removal_handler().remove_ue_context(req.ue_index);
         }
       }
     }
   }
 
-  if (ue == nullptr) {
+  if (!ue) {
     // RRC Resume not requested or failed - update UE context.
 
     // Check that UE can be served by this CU.
     if (ue_mng.ue_admission_limit_reached()) {
       logger.warning("ue={}: UE admission limit reached", req.ue_index);
-      // Update the RRC connection establishment attempt cause as unknown, since the real cause isn't known at this
-      // stage.
-      rrc->handle_attempted_rrc_setup(establishment_cause_t::unknown);
-      // Update the RRC connection establishment fail cause.
-      rrc->handle_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
       // Schedule UE context release and return error response.
       release_ue(req.ue_index);
       return make_unexpected(default_error_t{});
@@ -606,7 +662,7 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
 
     // Check that creation message is valid.
     const du_cell_configuration* pcell = du_cfg_hdlr->get_context().find_cell(req.cgi);
-    if (pcell == nullptr) {
+    if (!pcell) {
       logger.warning("ue={} c-rnti={}: Could not find cell with nci={}", req.ue_index, req.c_rnti, req.cgi.nci);
       // Schedule UE context release and return error response.
       release_ue(req.ue_index);
@@ -625,14 +681,18 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
     ue = ue_mng.find_ue(req.ue_index);
   }
 
+  if (ue != nullptr and req.is_redcap) {
+    ue->get_ue_context().is_redcap = true;
+  }
+
   // If this is not a RRCResume, create an RRC UE. If the DU-to-CU-RRC-Container is empty, the UE will be rejected.
-  if (not is_resume_request) {
-    if (ue == nullptr) {
+  if (!is_resume_request) {
+    if (!ue) {
       logger.warning("ue={}: Could not find UE after updating context", req.ue_index);
       return make_unexpected(default_error_t{});
     }
 
-    if (not create_rrc_ue(
+    if (!create_rrc_ue(
             *ue, req.c_rnti, req.cgi, req.du_to_cu_rrc_container.copy(), req.prev_context, remote_resume_context)) {
       logger.warning("ue={}: Could not create RRC UE object", ue->get_ue_index());
       // Schedule UE context release and return error response.
@@ -645,10 +705,11 @@ du_processor_impl::handle_ue_rrc_context_creation_request(const ue_rrc_context_c
   logger.info(
       "ue={} c-rnti={}: UE created{}", ue->get_ue_index(), req.c_rnti, is_resume_request ? " (RRC Resume)" : "");
 
-  return ue_rrc_context_creation_response{ue->get_ue_index(),
-                                          &f1ap_rrc_ccch_adapters.at(ue->get_ue_index()),
-                                          &f1ap_pdcp_dcch_adapters.at(ue->get_ue_index()).get_srb1_notifier(),
-                                          &f1ap_pdcp_dcch_adapters.at(ue->get_ue_index()).get_srb2_notifier()};
+  return ue_rrc_context_creation_response{
+      .ue_index           = ue->get_ue_index(),
+      .f1ap_srb0_notifier = &f1ap_rrc_ccch_adapters.at(ue->get_ue_index()),
+      .f1ap_srb1_notifier = &f1ap_pdcp_dcch_adapters.at(ue->get_ue_index()).get_srb1_notifier(),
+      .f1ap_srb2_notifier = &f1ap_pdcp_dcch_adapters.at(ue->get_ue_index()).get_srb2_notifier()};
 }
 
 void du_processor_impl::handle_du_initiated_ue_context_release_request(const f1ap_ue_context_release_request& request)
@@ -656,20 +717,48 @@ void du_processor_impl::handle_du_initiated_ue_context_release_request(const f1a
   ocudu_assert(request.ue_index != cu_cp_ue_index_t::invalid, "Invalid UE index", request.ue_index);
 
   cu_cp_ue* ue = ue_mng.find_du_ue(request.ue_index);
-  if (ue == nullptr) {
+  if (!ue) {
     logger.warning("ue={}: Dropping DU initiated UE context release request. UE does not exist", request.ue_index);
     return;
   }
 
-  logger.debug("ue={}: Handling DU initiated UE context release request", request.ue_index);
+  logger.debug("ue={}: Handling DU initiated UE context release request. Cause: {}", request.ue_index, request.cause);
 
-  // The DU requested a UE release, so we cancel all ongoing RRC transactions for the UE.
+  // A UE that handed over is silent at the source DU. Its release is left to the target, or to the handover release
+  // timer, so that the AMF is not asked to release a UE that the target is switching the path of. The timer also runs
+  // when the source DU did not answer the handover command, since the UE may have got it. A UE whose handover command
+  // was rejected is still served by the source DU, so its loss is reported right away.
+  if (ue->get_handover_ue_release_timer().is_running()) {
+    logger.debug("ue={}: Ignoring DU initiated UE context release request. Cause: Ongoing handover for this UE",
+                 request.ue_index);
+    return;
+  }
+
+  // The DU requested a UE release, so we cancel all ongoing RRC transactions for the UE. This is a UE-specific
+  // abnormal failure.
   auto* rrc_ue = ue->get_rrc_ue();
-  if (rrc_ue == nullptr) {
+  if (!rrc_ue) {
     logger.warning("ue={}: Dropping DU initiated UE context release request. RRC UE does not exist", request.ue_index);
     return;
   }
-  rrc_ue->cancel_all_transactions();
+  rrc_ue->cancel_all_transactions(protocol_transaction_failure::abnormal);
+
+  // A cancelled procedure may have removed the UE in-line.
+  ue = ue_mng.find_du_ue(request.ue_index);
+  if (!ue) {
+    logger.debug("ue={}: Dropping DU initiated UE context release request. UE was removed", request.ue_index);
+    return;
+  }
+
+  // A UE executing a CHO looks like a radio link failure to the source DU.
+  const auto* rn_cause = std::get_if<f1ap_cause_radio_network_t>(&request.cause);
+  if (rn_cause != nullptr and
+      (*rn_cause == f1ap_cause_radio_network_t::rl_fail_rlc or
+       *rn_cause == f1ap_cause_radio_network_t::rl_fail_others) and
+      cu_cp_notifier.on_cho_source_radio_link_failure(
+          {request.ue_index, ue->get_up_resource_manager().get_pdu_sessions(), f1ap_to_ngap_cause(request.cause)})) {
+    return;
+  }
 
   // Schedule on UE task scheduler.
   ue->get_task_sched().schedule_async_task(
@@ -690,14 +779,13 @@ void du_processor_impl::handle_access_success(const f1ap_access_success& msg)
                msg.cgi.nci);
 
   cu_cp_ue* ue = ue_mng.find_du_ue(msg.ue_index);
-  if (ue == nullptr) {
+  if (!ue) {
     logger.warning("ue={}: Dropping Access Success notification. UE does not exist", msg.ue_index);
     return;
   }
 
-  cu_cp_access_success_indication ind;
-  ind.ue_index = msg.ue_index;
-  ind.cgi      = msg.cgi;
+  cu_cp_access_success_indication ind{
+      .ue_index = msg.ue_index, .source_ue_index = cu_cp_ue_index_t::invalid, .cgi = msg.cgi};
 
   // Resolve source UE via CHO backlink so the caller can schedule the source routine on the source UE's scheduler.
   if (ue->get_cho_context().has_value() && ue->get_cho_context()->role == cu_cp_ue_cho_context::role_t::target &&
@@ -706,7 +794,7 @@ void du_processor_impl::handle_access_success(const f1ap_access_success& msg)
   }
 
   cu_cp_ue* source_ue = ue_mng.find_du_ue(ind.source_ue_index);
-  if (source_ue == nullptr) {
+  if (!source_ue) {
     // For inter-CU CHO the source UE lives on a remote CU-CP; Access Success is not needed locally since
     // the target execution routine awaits RRCReconfigurationComplete instead.
     if (ind.source_ue_index == cu_cp_ue_index_t::invalid) {
@@ -726,24 +814,30 @@ void du_processor_impl::handle_access_success(const f1ap_access_success& msg)
       }));
 }
 
+// A DU that did not complete the F1 Setup has no DU configuration, and so serves no cell.
+
 bool du_processor_impl::has_cell(pci_t pci)
 {
-  return du_cfg_hdlr->get_context().find_cell(pci) != nullptr;
+  const du_configuration_context* du_ctxt = get_context();
+  return du_ctxt != nullptr and du_ctxt->find_cell(pci) != nullptr;
 }
 
 bool du_processor_impl::has_cell(nr_cell_global_id_t cgi)
 {
-  return du_cfg_hdlr->get_context().find_cell(cgi) != nullptr;
+  const du_configuration_context* du_ctxt = get_context();
+  return du_ctxt != nullptr and du_ctxt->find_cell(cgi) != nullptr;
 }
 
 bool du_processor_impl::has_cell_any_state(nr_cell_global_id_t cgi)
 {
-  return du_cfg_hdlr->get_context().find_cell_any_state(cgi) != nullptr;
+  const du_configuration_context* du_ctxt = get_context();
+  return du_ctxt != nullptr and du_ctxt->find_cell_any_state(cgi) != nullptr;
 }
 
 bool du_processor_impl::has_cell_any_state(pci_t pci)
 {
-  return du_cfg_hdlr->get_context().find_cell_any_state(pci) != nullptr;
+  const du_configuration_context* du_ctxt = get_context();
+  return du_ctxt != nullptr and du_ctxt->find_cell_any_state(pci) != nullptr;
 }
 
 async_task<f1ap_gnb_cu_configuration_update_response>
@@ -760,17 +854,24 @@ du_processor_impl::handle_configuration_update(const f1ap_gnb_cu_configuration_u
 
 std::optional<nr_cell_global_id_t> du_processor_impl::get_cgi(pci_t pci)
 {
-  const du_cell_configuration* cell = du_cfg_hdlr->get_context().find_cell(pci);
-  if (cell != nullptr) {
+  const du_configuration_context* du_ctxt = get_context();
+  if (du_ctxt == nullptr) {
+    return std::nullopt;
+  }
+  if (const du_cell_configuration* cell = du_ctxt->find_cell(pci); cell) {
     return cell->cgi;
   }
+
   return std::nullopt;
 }
 
 byte_buffer du_processor_impl::get_packed_sib1(nr_cell_global_id_t cgi)
 {
-  const auto& cells = du_cfg_hdlr->get_context().served_cells;
-  for (const auto& cell : cells) {
+  const du_configuration_context* du_ctxt = get_context();
+  if (du_ctxt == nullptr) {
+    return byte_buffer{};
+  }
+  for (const auto& cell : du_ctxt->served_cells) {
     if (cell.cgi == cgi) {
       return cell.sys_info.packed_sib1.copy();
     }

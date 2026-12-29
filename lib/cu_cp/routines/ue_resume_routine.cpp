@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,6 +61,13 @@ void ue_resume_routine::operator()(coro_context<async_task<rrc_resume_request_re
     // Retrieve source UE context.
     ue          = ue_mng.find_du_ue(request.ue_index);
     rrc_context = ue->get_rrc_ue()->get_transfer_context();
+    if (not ue->get_up_resource_manager().validate_context(rrc_context.up_ctx, ue->get_rrc_ue()->get_capabilities())) {
+      logger.warning(
+          "ue={}: \"{}\" failed. Cause: UP context is incompatible with UE capabilities or configured limits",
+          request.ue_index,
+          name());
+      CORO_EARLY_RETURN(response_msg);
+    }
     next_config = to_config_update(rrc_context.up_ctx);
   }
 
@@ -95,6 +103,10 @@ void ue_resume_routine::operator()(coro_context<async_task<rrc_resume_request_re
           logger.warning("ue={}: \"{}\" failed to release UE context at DU", request.ue_index, name());
           CORO_EARLY_RETURN(response_msg);
         }
+
+        // Notify RRC DU metrics about the RRC resume followed by an RRCRelease with suspend configuration.
+        du_proc.get_rrc_du_handler().get_rrc_du_connection_event_handler().handle_rrc_resume_followed_by_suspension(
+            request.cause);
 
         // Start RNA update timer after successful transition to RRC Inactive state.
         {
@@ -237,6 +249,10 @@ bool ue_resume_routine::generate_ue_context_setup_request(f1ap_ue_context_setup_
   // Add cell group config IE, so the DU will request RLC reestablishment from the UE.
   setup_request.cu_to_du_rrc_info.ie_exts.emplace();
   setup_request.cu_to_du_rrc_info.ie_exts->cell_group_cfg = cell_group_config.copy();
+  // Add the ongoing location measurements of the UE, so that the DU configures their measurement gaps.
+  if (transfer_context.location_meas_info.has_value()) {
+    setup_request.cu_to_du_rrc_info.ie_exts->location_meas_info = transfer_context.location_meas_info->copy();
+  }
 
   for (const auto& srb_id : srbs) {
     f1ap_srb_to_setup srb_item;

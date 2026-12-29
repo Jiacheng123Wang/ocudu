@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -22,7 +23,7 @@ target_link_libraries(ofh_uplane_packet_segment_calculator_test ocudu_ofh_transm
 gtest_discover_tests(ofh_uplane_packet_segment_calculator_test)
 
 add_executable(ofh_uplink_request_handler_impl_test ofh_uplink_request_handler_impl_test.cpp)
-target_link_libraries(ofh_uplink_request_handler_impl_test ocudu_ofh_transmitter ocudu_support GTest::gtest GTest::gtest_main)
+target_link_libraries(ofh_uplink_request_handler_impl_test ocudu_ofh_transmitter ocudu_phy_support ocudu_support GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_uplink_request_handler_impl_test)
 
 add_executable(sequence_identifier_generator_test sequence_identifier_generator_test.cpp)

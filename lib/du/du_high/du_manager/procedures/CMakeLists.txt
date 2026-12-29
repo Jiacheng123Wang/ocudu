@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,6 +18,7 @@ set(SOURCES
         cu_configuration_procedure.cpp
         f1c_disconnection_handling_procedure.cpp
         du_positioning_measurement_procedure.cpp
+        du_ue_e_cid_measurement_procedure.cpp
         du_ue_positioning_info_procedure.cpp
 )
 add_library(ocudu_du_manager_procedures STATIC ${SOURCES})

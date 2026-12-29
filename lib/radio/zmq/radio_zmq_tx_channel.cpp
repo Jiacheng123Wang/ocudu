@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_zmq_tx_channel.h"
 #include "ocudu/support/macos_compat.h"
+#include "radio_zmq_socket_helpers.h"
 #include "ocudu/support/synchronization/sync_event.h"
 #include "radio_zmq_backoff.h"
 #include <set>
@@ -10,10 +12,6 @@
 using namespace ocudu;
 
 static const std::set<int> VALID_SOCKET_TYPES = {ZMQ_REP};
-/// Maximum number of trials for binding.
-static constexpr unsigned BIND_MAX_TRIALS = 10;
-/// Sleep time after a bind failure in seconds.
-static constexpr unsigned BIND_FAILURE_SLEEP_SECONDS = 1;
 
 radio_zmq_tx_channel::radio_zmq_tx_channel(void*                      zmq_context,
                                            const channel_description& config,
@@ -55,35 +53,18 @@ radio_zmq_tx_channel::radio_zmq_tx_channel(void*                      zmq_contex
     }
   }
 
-  // Bind socket.
-  logger.info("Binding to address {}.", config.address);
-  bool     bind_success     = false;
-  unsigned bind_trial_count = 0;
-  while (!bind_success && bind_trial_count != BIND_MAX_TRIALS) {
-    // Sleep if it is not the first trial.
-    if (bind_trial_count != 0) {
-      ::zmq_sleep(BIND_FAILURE_SLEEP_SECONDS);
-    }
-
-    // Try to bind.
-    bind_success = (::zmq_bind(sock, config.address.c_str()) == 0);
-    if (!bind_success) {
-      // Unhandled error.
-      if (::zmq_errno() != EADDRINUSE) {
-        break;
+  // Bind or connect the socket.
+  switch (config.connection) {
+    case radio_zmq_connection_mode::bind:
+      if (!radio_zmq_bind_socket(sock, config.address, logger)) {
+        return;
       }
-
-      // Address already in use error.
-      logger.warning("Failed to bind transmitter socket ({}). {}. Trying in 1 seconds.",
-                     config.address,
-                     ::zmq_strerror(::zmq_errno()));
-      bind_trial_count++;
-    }
-  }
-
-  if (!bind_success) {
-    logger.error("Failed to bind transmitter socket ({}). {}.", config.address, ::zmq_strerror(::zmq_errno()));
-    return;
+      break;
+    case radio_zmq_connection_mode::connect:
+      if (!radio_zmq_connect_socket(sock, config.address, logger)) {
+        return;
+      }
+      break;
   }
 
   // If a timeout is set...

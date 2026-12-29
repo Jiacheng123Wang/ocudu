@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,7 +9,7 @@
 
 namespace ocudu {
 
-/// Labels for the BS Channel Bandwidth, described in TS38.104, Table 5.3.2-1 for FR1 and Table 5.3.2-2 for FR2.
+/// Labels for the BS Channel Bandwidth, described in TS 38.104, Table 5.3.2-1 for FR1 and Table 5.3.2-2 for FR2.
 enum class bs_channel_bandwidth {
   invalid = 0,
   MHz5    = 5,

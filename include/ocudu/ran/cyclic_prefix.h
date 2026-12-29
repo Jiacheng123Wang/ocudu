@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -69,7 +70,7 @@ public:
            phy_time_unit::from_units_of_kappa(16).is_sample_accurate(sampling_rate_Hz);
   }
 
-  /// \brief Calculates the cyclic prefix length in samples as per TS38.211 Section 5.3.1.
+  /// \brief Calculates the cyclic prefix length in samples as per TS 38.211 Section 5.3.1.
   /// \param[in] symbol_idx Symbol index within the subframe.
   /// \param[in] scs        Subcarrier spacing numerology.
   /// \return The cyclic prefix length in PHY time units.

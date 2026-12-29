@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -54,8 +55,6 @@ public:
     unsigned nof_ldpc_iterations = 6;
     /// Flag for LDPC decoder early stopping: \c true to activate.
     bool use_early_stop = true;
-    /// Flag to denote new data (first HARQ transmission).
-    bool new_data = true;
     /// Flag to denote last repetition (last HARQ transmission in a burst).
     bool last_repetition = true;
     /// Slot of the PUSCH transmission (used by the UL pipeline probe for slot-keyed matching).

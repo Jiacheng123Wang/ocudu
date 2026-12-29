@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,6 +19,8 @@ public:
 
   // sdap_tx_pdu_notifier interface
   void on_new_pdu(byte_buffer pdu) override { pdu_queue.push(std::move(pdu)); }
+
+  void on_stop_dl_forwarding() override {}
 };
 
 /// Fixture class for SDAP TX tests

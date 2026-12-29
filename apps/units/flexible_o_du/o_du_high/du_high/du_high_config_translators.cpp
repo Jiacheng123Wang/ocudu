@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,10 +28,12 @@
 #include "ocudu/rlc/rlc_srb_config_factory.h"
 #include "ocudu/scheduler/config/cell_config_builder_params.h"
 #include "ocudu/scheduler/config/csi_helper.h"
+#include "ocudu/scheduler/config/pucch_resource_generator.h"
 #include "ocudu/scheduler/config/sched_cell_config_helpers.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_validator.h"
 #include "ocudu/scheduler/config/time_domain_resource_helper.h"
+#include "ocudu/scheduler/sched_consts.h"
 #include <algorithm>
 #include <cmath>
 
@@ -81,6 +84,23 @@ static trp_position_direct_accuracy_t make_trp_geo_coordinates(const du_high_uni
     return make_trp_geo_coordinates_normal(*cfg);
   }
   return make_trp_geo_coordinates_ha(std::get<du_high_unit_cell_geo_coordinates_ha_config>(geo_cfg));
+}
+
+/// \brief Converts an angle in degrees to an angle of the LCS to GCS Translation, as per TS 38.473, Section 9.3.1.241.
+///
+/// The angle has the range {0,...,3599}, which encodes [0, 360) degrees in steps of 0.1 degrees.
+static uint16_t angle_to_lcs_to_gcs_value(double degrees)
+{
+  // An angle just below 360 degrees rounds to 360 degrees, which is the angle 0.
+  return static_cast<uint16_t>(std::lround(degrees * 10.0) % 3600);
+}
+
+static lcs_to_gcs_translation_t
+make_trp_antenna_orientation(const du_high_unit_cell_antenna_orientation_config& orientation_cfg)
+{
+  return {angle_to_lcs_to_gcs_value(orientation_cfg.bearing),
+          angle_to_lcs_to_gcs_value(orientation_cfg.downtilt),
+          angle_to_lcs_to_gcs_value(orientation_cfg.slant)};
 }
 
 /// \brief Generates the DL-PRS configuration of a cell.
@@ -505,6 +525,10 @@ static ntn_cell_params make_ntn_cell_params(const du_high_unit_ntn_serving_cell_
         cfg.ta_report_sr_enabled};
   }
 
+  if (cfg.ue_specific_koffset_enabled) {
+    ntn.ue_koffset_cfg = ue_koffset_config{cfg.ue_specific_koffset_margin};
+  }
+
   // Derived from PUSCH config.
   ntn.ul_harq_mode_b = ul_harq_mode_b;
 
@@ -665,10 +689,134 @@ static void fill_si_acquisition_info(si_acquisition_info& si, const du_high_unit
   si.ue_timers_and_constants.t304 = std::chrono::milliseconds(cli_cfg.sib_cfg.ue_timers_and_constants.t304);
 }
 
+static scheduler_expert_config generate_scheduler_expert_config(const du_high_unit_config& config)
+{
+  scheduler_expert_config out_cfg = config_helpers::make_default_scheduler_expert_config();
+
+  const du_high_unit_base_cell_config& cell = config.cells_cfg.front().cell;
+
+  // UE parameters.
+  const du_high_unit_pdsch_config&     pdsch                = cell.pdsch_cfg;
+  const du_high_unit_pdcch_config&     pdcch                = cell.pdcch_cfg;
+  const du_high_unit_pusch_config&     pusch                = cell.pusch_cfg;
+  const du_high_unit_scheduler_config& app_sched_expert_cfg = cell.scheduler_cfg;
+  out_cfg.ue.dl_mcs                                         = {pdsch.min_ue_mcs, pdsch.max_ue_mcs};
+  out_cfg.ue.pdsch_rv_sequence.assign(pdsch.rv_sequence.begin(), pdsch.rv_sequence.end());
+  out_cfg.ue.pdsch_cqi_rep_threshold           = pdsch.cqi_rep_threshold;
+  out_cfg.ue.pusch_sinr_rep_threshold          = pusch.sinr_rep_threshold;
+  out_cfg.ue.pusch_force_rep                   = pusch.force_rep;
+  out_cfg.ue.dl_harq_la_cqi_drop_threshold     = pdsch.harq_la_cqi_drop_threshold;
+  out_cfg.ue.dl_harq_la_ri_drop_threshold      = pdsch.harq_la_ri_drop_threshold;
+  out_cfg.ue.max_nof_dl_harq_retxs             = pdsch.max_nof_harq_retxs;
+  out_cfg.ue.max_nof_ul_harq_retxs             = pusch.max_nof_harq_retxs;
+  out_cfg.ue.dl_harq_retx_timeout              = std::chrono::milliseconds{pdsch.harq_retx_timeout};
+  out_cfg.ue.ul_harq_retx_timeout              = std::chrono::milliseconds{pusch.harq_retx_timeout};
+  out_cfg.ue.max_pdschs_per_slot               = pdsch.max_pdschs_per_slot;
+  out_cfg.ue.max_pdcch_alloc_attempts_per_slot = pdsch.max_pdcch_alloc_attempts_per_slot;
+  out_cfg.ue.pdcch_al_cqi_offset               = pdcch.dedicated.al_cqi_offset;
+  out_cfg.ue.pdsch_nof_rbs                     = {pdsch.min_rb_size, pdsch.max_rb_size};
+  out_cfg.ue.pusch_nof_rbs                     = {pusch.min_rb_size, pusch.max_rb_size};
+  out_cfg.ue.olla_dl_target_bler               = pdsch.olla_target_bler;
+  out_cfg.ue.olla_cqi_inc                      = pdsch.olla_cqi_inc;
+  out_cfg.ue.olla_max_cqi_offset               = pdsch.olla_max_cqi_offset;
+  out_cfg.ue.ul_mcs                            = {pusch.min_ue_mcs, pusch.max_ue_mcs};
+  out_cfg.ue.pusch_rv_sequence.assign(pusch.rv_sequence.begin(), pusch.rv_sequence.end());
+  out_cfg.ue.enable_csi_rs_pdsch_multiplexing = pdsch.enable_csi_rs_pdsch_multiplexing;
+  out_cfg.ue.initial_ul_dc_offset             = pusch.dc_offset;
+  out_cfg.ue.max_puschs_per_slot              = pusch.max_puschs_per_slot;
+  out_cfg.ue.olla_ul_target_bler              = pusch.olla_target_bler;
+  out_cfg.ue.olla_ul_snr_inc                  = pusch.olla_snr_inc;
+  out_cfg.ue.olla_max_ul_snr_offset           = pusch.olla_max_snr_offset;
+  out_cfg.ue.olla_ul_min_pusch_snr            = pusch.olla_min_pusch_snr;
+  out_cfg.ue.pdsch_crb_limits                 = {pdsch.start_rb, pdsch.end_rb};
+  out_cfg.ue.pdsch_interleaving_bundle_size   = pdsch.interleaving_bundle_size;
+  out_cfg.ue.pusch_crb_limits                 = {pusch.start_rb, pusch.end_rb};
+  if (app_sched_expert_cfg.policy_cfg.has_value()) {
+    out_cfg.ue.policy_cfg = *app_sched_expert_cfg.policy_cfg;
+  }
+  out_cfg.ue.ul_power_ctrl.enable_pusch_cl_pw_control        = pusch.enable_closed_loop_pw_control;
+  out_cfg.ue.ul_power_ctrl.enable_phr_bw_adaptation          = pusch.enable_phr_bw_adaptation;
+  out_cfg.ue.ul_power_ctrl.target_pusch_sinr                 = pusch.target_pusch_sinr;
+  out_cfg.ue.ul_power_ctrl.path_loss_for_target_pusch_sinr   = pusch.path_loss_for_target_pusch_sinr;
+  out_cfg.ue.ul_power_ctrl.ema_alpha_cl_pw_control_sinr      = pusch.ema_alpha_cl_pw_control_sinr;
+  out_cfg.ue.ta_control.ta_cmd_offset_threshold              = cell.ta_cfg.ta_cmd_offset_threshold;
+  out_cfg.ue.ta_control.target                               = cell.ta_cfg.ta_target;
+  out_cfg.ue.ta_control.measurement_period                   = cell.ta_cfg.ta_measurement_slot_period;
+  out_cfg.ue.ta_control.measurement_prohibit_period          = cell.ta_cfg.ta_measurement_slot_prohibit_period;
+  out_cfg.ue.ta_control.update_measurement_ul_sinr_threshold = cell.ta_cfg.ta_update_measurement_ul_sinr_threshold;
+  out_cfg.ue.ta_control.outlier_detection_zscore_threshold   = cell.ta_cfg.ta_outlier_detection_zscore_threshold;
+  out_cfg.ue.pre_policy_rr_ue_group_size                     = app_sched_expert_cfg.nof_preselected_newtx_ues;
+
+  // PUCCH and scheduler expert parameters.
+  out_cfg.ue.max_ul_grants_per_slot                           = cell.ul_common_cfg.max_ul_grants_per_slot;
+  out_cfg.ue.max_pucchs_per_slot                              = cell.ul_common_cfg.max_pucchs_per_slot;
+  out_cfg.ue.min_pucch_pusch_prb_distance                     = cell.ul_common_cfg.min_pucch_pusch_prb_distance;
+  const du_high_unit_pucch_config& pucch                      = cell.pucch_cfg;
+  out_cfg.ue.pucch_sinr_threshold_dB                          = pucch.sinr_threshold_dB;
+  out_cfg.ue.cg_pusch_sinr_threshold_dB                       = cell.cg_cfg.sinr_threshold_dB;
+  out_cfg.ue.ul_power_ctrl.enable_pucch_cl_pw_control         = pucch.enable_closed_loop_pw_control;
+  out_cfg.ue.ul_power_ctrl.pucch_f0_sinr_target_dB            = pucch.pucch_f0_sinr_target_dB;
+  out_cfg.ue.ul_power_ctrl.pucch_f2_sinr_target_dB            = pucch.pucch_f2_sinr_target_dB;
+  out_cfg.ue.ul_power_ctrl.pucch_f3_sinr_target_dB            = pucch.pucch_f3_sinr_target_dB;
+  out_cfg.ue.ul_power_ctrl.ema_alpha_cl_pw_control_pucch_sinr = pucch.ema_alpha_cl_pw_control_sinr;
+
+  // RA parameters.
+  const du_high_unit_rach_config& prach = cell.prach_cfg;
+
+  out_cfg.ra.rar_mcs_index                      = pdsch.fixed_rar_mcs;
+  out_cfg.ra.max_nof_msg3_harq_retxs            = prach.max_msg3_harq_retx;
+  out_cfg.ra.msg3_mcs_index                     = prach.fixed_msg3_mcs;
+  out_cfg.ra.nof_prach_guardbands_rbs           = prach.nof_prach_guardbands_rbs;
+  out_cfg.ra.msg3_dtx_sinr_threshold_dB         = prach.msg3_dtx_sinr_threshold;
+  out_cfg.ra.backoff_indicator_snr_threshold_dB = prach.backoff_indicator_snr_threshold;
+  out_cfg.ra.backoff_indicator_max_preambles    = prach.backoff_indicator_max_preambles;
+  out_cfg.ra.backoff_indicator_duration         = std::chrono::milliseconds{prach.backoff_indicator_duration_ms};
+  out_cfg.ra.multiplex_uci_on_cf_rar_ul_grant   = prach.multiplex_uci_on_cf_rar_ul_grant;
+
+  // SI parameters.
+  out_cfg.si.sib1_mcs_index    = pdsch.fixed_sib1_mcs;
+  out_cfg.si.sib1_dci_aggr_lev = aggregation_level::n4;
+
+  // Paging parameters.
+  out_cfg.pg.paging_mcs_index   = sch_mcs_index{static_cast<uint8_t>(app_sched_expert_cfg.paging_mcs_index)};
+  out_cfg.pg.max_paging_retries = app_sched_expert_cfg.max_paging_retries;
+  switch (app_sched_expert_cfg.paging_dci_aggr_lev) {
+    case 1:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n1;
+      break;
+    case 2:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n2;
+      break;
+    case 4:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n4;
+      break;
+    case 8:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n8;
+      break;
+    case 16:
+      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n16;
+      break;
+    default:
+      report_error("Invalid paging_dci_aggr_lev={}\n", app_sched_expert_cfg.paging_dci_aggr_lev);
+  }
+
+  // Logging and tracing.
+  out_cfg.log_broadcast_messages       = config.loggers.broadcast_enabled;
+  out_cfg.log_high_latency_diagnostics = config.loggers.high_latency_diagnostics_enabled;
+
+  const error_type<std::string> error = is_scheduler_expert_config_valid(out_cfg);
+  if (!error) {
+    report_error("Invalid scheduler expert configuration detected.\n");
+  }
+
+  return out_cfg;
+}
+
 std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_unit_config& config)
 {
   std::vector<odu::du_cell_config> out_cfg;
   out_cfg.reserve(config.cells_cfg.size());
+  const scheduler_expert_config sched_cfg = generate_scheduler_expert_config(config);
 
   for (const auto& cell : config.cells_cfg) {
     nr_band         band       = cell.cell.band.value();
@@ -709,8 +857,11 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
 
     // Overwrite the parameters that the cell config builder set as default.
     // > MIB
-    out_cell.cell_barred            = base_cell.cell_barred;
-    out_cell.intra_freq_reselection = base_cell.intra_freq_reselection;
+    out_cell.cell_barred                   = base_cell.cell_barred;
+    out_cell.intra_freq_reselection        = base_cell.intra_freq_reselection;
+    out_cell.redcap.enabled                = base_cell.redcap_cfg.enabled;
+    out_cell.redcap.intra_freq_reselection = base_cell.redcap_cfg.intra_freq_reselection;
+    out_cell.redcap.cell_barred            = base_cell.redcap_cfg.cell_barred;
 
     // > PLMN/TAC/NCI.
     out_cell.nr_cgi.plmn_id = plmn_identity::parse(base_cell.plmn).value();
@@ -738,7 +889,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
                                        });
       out_cell.ran.ssb_cfg.ssb_beams.set_beam(
           ssb_beam.ssb_index,
-          get_beam_id(base_cell.tx_ant_topology, beam.i_panel, beam.i_pol, beam.i_beam_dim1, beam.i_beam_dim2));
+          get_beam_id(*base_cell.tx_ant_topology, beam.i_panel, beam.i_pol, beam.i_beam_dim1, beam.i_beam_dim2));
     }
     out_cell.ran.ssb_cfg.ssb_period      = static_cast<ssb_periodicity>(base_cell.ssb_cfg.ssb_period_msec);
     out_cell.ran.ssb_cfg.ssb_block_power = base_cell.ssb_cfg.ssb_block_power;
@@ -746,7 +897,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
 
     // > Carrier config.
     out_cell.ran.dl_carrier.nof_ant  = base_cell.nof_antennas_dl;
-    out_cell.ran.dl_carrier.topology = base_cell.tx_ant_topology;
+    out_cell.ran.dl_carrier.topology = *base_cell.tx_ant_topology;
     out_cell.ran.ul_carrier.nof_ant  = base_cell.nof_antennas_ul;
     // > System Information.
     fill_si_acquisition_info(out_cell.si, base_cell);
@@ -829,6 +980,12 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
       out_cell.trp_geo_coordinates = make_trp_geo_coordinates(base_cell.geo_coordinates_cfg.value());
     }
 
+    // Orientation of the cell/TRP antenna array.
+    if (base_cell.antenna_orientation_cfg.has_value()) {
+      out_cell.trp_antenna_orientation = make_trp_antenna_orientation(base_cell.antenna_orientation_cfg.value());
+      out_cell.trp_report_zenith_aoa   = base_cell.antenna_orientation_cfg->report_zenith_aoa;
+    }
+
     // Number of CRBs of the cell.
     const unsigned nof_crbs = band_helper::get_n_rbs_from_bw(base_cell.channel_bw_mhz, param.scs_common, freq_range);
 
@@ -860,13 +1017,17 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     }
     out_cell.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().p0_nominal = base_cell.pucch_cfg.p0_nominal;
     // If not provided, set a default common resource set index depending on the format used for Resource Set 0.
-    // The indices are chosen to maximize the number of symbols and minimize the number of cyclic shifts.
+    // The indices are chosen to maximize the number of symbols and minimize the number of cyclic shifts. For narrow
+    // BWPs, more cyclic shifts are used to reduce the PRBs at the BWP edges reserved for the common PUCCH resources,
+    // leaving room for the dedicated PUCCH resources and the PRACH.
+    static constexpr unsigned max_nof_crbs_narrow_bwp = 50;
+    const bool                is_narrow_bwp           = nof_crbs < max_nof_crbs_narrow_bwp;
     if (pucch_f0f1_format(base_cell.pucch_cfg.formats) == pucch_format::FORMAT_0) {
       out_cell.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().pucch_resource_common =
-          base_cell.pucch_cfg.pucch_resource_common.value_or(0);
+          base_cell.pucch_cfg.pucch_resource_common.value_or(is_narrow_bwp ? 1 : 0);
     } else {
       out_cell.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common.value().pucch_resource_common =
-          base_cell.pucch_cfg.pucch_resource_common.value_or(11);
+          base_cell.pucch_cfg.pucch_resource_common.value_or(is_narrow_bwp ? 12 : 11);
     }
 
     // Common PDCCH config.
@@ -883,6 +1044,8 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     out_cell.ran.init_bwp.pdsch.additional_positions =
         uint_to_dmrs_additional_positions(base_cell.pdsch_cfg.dmrs_add_pos);
     out_cell.ran.init_bwp.pdsch.interleaving_bundle_size = base_cell.pdsch_cfg.interleaving_bundle_size;
+    out_cell.ran.init_bwp.pdsch.res_alloc                = base_cell.pdsch_cfg.res_alloc;
+    out_cell.ran.init_bwp.pdsch.rbg_sz                   = base_cell.pdsch_cfg.rbg_sz;
     // > PUSCH
     out_cell.ran.init_bwp.pusch.min_k2                      = base_cell.pusch_cfg.min_k2;
     out_cell.ran.init_bwp.pusch.transform_precoding_enabled = base_cell.pusch_cfg.enable_transform_precoding;
@@ -946,6 +1109,10 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     cset1_cfg.set_freq_domain_resources(freq_resources);
     cset1_cfg.set_non_coreset0_duration(base_cell.pdcch_cfg.dedicated.coreset1_duration.value_or(
         out_cell.ran.dl_cfg_common.init_dl_bwp.pdcch_common.coreset0->duration()));
+    // A CORESET duration of 3 symbols requires dmrs-TypeA-Position pos3, as per TS 38.331, ControlResourceSet.
+    if (cset1_cfg.duration() == 3) {
+      out_cell.ran.dmrs_typeA_pos = dmrs_typeA_position::pos3;
+    }
     static constexpr std::array<uint8_t, 5> auto_compute_ss2_n_candidates_cfg = {0, 0, 0, 0, 0};
     if (base_cell.pdcch_cfg.dedicated.ss2_n_candidates != auto_compute_ss2_n_candidates_cfg) {
       ss2_cfg.set_non_ss0_nof_candidates(base_cell.pdcch_cfg.dedicated.ss2_n_candidates);
@@ -1017,14 +1184,15 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     const du_high_unit_pucch_config& user_pucch_cfg_pre_processing = base_cell.pucch_cfg;
     du_high_unit_pucch_config        user_pucch_cfg                = user_pucch_cfg_pre_processing;
     // For 5MHz BW or for 10MHz TDD, the default PUCCH configuration would use too many PRBs, we need to reduce them not
-    // to waste the useful UL BW.
+    // to waste the useful UL BW. The resource set 1 and CSI resources are sized to fit a single PRB of PUCCH F2, so
+    // that the short PRACH and its guardbands fit in between the PUCCH resources.
     if ((param.dl_carrier.carrier_bw < bs_channel_bandwidth::MHz10 or
          (is_tdd and param.dl_carrier.carrier_bw <= bs_channel_bandwidth::MHz10)) and
         user_pucch_cfg_pre_processing == du_high_unit_pucch_config{}) {
-      constexpr unsigned res_set_size_5mhz             = 7;
+      constexpr unsigned res_set_size_5mhz             = 4;
       constexpr unsigned nof_cell_res_set_configs_5mhz = 1;
       constexpr unsigned nof_cell_sr_res_5mhz          = 7;
-      constexpr unsigned nof_cell_csi_res_5mhz         = 7;
+      constexpr unsigned nof_cell_csi_res_5mhz         = 3;
       user_pucch_cfg.nof_cell_res_set_configs          = nof_cell_res_set_configs_5mhz;
       user_pucch_cfg.res_set_size = std::min(res_set_size_5mhz, user_pucch_cfg_pre_processing.res_set_size);
       user_pucch_cfg.nof_cell_sr_resources =
@@ -1036,6 +1204,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     du_pucch_cfg.nof_cell_res_set_configs = user_pucch_cfg.nof_cell_res_set_configs;
     du_pucch_cfg.nof_cell_sr_resources    = user_pucch_cfg.nof_cell_sr_resources;
     du_pucch_cfg.nof_cell_csi_resources   = param.csi_rs_enabled ? user_pucch_cfg.nof_cell_csi_resources : 0U;
+    du_pucch_cfg.nof_edge_prbs            = user_pucch_cfg.nof_edge_prbs;
 
     if (pucch_f0f1_format(user_pucch_cfg.formats) == pucch_format::FORMAT_0) {
       auto& f0_params = du_pucch_cfg.f0_or_f1_params.emplace<pucch_f0_params>();
@@ -1070,7 +1239,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
         // The number of symbols per PUCCH resource is not exposed to the DU user interface; for PUCCH F3, we use all
         // symbols available for PUCCH within a slot.
         const unsigned max_nof_srs_symbols =
-            cell.cell.srs_cfg.srs_type_enabled == "periodic" or cell.cell.srs_cfg.srs_type_enabled != "aperiodic"
+            cell.cell.srs_cfg.srs_type_enabled == "periodic" or cell.cell.srs_cfg.srs_type_enabled == "aperiodic"
                 ? cell.cell.srs_cfg.max_nof_symbols_per_slot
                 : 0U;
         const unsigned max_nof_pucch_symbols = NOF_OFDM_SYM_PER_SLOT_NORMAL_CP - max_nof_srs_symbols;
@@ -1139,8 +1308,9 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     const du_high_configured_grants& user_cg_cfg = base_cell.cg_cfg;
     if (user_cg_cfg.periodicity_slots.has_value()) {
       cg_builder_params du_cg_params{};
-      du_cg_params.periodicity = static_cast<cg_configuration::periodicity_t>(user_cg_cfg.periodicity_slots.value());
-      du_cg_params.mcs         = user_cg_cfg.mcs;
+      du_cg_params.periodicity = static_cast<cg_periodicity>(user_cg_cfg.periodicity_slots.value());
+      du_cg_params.type = user_cg_cfg.type2 ? cg_builder_params::cg_type::type2 : cg_builder_params::cg_type::type1;
+      du_cg_params.mcs  = user_cg_cfg.mcs;
       du_cg_params.nof_harq_processes  = user_cg_cfg.nof_harq_processes;
       du_cg_params.max_nof_cell_cg_rbs = user_cg_cfg.max_nof_cell_cg_rbs;
       // The requested bitrate, when set, takes precedence over the grant size.
@@ -1188,8 +1358,11 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     }
 
     if (update_msg1_frequency_start) {
+      const unsigned bwp_size                 = out_cell.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length();
+      const unsigned dedicated_pucch_rb_start = config_helpers::get_dedicated_pucch_rb_start(
+          du_pucch_cfg, out_cell.ran.ul_cfg_common.init_ul_bwp.pucch_cfg_common->pucch_resource_common, bwp_size);
       rach_cfg.rach_cfg_generic.msg1_frequency_start = config_helpers::compute_prach_frequency_start(
-          du_pucch_cfg, out_cell.ran.ul_cfg_common.init_ul_bwp.generic_params.crbs.length(), is_long_prach);
+          du_pucch_cfg, bwp_size, dedicated_pucch_rb_start, sched_cfg.ra.nof_prach_guardbands_rbs);
     }
 
     // Slicing configuration.
@@ -1197,7 +1370,7 @@ std::vector<odu::du_cell_config> ocudu::generate_du_cell_config(const du_high_un
     out_cell.rrm_policy_members = generate_du_slicing_rrm_policy_config(
         cell_plmns, base_cell.slice_cfg, nof_crbs, *cell.cell.scheduler_cfg.policy_cfg);
 
-    error_type<std::string> error = is_du_cell_config_valid(out_cfg.back());
+    error_type<std::string> error = is_du_cell_config_valid(out_cfg.back(), sched_cfg);
     if (!error) {
       report_error("Invalid configuration DU cell detected.\n> {}\n", error.error());
     }
@@ -1227,10 +1400,30 @@ static rlc_am_config generate_du_rlc_am_config(const du_high_unit_rlc_am_config&
   }
   out_rlc.rx.t_reassembly      = in_cfg.rx.t_reassembly;
   out_rlc.rx.t_status_prohibit = in_cfg.rx.t_status_prohibit;
-  if (in_cfg.rx.max_sn_per_status != 0) {
-    out_rlc.rx.max_sn_per_status = in_cfg.rx.max_sn_per_status;
-  }
+  out_rlc.rx.max_sn_per_status =
+      (in_cfg.rx.max_sn_per_status != 0)
+          ? in_cfg.rx.max_sn_per_status
+          : (out_rlc.rx.sn_field_length == rlc_am_sn_size::size12bits ? rlc_rx_am_max_sn_per_status_sn12
+                                                                      : rlc_rx_am_max_sn_per_status_sn18);
+  out_rlc.rx.max_nof_stored_segments = in_cfg.rx.max_nof_stored_segments;
   return out_rlc;
+}
+
+/// Converts the configured allowed HARQ mode, if any. The value set is enforced by the CLI.
+static std::optional<ul_harq_mode> generate_allowed_harq_mode(const std::optional<std::string>& allowed_harq_mode)
+{
+  if (not allowed_harq_mode.has_value()) {
+    return std::nullopt;
+  }
+  return *allowed_harq_mode == "mode_a" ? ul_harq_mode::mode_a : ul_harq_mode::mode_b;
+}
+
+static std::optional<dl_harq_feedback> generate_dl_harq_feedback(const std::optional<std::string>& dl_harq_feedback_)
+{
+  if (not dl_harq_feedback_.has_value()) {
+    return std::nullopt;
+  }
+  return *dl_harq_feedback_ == "enabled" ? dl_harq_feedback::enabled : dl_harq_feedback::disabled;
 }
 
 static std::map<five_qi_t, odu::du_qos_config> generate_du_qos_config(const du_high_unit_config& config)
@@ -1265,7 +1458,8 @@ static std::map<five_qi_t, odu::du_qos_config> generate_du_qos_config(const du_h
         report_error("Invalid RLC UM RX SN: {}, SN={}\n", qos.five_qi, qos.rlc.um.rx.sn_field_length);
       }
       //< RX t-reassembly
-      out_rlc.um.rx.t_reassembly = qos.rlc.um.rx.t_reassembly;
+      out_rlc.um.rx.t_reassembly            = qos.rlc.um.rx.t_reassembly;
+      out_rlc.um.rx.max_nof_stored_segments = qos.rlc.um.rx.max_nof_stored_segments;
       //< TX SN
       if (!from_number(out_rlc.um.tx.sn_field_length, qos.rlc.um.tx.sn_field_length)) {
         report_error("Invalid RLC UM TX SN: {}, SN={}\n", qos.five_qi, qos.rlc.um.tx.sn_field_length);
@@ -1296,6 +1490,9 @@ static std::map<five_qi_t, odu::du_qos_config> generate_du_qos_config(const du_h
       out_trig.delay_ms   = qos.mac.triggered_ul_grant->delay;
       out_trig.grant_size = qos.mac.triggered_ul_grant->grant_size;
     }
+
+    out_cfg[qos.five_qi].allowed_harq_mode        = generate_allowed_harq_mode(qos.mac.allowed_harq_mode);
+    out_cfg[qos.five_qi].allowed_dl_harq_feedback = generate_dl_harq_feedback(qos.mac.dl_harq_feedback);
   }
   return out_cfg;
 }
@@ -1369,143 +1566,22 @@ static std::map<srb_id_t, odu::du_srb_config> generate_du_srb_config(const du_hi
 
 static mac_expert_config generate_mac_expert_config(const du_high_unit_config& config)
 {
-  mac_expert_config out_cfg = {};
-  for (const auto& cell : config.cells_cfg) {
-    out_cfg.configs.push_back({.max_consecutive_dl_kos  = cell.cell.pdsch_cfg.max_consecutive_kos,
-                               .max_consecutive_ul_kos  = cell.cell.pusch_cfg.max_consecutive_kos,
-                               .max_consecutive_csi_dtx = cell.cell.pucch_cfg.max_consecutive_kos});
-  }
+  auto generate_mac_expert_configurations = [&config]() {
+    std::vector<mac_expert_config::mac_expert_cell_config> configs;
+    configs.reserve(config.cells_cfg.size());
 
-  return out_cfg;
+    for (const auto& cell : config.cells_cfg) {
+      configs.push_back({.max_consecutive_dl_kos  = cell.cell.pdsch_cfg.max_consecutive_kos,
+                         .max_consecutive_ul_kos  = cell.cell.pusch_cfg.max_consecutive_kos,
+                         .max_consecutive_csi_dtx = cell.cell.pucch_cfg.max_consecutive_kos});
+    }
+
+    return configs;
+  };
+
+  return mac_expert_config{.initial_crnti = mac_expert_config::default_initial_crnti,
+                           .configs       = generate_mac_expert_configurations()};
 }
-
-static scheduler_expert_config generate_scheduler_expert_config(const du_high_unit_config& config)
-{
-  scheduler_expert_config out_cfg = config_helpers::make_default_scheduler_expert_config();
-
-  const du_high_unit_base_cell_config& cell = config.cells_cfg.front().cell;
-
-  // UE parameters.
-  const du_high_unit_pdsch_config&     pdsch                = cell.pdsch_cfg;
-  const du_high_unit_pdcch_config&     pdcch                = cell.pdcch_cfg;
-  const du_high_unit_pusch_config&     pusch                = cell.pusch_cfg;
-  const du_high_unit_scheduler_config& app_sched_expert_cfg = cell.scheduler_cfg;
-  out_cfg.ue.dl_mcs                                         = {pdsch.min_ue_mcs, pdsch.max_ue_mcs};
-  out_cfg.ue.pdsch_rv_sequence.assign(pdsch.rv_sequence.begin(), pdsch.rv_sequence.end());
-  out_cfg.ue.pdsch_cqi_rep_threshold           = pdsch.cqi_rep_threshold;
-  out_cfg.ue.pusch_sinr_rep_threshold          = pusch.sinr_rep_threshold;
-  out_cfg.ue.pusch_force_rep                   = pusch.force_rep;
-  out_cfg.ue.dl_harq_la_cqi_drop_threshold     = pdsch.harq_la_cqi_drop_threshold;
-  out_cfg.ue.dl_harq_la_ri_drop_threshold      = pdsch.harq_la_ri_drop_threshold;
-  out_cfg.ue.max_nof_dl_harq_retxs             = pdsch.max_nof_harq_retxs;
-  out_cfg.ue.max_nof_ul_harq_retxs             = pusch.max_nof_harq_retxs;
-  out_cfg.ue.dl_harq_retx_timeout              = std::chrono::milliseconds{pdsch.harq_retx_timeout};
-  out_cfg.ue.ul_harq_retx_timeout              = std::chrono::milliseconds{pusch.harq_retx_timeout};
-  out_cfg.ue.max_pdschs_per_slot               = pdsch.max_pdschs_per_slot;
-  out_cfg.ue.max_pdcch_alloc_attempts_per_slot = pdsch.max_pdcch_alloc_attempts_per_slot;
-  out_cfg.ue.pdcch_al_cqi_offset               = pdcch.dedicated.al_cqi_offset;
-  out_cfg.ue.pdsch_nof_rbs                     = {pdsch.min_rb_size, pdsch.max_rb_size};
-  out_cfg.ue.pusch_nof_rbs                     = {pusch.min_rb_size, pusch.max_rb_size};
-  out_cfg.ue.olla_dl_target_bler               = pdsch.olla_target_bler;
-  out_cfg.ue.olla_cqi_inc                      = pdsch.olla_cqi_inc;
-  out_cfg.ue.olla_max_cqi_offset               = pdsch.olla_max_cqi_offset;
-  out_cfg.ue.ul_mcs                            = {pusch.min_ue_mcs, pusch.max_ue_mcs};
-  out_cfg.ue.pusch_rv_sequence.assign(pusch.rv_sequence.begin(), pusch.rv_sequence.end());
-  out_cfg.ue.enable_csi_rs_pdsch_multiplexing = pdsch.enable_csi_rs_pdsch_multiplexing;
-  out_cfg.ue.initial_ul_dc_offset             = pusch.dc_offset;
-  out_cfg.ue.max_puschs_per_slot              = pusch.max_puschs_per_slot;
-  out_cfg.ue.olla_ul_target_bler              = pusch.olla_target_bler;
-  out_cfg.ue.olla_ul_snr_inc                  = pusch.olla_snr_inc;
-  out_cfg.ue.olla_max_ul_snr_offset           = pusch.olla_max_snr_offset;
-  out_cfg.ue.olla_ul_min_pusch_snr            = pusch.olla_min_pusch_snr;
-  out_cfg.ue.pdsch_crb_limits                 = {pdsch.start_rb, pdsch.end_rb};
-  out_cfg.ue.pdsch_interleaving_bundle_size   = pdsch.interleaving_bundle_size;
-  out_cfg.ue.pusch_crb_limits                 = {pusch.start_rb, pusch.end_rb};
-  if (app_sched_expert_cfg.policy_cfg.has_value()) {
-    out_cfg.ue.policy_cfg = *app_sched_expert_cfg.policy_cfg;
-  }
-  out_cfg.ue.ul_power_ctrl.enable_pusch_cl_pw_control        = pusch.enable_closed_loop_pw_control;
-  out_cfg.ue.ul_power_ctrl.enable_phr_bw_adaptation          = pusch.enable_phr_bw_adaptation;
-  out_cfg.ue.ul_power_ctrl.target_pusch_sinr                 = pusch.target_pusch_sinr;
-  out_cfg.ue.ul_power_ctrl.path_loss_for_target_pusch_sinr   = pusch.path_loss_for_target_pusch_sinr;
-  out_cfg.ue.ul_power_ctrl.ema_alpha_cl_pw_control_sinr      = pusch.ema_alpha_cl_pw_control_sinr;
-  out_cfg.ue.ta_control.ta_cmd_offset_threshold              = cell.ta_cfg.ta_cmd_offset_threshold;
-  out_cfg.ue.ta_control.target                               = cell.ta_cfg.ta_target;
-  out_cfg.ue.ta_control.measurement_period                   = cell.ta_cfg.ta_measurement_slot_period;
-  out_cfg.ue.ta_control.measurement_prohibit_period          = cell.ta_cfg.ta_measurement_slot_prohibit_period;
-  out_cfg.ue.ta_control.update_measurement_ul_sinr_threshold = cell.ta_cfg.ta_update_measurement_ul_sinr_threshold;
-  out_cfg.ue.ta_control.outlier_detection_zscore_threshold   = cell.ta_cfg.ta_outlier_detection_zscore_threshold;
-  out_cfg.ue.pre_policy_rr_ue_group_size                     = app_sched_expert_cfg.nof_preselected_newtx_ues;
-  const srs_periodicity srs_prohibit_time                    = static_cast<srs_periodicity>(static_cast<unsigned>(
-      static_cast<float>(get_nof_slots_per_subframe(cell.common_scs)) * cell.srs_cfg.srs_period_prohibit_time_ms));
-  // This is only set with aperiodic SRS.
-  out_cfg.ue.srs_prohibit_time =
-      cell.srs_cfg.srs_type_enabled == "aperiodic" ? std::optional<srs_periodicity>(srs_prohibit_time) : std::nullopt;
-
-  // PUCCH and scheduler expert parameters.
-  out_cfg.ue.max_ul_grants_per_slot                           = cell.ul_common_cfg.max_ul_grants_per_slot;
-  out_cfg.ue.max_pucchs_per_slot                              = cell.ul_common_cfg.max_pucchs_per_slot;
-  out_cfg.ue.min_pucch_pusch_prb_distance                     = cell.ul_common_cfg.min_pucch_pusch_prb_distance;
-  const du_high_unit_pucch_config& pucch                      = cell.pucch_cfg;
-  out_cfg.ue.pucch_sinr_threshold_dB                          = pucch.sinr_threshold_dB;
-  out_cfg.ue.cg_pusch_sinr_threshold_dB                       = cell.cg_cfg.sinr_threshold_dB;
-  out_cfg.ue.ul_power_ctrl.enable_pucch_cl_pw_control         = pucch.enable_closed_loop_pw_control;
-  out_cfg.ue.ul_power_ctrl.pucch_f0_sinr_target_dB            = pucch.pucch_f0_sinr_target_dB;
-  out_cfg.ue.ul_power_ctrl.pucch_f2_sinr_target_dB            = pucch.pucch_f2_sinr_target_dB;
-  out_cfg.ue.ul_power_ctrl.pucch_f3_sinr_target_dB            = pucch.pucch_f3_sinr_target_dB;
-  out_cfg.ue.ul_power_ctrl.ema_alpha_cl_pw_control_pucch_sinr = pucch.ema_alpha_cl_pw_control_sinr;
-
-  // RA parameters.
-  const du_high_unit_rach_config& prach = cell.prach_cfg;
-
-  out_cfg.ra.rar_mcs_index                      = pdsch.fixed_rar_mcs;
-  out_cfg.ra.max_nof_msg3_harq_retxs            = prach.max_msg3_harq_retx;
-  out_cfg.ra.msg3_mcs_index                     = prach.fixed_msg3_mcs;
-  out_cfg.ra.nof_prach_guardbands_rbs           = prach.nof_prach_guardbands_rbs;
-  out_cfg.ra.backoff_indicator_snr_threshold_dB = prach.backoff_indicator_snr_threshold;
-  out_cfg.ra.backoff_indicator_max_preambles    = prach.backoff_indicator_max_preambles;
-  out_cfg.ra.backoff_indicator_duration         = std::chrono::milliseconds{prach.backoff_indicator_duration_ms};
-  out_cfg.ra.multiplex_uci_on_cf_rar_ul_grant   = prach.multiplex_uci_on_cf_rar_ul_grant;
-
-  // SI parameters.
-  out_cfg.si.sib1_mcs_index    = pdsch.fixed_sib1_mcs;
-  out_cfg.si.sib1_dci_aggr_lev = aggregation_level::n4;
-
-  // Paging parameters.
-  out_cfg.pg.paging_mcs_index   = sch_mcs_index{static_cast<uint8_t>(app_sched_expert_cfg.paging_mcs_index)};
-  out_cfg.pg.max_paging_retries = app_sched_expert_cfg.max_paging_retries;
-  switch (app_sched_expert_cfg.paging_dci_aggr_lev) {
-    case 1:
-      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n1;
-      break;
-    case 2:
-      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n2;
-      break;
-    case 4:
-      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n4;
-      break;
-    case 8:
-      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n8;
-      break;
-    case 16:
-      out_cfg.pg.paging_dci_aggr_lev = aggregation_level::n16;
-      break;
-    default:
-      report_error("Invalid paging_dci_aggr_lev={}\n", app_sched_expert_cfg.paging_dci_aggr_lev);
-  }
-
-  // Logging and tracing.
-  out_cfg.log_broadcast_messages       = config.loggers.broadcast_enabled;
-  out_cfg.log_high_latency_diagnostics = config.loggers.high_latency_diagnostics_enabled;
-
-  const error_type<std::string> error = is_scheduler_expert_config_valid(out_cfg);
-  if (!error) {
-    report_error("Invalid scheduler expert configuration detected.\n");
-  }
-
-  return out_cfg;
-}
-
 static odu::du_test_mode_config generate_test_mode_config(const du_high_unit_config& du_high_unit_cfg)
 {
   odu::du_test_mode_config test_cfg;
@@ -1538,47 +1614,60 @@ static odu::du_test_mode_config generate_test_mode_config(const du_high_unit_con
   return test_cfg;
 }
 
-void ocudu::generate_du_high_config(odu::du_high_configuration& du_hi_cfg, const du_high_unit_config& du_high_unit_cfg)
+/// Generates the NTN configuration based on the given configuration.
+static std::optional<ocudu_ntn::ntn_configuration_manager_config>
+generate_ntn_configuration(const du_high_unit_config& du_high_unit_cfg)
 {
-  // DU-high configuration.
-  du_hi_cfg.ran.gnb_du_id           = du_high_unit_cfg.gnb_du_id;
-  du_hi_cfg.ran.gnb_du_name         = fmt::format("odu{}", fmt::underlying(du_hi_cfg.ran.gnb_du_id));
-  du_hi_cfg.ran.cells               = generate_du_cell_config(du_high_unit_cfg);
-  du_hi_cfg.metrics.enable_mac      = du_high_unit_cfg.metrics.layers_cfg.enable_mac;
-  du_hi_cfg.metrics.enable_rlc      = du_high_unit_cfg.metrics.layers_cfg.enable_rlc;
-  du_hi_cfg.metrics.enable_sched    = du_high_unit_cfg.metrics.layers_cfg.enable_scheduler;
-  du_hi_cfg.metrics.enable_sched_ue = du_high_unit_cfg.metrics.layers_cfg.enable_scheduler_ue;
-  du_hi_cfg.metrics.enable_du_proc  = du_high_unit_cfg.metrics.layers_cfg.enable_du_proc;
-  du_hi_cfg.metrics.period          = std::chrono::milliseconds{du_high_unit_cfg.metrics.du_report_period};
+  std::optional<ocudu_ntn::ntn_configuration_manager_config> ntn;
 
-  du_hi_cfg.f1ap.retry_tnl_connection = du_high_unit_cfg.retry_f1c_connection;
-
-  // Validates the derived parameters.
-  du_hi_cfg.ran.srbs                  = generate_du_srb_config(du_high_unit_cfg);
-  du_hi_cfg.ran.qos                   = generate_du_qos_config(du_high_unit_cfg);
-  du_hi_cfg.ran.mac_cfg               = generate_mac_expert_config(du_high_unit_cfg);
-  du_hi_cfg.ran.mac_cfg.initial_crnti = to_rnti(0x4601);
-  du_hi_cfg.ran.sched_cfg             = generate_scheduler_expert_config(du_high_unit_cfg);
-
-  du_hi_cfg.rlc.drb_rx_window_seg_size      = du_high_unit_cfg.rlc_cfg.drb_rx_window_seg_size;
-  du_hi_cfg.rlc.drb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_rx_window_seg_pool_size;
-  du_hi_cfg.rlc.drb_tx_window_seg_size      = du_high_unit_cfg.rlc_cfg.drb_tx_window_seg_size;
-  du_hi_cfg.rlc.drb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_tx_window_seg_pool_size;
-  du_hi_cfg.rlc.srb_rx_window_seg_size      = du_high_unit_cfg.rlc_cfg.srb_rx_window_seg_size;
-  du_hi_cfg.rlc.srb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_rx_window_seg_pool_size;
-  du_hi_cfg.rlc.srb_tx_window_seg_size      = du_high_unit_cfg.rlc_cfg.srb_tx_window_seg_size;
-  du_hi_cfg.rlc.srb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_tx_window_seg_pool_size;
-
-  // Configure test mode
-  du_hi_cfg.test_cfg = generate_test_mode_config(du_high_unit_cfg);
-
-  // Populate the NTN configuration manager config only when at least one cell configures NTN, so that the optional
-  // reflects whether NTN is actually configured.
+  // Populate the NTN configuration manager config only when at least one cell configures NTN, so that the
+  // optional reflects whether NTN is actually configured.
   if (auto ntn_cfg = generate_ntn_configuration_manager_config(
           du_high_unit_cfg.gnb_id, du_high_unit_cfg.cells_cfg, du_high_unit_cfg.ntn_satellites);
       not ntn_cfg.cells.empty()) {
-    du_hi_cfg.ntn = std::move(ntn_cfg);
+    ntn = std::move(ntn_cfg);
   }
+
+  return ntn;
+}
+
+odu::du_high_configuration ocudu::generate_du_high_config(const du_high_unit_config& du_high_unit_cfg)
+{
+  return odu::du_high_configuration{
+      .rlc =
+          odu::du_high_configuration::rlc_config{
+              .drb_rx_window_seg_size      = du_high_unit_cfg.rlc_cfg.drb_rx_window_seg_size,
+              .drb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_rx_window_seg_pool_size,
+              .drb_tx_window_seg_size      = du_high_unit_cfg.rlc_cfg.drb_tx_window_seg_size,
+              .drb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.drb_tx_window_seg_pool_size,
+              .srb_rx_window_seg_size      = du_high_unit_cfg.rlc_cfg.srb_rx_window_seg_size,
+              .srb_rx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_rx_window_seg_pool_size,
+              .srb_tx_window_seg_size      = du_high_unit_cfg.rlc_cfg.srb_tx_window_seg_size,
+              .srb_tx_window_seg_pool_size = du_high_unit_cfg.rlc_cfg.srb_tx_window_seg_pool_size,
+              .pdu_recycler_size           = du_high_unit_cfg.rlc_cfg.pdu_recycler_size},
+      .ran = odu::du_high_ran_config{.gnb_du_name = fmt::format("odu{}", fmt::underlying(du_high_unit_cfg.gnb_du_id)),
+                                     .gnb_du_id   = du_high_unit_cfg.gnb_du_id,
+                                     .cells       = generate_du_cell_config(du_high_unit_cfg),
+                                     .srbs        = generate_du_srb_config(du_high_unit_cfg),
+                                     .qos         = generate_du_qos_config(du_high_unit_cfg),
+                                     .mac_cfg     = generate_mac_expert_config(du_high_unit_cfg),
+                                     .sched_cfg   = generate_scheduler_expert_config(du_high_unit_cfg)},
+      .f1ap =
+          odu::du_high_configuration::f1ap_config{
+              .retry_tnl_connection      = du_high_unit_cfg.retry_f1c_connection,
+              .f1_setup_response_timeout = odu::du_high_configuration::f1ap_config::default_f1_setup_response_timeout},
+      .metrics =
+          odu::du_high_configuration::metrics_config{
+              .enable_sched            = du_high_unit_cfg.metrics.layers_cfg.enable_scheduler,
+              .enable_sched_ue         = du_high_unit_cfg.metrics.layers_cfg.enable_scheduler_ue,
+              .enable_mac              = du_high_unit_cfg.metrics.layers_cfg.enable_mac,
+              .enable_rlc              = du_high_unit_cfg.metrics.layers_cfg.enable_rlc,
+              .enable_f1ap             = true,
+              .enable_du_proc          = du_high_unit_cfg.metrics.layers_cfg.enable_du_proc,
+              .period                  = std::chrono::milliseconds{du_high_unit_cfg.metrics.du_report_period},
+              .max_nof_sched_ue_events = odu::du_high_configuration::metrics_config::default_max_nof_sched_ue_events},
+      .test_cfg = generate_test_mode_config(du_high_unit_cfg),
+      .ntn      = generate_ntn_configuration(du_high_unit_cfg)};
 }
 
 void ocudu::fill_du_high_worker_manager_config(worker_manager_config&     config,

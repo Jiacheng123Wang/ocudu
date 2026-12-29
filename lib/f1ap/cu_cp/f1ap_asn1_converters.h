@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -65,6 +66,13 @@ inline void cu_to_du_rrc_info_to_asn1(asn1::f1ap::cu_to_du_rrc_info_s& asn1_cu_t
     if (cu_to_du_rrc_info.ie_exts.value().cell_group_cfg.has_value()) {
       asn1_cu_to_du_rrc_info.ie_exts.cell_group_cfg_present = true;
       asn1_cu_to_du_rrc_info.ie_exts.cell_group_cfg = cu_to_du_rrc_info.ie_exts.value().cell_group_cfg.value().copy();
+    }
+
+    // Fill location meas info.
+    if (cu_to_du_rrc_info.ie_exts.value().location_meas_info.has_value()) {
+      asn1_cu_to_du_rrc_info.ie_exts.location_meas_info_present = true;
+      asn1_cu_to_du_rrc_info.ie_exts.location_meas_info =
+          cu_to_du_rrc_info.ie_exts.value().location_meas_info.value().copy();
     }
 
     // TODO: Add missing optional values
@@ -190,8 +198,8 @@ inline cu_cp_nr_freq_info f1ap_asn1_to_nr_freq_info(const asn1::f1ap::nr_freq_in
 
 /// \brief Convert F1AP ASN.1 to \c cu_cp_nr_mode_info.
 /// \param[in] asn1_nr_mode_info The ASN.1 type NR mode info.
-/// \return The common type NR mode info.
-inline cu_cp_nr_mode_info f1ap_asn1_to_nr_mode_info(const asn1::f1ap::nr_mode_info_c& asn1_nr_mode_info)
+/// \return The common type NR mode info, or std::nullopt if the mode is neither FDD nor TDD.
+inline std::optional<cu_cp_nr_mode_info> f1ap_asn1_to_nr_mode_info(const asn1::f1ap::nr_mode_info_c& asn1_nr_mode_info)
 {
   cu_cp_nr_mode_info nr_mode_info;
 
@@ -227,7 +235,8 @@ inline cu_cp_nr_mode_info f1ap_asn1_to_nr_mode_info(const asn1::f1ap::nr_mode_in
 
     nr_mode_info = tdd_info;
   } else {
-    report_fatal_error("Invalid NR mode.");
+    // E.g. an NR-U cell, which the CU-CP does not support.
+    return std::nullopt;
   }
 
   return nr_mode_info;
@@ -271,6 +280,29 @@ inline f1ap_srbs_setup_mod_item asn1_to_f1ap_srbs_setup_mod_item(const template_
   return srbs_setup_mod_item;
 }
 
+/// \brief Returns all the PLMNs of a cell served by a gNB-DU.
+///
+/// These are the Served PLMNs, followed by PLMNs 7 to 12 of the cell from the Extended Served PLMNs List (TS 38.473
+/// section 9.3.1.10, Served Cell Information). An invalid ASN.1 PLMN ID is left out, so it is not considered in the
+/// response back to the DU.
+inline std::vector<plmn_identity> f1ap_asn1_to_served_plmns(const asn1::f1ap::served_cell_info_s& asn1_cell_info)
+{
+  std::vector<plmn_identity> plmns;
+  for (const auto& asn1_plmn : asn1_cell_info.served_plmns) {
+    if (auto plmn = plmn_identity::from_bytes(asn1_plmn.plmn_id.to_bytes()); plmn.has_value()) {
+      plmns.push_back(plmn.value());
+    }
+  }
+  if (asn1_cell_info.ie_exts_present and asn1_cell_info.ie_exts.extended_served_plmns_list_present) {
+    for (const auto& asn1_plmn : asn1_cell_info.ie_exts.extended_served_plmns_list) {
+      if (auto plmn = plmn_identity::from_bytes(asn1_plmn.plmn_id.to_bytes()); plmn.has_value()) {
+        plmns.push_back(plmn.value());
+      }
+    }
+  }
+  return plmns;
+}
+
 /// \brief Converts the ASN.1 information of a cell served by a gNB-DU.
 /// \param[in] asn1_cell_info The ASN.1 Served Cell Information.
 /// \param[in] asn1_sys_info The ASN.1 gNB-DU System Information, which NG-RAN requires.
@@ -294,14 +326,13 @@ f1ap_asn1_to_du_served_cell(const asn1::f1ap::served_cell_info_s& asn1_cell_info
   if (asn1_cell_info.five_gs_tac_present) {
     served_cell.served_cell_info.five_gs_tac = asn1_cell_info.five_gs_tac.to_number();
   }
-  for (const auto& asn1_plmn : asn1_cell_info.served_plmns) {
-    auto result = plmn_identity::from_bytes(asn1_plmn.plmn_id.to_bytes());
-    // Note: An invalid ASN.1 PLMN ID is not considered in the response back to the DU.
-    if (result.has_value()) {
-      served_cell.served_cell_info.served_plmns.push_back(result.value());
-    }
+  std::optional<cu_cp_nr_mode_info> nr_mode_info = f1ap_asn1_to_nr_mode_info(asn1_cell_info.nr_mode_info);
+  if (not nr_mode_info.has_value()) {
+    return std::nullopt;
   }
-  served_cell.served_cell_info.nr_mode_info    = f1ap_asn1_to_nr_mode_info(asn1_cell_info.nr_mode_info);
+
+  served_cell.served_cell_info.served_plmns    = f1ap_asn1_to_served_plmns(asn1_cell_info);
+  served_cell.served_cell_info.nr_mode_info    = nr_mode_info.value();
   served_cell.served_cell_info.meas_timing_cfg = asn1_cell_info.meas_timing_cfg.copy();
   if (asn1_cell_info.ie_exts_present and asn1_cell_info.ie_exts.ranac_present) {
     served_cell.served_cell_info.ranac = asn1_cell_info.ie_exts.ranac;

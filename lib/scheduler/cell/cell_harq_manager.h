@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "../slicing/ran_slice_id.h"
+#include "ocudu/adt/fixed_bitset.h"
 #include "ocudu/adt/intrusive_list.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/csi_report/csi_report_data.h"
+#include "ocudu/ran/dmrs/dmrs.h"
 #include "ocudu/ran/du_types.h"
 #include "ocudu/ran/harq_id.h"
 #include "ocudu/ran/logical_channel/lcid_dl_sch.h"
@@ -61,6 +64,28 @@ enum class harq_mode_t : uint8_t {
   feedback_disabled_or_mode_b // Re-use allowed before RTT elapses (NTN: DL Feedback Disabled, UL Mode B)
 };
 
+/// Returns the DL HARQ feedback a process in the given mode carries.
+inline dl_harq_feedback to_dl_harq_feedback(harq_mode_t mode)
+{
+  return mode == harq_mode_t::normal ? dl_harq_feedback::enabled : dl_harq_feedback::disabled;
+}
+
+/// \brief Returns the mode a process has to operate in to carry the given DL HARQ feedback.
+///
+/// An unset feedback leaves the transport block unrestricted, which the feedback disabled mode serves.
+inline harq_mode_t to_harq_mode(const std::optional<dl_harq_feedback>& feedback)
+{
+  return feedback == dl_harq_feedback::enabled ? harq_mode_t::normal : harq_mode_t::feedback_disabled_or_mode_b;
+}
+
+/// \brief Returns the mode a process has to operate in to serve a grant using the given UL HARQ mode.
+///
+/// An unset mode leaves the grant unrestricted, which mode B serves.
+inline harq_mode_t to_harq_mode(const std::optional<ul_harq_mode>& mode)
+{
+  return mode == ul_harq_mode::mode_a ? harq_mode_t::normal : harq_mode_t::feedback_disabled_or_mode_b;
+}
+
 struct pending_retx_list_tag;
 
 /// Parameters that are common to DL and UL HARQ processes.
@@ -110,6 +135,10 @@ struct dl_harq_process_impl : public base_harq_process {
     vrb_alloc               rbs;
     uint8_t                 nof_symbols;
     uint8_t                 nof_layers{1};
+    /// Number of DM-RS CDM groups without data. Fixed across HARQ retxs.
+    uint8_t nof_dmrs_cdm_groups_without_data{1};
+    /// DM-RS ports of the last transmission, one per layer. A reTx reuses them.
+    dmrs_port_mask dmrs_ports;
     /// Number of Rel-16 slot-based PDSCH repetitions of the grant. Value 1 means a single transmission.
     uint8_t                                     nof_repetitions{1};
     bool                                        is_fallback{false};
@@ -142,13 +171,18 @@ struct ul_harq_process_impl : public base_harq_process {
     sch_mcs_index           mcs;
     units::bytes            tbs;
     uint8_t                 nof_symbols;
-    uint8_t                 nof_layers;
+    /// Number of DM-RS CDM groups without data. Fixed across HARQ retxs.
+    uint8_t nof_dmrs_cdm_groups_without_data{1};
+    /// DM-RS ports of the last transmission, one per layer. A reTx reuses them.
+    dmrs_port_mask dmrs_ports;
     /// Number of Rel-16 PUSCH repetitions of the original transmission. Value 1 means a single transmission.
     uint8_t                       nof_repetitions{1};
     std::optional<ran_slice_id_t> slice_id;
     std::optional<sch_mcs_index>  olla_mcs;
     /// Whether the HARQ process was allocated for a Configured Grant PUSCH. Fixed across HARQ retxs.
     bool is_cg = false;
+    /// Whether the grant is for the first PUSCH of a RACH-less handover.
+    bool is_rach_less_ho = false;
   };
 
   /// Parameters used for the last Tx of this HARQ process.
@@ -171,9 +205,14 @@ struct cell_harq_repository {
 
   struct ue_harq_entity_impl {
     std::vector<harq_type> harqs;
-    std::vector<harq_id_t> free_harq_ids;
-    slot_point             last_slot_tx;
-    slot_point             last_slot_ack;
+    /// Processes that are free.
+    fixed_size_bitset<MAX_NOF_HARQS> free_harqs;
+    /// Processes that are kept out of \c free_harqs once they are released, until \c unblock_ul_harq_reuse is called.
+    fixed_size_bitset<MAX_NOF_HARQS> reuse_blocked;
+    /// Mode of each process, a set bit standing for \c harq_mode_t::normal.
+    fixed_size_bitset<MAX_NOF_HARQS> harq_mode_mask;
+    slot_point                       last_slot_tx;
+    slot_point                       last_slot_ack;
     /// NTN helper variable indicating the presence of HARQ process with feedback disabled or mode B.
     bool feedback_disabled_or_mode_b_harq_present = false;
     /// First HARQ-id that is not reserved for Configured Grant use.
@@ -183,7 +222,9 @@ struct cell_harq_repository {
     void clear()
     {
       harqs.clear();
-      free_harq_ids.clear();
+      free_harqs.reset();
+      reuse_blocked.reset();
+      harq_mode_mask.reset();
       last_slot_tx                             = slot_point{};
       last_slot_ack                            = slot_point{};
       feedback_disabled_or_mode_b_harq_present = false;
@@ -199,7 +240,7 @@ struct cell_harq_repository {
                        unsigned                max_ack_wait_in_slots,
                        unsigned                harq_retx_timeout,
                        unsigned                max_harqs_per_ue,
-                       unsigned                ntn_cs_koffset,
+                       unsigned                ntn_ul_alloc_delay_slots,
                        bool                    harq_mode_b,
                        harq_timeout_notifier&  timeout_notifier_,
                        ocudulog::basic_logger& logger_);
@@ -221,7 +262,7 @@ struct cell_harq_repository {
   std::vector<ue_entity_pool_ptr>                                ues;
   intrusive_double_linked_list<harq_type, pending_retx_list_tag> harq_pending_retx_list;
   std::vector<intrusive_double_linked_list<harq_type>>           harq_timeout_wheel;
-  unsigned                                                       ntn_cs_koffset;
+  unsigned                                                       ntn_ul_alloc_delay_slots;
   std::unique_ptr<harq_alloc_history>                            alloc_hist;
 
   void slot_indication(slot_point sl_tx);
@@ -236,9 +277,8 @@ struct cell_harq_repository {
   /// unless the HARQ-ACK is reported over a multi-slot PUCCH repetition burst (see \c base_harq_process::slot_ack_end).
   /// \param[in] max_nof_harq_retxs Maximum number of retransmissions allowed for this HARQ process before it is reset.
   /// \param[in] cg_params If set, forces the allocation of this specific HARQ-id (e.g. for Configured Grants); the
-  /// process must be free and, unless \c select_normal_mode's constraint below applies, not reserved.
-  /// \param[in] select_normal_mode Whether the picked HARQ process must be currently operating in normal mode (as
-  /// opposed to feedback-disabled/mode B). Only relevant for NTN cells.
+  /// process must be free and, unless \c mode's constraint below applies, not reserved.
+  /// \param[in] mode Mode the picked HARQ process must be currently operating in. Only relevant for NTN cells.
   /// \param[in] nof_repetitions Number of consecutive slot-equivalents spanned by this transmission, starting at
   /// \c sl_tx. Used solely to extend the UE entity's last known Tx slot to the end of the transmission. For DL this
   /// is the literal repetition count; for UL, whose Rel-17 available-slot-counting window may skip DL/special slots,
@@ -246,13 +286,14 @@ struct cell_harq_repository {
   /// \return Pointer to the allocated HARQ process, or \c nullptr if the UE has no free (and, when applicable, no
   /// matching reserved or mode-matching) HARQ process available.
   harq_type* alloc_harq(du_ue_index_t                       ue_idx,
+                        slot_point                          sl_pdcch,
                         slot_point                          sl_tx,
                         slot_point                          sl_ack,
                         slot_point                          sl_ack_end,
                         unsigned                            max_nof_harq_retxs,
-                        std::optional<cg_harq_alloc_params> cg_params          = std::nullopt,
-                        bool                                select_normal_mode = true,
-                        uint8_t                             nof_repetitions    = 1);
+                        std::optional<cg_harq_alloc_params> cg_params       = std::nullopt,
+                        harq_mode_t                         mode            = harq_mode_t::normal,
+                        uint8_t                             nof_repetitions = 1);
   void       dealloc_harq(harq_type& h);
   void       handle_ack(harq_type& h, bool ack);
   void       set_pending_retx(harq_type& h);
@@ -270,6 +311,7 @@ struct cell_harq_repository {
   void               extend_ue_harqs(du_ue_index_t ue_idx, rnti_t rnti, unsigned new_nof_harqs);
   void               destroy_ue(du_ue_index_t ue_idx);
   void               cancel_retxs(harq_type& h);
+  void               cancel_unsent_tx(harq_type& h);
   harq_type*         find_ue_harq_in_state(du_ue_index_t ue_idx, harq_utils::harq_state_t state);
   const harq_type*   find_ue_harq_in_state(du_ue_index_t ue_idx, harq_utils::harq_state_t state) const;
   bool               is_ntn_harq_mode_b_enabled() const;
@@ -301,8 +343,16 @@ public:
   /// HARQ process waits for it to arrive before being reset.
   void cancel_retxs();
 
-  /// Empty the HARQ process.
-  void reset();
+  /// \brief Releases a HARQ process whose (re)transmission was allocated but whose DCI is not going to be sent.
+  /// For a newTx, the NDI toggle done at allocation is undone, so that the next newTx in this HARQ process toggles the
+  /// NDI with respect to the last DCI the UE actually received (TS 38.321, clauses 5.3.2.2 and 5.4.2.1). A reTx did
+  /// not toggle the NDI. Ignored if the HARQ process is not waiting for an ACK.
+  void cancel_unsent_tx();
+
+  /// \brief Releases a HARQ process whose DCI was sent, dropping its transmission (e.g. discarded by the lower layers).
+  /// The NDI is kept as the UE received it, so that the next newTx in this HARQ process toggles it and the UE takes it
+  /// as new data (TS 38.321, clauses 5.3.2.2 and 5.4.2.1).
+  void discard_sent_tx();
 
   bool operator==(const base_harq_process_handle& other) const
   {
@@ -343,6 +393,8 @@ struct ul_harq_alloc_context {
   std::optional<ran_slice_id_t> slice_id;
   /// Number of Rel-16 PUSCH repetitions of the grant (1 = single transmission).
   uint8_t nof_repetitions = 1;
+  /// Whether the grant is for the first PUSCH of a RACH-less handover, issued before the UE is known to be in the cell.
+  bool is_rach_less_ho = false;
 };
 
 /// \brief Interface used to fetch and update the status of a DL HARQ process.
@@ -451,6 +503,9 @@ public:
   const grant_params& get_grant_params() const { return impl->prev_tx_params; }
 
   bool is_cg() const { return impl->prev_tx_params.is_cg; }
+
+  /// Checks whether the grant is for the first PUSCH of a RACH-less handover.
+  bool is_rach_less_ho() const { return impl->prev_tx_params.is_rach_less_ho; }
 };
 
 namespace harq_utils {
@@ -538,13 +593,13 @@ public:
   cell_harq_manager(unsigned                               max_nof_ue_indexes,
                     unsigned                               max_nof_ue_contexts,
                     unsigned                               max_harqs_per_ue,
-                    std::unique_ptr<harq_timeout_notifier> dl_notifier          = nullptr,
-                    std::unique_ptr<harq_timeout_notifier> ul_notifier          = nullptr,
-                    unsigned                               dl_harq_retx_timeout = DEFAULT_HARQ_RETX_TIMEOUT_SLOTS,
-                    unsigned                               ul_harq_retx_timeout = DEFAULT_HARQ_RETX_TIMEOUT_SLOTS,
-                    unsigned                               max_ack_wait_timeout = DEFAULT_ACK_TIMEOUT_SLOTS,
-                    unsigned                               ntn_cs_koffset       = 0,
-                    bool                                   ul_harq_mode_b       = false);
+                    std::unique_ptr<harq_timeout_notifier> dl_notifier              = nullptr,
+                    std::unique_ptr<harq_timeout_notifier> ul_notifier              = nullptr,
+                    unsigned                               dl_harq_retx_timeout     = DEFAULT_HARQ_RETX_TIMEOUT_SLOTS,
+                    unsigned                               ul_harq_retx_timeout     = DEFAULT_HARQ_RETX_TIMEOUT_SLOTS,
+                    unsigned                               max_ack_wait_timeout     = DEFAULT_ACK_TIMEOUT_SLOTS,
+                    unsigned                               ntn_ul_alloc_delay_slots = 0,
+                    bool                                   ul_harq_mode_b           = false);
 
   /// Update slot, and checks if there are HARQ processes that have reached maxReTx with no ACK
   void slot_indication(slot_point sl_tx);
@@ -556,7 +611,7 @@ public:
   /// \param ue_idx Index of the UE.
   /// \param crnti C-RNTI of the UE.
   /// \param nof_dl_harq_procs Number of DL HARQ processes that the UE can support. This value is derived based on
-  /// the UE capabilities, and passed to the UE via RRC signalling. See TS38.331, "nrofHARQ-ProcessesForPDSCH".
+  /// the UE capabilities, and passed to the UE via RRC signalling. See TS 38.331, "nrofHARQ-ProcessesForPDSCH".
   /// Values: {2, 4, 6, 10, 12, 16, 32}.
   /// \param nof_ul_harq_procs Number of UL HARQ processes that gNB can support. This value is implementation-defined
   /// and can up to 32 (there are up to 4 bits for HARQ-Id signalling, up to 5 bits in an NTN cell).
@@ -578,24 +633,26 @@ private:
   void destroy_ue(du_ue_index_t ue_idx);
 
   /// \brief Called on every DL new Tx to allocate an DL HARQ process.
-  harq_utils::dl_harq_process_impl* new_dl_tx(du_ue_index_t ue_idx,
-                                              rnti_t        rnti,
-                                              slot_point    pdsch_slot,
-                                              unsigned      ack_delay,
-                                              unsigned      last_ack_delay,
-                                              unsigned      max_harq_nof_retxs,
-                                              uint8_t       harq_bit_idx,
-                                              bool          select_normal_mode = true,
-                                              uint8_t       nof_repetitions    = 1);
+  harq_utils::dl_harq_process_impl* new_dl_tx(du_ue_index_t           ue_idx,
+                                              rnti_t                  rnti,
+                                              slot_point              pdcch_slot,
+                                              slot_point              pdsch_slot,
+                                              unsigned                ack_delay,
+                                              unsigned                last_ack_delay,
+                                              unsigned                max_harq_nof_retxs,
+                                              uint8_t                 harq_bit_idx,
+                                              harq_utils::harq_mode_t mode            = harq_utils::harq_mode_t::normal,
+                                              uint8_t                 nof_repetitions = 1);
 
   /// \brief Called on every UL new Tx to allocate an UL HARQ process.
   harq_utils::ul_harq_process_impl* new_ul_tx(du_ue_index_t                       ue_idx,
                                               rnti_t                              rnti,
+                                              slot_point                          pdcch_slot,
                                               slot_point                          pusch_slot,
                                               unsigned                            max_harq_nof_retxs,
-                                              std::optional<cg_harq_alloc_params> cg_params          = std::nullopt,
-                                              bool                                select_normal_mode = true,
-                                              uint8_t                             nof_repetitions    = 1);
+                                              std::optional<cg_harq_alloc_params> cg_params = std::nullopt,
+                                              harq_utils::harq_mode_t mode            = harq_utils::harq_mode_t::normal,
+                                              uint8_t                 nof_repetitions = 1);
 
   const uint8_t                          max_harqs_per_ue;
   std::unique_ptr<harq_timeout_notifier> dl_timeout_notifier;
@@ -627,6 +684,11 @@ public:
   unsigned nof_dl_harqs() const { return get_dl_ue().harqs.size(); }
   unsigned nof_ul_harqs() const { return get_ul_ue().harqs.size(); }
 
+  /// \brief Number of UL HARQ processes reserved for Configured Grants, as set by the last reconfigure().
+  ///
+  /// These are the HARQ processes with the lowest ids; only a Configured Grant allocation may use them.
+  unsigned nof_cg_reserved_ul_harqs() const { return static_cast<unsigned>(first_non_reserved_harq_id); }
+
   /// \brief Reconfigure HARQ entity with new settings.
   /// \param new_nof_dl_harqs Number of DL HARQ processes.
   /// \param new_nof_ul_harqs Number of UL HARQ processes.
@@ -639,22 +701,53 @@ public:
                    const harq_ul_mode_mask&              ul_harq_mode_mask,
                    unsigned                              nof_cg_reserved_harqs);
 
-  /// Checks whether there are free HARQ processes.
-  bool   has_empty_dl_harqs(bool select_normal_mode_only = false) const;
-  bool   has_empty_ul_harqs(bool select_normal_mode_only = false) const;
-  size_t nof_empty_dl_harqs(bool select_normal_mode_only = false) const;
-  size_t nof_empty_ul_harqs(bool select_normal_mode_only = false) const;
+  /// Checks whether \c alloc_dl_harq() picks a free process by its mode, rather than taking any of them.
+  bool is_dl_harq_mode_selective() const
+  {
+    return cell_harq_mgr->dl.ntn_ul_alloc_delay_slots > 0 and get_dl_ue().feedback_disabled_or_mode_b_harq_present;
+  }
+
+  /// Checks whether \c alloc_ul_harq() picks a free process by its mode, rather than taking any of them.
+  bool is_ul_harq_mode_selective() const
+  {
+    return cell_harq_mgr->ul.ntn_ul_alloc_delay_slots > 0 and get_ul_ue().feedback_disabled_or_mode_b_harq_present;
+  }
+
+  /// \brief Checks whether there are free HARQ processes.
+  /// \param[in] mode When set, only the free processes a grant in this mode can be built on are considered.
+  bool   has_empty_dl_harqs(std::optional<harq_utils::harq_mode_t> mode = std::nullopt) const;
+  bool   has_empty_ul_harqs(std::optional<harq_utils::harq_mode_t> mode = std::nullopt) const;
+  size_t nof_empty_dl_harqs(std::optional<harq_utils::harq_mode_t> mode = std::nullopt) const;
+  size_t nof_empty_ul_harqs(std::optional<harq_utils::harq_mode_t> mode = std::nullopt) const;
 
   /// Check the last HARQ allocations for the given UE.
   slot_point last_pdsch_slot() const { return get_dl_ue().last_slot_tx; }
   slot_point last_ack_slot() const { return get_dl_ue().last_slot_ack; }
   slot_point last_pusch_slot() const { return get_ul_ue().last_slot_tx; }
+  /// Returns the last slot granted to the UE for uplink transmission (PUSCH or HARQ-ACK). Invalid if none.
+  slot_point last_ul_slot() const
+  {
+    const slot_point ack   = last_ack_slot();
+    const slot_point pusch = last_pusch_slot();
+    if (not ack.valid()) {
+      return pusch;
+    }
+    return pusch.valid() and pusch > ack ? pusch : ack;
+  }
 
   /// Deallocate UE HARQ entity.
   void reset();
 
   /// Block new retxs of pending HARQs.
   void cancel_retxs();
+
+  /// \brief Keeps an UL HARQ process out of new allocations once it is released, until \c unblock_ul_harq_reuse.
+  ///
+  /// The process stays allocated as it is, so only the allocation after its release is affected.
+  void block_ul_harq_reuse(harq_id_t h_id);
+
+  /// Makes the UL HARQ processes blocked by \c block_ul_harq_reuse available again.
+  void unblock_ul_harq_reuse();
 
   std::optional<dl_harq_process_handle> dl_harq(harq_id_t h_id)
   {
@@ -688,30 +781,40 @@ public:
   }
 
   /// \brief Allocates a DL HARQ process for a new transmission.
-  /// \param[in] sl_tx Slot of the PDSCH.
+  /// \param[in] sl_pdcch Slot of the PDCCH that schedules the PDSCH.
+  /// \param[in] sl_pdsch Slot of the PDSCH.
   /// \param[in] ack_delay Delay, in slots, of the HARQ-ACK report with respect to the PDSCH.
   /// \param[in] max_harq_nof_retxs Maximum number of retransmissions for this HARQ process.
   /// \param[in] harq_bit_idx Bit index of the HARQ-ACK in the UCI indication.
-  /// \param[in] select_normal_mode Whether to only select HARQ processes operating in normal mode.
-  /// \param[in] nof_repetitions Number of consecutive slots spanned by this transmission, starting at \c sl_tx
+  /// \param[in] mode Mode the selected HARQ process must be operating in.
+  /// \param[in] nof_repetitions Number of consecutive slots spanned by this transmission, starting at \c sl_pdsch
   /// (Rel-16 PDSCH repetitions; 1 for a single transmission). See \c cell_harq_repository::alloc_harq.
   /// \param[in] last_ack_delay Delay, in slots, of the last transmission carrying the HARQ-ACK report with respect to
   /// the PDSCH. It only differs from \c ack_delay if the report is repeated over multiple slots. Defaults to
   /// \c ack_delay.
-  std::optional<dl_harq_process_handle> alloc_dl_harq(slot_point              sl_tx,
+  std::optional<dl_harq_process_handle> alloc_dl_harq(slot_point              sl_pdcch,
+                                                      slot_point              sl_pdsch,
                                                       unsigned                ack_delay,
                                                       unsigned                max_harq_nof_retxs,
                                                       unsigned                harq_bit_idx,
-                                                      bool                    select_normal_mode = true,
-                                                      uint8_t                 nof_repetitions    = 1,
-                                                      std::optional<unsigned> last_ack_delay     = std::nullopt);
+                                                      harq_utils::harq_mode_t mode = harq_utils::harq_mode_t::normal,
+                                                      uint8_t                 nof_repetitions = 1,
+                                                      std::optional<unsigned> last_ack_delay  = std::nullopt);
+
+  /// \brief Allocates a UL HARQ process for a new transmission.
+  /// \param[in] sl_pdcch Slot of the PDCCH that schedules the PUSCH.
+  /// \param[in] sl_tx Slot of the PUSCH.
+  /// \param[in] max_harq_nof_retxs Maximum number of retransmissions for this HARQ process.
+  /// \param[in] cg_params If set, forces the allocation of this specific HARQ-id, as a Configured Grant requires.
+  /// \param[in] mode Mode the selected HARQ process must be operating in.
   /// \param[in] nof_repetitions Slot span of the PUSCH repetition bundle starting at \c sl_tx (1 for a single
   /// transmission).
-  std::optional<ul_harq_process_handle> alloc_ul_harq(slot_point                          sl_tx,
+  std::optional<ul_harq_process_handle> alloc_ul_harq(slot_point                          sl_pdcch,
+                                                      slot_point                          sl_tx,
                                                       unsigned                            max_harq_nof_retxs,
                                                       std::optional<cg_harq_alloc_params> cg_params = std::nullopt,
-                                                      bool                                select_normal_mode = true,
-                                                      uint8_t                             nof_repetitions    = 1);
+                                                      harq_utils::harq_mode_t mode = harq_utils::harq_mode_t::normal,
+                                                      uint8_t                 nof_repetitions = 1);
 
   std::optional<dl_harq_process_handle>       find_pending_dl_retx();
   std::optional<const dl_harq_process_handle> find_pending_dl_retx() const;
@@ -734,7 +837,9 @@ public:
   std::optional<ul_harq_process_handle> find_ul_harq_waiting_ack(slot_point pusch_slot);
 
   /// Determines the sum of the number of bytes that are in active UL HARQ processes.
-  units::bytes total_ul_bytes_waiting_ack() const;
+  /// \param[in] slice_id When set, the processes sized for another RAN slice are left out. The ones naming no
+  /// slice are counted, as the UE may fill them from any slice.
+  units::bytes total_ul_bytes_waiting_ack(std::optional<ran_slice_id_t> slice_id = std::nullopt) const;
 
 private:
   dl_harq_ent_impl&       get_dl_ue() { return *cell_harq_mgr->dl.ues[ue_index]; }

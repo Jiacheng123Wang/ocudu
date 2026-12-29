@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -29,7 +30,7 @@ private:
   /// Maximum processing block size in number of symbols.
   static constexpr unsigned MAX_NOF_SYMBOLS = 4096;
   /// Maximum processing block size in number of bits.
-  static constexpr unsigned MAX_NOF_BITS = MAX_NOF_SYMBOLS * 8;
+  static constexpr unsigned MAX_NOF_BITS = MAX_NOF_SYMBOLS * MODULATION_MAX_BITS_PER_SYMBOL;
   /// Internal modulator.
   std::unique_ptr<modulation_mapper> modulator;
   /// Data after hard-decision.

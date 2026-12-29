@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -30,7 +31,7 @@ struct formatter<ocudu::fapi::tx_precoding_and_beamforming_pdu::prg_precoding> {
       return format_to(ctx.out(), "pm_index={}", *index);
     }
 
-    const auto& weights = std::get<ocudu::precoding_weight_matrix>(prg);
+    const auto& weights = std::get<ocudu::fapi::prg_precoding_weights>(prg);
 
     return format_to(ctx.out(), "pm_weights={}x{}", weights.get_nof_layers(), weights.get_nof_ports());
   }

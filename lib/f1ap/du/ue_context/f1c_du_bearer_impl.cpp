@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,10 +26,12 @@ f1c_srb0_du_bearer::f1c_srb0_du_bearer(f1ap_ue_context&           ue_ctxt_,
                                        f1ap_du_configurator&      du_configurator_,
                                        task_executor&             ctrl_exec_,
                                        task_executor&             ue_exec_,
-                                       timer_manager&             timers_) :
+                                       timer_manager&             timers_,
+                                       bool                       is_redcap_) :
   ue_ctxt(ue_ctxt_),
   nr_cgi(pcell_cgi),
   du_cu_rrc_container(du_cu_rrc_container_.copy()),
+  is_redcap(is_redcap_),
   f1ap_notifier(f1ap_notifier_),
   sdu_notifier(f1c_rx_sdu_notifier_),
   ev_manager(ev_manager_),
@@ -50,7 +53,7 @@ void f1c_srb0_du_bearer::handle_sdu(byte_buffer_chain sdu)
   execute_until_success(ctrl_exec, timers, [this, pdu = std::move(pdu)]() mutable {
     const protocol_transaction<f1ap_transaction_response> transaction = ev_manager.transactions.create_transaction();
 
-    // Pack Initial UL RRC Message Transfer as per TS38.473, Section 8.4.1.
+    // Pack Initial UL RRC Message Transfer as per TS 38.473, Section 8.4.1.
     f1ap_message msg;
     msg.pdu.set_init_msg().load_info_obj(ASN1_F1AP_ID_INIT_UL_RRC_MSG_TRANSFER);
     asn1::f1ap::init_ul_rrc_msg_transfer_s& init_msg = msg.pdu.init_msg().value.init_ul_rrc_msg_transfer();
@@ -62,6 +65,10 @@ void f1c_srb0_du_bearer::handle_sdu(byte_buffer_chain sdu)
     init_msg->du_to_cu_rrc_container_present = not du_cu_rrc_container.empty();
     if (init_msg->du_to_cu_rrc_container_present) {
       init_msg->du_to_cu_rrc_container = std::move(du_cu_rrc_container);
+    }
+    init_msg->nr_red_cap_ue_ind_present = is_redcap;
+    if (is_redcap) {
+      init_msg->nr_red_cap_ue_ind = asn1::f1ap::nr_red_cap_ue_ind_opts::true_value;
     }
     init_msg->sul_access_ind_present                   = false;
     init_msg->transaction_id                           = transaction.id();
@@ -179,10 +186,58 @@ void f1c_other_srb_du_bearer::handle_sdu(byte_buffer_chain sdu)
     // If a UE RRC config is pending, we consider the reception of a UL RRC message as the confirmation that the
     // RRC config has been applied by the UE.
     if (ue_ctxt.rrc_state == f1ap_ue_context::ue_rrc_state::config_pending) {
-      ue_ctxt.rrc_state = f1ap_ue_context::ue_rrc_state::config_applied;
-      du_configurator.on_ue_config_applied(ue_ctxt.ue_index);
+      if (ue_ctxt.pending_cfg_msg.has_value()) {
+        // The UE may have sent this message before receiving the whole RRC Reconfiguration, so the confirmation also
+        // requires the RRC Reconfiguration to be delivered.
+        ue_ctxt.pending_cfg_msg->ul_msg_received = true;
+        if (not ue_ctxt.pending_cfg_msg->delivered) {
+          return;
+        }
+      }
+      confirm_ue_config_applied();
     }
   });
+}
+
+/// Checks whether \c sn is at or before \c highest_sn, accounting for the 12-bit PDCP SN wraparound.
+static bool is_pdcp_sn_reached(uint32_t highest_sn, uint32_t sn)
+{
+  static constexpr uint32_t sn_mod = 1U << 12U;
+  return ((highest_sn - sn) % sn_mod) < sn_mod / 2;
+}
+
+void f1c_other_srb_du_bearer::track_pending_config_message(const byte_buffer& pdu)
+{
+  if (srb_id != srb_id_t::srb1 or ue_ctxt.rrc_state != f1ap_ue_context::ue_rrc_state::config_awaiting_dl) {
+    return;
+  }
+
+  // F1AP does not decode the RRC container, so the first DL SRB1 message after a DU configuration update is assumed to
+  // carry the RRC Reconfiguration with it.
+  ue_ctxt.set_rrc_state(f1ap_ue_context::ue_rrc_state::config_pending);
+  std::optional<uint32_t> pdcp_sn = get_pdcp_sn(pdu, pdcp_sn_size::size12bits, true, logger);
+  if (pdcp_sn.has_value()) {
+    ue_ctxt.pending_cfg_msg.emplace(f1ap_ue_context::pending_config_message{pdcp_sn.value()});
+  }
+}
+
+void f1c_other_srb_du_bearer::handle_pending_config_delivery(uint32_t highest_pdcp_sn)
+{
+  if (srb_id != srb_id_t::srb1 or ue_ctxt.rrc_state != f1ap_ue_context::ue_rrc_state::config_pending or
+      not ue_ctxt.pending_cfg_msg.has_value() or
+      not is_pdcp_sn_reached(highest_pdcp_sn, ue_ctxt.pending_cfg_msg->pdcp_sn)) {
+    return;
+  }
+  ue_ctxt.pending_cfg_msg->delivered = true;
+  if (ue_ctxt.pending_cfg_msg->ul_msg_received) {
+    confirm_ue_config_applied();
+  }
+}
+
+void f1c_other_srb_du_bearer::confirm_ue_config_applied()
+{
+  ue_ctxt.set_rrc_state(f1ap_ue_context::ue_rrc_state::config_applied);
+  du_configurator.on_ue_config_applied(ue_ctxt.ue_index);
 }
 
 void f1c_other_srb_du_bearer::handle_pdu(byte_buffer pdu, bool rrc_delivery_status_request)
@@ -192,6 +247,8 @@ void f1c_other_srb_du_bearer::handle_pdu(byte_buffer pdu, bool rrc_delivery_stat
         "DL {} Rx SRB{} PDU: Dropping PDU. Cause: Invalid length={}.", ue_ctxt, srb_id_to_uint(srb_id), pdu.length());
     return;
   }
+
+  track_pending_config_message(pdu);
 
   // Handle RRC delivery status request.
   if (rrc_delivery_status_request) {
@@ -259,6 +316,8 @@ async_task<bool> f1c_other_srb_du_bearer::handle_pdu_and_await(byte_buffer      
     return launch_no_op_task(false);
   }
 
+  track_pending_config_message(pdu);
+
   // Store RRC delivery status request for later processing.
   if (report_rrc_delivery_status) {
     pending_rrc_delivery_status_reports.push_back(pdcp_sn.value());
@@ -278,6 +337,10 @@ void f1c_other_srb_du_bearer::handle_notification(uint32_t highest_pdcp_sn, bool
 
   // Register the highest PDCP SN.
   last_sn = highest_pdcp_sn;
+
+  if (not tx_or_delivery) {
+    handle_pending_config_delivery(highest_pdcp_sn);
+  }
 
   // When the gNB-DU has successfully delivered an RRC message to the UE for which the gNB-CU has requested a
   // delivery report, the gNB-DU shall send the RRC DELIVERY REPORT message to the gNB-CU containing the RRC

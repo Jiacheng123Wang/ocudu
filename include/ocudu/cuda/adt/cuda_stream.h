@@ -1,13 +1,24 @@
-// SPDX-FileCopyrightText: Copyright (C) 2021-2026 DeepSig Inc
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
 #include "ocudu/cuda/adt/cuda_error.h"
+#include <chrono>
 
 namespace ocudu {
 namespace cuda {
+
+class cuda_event;
+
+/// \brief Outcome of a wait that gives up after a bound.
+enum class cuda_wait_outcome {
+  /// The work queued in the stream completed.
+  completed,
+  /// The work had not completed when the bound elapsed, and stays queued.
+  timed_out
+};
 
 /// \brief Priority of the work submitted to a CUDA stream.
 enum class cuda_stream_priority {
@@ -59,6 +70,28 @@ public:
   /// and hands the CPU to other threads in between checks, so a caller running at real-time
   /// priority cannot starve the driver threads that would report completion.
   cuda_result synchronize() const;
+
+  /// \brief Queues a wait until the work recorded in an event has completed.
+  ///
+  /// \param[in] event Event the stream waits for. It must have been recorded in another stream.
+  /// \return A successful result, or a description of the error.
+  ///
+  /// \remark The call returns as soon as the wait is queued. It holds back the work queued in this
+  /// stream after it, and leaves the host and every other stream running.
+  cuda_result wait_event(const cuda_event& event) const;
+
+  /// \brief Waits until all the work queued in the stream has completed, or until \c timeout elapses.
+  ///
+  /// \param[in] timeout Longest the caller waits before treating the work as stuck.
+  /// \return Whether the work completed or the wait gave up, or a description of the error.
+  ///
+  /// \remark This hands the CPU to other threads between checks, for the reason \ref synchronize()
+  /// gives.
+  ///
+  /// \remark Giving up does not cancel the work. It stays queued and may still write the buffers it
+  /// was given, so a caller that gives up must not hand those buffers to anything else until a later
+  /// wait shows the stream has drained.
+  cuda_expected<cuda_wait_outcome> synchronize_for(std::chrono::microseconds timeout) const;
 
   /// \brief Returns true if all the work queued in the stream has completed, without waiting.
   bool is_completed() const;

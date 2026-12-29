@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -51,7 +52,7 @@ protected:
     asn1::cbit_ref bref({asn1_request_item.pdu_session_res_setup_request_transfer.begin(),
                          asn1_request_item.pdu_session_res_setup_request_transfer.end()});
 
-    if (asn1_setup_req_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(asn1_setup_req_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       test_logger.error("Couldn't unpack PDU Session Resource Setup Request Transfer PDU");
       return false;
     }
@@ -361,7 +362,7 @@ TEST_F(
 
 /// Test valid PDU Session Resource Setup Request.
 TEST_F(ngap_pdu_session_resource_setup_procedure_test,
-       when_valid_pdu_session_resource_setup_request_with_ipv4v6_session_type_received_then_pdu_session_setup_fails)
+       when_valid_pdu_session_resource_setup_request_with_ipv4v6_session_type_received_then_pdu_session_setup_succeeds)
 {
   // Test preamble.
   cu_cp_ue_index_t ue_index = this->start_procedure();
@@ -378,16 +379,19 @@ TEST_F(ngap_pdu_session_resource_setup_procedure_test,
       {{pdu_session_id, {pdu_session_type_t::ipv4v6, {{uint_to_qos_flow_id(1), 9}}}}});
   ngap->handle_message(pdu_session_resource_setup_request);
 
-  // Check that PDU Session Resource Setup Request was invalid.
-  ASSERT_TRUE(was_pdu_session_resource_setup_request_invalid());
+  // Check that PDU Session Resource Setup Request was valid.
+  ASSERT_TRUE(was_pdu_session_resource_setup_request_valid());
 
-  // Check that metrics contain the failed PDU session setup.
-  pdu_session_metrics_t expected_pdu_session_metrics = {1, 0, {}};
-  expected_pdu_session_metrics.nof_pdu_sessions_failed_to_setup.increase(cause_protocol_t::unspecified);
+  // Check conversion in adapter.
+  ASSERT_TRUE(was_conversion_successful(
+      pdu_session_resource_setup_request,
+      pdu_session_id,
+      cu_cp_notifier.last_request.pdu_session_res_setup_items[pdu_session_id].pdu_session_type));
 
+  // Check that metrics contain the successful PDU session setup.
   ASSERT_TRUE(check_metrics_report(
       "open5gs-amf0",
-      {{{slice_service_type{1}, slice_differentiator::create(0x0027db).value()}, expected_pdu_session_metrics}}));
+      {{{slice_service_type{1}, slice_differentiator::create(0x0027db).value()}, pdu_session_metrics_t{1, 1, {}}}}));
 }
 
 /// Test invalid PDU Session Resource Setup Request.
@@ -439,6 +443,46 @@ TEST_F(ngap_pdu_session_resource_setup_procedure_test,
   ASSERT_TRUE(check_metrics_report(
       "open5gs-amf0",
       {{{slice_service_type{1}, slice_differentiator::create(0x0027db).value()}, pdu_session_metrics_t{1, 0, {}}}}));
+}
+
+/// Rewrites the UL NG-U UP TNL Information of the first PDU session of a PDU Session Resource Setup Request.
+template <typename Modifier>
+static void modify_ul_ngu_up_tnl_info(ngap_message& msg, const Modifier& modify)
+{
+  auto& transfer = msg.pdu.init_msg()
+                       .value.pdu_session_res_setup_request()
+                       ->pdu_session_res_setup_list_su_req.begin()
+                       ->pdu_session_res_setup_request_transfer;
+  asn1::ngap::pdu_session_res_setup_request_transfer_s asn1_transfer;
+  asn1::cbit_ref                                       bref{transfer};
+  report_fatal_error_if_not(asn1::unpack(asn1_transfer, bref) == asn1::OCUDUASN_SUCCESS, "Failed to unpack transfer");
+
+  modify(asn1_transfer->ul_ngu_up_tnl_info);
+
+  byte_buffer   packed;
+  asn1::bit_ref packed_bref{packed};
+  report_fatal_error_if_not(asn1::pack(packed_bref, asn1_transfer) == asn1::OCUDUASN_SUCCESS,
+                            "Failed to pack transfer");
+  transfer = std::move(packed);
+}
+
+TEST_F(ngap_pdu_session_resource_setup_procedure_test,
+       when_pdu_session_resource_setup_request_with_too_long_tpl_received_then_pdu_session_setup_failed)
+{
+  cu_cp_ue_index_t ue_index = this->start_procedure();
+  auto&            ue       = test_ues.at(ue_index);
+
+  // The TransportLayerAddress is extensible, so the AMF may send more than 160 bits.
+  ngap_message pdu_session_resource_setup_request = generate_valid_pdu_session_resource_setup_request_message(
+      ue.amf_ue_id.value(),
+      ue.ran_ue_id.value(),
+      {{uint_to_pdu_session_id(1), {pdu_session_type_t::ipv4, {{uint_to_qos_flow_id(1), 9}}}}});
+  modify_ul_ngu_up_tnl_info(pdu_session_resource_setup_request, [](asn1::ngap::up_transport_layer_info_c& tnl_info) {
+    tnl_info.gtp_tunnel().transport_layer_address.resize(168);
+  });
+  ngap->handle_message(pdu_session_resource_setup_request);
+
+  ASSERT_TRUE(was_error_indication_sent());
 }
 
 /// Test invalid PDU Session Resource Setup Request.

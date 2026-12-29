@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,7 +8,9 @@
 #include "../up_resource_manager/up_resource_manager_impl.h"
 #include "ocudu/cu_cp/ue_configuration.h"
 #include "ocudu/e1ap/common/e1ap_types.h"
+#include "ocudu/e1ap/cu_cp/e1ap_cu_cp.h"
 #include "ocudu/e1ap/cu_cp/e1ap_cu_cp_bearer_context_update.h"
+#include "ocudu/f1ap/cu_cp/f1ap_cu.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_ue_context_update.h"
 #include "ocudu/pdcp/pdcp_config.h"
 #include "ocudu/ran/cu_cp_pdu_session.h"
@@ -148,5 +151,35 @@ bool update_setup_list_with_ue_ctxt_setup_response(e1ap_bearer_context_modificat
                                                    const std::vector<f1ap_drb_setupmod>&     drb_setup_mod_list,
                                                    const up_config_update&                   next_config,
                                                    const ocudulog::basic_logger&             logger);
+
+/// \brief Checks that the CU-UP lists as failed only PDU sessions that the Bearer Context Setup Request asked it to set
+/// up, and that it does not also list as set up.
+/// \param[in] request The Bearer Context Setup Request sent to the CU-UP.
+/// \param[in] response The Bearer Context Setup Response received from the CU-UP.
+/// \param[in] logger Reference to the logger.
+/// \return True if every failed PDU session was requested and is not listed as set up, false otherwise.
+bool validate_failed_lists(const e1ap_bearer_context_setup_request&  request,
+                           const e1ap_bearer_context_setup_response& response,
+                           const ocudulog::basic_logger&             logger);
+
+/// \brief Checks that the CU-UP lists as failed to set up only PDU sessions that the Bearer Context Modification
+/// Request asked it to set up, and as failed to modify only PDU sessions that the request asked it to modify. A failed
+/// PDU session must not also be listed as set up or modified.
+/// \param[in] request The Bearer Context Modification Request sent to the CU-UP.
+/// \param[in] response The Bearer Context Modification Response received from the CU-UP.
+/// \param[in] logger Reference to the logger.
+/// \return True if every failed PDU session was requested and is not listed as successful, false otherwise.
+bool validate_failed_lists(const e1ap_bearer_context_modification_request&  request,
+                           const e1ap_bearer_context_modification_response& response,
+                           const ocudulog::basic_logger&                    logger);
+
+/// \brief Removes bearers at the CU-UP and then releases DRBs at the DU.
+/// \param[in] bearer_ctxt_mod_request The request that removes the PDU sessions or DRBs at the CU-UP.
+/// \param[in] ue_ctxt_mod_request The request that releases the DRBs at the DU.
+/// \return True if the CU-UP and the DU accepted both requests, false otherwise.
+async_task<bool> remove_bearers_at_cu_up_and_du(e1ap_bearer_context_manager&             e1ap_bearer_ctxt_mng,
+                                                f1ap_ue_context_manager&                 f1ap_ue_ctxt_mng,
+                                                e1ap_bearer_context_modification_request bearer_ctxt_mod_request,
+                                                f1ap_ue_context_modification_request     ue_ctxt_mod_request);
 
 } // namespace ocudu::ocucp

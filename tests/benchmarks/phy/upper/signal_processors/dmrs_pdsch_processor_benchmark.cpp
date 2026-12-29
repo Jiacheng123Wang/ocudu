@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -119,7 +120,9 @@ int main(int argc, char** argv)
     dmrs_config.amplitude            = 1.0f;
     dmrs_config.symbols_mask         = symbol_slot_mask(
         {false, false, true, false, false, false, false, false, false, false, false, true, false, false});
-    dmrs_config.rb_mask                   = ~crb_bitmap(nof_rb);
+    dmrs_config.rb_mask    = ~crb_bitmap(nof_rb);
+    dmrs_config.dmrs_ports = dmrs_port_mask(DMRS_MAX_NPORTS);
+    dmrs_config.dmrs_ports.fill(0, topology.nof_layers);
     dmrs_config.precoding_and_beamforming = precoding_beamforming_configuration::make_wideband(weights);
 
     // Test DM-RS Type 1 generation.

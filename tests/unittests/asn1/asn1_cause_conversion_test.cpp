@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -95,6 +96,16 @@ TEST_F(asn1_cause_conversion_test, when_ngap_cause_received_then_conversion_to_c
   ngap_cause            = asn1_to_cause(asn1_cause);
   ASSERT_TRUE(std::holds_alternative<ngap_cause_misc_t>(ngap_cause));
   ASSERT_EQ(std::get<ngap_cause_misc_t>(ngap_cause), ngap_cause_misc_t::unknown_plmn_or_sn_pn);
+}
+
+TEST_F(asn1_cause_conversion_test, when_ngap_cause_with_choice_extension_received_then_cause_is_unspecified)
+{
+  asn1::ngap::cause_c asn1_cause;
+  asn1_cause.set_choice_exts();
+
+  ngap_cause_t ngap_cause = asn1_to_cause(asn1_cause);
+  ASSERT_TRUE(std::holds_alternative<ngap_cause_misc_t>(ngap_cause));
+  ASSERT_EQ(std::get<ngap_cause_misc_t>(ngap_cause), ngap_cause_misc_t::unspecified);
 }
 
 // test conversion to ngap asn1
@@ -216,6 +227,16 @@ TEST_F(asn1_cause_conversion_test, when_f1ap_cause_received_then_conversion_to_c
   cause                 = asn1_to_cause(f1ap_cause);
   ASSERT_TRUE(std::holds_alternative<cause_misc_t>(cause));
   ASSERT_EQ(std::get<cause_misc_t>(cause), cause_misc_t::unspecified);
+}
+
+TEST_F(asn1_cause_conversion_test, when_f1ap_cause_with_choice_extension_received_then_cause_is_unspecified)
+{
+  asn1::f1ap::cause_c asn1_cause;
+  asn1_cause.set_choice_ext();
+
+  f1ap_cause_t f1ap_cause = asn1_to_cause(asn1_cause);
+  ASSERT_TRUE(std::holds_alternative<cause_misc_t>(f1ap_cause));
+  ASSERT_EQ(std::get<cause_misc_t>(f1ap_cause), cause_misc_t::unspecified);
 }
 
 // test conversion to f1ap asn1
@@ -343,6 +364,16 @@ TEST_F(asn1_cause_conversion_test, when_e1ap_cause_received_then_conversion_to_c
   ASSERT_EQ(std::get<cause_misc_t>(cause), cause_misc_t::unspecified);
 }
 
+TEST_F(asn1_cause_conversion_test, when_e1ap_cause_with_choice_extension_received_then_cause_is_unspecified)
+{
+  asn1::e1ap::cause_c asn1_cause;
+  asn1_cause.set_choice_ext();
+
+  e1ap_cause_t e1ap_cause = asn1_to_cause(asn1_cause);
+  ASSERT_TRUE(std::holds_alternative<cause_misc_t>(e1ap_cause));
+  ASSERT_EQ(std::get<cause_misc_t>(e1ap_cause), cause_misc_t::unspecified);
+}
+
 // test conversion to e1ap asn1
 TEST_F(asn1_cause_conversion_test, when_common_cause_received_then_conversion_to_e1ap_cause_successful)
 {
@@ -404,4 +435,75 @@ TEST_F(asn1_cause_conversion_test, when_common_cause_received_then_conversion_to
   e1ap_cause = cause_to_asn1(cause);
   ASSERT_EQ(e1ap_cause.type(), asn1::e1ap::cause_c::types::misc);
   ASSERT_EQ(e1ap_cause.misc().value, asn1::e1ap::cause_misc_opts::unspecified);
+}
+
+TEST_F(asn1_cause_conversion_test,
+       when_ngap_nas_cause_is_converted_then_only_normal_release_and_deregister_map_to_normal_release)
+{
+  using nas = asn1::ngap::cause_nas_opts;
+
+  asn1::ngap::cause_c input;
+  for (auto value : {nas::normal_release, nas::deregister}) {
+    input.set_nas()  = value;
+    const auto cause = asn1_to_cause(input);
+    EXPECT_EQ(ngap_to_f1ap_cause(cause), f1ap_cause_t{f1ap_cause_radio_network_t::normal_release}) << value;
+    EXPECT_EQ(ngap_to_e1ap_cause(cause), e1ap_cause_t{e1ap_cause_radio_network_t::normal_release}) << value;
+  }
+
+  for (auto value : {nas::authentication_fail,
+                     nas::unspecified,
+                     nas::ue_not_in_plmn_serving_area,
+                     nas::mobile_iab_not_authorized,
+                     nas::iab_not_authorized}) {
+    input.set_nas()  = value;
+    const auto cause = asn1_to_cause(input);
+    EXPECT_EQ(ngap_to_f1ap_cause(cause), f1ap_cause_t{f1ap_cause_radio_network_t::unspecified}) << value;
+    EXPECT_EQ(ngap_to_e1ap_cause(cause), e1ap_cause_t{e1ap_cause_radio_network_t::unspecified}) << value;
+  }
+}
+
+TEST_F(asn1_cause_conversion_test, when_ngap_radio_network_cause_is_converted_then_unmapped_values_are_unspecified)
+{
+  using radio_network = asn1::ngap::cause_radio_network_opts;
+
+  asn1::ngap::cause_c input;
+  input.set_radio_network() = radio_network::inconsistent_remote_ue_ngap_id;
+  EXPECT_EQ(ngap_to_f1ap_cause(asn1_to_cause(input)),
+            f1ap_cause_t{f1ap_cause_radio_network_t::amf_initiated_abnormal_release});
+
+  for (auto value : {radio_network::eredcap_ue_not_supported, radio_network::two_rx_xr_ue_not_supported}) {
+    input.set_radio_network() = value;
+    const auto cause          = asn1_to_cause(input);
+    EXPECT_EQ(ngap_to_f1ap_cause(cause), f1ap_cause_t{f1ap_cause_radio_network_t::unspecified}) << value;
+    EXPECT_EQ(ngap_to_e1ap_cause(cause), e1ap_cause_t{e1ap_cause_radio_network_t::unspecified}) << value;
+  }
+}
+
+TEST_F(asn1_cause_conversion_test, when_unmapped_e1ap_radio_network_cause_is_converted_then_ngap_cause_is_unspecified)
+{
+  using radio_network = asn1::e1ap::cause_radio_network_opts;
+
+  asn1::e1ap::cause_c input;
+  for (auto value : {radio_network::scg_activation_deactivation_fail,
+                     radio_network::scg_deactivation_fail_due_to_data_tx,
+                     radio_network::unknown_or_already_allocated_gnb_cu_cp_mbs_e1ap_id,
+                     radio_network::unknown_or_already_allocated_gnb_cu_up_mbs_e1ap_id,
+                     radio_network::unknown_or_inconsistent_pair_of_mbs_e1ap_id,
+                     radio_network::unknown_or_inconsistent_mrb_id}) {
+    input.set_radio_network() = value;
+    const auto cause          = asn1_to_cause(input);
+    EXPECT_EQ(e1ap_to_ngap_cause(cause), ngap_cause_t{ngap_cause_radio_network_t::unspecified}) << value;
+  }
+}
+
+TEST_F(asn1_cause_conversion_test, when_unmapped_f1ap_radio_network_cause_is_converted_then_ngap_cause_is_unspecified)
+{
+  using radio_network = asn1::f1ap::cause_radio_network_opts;
+
+  asn1::f1ap::cause_c input;
+  for (auto value : {radio_network::ltm_cmd_triggered, radio_network::ssb_not_available}) {
+    input.set_radio_network() = value;
+    const auto cause          = asn1_to_cause(input);
+    EXPECT_EQ(f1ap_to_ngap_cause(cause), ngap_cause_t{ngap_cause_radio_network_t::unspecified}) << value;
+  }
 }

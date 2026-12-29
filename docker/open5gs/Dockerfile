@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 ARG OS_VERSION=22.04
@@ -48,7 +49,7 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     cmake \
     && rm -rf /var/lib/apt/lists/*
 
-ARG MONGO_MAJOR_VERSION=6
+ARG MONGO_MAJOR_VERSION=7
 RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends wget gnupg \
     && wget -qO - https://www.mongodb.org/static/pgp/server-${MONGO_MAJOR_VERSION}.0.asc | apt-key add \
     && . /etc/os-release \
@@ -57,7 +58,7 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-ins
     && apt-get autoremove && apt-get clean
 
 # To set a fixed version of open5gs use
-ARG OPEN5GS_VERSION=v2.7.6
+ARG OPEN5GS_VERSION=v2.8.0
 RUN echo $OPEN5GS_VERSION > ./open5gsversion
 # get latest open5gs tag (must be stored in a file, because docker does not allow to use the return value directly)
 # RUN git ls-remote --tags https://github.com/open5gs/open5gs | sort -t '/' -k 3 -V | awk -F/ '{ print $3 }' | awk '!/\^\{\}/' | tail -n 1 > ./open5gsversion

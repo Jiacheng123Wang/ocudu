@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -68,10 +69,11 @@ void phy_to_fapi_results_event_fastpath_translator::on_new_prach_results(const u
           result.result.preambles.begin(),
           result.result.preambles.end(),
           [](const prach_detection_result::preamble_indication& ind) { return ind.time_advance.to_seconds() < 0.0; })) {
-    logger.warning("Sector#{}: All detected PRACH preambles have a negative TA value in slot={}, no PRACH.ind message "
-                   "will be generated",
+    logger.warning("Sector#{}: All detected PRACH preambles have a negative TA value in slot={} td_occasion={}, no "
+                   "PRACH.ind message will be generated",
                    sector_id,
-                   slot);
+                   slot,
+                   result.context.td_occasion);
     return;
   }
 
@@ -80,10 +82,11 @@ void phy_to_fapi_results_event_fastpath_translator::on_new_prach_results(const u
 
   builder.set_slot(slot);
 
-  // NOTE: Currently not supporting PRACH multiplexed in frequency domain.
+  // The PDU reports the first symbol of the result's occasion, l0 + n * N_dur (TS 38.211 Section 5.3.2). PRACH
+  // multiplexed in frequency domain is not supported.
   static constexpr unsigned         fd_ra_index = 0U;
   fapi::rach_indication_pdu_builder builder_pdu = builder.set_pdu(
-      result.context.start_symbol,
+      result.context.start_symbol + result.context.td_occasion * get_preamble_duration(result.context.format),
       ra_helper::get_prach_occasion_slot_index(
           dl_to_ue_ul_slot(slot, ntn_k_mac_slots), result.context.format, msg1_scs),
       fd_ra_index,
@@ -93,10 +96,12 @@ void phy_to_fapi_results_event_fastpath_translator::on_new_prach_results(const u
   for (const auto& preamble : result.result.preambles) {
     // Ignore preambles with a negative TA value.
     if (preamble.time_advance.to_seconds() < 0.0) {
-      logger.warning("Sector#{}: Detected PRACH preamble in slot={} has a negative TA value of {}ns, skipping it",
-                     sector_id,
-                     slot,
-                     preamble.time_advance.to_seconds() * 1e9);
+      logger.warning(
+          "Sector#{}: Detected PRACH preamble in slot={} td_occasion={} has a negative TA value of {}ns, skipping it",
+          sector_id,
+          slot,
+          result.context.td_occasion,
+          preamble.time_advance.to_seconds() * 1e9);
       continue;
     }
 
@@ -506,6 +511,25 @@ void phy_to_fapi_results_event_fastpath_translator::on_new_pucch_results(const u
   p7_notifier->on_uci_indication(msg);
 }
 
+/// \brief Derives the azimuth Angle of Arrival, in degrees, from the strongest DoA component.
+///
+/// Only uniform linear arrays are supported. They measure the broadside angle, within [-90, 90] degrees, from the array
+/// normal, which is taken as the zero azimuth.
+///
+/// Limitation: the broadside angle equals the azimuth only if the zenith is 90 degrees. The azimuths A and 180 - A
+/// degrees have the same broadside angle, e.g. 20 and 160 degrees.
+///
+/// Returns an empty value if no component was detected.
+static std::optional<float> get_azimuth_aoa_deg(const std::optional<doa_estimator_result>& doa_result)
+{
+  if (!doa_result.has_value() || doa_result->doa_components.empty()) {
+    return std::nullopt;
+  }
+
+  // The DoA estimator sorts the components by decreasing spectrum strength.
+  return doa_result->doa_components.front().broadside_angle_degrees;
+}
+
 void phy_to_fapi_results_event_fastpath_translator::on_new_srs_results(const ul_srs_results& result)
 {
   fapi::srs_indication         msg;
@@ -533,8 +557,12 @@ void phy_to_fapi_results_event_fastpath_translator::on_new_srs_results(const ul_
           *result.processor_result.rsrp_dB, dbfs_to_dbm_conversion_factor, db_to_dbfs_conversion_factor);
     }
 
+    // A linear array only resolves the angle in its own plane, so the zenith Angle of Arrival is not reported.
     srs_pdu_builder.set_positioning_report_parameters(
-        std::make_optional(phy_time_unit::from_seconds(result.processor_result.time_alignment.time_alignment)), rsrp);
+        std::make_optional(phy_time_unit::from_seconds(result.processor_result.time_alignment.time_alignment)),
+        rsrp,
+        get_azimuth_aoa_deg(result.processor_result.doa_result),
+        std::nullopt);
   }
 
   p7_notifier->on_srs_indication(msg);

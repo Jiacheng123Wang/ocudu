@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "ngu_session_manager.h"
 #include "ue_manager.h"
+#include "xnu_session_manager.h"
 #include "ocudu/cu_up/cu_up_config.h"
 #include "ocudu/cu_up/cu_up_manager.h"
 #include "ocudu/e1ap/cu_up/e1ap_cu_up.h"
@@ -19,6 +21,7 @@ struct cu_up_manager_impl_config {
   gnb_cu_up_id_t                        cu_up_id;
   std::string                           cu_up_name;
   uint32_t                              max_nof_ues;
+  uint32_t                              max_nof_drbs;
   std::vector<std::string>              plmns;
   std::map<five_qi_t, cu_up_qos_config> qos;
   ngu_interface_config                  ngu_cfg;
@@ -30,13 +33,17 @@ struct cu_up_manager_impl_dependencies {
   std::atomic<bool>&                                  stop_command;
   std::vector<std::reference_wrapper<e1ap_interface>> e1aps;
   gtpu_demux&                                         ngu_demux;
+  gtpu_demux&                                         xnu_demux;
   ngu_session_manager&                                ngu_session_mngr;
   gtpu_teid_pool&                                     ngu_teid_allocator;
+  gtpu_teid_pool&                                     xnu_teid_allocator;
+  xnu_session_manager*                                xnu_session_mngr;
   gtpu_teid_pool&                                     f1u_teid_allocator;
   cu_up_executor_mapper&                              exec_mapper;
   f1u_cu_up_gateway&                                  f1u_gateway;
   timer_manager&                                      timers;
-  dlt_pcap&                                           gtpu_pcap;
+  dlt_pcap&                                           ngu_gtpu_pcap;
+  dlt_pcap&                                           xnu_gtpu_pcap;
   fifo_async_task_scheduler&                          cu_up_task_scheduler;
   cu_up_e1_setup_complete_notifier*                   e1_setup_notifier;
 };
@@ -62,16 +69,18 @@ public:
   async_task<void> handle_bearer_context_release_command(const e1ap_bearer_context_release_command& msg) override;
 
   // See interface for documentation.
-  void handle_e1ap_connection_drop(cu_up_e1_index_t e1_index) override;
+  void handle_e1ap_connection_drop(cu_up_e1_index_t                    e1_index,
+                                   std::optional<e1ap_cause_t>         setup_fail_cause,
+                                   std::optional<std::chrono::seconds> time_to_wait) override;
 
   // See interface for documentation.
   async_task<void> handle_e1_reset(const e1ap_reset& msg) override;
 
   // See interface for documentation.
-  void schedule_cu_up_async_task(async_task<void> task) override;
+  [[nodiscard]] bool schedule_cu_up_async_task(async_task<void> task) override;
 
   // See interface for documentation.
-  void schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) override;
+  [[nodiscard]] bool schedule_ue_async_task(cu_up_ue_index_t ue_index, async_task<void> task) override;
 
   // See interface for documentation.
   size_t get_nof_ues() override { return ue_mng->get_nof_ues(); }

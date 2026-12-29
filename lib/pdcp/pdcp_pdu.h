@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,14 +11,6 @@
 #include <string>
 
 namespace ocudu {
-
-/// Maximum supported size of a PDCP SDU
-/// Ref: TS 38.323 Sec. 4.3.1
-constexpr size_t pdcp_sdu_max_size = 9000;
-
-/// Maximum supported size of a PDCP Control PDU
-/// Ref: TS 38.323 Sec. 4.3.1
-constexpr size_t pdcp_control_pdu_max_size = 9000;
 
 /// PDCP Data/Control (D/C) field
 /// Ref: TS 38.323 Sec. 6.3.7

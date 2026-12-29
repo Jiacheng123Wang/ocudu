@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,7 +17,7 @@ using namespace odu;
 
 namespace {
 
-class dummy_rlc_rlf_notifier : public rlc_tx_upper_layer_control_notifier
+class dummy_rlc_rlf_notifier : public rlc_tx_upper_layer_control_notifier, public rlc_rx_upper_layer_control_notifier
 {
 public:
   void on_protocol_failure(rb_id_t rb_id) override {}
@@ -71,6 +72,7 @@ protected:
                                         teid_pool,
                                         du_mng->params,
                                         du_mng->mem_resources,
+                                        rlf_notifier,
                                         rlf_notifier});
   }
 };
@@ -112,4 +114,17 @@ TEST_F(du_ue_bearer_manager_test, when_there_is_a_hole_in_allocated_lcids_then_a
   std::optional<lcid_t> found_lcid = bearers.allocate_lcid();
   ASSERT_TRUE(found_lcid.has_value());
   ASSERT_EQ(*found_lcid, lcid_hole);
+}
+
+TEST_F(du_ue_bearer_manager_test, when_drb_is_stopped_then_it_is_detached_from_the_f1u_gateway)
+{
+  std::unique_ptr<du_ue_drb> drb = create_dummy_drb(drb_id_t::drb1, LCID_MIN_DRB);
+  ASSERT_NE(drb, nullptr);
+  auto& f1u_gw_bearer = static_cast<f1u_gw_bearer_dummy&>(*drb->f1u_gw_bearer);
+  ASSERT_FALSE(f1u_gw_bearer.stopped);
+
+  // The DRB is stopped in the UE execution context, where the F1-U DL PDUs are handled, but destroyed elsewhere. The
+  // F1-U gateway must stop forwarding DL PDUs to the DRB before then.
+  drb->stop();
+  ASSERT_TRUE(f1u_gw_bearer.stopped);
 }

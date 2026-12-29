@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ofdm_modulator_impl.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/ocuduvec/conversion.h"
 #include "ocudu/ocuduvec/copy.h"
 #include "ocudu/ocuduvec/sc_prod.h"
 #include "ocudu/ocuduvec/zero.h"
@@ -37,7 +39,7 @@ ofdm_symbol_modulator_impl::ofdm_symbol_modulator_impl(const ofdm_modulator_conf
   ocuduvec::zero(dft->get_input());
 }
 
-void ofdm_symbol_modulator_impl::modulate(span<cf_t>                  output,
+void ofdm_symbol_modulator_impl::modulate(span<ci16_t>                output,
                                           const resource_grid_reader& grid,
                                           span<const cf_t>            port_weights,
                                           unsigned                    i_symbol_sf)
@@ -73,6 +75,11 @@ void ofdm_symbol_modulator_impl::modulate(span<cf_t>                  output,
                cp_len + dft_size,
                scs_to_khz(scs));
 
+  // The port weights include the phase compensation (TS 38.211, Section 5.4), the scale and the conversion to the
+  // 16-bit integer full scale, so the DFT output is the modulated signal in 16-bit integer units.
+  cf_t symbol_scale =
+      phase_compensation_table.get_coefficient(i_symbol_sf) * scale * ocuduvec::scaling_factor_cf_to_ci16;
+
   span<cf_t> lower_dft_input = dft->get_input().last(rg_size / 2);
   span<cf_t> upper_dft_input = dft->get_input().first(rg_size / 2);
 
@@ -102,6 +109,9 @@ void ofdm_symbol_modulator_impl::modulate(span<cf_t>                  output,
     // Extract resource grid.
     span<const cbf16_t> ofdm_symbol = grid.get_view(i_port, i_symbol);
 
+    // Apply the symbol scale to the port weight.
+    port_weight *= symbol_scale;
+
     // If it is empty, then apply the port weight on the entire OFDM symbol.
     if (is_empty && (!lower_subc_allocation.empty() || !upper_subc_allocation.empty())) {
       ocuduvec::sc_prod(lower_dft_input, ofdm_symbol.first(rg_size / 2), port_weight);
@@ -112,19 +122,21 @@ void ofdm_symbol_modulator_impl::modulate(span<cf_t>                  output,
 
     // Accumulate lower subcarrier allocation if available.
     if (!lower_subc_allocation.empty()) {
+      unsigned offset   = lower_subc_allocation.start();
       unsigned nof_subc = lower_subc_allocation.length();
-      ocuduvec::sc_prod_and_add(lower_dft_input.first(nof_subc),
-                                ofdm_symbol.first(rg_size / 2).first(nof_subc),
-                                lower_dft_input.first(nof_subc),
+      ocuduvec::sc_prod_and_add(lower_dft_input.subspan(offset, nof_subc),
+                                ofdm_symbol.first(rg_size / 2).subspan(offset, nof_subc),
+                                lower_dft_input.subspan(offset, nof_subc),
                                 port_weight);
     }
 
     // Accumulate upper subcarrier allocation if available.
     if (!upper_subc_allocation.empty()) {
+      unsigned offset   = upper_subc_allocation.start() - rg_size / 2;
       unsigned nof_subc = upper_subc_allocation.length();
-      ocuduvec::sc_prod_and_add(upper_dft_input.last(nof_subc),
-                                ofdm_symbol.last(rg_size / 2).last(nof_subc),
-                                upper_dft_input.last(nof_subc),
+      ocuduvec::sc_prod_and_add(upper_dft_input.subspan(offset, nof_subc),
+                                ofdm_symbol.last(rg_size / 2).subspan(offset, nof_subc),
+                                upper_dft_input.subspan(offset, nof_subc),
                                 port_weight);
     }
   }
@@ -135,14 +147,8 @@ void ofdm_symbol_modulator_impl::modulate(span<cf_t>                  output,
     return;
   }
 
-  // Execute DFT.
-  span<const cf_t> dft_output = dft->run();
-
-  // Get phase correction (TS138.211, Section 5.4)
-  cf_t phase_compensation = phase_compensation_table.get_coefficient(i_symbol_sf);
-
-  // Apply scaling and phase compensation.
-  ocuduvec::sc_prod(output.last(dft_size), dft_output, phase_compensation * scale);
+  // Execute the DFT directly in the output, with the conversion to 16-bit integers.
+  dft->run(output.last(dft_size));
 
   // Copy cyclic prefix.
   ocuduvec::copy(output.first(cp_len), output.last(cp_len));
@@ -165,7 +171,7 @@ void ofdm_slot_modulator_impl::set_center_frequency(double center_frequency_Hz)
   symbol_modulator->set_center_frequency(center_frequency_Hz);
 }
 
-void ofdm_slot_modulator_impl::modulate(span<cf_t>                  output,
+void ofdm_slot_modulator_impl::modulate(span<ci16_t>                output,
                                         const resource_grid_reader& grid,
                                         span<const cf_t>            port_weights,
                                         unsigned                    slot_index)

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "tests/test_doubles/f1ap/f1c_test_local_gateway.h"
 #include "ocudu/f1ap/cu_cp/f1ap_configuration.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu.h"
+#include "ocudu/f1ap/cu_cp/gnb_cu_ue_f1ap_id_allocator.h"
 #include "ocudu/f1ap/f1ap_message_notifier.h"
 #include "ocudu/ran/cu_cp_types.h"
 #include "ocudu/support/async/fifo_async_task_scheduler.h"
@@ -127,6 +129,7 @@ public:
 
   du_config_update_result on_new_du_config_update(const du_config_update_request& msg) override
   {
+    last_du_config_update_msg = msg;
     du_config_update_result res;
     res.result.emplace<du_config_update_result::accepted>();
     return res;
@@ -165,11 +168,17 @@ public:
     last_ue_creation_msg.cgi                    = msg.cgi;
     last_ue_creation_msg.du_to_cu_rrc_container = msg.du_to_cu_rrc_container.copy();
     last_ue_creation_msg.c_rnti                 = msg.c_rnti;
+    last_ue_creation_msg.is_redcap              = msg.is_redcap;
 
     ocucp::ue_rrc_context_creation_response response{
         msg.ue_index, f1ap_srb0_notifier.get(), f1ap_srb1_notifier.get(), f1ap_srb2_notifier.get()};
     if (msg.ue_index == cu_cp_ue_index_t::invalid) {
       response.ue_index = on_new_cu_cp_ue_required();
+    }
+    if (next_resumed_ue_index.has_value()) {
+      // Simulate an RRC Resume of an existing UE.
+      response.ue_index = *next_resumed_ue_index;
+      next_resumed_ue_index.reset();
     }
 
     // Return failure if no UE index is available.
@@ -222,12 +231,26 @@ public:
     });
   }
 
+  void on_e_cid_measurement_report(const e_cid_measurement_report_t& report) override
+  {
+    last_e_cid_measurement_report = report;
+  }
+
+  void on_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind) override
+  {
+    last_e_cid_measurement_failure_indication = ind;
+  }
+
+  std::optional<e_cid_measurement_report_t>             last_e_cid_measurement_report;
+  std::optional<e_cid_measurement_failure_indication_t> last_e_cid_measurement_failure_indication;
+
   void on_ref_time_info_report(const f1ap_time_ref_info& info) override { last_ref_time_info_report = info; }
 
   void set_ue_id(uint16_t ue_id_) { ue_id = ue_id_; }
 
-  ocucp::du_setup_request last_f1_setup_request_msg;
-  ocucp::du_setup_result  next_du_setup_resp;
+  ocucp::du_setup_request                        last_f1_setup_request_msg;
+  std::optional<ocucp::du_config_update_request> last_du_config_update_msg;
+  ocucp::du_setup_result                         next_du_setup_resp;
 
   std::optional<ocucp::f1ap_access_success>            last_access_success_msg;
   std::optional<f1ap_time_ref_info>                    last_ref_time_info_report;
@@ -239,6 +262,8 @@ public:
       std::make_unique<dummy_f1ap_ul_dcch_message_notifier>();
   std::unique_ptr<dummy_f1ap_ul_dcch_message_notifier> f1ap_srb2_notifier =
       std::make_unique<dummy_f1ap_ul_dcch_message_notifier>();
+  /// UE index that the next UE RRC context creation returns, to simulate an RRC Resume.
+  std::optional<cu_cp_ue_index_t> next_resumed_ue_index;
 
 private:
   const unsigned            max_nof_supported_ues;
@@ -286,6 +311,7 @@ protected:
 
   dummy_f1ap_pdu_notifier          f1ap_pdu_notifier;
   dummy_f1ap_du_processor_notifier du_processor_notifier{max_nof_ues};
+  gnb_cu_ue_f1ap_id_allocator      cu_ue_id_alloc;
   timer_manager                    timers;
   manual_task_worker               ctrl_worker{128};
   std::unique_ptr<f1ap_cu>         f1ap;

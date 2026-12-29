@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
-#include "support/compare_sequences.h"
+#include "compare_sequences.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ocuduvec/conversion.h"
 #include "ocudu/ocuduvec/zero.h"
@@ -304,5 +305,5 @@ INSTANTIATE_TEST_SUITE_P(RandomWeights,
                              // Number of RB.
                              ::testing::Values(13, 51, MAX_NOF_PRBS),
                              // Number of antenna ports.
-                             ::testing::Values(1, 2, 4)));
+                             ::testing::Values(1, 2, 4, 8)));
 } // namespace

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,20 @@
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 
 using namespace ocudu;
+
+byte_buffer ocudu::test_helpers::create_ho_prep_info()
+{
+  asn1::rrc_nr::ho_prep_info_s ho_prep_info;
+  ho_prep_info.crit_exts.set_c1().set_ho_prep_info();
+
+  // pack.
+  byte_buffer   pdu;
+  asn1::bit_ref bref{pdu};
+  if (asn1::pack(bref, ho_prep_info) == asn1::OCUDUASN_SUCCESS) {
+    return pdu;
+  }
+  return {};
+}
 
 byte_buffer ocudu::test_helpers::create_meas_timing_cfg(uint32_t carrier_freq, subcarrier_spacing scs)
 {
@@ -24,7 +39,7 @@ byte_buffer ocudu::test_helpers::create_meas_timing_cfg(uint32_t carrier_freq, s
   // pack.
   byte_buffer   pdu;
   asn1::bit_ref bref{pdu};
-  if (asn1_meas_timing_cfg.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+  if (asn1::pack(bref, asn1_meas_timing_cfg) == asn1::OCUDUASN_SUCCESS) {
     return pdu;
   }
   return byte_buffer{};
@@ -40,7 +55,7 @@ byte_buffer ocudu::test_helpers::create_meas_timing_cfg_no_freq_and_timing()
 
   byte_buffer   pdu;
   asn1::bit_ref bref{pdu};
-  if (asn1_meas_timing_cfg.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+  if (asn1::pack(bref, asn1_meas_timing_cfg) == asn1::OCUDUASN_SUCCESS) {
     return pdu;
   }
   return byte_buffer{};
@@ -52,7 +67,7 @@ byte_buffer ocudu::test_helpers::create_packed_sib1(const plmn_identity& plmn, s
 
   byte_buffer   pdu;
   asn1::bit_ref bref{pdu};
-  if (sib1.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+  if (asn1::pack(bref, sib1) == asn1::OCUDUASN_SUCCESS) {
     return pdu;
   }
   return byte_buffer{};

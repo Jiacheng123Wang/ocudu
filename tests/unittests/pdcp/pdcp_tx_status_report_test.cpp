@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,6 +17,7 @@ using namespace ocudu;
 TEST_P(pdcp_tx_status_report_test, handle_status_report)
 {
   init(GetParam());
+  trigger_desired_buffer_size_notification();
   auto test_with_count = [this](uint32_t tx_next) {
     // clear queue from previous runs
     test_frame.sdu_discard_queue   = {};
@@ -117,6 +119,7 @@ TEST_P(pdcp_tx_status_report_test, handle_status_report)
 TEST_P(pdcp_tx_status_report_test, handle_status_report_with_fmc_too_large)
 {
   init(GetParam());
+  trigger_desired_buffer_size_notification();
   auto test_with_count = [this](uint32_t tx_next) {
     // clear queue from previous runs
     test_frame.sdu_discard_queue   = {};
@@ -189,6 +192,7 @@ TEST_P(pdcp_tx_status_report_test, handle_status_report_with_fmc_too_large)
 TEST_P(pdcp_tx_status_report_test, handle_status_report_with_too_large_bitmap)
 {
   init(GetParam());
+  trigger_desired_buffer_size_notification();
   auto test_with_count = [this](uint32_t tx_next) {
     // clear queue from previous runs
     test_frame.sdu_discard_queue   = {};
@@ -264,6 +268,7 @@ TEST_P(pdcp_tx_status_report_test, handle_status_report_with_too_large_bitmap)
 TEST_P(pdcp_tx_status_report_test, handle_status_report_with_bad_tail_bitmap)
 {
   init(GetParam());
+  trigger_desired_buffer_size_notification();
   auto test_with_count = [this](uint32_t tx_next) {
     // clear queue from previous runs
     test_frame.sdu_discard_queue   = {};
@@ -338,6 +343,7 @@ TEST_P(pdcp_tx_status_report_test, handle_status_report_with_bad_tail_bitmap)
 TEST_P(pdcp_tx_status_report_test, data_recovery)
 {
   init(GetParam());
+  trigger_desired_buffer_size_notification();
   auto test_with_count = [this](uint32_t tx_next) {
     unsigned                n_sdus = 5;
     std::queue<byte_buffer> exp_pdu_list;

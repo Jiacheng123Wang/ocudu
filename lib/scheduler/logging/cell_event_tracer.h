@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,14 +7,15 @@
 
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/ran/slot_point.h"
+#include "ocudu/scheduler/input/crc_inputs.h"
 #include "ocudu/scheduler/input/uci_inputs.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/support/rtsan.h"
 
 namespace ocudu {
 
 class cell_configuration;
 struct rach_indication_message;
-struct sched_result;
 
 namespace schedtrace {
 
@@ -43,7 +45,7 @@ public:
 
   /// Called on each produced slot result by the scheduler cell.
   void on_scheduler_result(slot_point                sl,
-                           const sched_result&       result,
+                           sched_slot_result_reader  result,
                            std::chrono::microseconds slot_latency) noexcept OCUDU_RTSAN_NONBLOCKING
   {
     if (not enabled()) {
@@ -60,7 +62,7 @@ private:
   void on_cell_start(const ocudu::cell_configuration& cell_cfg);
 
   /// Called when the scheduler makes a decision for a given cell and slot.
-  void on_scheduler_result_impl(slot_point sl, const sched_result& result, std::chrono::microseconds slot_latency);
+  void on_scheduler_result_impl(slot_point sl, sched_slot_result_reader result, std::chrono::microseconds slot_latency);
 
   /// Called on every detected RACH indication.
   void on_event_impl(const rach_indication_message& msg);
@@ -74,6 +76,12 @@ private:
   /// Called on every CSI report event.
   void on_event_impl(const csi_report_event& ev);
 
+  /// Called on every UL CRC event.
+  void on_event_impl(const ul_crc_event& ev);
+
+  /// Logs one warning for the run of slot events dropped since the last report, if any.
+  void report_dropped_slots();
+
   /// The DU-specific index of this cell.
   const du_cell_index_t cell_index;
 
@@ -81,6 +89,12 @@ private:
   cell_event_channel* ev_queue = nullptr;
 
   ocudulog::basic_logger& logger;
+
+  /// Number of consecutive slot events dropped because the event queue was full.
+  unsigned nof_dropped_slots = 0;
+  /// First and last slots of the current run of dropped slot events.
+  slot_point first_dropped_slot;
+  slot_point last_dropped_slot;
 };
 
 /// \brief Create scheduler cell-specific trace producer.

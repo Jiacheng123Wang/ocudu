@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_positioning_measurement_procedure.h"
+#include "du_positioning_aoa.h"
+#include "du_positioning_meas_timeout.h"
 #include "ocudu/adt/format.h"
 #include <algorithm>
-#include <cmath>
 
 using namespace ocudu;
 using namespace odu;
@@ -18,29 +20,6 @@ static const positioning_meas_quantity* find_pos_meas_quantity(const std::vector
     return quantity.meas_type == type;
   });
   return it == quants.end() ? nullptr : &(*it);
-}
-
-/// \brief Maps an Azimuth Angle of Arrival in degrees to the TS 38.473, Section 9.3.1.157 0.1 degree resolution
-/// encoding, wrapping the value into its valid, circular range {0,...,3599} (i.e. [0, 360) degrees).
-static uint16_t degrees_to_f1ap_azimuth_aoa(float degrees)
-{
-  static constexpr unsigned AZIMUTH_AOA_MODULUS = 3600U;
-
-  float wrapped_deg = std::fmod(degrees, 360.0F);
-  if (wrapped_deg < 0.0F) {
-    wrapped_deg += 360.0F;
-  }
-  return static_cast<uint16_t>(std::lround(wrapped_deg * 10.0F) % AZIMUTH_AOA_MODULUS);
-}
-
-/// \brief Maps a Zenith Angle of Arrival in degrees to the TS 38.473, Section 9.3.1.157 0.1 degree resolution
-/// encoding, clamping the value into its valid range {0,...,1799} (i.e. [0, 180) degrees).
-static uint16_t degrees_to_f1ap_zenith_aoa(float degrees)
-{
-  static constexpr float MAX_ZENITH_AOA_DEG = 179.9F;
-
-  const float clamped_deg = std::clamp(degrees, 0.0F, MAX_ZENITH_AOA_DEG);
-  return static_cast<uint16_t>(std::lround(clamped_deg * 10.0F));
 }
 
 /// Maps RSRP in dBFS to L3 RSRP (reported value) as per TS 38.133, Table 10.1.6.1-1.
@@ -69,7 +48,12 @@ positioning_measurement_procedure::positioning_measurement_procedure(const du_po
                                                                      du_ue_manager&                         ue_mng_,
                                                                      const du_manager_params&               du_params_,
                                                                      const std::map<trp_id_t, du_trp_info>& trps_) :
-  req(req_), du_cells(du_cells_), ue_mng(ue_mng_), du_params(du_params_), trps(trps_)
+  req(req_),
+  du_cells(du_cells_),
+  ue_mng(ue_mng_),
+  du_params(du_params_),
+  trps(trps_),
+  logger(ocudulog::fetch_basic_logger("DU-MNG"))
 {
 }
 
@@ -88,26 +72,12 @@ async_task<void> positioning_measurement_procedure::handle_mac_meas_request()
 {
   ocudu_assert(not req.srs_carriers.empty(), "Positioning measurement request does not contain SRS carriers.");
 
-  return launch_async([this, i = 0U, trp_it = trps.end(), cell_index = INVALID_DU_CELL_INDEX](
-                          coro_context<async_task<void>>& ctx) mutable {
+  return launch_async([this](coro_context<async_task<void>>& ctx) {
     CORO_BEGIN(ctx);
 
-    // Prepare MAC positioning request.
-    for (; i != req.trp_meas_req_list.size(); ++i) {
-      // Fetch cell index from TRP contained in the list.
-      // TODO: Once the F1AP we defined which elements of Positioning measurement request are mandatory, review this
-      //       logic for fetching the TRP from the saves ones vs the one in the request.
-      trp_it     = trps.find(req.trp_meas_req_list[i].trp_id);
-      cell_index = du_cells.get_cell_index(trp_it != trps.end() and trp_it->second.cgi.has_value()
-                                               ? trp_it->second.cgi.value()
-                                               : req.trp_meas_req_list[i].cgi.value());
-
-      // Request MAC cell for new positioning measurement.
-      // NOTE: we assume there is only one SRS Carrier in the request, which holds an SRS-Config which is
-      // common to all TRPs.
-      // TODO: Review this assumption once the F1AP we defined which elements of Positioning measurement request are
-      //       mandatory.
-      mac_req.cells.push_back(prepare_mac_cell_positioning_request(cell_index, req.srs_carriers[0]));
+    if (not prepare_mac_request()) {
+      // The MAC is not called, so the empty MAC response makes the DU report a failure.
+      CORO_EARLY_RETURN();
     }
 
     // NOTE: we implicitly map mac_resps[i] to req.trp_meas_req_list[i].trp_id.
@@ -120,13 +90,72 @@ async_task<void> positioning_measurement_procedure::handle_mac_meas_request()
   });
 }
 
+bool positioning_measurement_procedure::prepare_mac_request()
+{
+  for (const du_trp_meas_request& trp_req : req.trp_meas_req_list) {
+    // Fetch cell index from TRP contained in the list.
+    // TODO: Once the F1AP we defined which elements of Positioning measurement request are mandatory, review this
+    //       logic for fetching the TRP from the saves ones vs the one in the request.
+    auto                                      trp_it = trps.find(trp_req.trp_id);
+    const std::optional<nr_cell_global_id_t>& cgi =
+        trp_it != trps.end() and trp_it->second.cgi.has_value() ? trp_it->second.cgi : trp_req.cgi;
+    if (not cgi.has_value()) {
+      logger.warning("trp_id={}: Positioning measurement failed. Cause: The TRP is unknown and has no NR CGI",
+                     fmt::underlying(trp_req.trp_id));
+      return false;
+    }
+    const du_cell_index_t cell_index = du_cells.get_cell_index(cgi.value());
+    if (cell_index == INVALID_DU_CELL_INDEX) {
+      logger.warning("trp_id={}: Positioning measurement failed. Cause: No cell with the NR CGI of the TRP",
+                     fmt::underlying(trp_req.trp_id));
+      return false;
+    }
+    // An inactive cell does not schedule SRS, so the measurement would only end at its timeout.
+    if (not du_cells.is_cell_active(cell_index)) {
+      logger.warning("trp_id={}: Positioning measurement failed. Cause: The cell of the TRP is inactive",
+                     fmt::underlying(trp_req.trp_id));
+      return false;
+    }
+    // The MAC measures each cell once.
+    if (std::any_of(mac_req.cells.begin(), mac_req.cells.end(), [cell_index](const auto& c) {
+          return c.cell_index == cell_index;
+        })) {
+      logger.warning("trp_id={}: Positioning measurement failed. Cause: Another TRP of the request has the same cell",
+                     fmt::underlying(trp_req.trp_id));
+      return false;
+    }
+
+    // Request MAC cell for new positioning measurement.
+    // NOTE: we assume there is only one SRS Carrier in the request, which holds an SRS-Config which is
+    // common to all TRPs.
+    // TODO: Review this assumption once the F1AP we defined which elements of Positioning measurement request are
+    //       mandatory.
+    mac_req.cells.push_back(prepare_mac_cell_positioning_request(cell_index, req.srs_carriers[0]));
+  }
+
+  // The measurement completes on an SRS occasion, so the time the MAC waits follows the SRS period. The gNB-CU
+  // expects the result within the Response Time, as per TS 38.473 section 8.13.2.2, so that time caps the wait and
+  // leaves a margin for the answer.
+  mac_req.timeout = get_positioning_meas_timeout(req.srs_carriers[0].srs_cfg, req.srs_carriers[0].ul_bwp_cfg.scs);
+  if (req.response_time.has_value()) {
+    mac_req.timeout = std::min(mac_req.timeout, get_response_time_deadline(req.response_time.value()));
+  }
+  return true;
+}
+
 du_positioning_meas_response positioning_measurement_procedure::prepare_f1ap_response()
 {
   ocudu_assert(not req.pos_meas_quants.empty(), "Positioning measurement quantities are empty.");
-  ocudu_assert(mac_resp.cell_results.size() == req.trp_meas_req_list.size(),
-               "MAC responses size does not match TRP measurement request list size.");
 
   du_positioning_meas_response resp;
+
+  // The MAC returns an empty response when the measurement times out, or when it discards the request.
+  // An empty response list makes the DU report a failure.
+  if (mac_resp.cell_results.size() != req.trp_meas_req_list.size()) {
+    logger.warning("Positioning measurement failed. Cause: MAC reported no measurement for every requested TRP");
+    return resp;
+  }
+
   resp.pos_meas_list.reserve(req.trp_meas_req_list.size());
   // The MAC response mac_resps[i] corresponds to the TRP in trp_meas_req_list[i]; \ref handle_mac_meas_request().
   for (unsigned trp_idx = 0, nof_trps = req.trp_meas_req_list.size(); trp_idx != nof_trps; ++trp_idx) {
@@ -151,9 +180,9 @@ du_positioning_meas_response positioning_measurement_procedure::prepare_f1ap_res
     // requested).
     meas_res.results.reserve((rtoa_report ? 1U : 0U) + (rsrp_report ? 1U : 0U) + (aoa_report ? 1U : 0U));
     if (rtoa_report) {
-      ocudu_assert(rtoa_quant->granularity_factor.has_value(),
-                   "No granularity factor provided for UL-RTOA measurement.");
-      const uint8_t granularity = rtoa_quant->granularity_factor.value();
+      // The gNB selects k and the granularity factor is only a recommendation, as per TS 38.133, Section 13.1.1.
+      // Without it, the DU reports with k0.
+      const uint8_t granularity = rtoa_quant->granularity_factor.value_or(0);
       meas_res.results.push_back(
           pos_meas_result_ul_rtoa{.granularity = granularity, .ul_rtoa = mac_meas.ul_rtoa->to_ul_rtoa(granularity)});
     }
@@ -162,11 +191,16 @@ du_positioning_meas_response positioning_measurement_procedure::prepare_f1ap_res
           pos_meas_result_ul_rsrp{.ul_rsrp = rsrp_dbfs_to_l3_rsrp_mapping(mac_meas.rsrp_dbfs.value())});
     }
     if (aoa_report) {
-      pos_meas_result_ul_aoa aoa_result{.azimuth_aoa = degrees_to_f1ap_azimuth_aoa(*mac_meas.azimuth_aoa_deg)};
-      if (mac_meas.zenith_aoa_deg.has_value()) {
-        aoa_result.zenith_aoa = degrees_to_f1ap_zenith_aoa(*mac_meas.zenith_aoa_deg);
+      const du_cell_index_t                         cell_index  = mac_req.cells[trp_idx].cell_index;
+      const std::optional<lcs_to_gcs_translation_t> orientation = get_antenna_orientation(cell_index);
+      // The MAC gives a linear array measurement as an azimuth without a zenith. This azimuth is the broadside angle.
+      // The broadside angle gives the angle to the array axis exactly. The DU reports this angle when the cell
+      // configuration enables it and gives the array orientation.
+      if (orientation.has_value() and is_zenith_aoa_reported(cell_index) and not mac_meas.zenith_aoa_deg.has_value()) {
+        meas_res.results.push_back(make_linear_array_zoa_result(*mac_meas.azimuth_aoa_deg, *orientation));
+      } else {
+        meas_res.results.push_back(make_ul_aoa_result(mac_meas, orientation));
       }
-      meas_res.results.push_back(aoa_result);
     }
     meas_res.sl_rx = mac_resp.sl_rx;
 
@@ -174,6 +208,20 @@ du_positioning_meas_response positioning_measurement_procedure::prepare_f1ap_res
   }
 
   return resp;
+}
+
+std::optional<lcs_to_gcs_translation_t>
+positioning_measurement_procedure::get_antenna_orientation(du_cell_index_t cell_index) const
+{
+  if (cell_index >= du_cells.nof_cells()) {
+    return std::nullopt;
+  }
+  return du_cells.get_cell_cfg(cell_index).trp_antenna_orientation;
+}
+
+bool positioning_measurement_procedure::is_zenith_aoa_reported(du_cell_index_t cell_index) const
+{
+  return cell_index < du_cells.nof_cells() and du_cells.get_cell_cfg(cell_index).trp_report_zenith_aoa;
 }
 
 bool srs_config_matches(const srs_config& ue_cfg, const srs_config& pos_cfg)

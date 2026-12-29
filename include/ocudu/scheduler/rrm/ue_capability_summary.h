@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -45,6 +46,8 @@ struct ue_capability_summary {
   static constexpr tx_scheme_codebook_subset default_pusch_tx_coherence = tx_scheme_codebook_subset::non_coherent;
   /// Default PUSCH maximum number of layers.
   static constexpr unsigned default_pusch_max_rank = 1;
+  /// Default PDSCH maximum number of layers.
+  static constexpr unsigned default_pdsch_max_rank = 1;
   /// Default SRS number of transmit ports.
   static constexpr unsigned default_nof_srs_tx_ports = 1;
   /// Default max number of DL/UL HARQ processes.
@@ -68,6 +71,11 @@ struct ue_capability_summary {
     tx_scheme_codebook_subset pusch_tx_coherence = default_pusch_tx_coherence;
     /// Maximum PUSCH number of layers.
     unsigned pusch_max_rank = default_pusch_max_rank;
+    /// \brief Maximum PDSCH number of layers.
+    ///
+    /// It is given by field \e maxNumberMIMO-LayersPDSCH in Information Element \e FeatureSetDownlinkPerCC. A UE that
+    /// does not report the field supports a single layer (see TS 38.306).
+    unsigned pdsch_max_rank = default_pdsch_max_rank;
     /// Maximum number of ports that can be simultaneously used for transmiting Sounding Reference Signals.
     uint8_t nof_srs_tx_ports = default_nof_srs_tx_ports;
     /// Maximum number of DL HARQ processes.
@@ -93,6 +101,14 @@ struct ue_capability_summary {
     ///
     /// It is given by field \e pucch-Repetition-F0-2-r17 in Information Element \e BandNR.
     bool pucch_repeat_f0_2_r17_supported = false;
+    /// \brief Whether the UE supports RACH-less handover with a dynamic grant for the first PUSCH.
+    ///
+    /// It is given by field \e rach-LessHandoverDG-r18 in Information Element \e BandNR.
+    bool rach_less_ho_dg_supported = false;
+    /// \brief Whether the UE supports RACH-less handover with a configured grant for the first PUSCH.
+    ///
+    /// It is given by field \e rach-LessHandoverCG-r18 in Information Element \e BandNR.
+    bool rach_less_ho_cg_supported = false;
     /// Type-II codebook parameters. It is empty if the UE does not support the Type-II codebook for CSI reporting.
     std::optional<type2_codebook_params> type2_codebook;
 
@@ -101,7 +117,7 @@ struct ue_capability_summary {
     {
       return (pusch_qam256_supported == other.pusch_qam256_supported) &&
              (pusch_tx_coherence == other.pusch_tx_coherence) && (pusch_max_rank == other.pusch_max_rank) &&
-             (nof_srs_tx_ports == other.nof_srs_tx_ports) &&
+             (pdsch_max_rank == other.pdsch_max_rank) && (nof_srs_tx_ports == other.nof_srs_tx_ports) &&
              (max_dl_harq_process_num == other.max_dl_harq_process_num) &&
              (max_ul_harq_process_num == other.max_ul_harq_process_num) &&
              (ul_pre_compensation_supported == other.ul_pre_compensation_supported) &&
@@ -110,7 +126,8 @@ struct ue_capability_summary {
              (max_pdsch_tdra_rep_number == other.max_pdsch_tdra_rep_number) &&
              (pusch_rep_type_a_avail_slot_supported == other.pusch_rep_type_a_avail_slot_supported) &&
              (pucch_repeat_f0_2_r17_supported == other.pucch_repeat_f0_2_r17_supported) &&
-             (type2_codebook == other.type2_codebook);
+             (rach_less_ho_dg_supported == other.rach_less_ho_dg_supported) &&
+             (rach_less_ho_cg_supported == other.rach_less_ho_cg_supported) && (type2_codebook == other.type2_codebook);
     }
   };
 
@@ -133,6 +150,8 @@ struct ue_capability_summary {
   bool short_drx_cycle_supported = false;
   /// Set to true if UE supports \c interleavingVRB-ToPRB-PDSCH, as per TS 38.306, Section 4.2.7.10.
   bool pdsch_interleaving_vrb_to_prb_supported = false;
+  /// Set to true if UE supports \c dynamicSwitchRA-Type0-1-PDSCH, as per TS 38.306, Section 4.2.7.10.
+  bool pdsch_dyn_switch_ra_type0_1_supported = false;
   /// Set to true if UE supports NTN features.
   bool ntn_supported = false;
   /// Indicates whether the UE supports disabled HARQ feedback for downlink transmission.
@@ -152,24 +171,37 @@ struct ue_capability_summary {
   ///
   /// It is given by field \e slotBasedDynamicPUCCH-Rep-r17 in Information Element \e Phy-ParametersCommon.
   bool slot_based_dyn_pucch_rep_r17_supported = false;
+  /// \brief Whether the UE supports RACH-less handover between cells on different carriers.
+  ///
+  /// It is given by field \e rach-LessHandoverInterFreq-r18 in Information Element \e MeasAndMobParametersCommon.
+  bool rach_less_ho_inter_freq_supported = false;
+
+  /// RedCap capability indication, as per TS 38.306, Section 4.2.21.2.
+  bool is_redcap = false;
+  /// RedCap 18-bit RLC AM SN support, as per TS 38.306, Section 4.2.21.4.
+  bool redcap_rlc_am_long_sn_supported = false;
 
   /// Equality operator.
   bool operator==(const ue_capability_summary& other) const
   {
-    return (pdsch_qam256_supported == other.pdsch_qam256_supported) &&
+    return (is_redcap == other.is_redcap) &&
+           (redcap_rlc_am_long_sn_supported == other.redcap_rlc_am_long_sn_supported) &&
+           (pdsch_qam256_supported == other.pdsch_qam256_supported) &&
            (pdsch_qam64lowse_supported == other.pdsch_qam64lowse_supported) &&
            (pusch_qam64lowse_supported == other.pusch_qam64lowse_supported) &&
            (pusch_rep_type_a_supported == other.pusch_rep_type_a_supported) && (bands == other.bands) &&
            (long_drx_cycle_supported == other.long_drx_cycle_supported) &&
            (short_drx_cycle_supported == other.short_drx_cycle_supported) &&
            (pdsch_interleaving_vrb_to_prb_supported == other.pdsch_interleaving_vrb_to_prb_supported) &&
+           (pdsch_dyn_switch_ra_type0_1_supported == other.pdsch_dyn_switch_ra_type0_1_supported) &&
            (ntn_supported == other.ntn_supported) &&
            (disabled_dl_harq_feedback_supported == other.disabled_dl_harq_feedback_supported) &&
            (ul_harq_mode_b_supported == other.ul_harq_mode_b_supported) &&
            (sr_triggered_by_ta_report_supported == other.sr_triggered_by_ta_report_supported) &&
            (supported_meas_gaps == other.supported_meas_gaps) &&
            (pucch_repeat_f1_3_4_supported == other.pucch_repeat_f1_3_4_supported) &&
-           (slot_based_dyn_pucch_rep_r17_supported == other.slot_based_dyn_pucch_rep_r17_supported);
+           (slot_based_dyn_pucch_rep_r17_supported == other.slot_based_dyn_pucch_rep_r17_supported) &&
+           (rach_less_ho_inter_freq_supported == other.rach_less_ho_inter_freq_supported);
   }
 };
 

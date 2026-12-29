@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,18 +26,16 @@ struct positioning_measurement_request;
 class srs_allocator_impl : public srs_allocator
 {
 public:
-  explicit srs_allocator_impl(const cell_configuration& cell_cfg_, std::optional<srs_periodicity> prohibit_window);
+  explicit srs_allocator_impl(const cell_configuration& cell_cfg_);
 
   void slot_indication(slot_point slot_tx) override;
 
   aperiodic_srs_alloc_info allocate_aperiodic_srs(cell_resource_allocator&     res_alloc,
                                                   slot_point                   last_srs_slot,
-                                                  const ue_cell_configuration& ue_cfg) override;
+                                                  const ue_cell_configuration& ue_cfg,
+                                                  unsigned                     ntn_koffset) override;
 
 private:
-  static constexpr size_t RES_MANAGER_RING_BUFFER_SIZE = get_allocator_ring_size_gt_min(
-      SCHEDULER_MAX_K0 + srs_constants::MAX_SRS_SLOT_OFFSET + NTN_CELL_SPECIFIC_KOFFSET_MAX);
-
   // Checks if the SRS resource with cell ID \ref cell_res_id is currently used at slot \ref srs_slot. If not, it sets
   // the SRS resource as used (which means it can be allocated for the UE for which this function was called).
   // It returns "true" if the UE is allocated the SRS resource with cell ID \ref cell_res_id; "false" otherwise.

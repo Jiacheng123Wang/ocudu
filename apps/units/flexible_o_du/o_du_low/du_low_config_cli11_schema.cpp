@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "apps/helpers/metrics/metrics_config_cli11_schema.h"
 #include "du_low_config.h"
 #include "ocudu/adt/expected.h"
+#include "ocudu/cuda/support/cuda_device.h"
 #include "ocudu/support/cli11_utils.h"
 #include "ocudu/support/string_parsing_utils.h"
 
@@ -60,6 +62,24 @@ static void configure_cli11_log_args(CLI::App& app, du_low_unit_logger_config& l
                  log_params.phy_rx_symbol_printer.triggers.pusch_threshold_iter,
                  "Minimum number of PUSCH decoder iterations to dump the uplink resource grid IQ symbols. Only works "
                  "if \"phy_rx_symbols_filename\" is set.")
+      ->capture_default_str();
+  app.add_option("--phy_rx_symbols_pucch_on_ko",
+                 log_params.phy_rx_symbol_printer.triggers.pucch_on_ko,
+                 "Set to true to dump the uplink resource grid IQ symbols when a PUCCH carrying HARQ-ACK or CSI is not "
+                 "received successfully (SR-only occasions are ignored). Only works if \"phy_rx_symbols_filename\" is "
+                 "set.")
+      ->capture_default_str();
+  app.add_option(
+         "--phy_rx_symbols_pucch_threshold_sinr_dB",
+         log_params.phy_rx_symbol_printer.triggers.pucch_threshold_sinr_dB,
+         "Set to a SINR threshold in dB to dump the uplink resource grid IQ symbols when a successfully received PUCCH "
+         "has a SINR below this value. Only works if \"phy_rx_symbols_filename\" is set.")
+      ->capture_default_str();
+  app.add_option(
+         "--phy_rx_symbols_srs_threshold_rsrp_dB",
+         log_params.phy_rx_symbol_printer.triggers.srs_threshold_rsrp_dB,
+         "Set to a RSRP threshold in dB to dump the IQ symbols when the SRS RSRP is above this value. Only works if "
+         "\"phy_rx_symbols_filename\" is set.")
       ->capture_default_str();
 
   add_option(app,
@@ -128,7 +148,7 @@ static void configure_cli11_upper_phy_threads_args(CLI::App& app, du_low_unit_ex
              config.pdsch_cb_batch_length,
              "PDSCH flexible processor codeblock-batch size.\n"
              "Set it to 'auto' to adapt the batch length to the number of threads dedicated to downlink processing,\n"
-             "set it to 'synchronous' to disable batch-splitting and ensure that TB processing remains within the \n"
+             "set it to 'synchronous' to disable batch-splitting and ensure that TB processing remains within the\n"
              "calling thread without parallelization.")
       ->capture_default_str()
       ->transform(pdsch_cb_batch_length_transform);
@@ -144,10 +164,12 @@ static void configure_cli11_upper_phy_threads_args(CLI::App& app, du_low_unit_ex
              "--max_pusch_and_srs_concurrency",
              config.max_pusch_and_srs_concurrency,
              "Maximum PUSCH and SRS processing concurrency for all cells.\n"
-             "Limits the maximum number of threads that can concurrently process Physical Uplink Shared Channel \n"
+             "Limits the maximum number of threads that can concurrently process Physical Uplink Shared Channel\n"
              "(PUSCH) and Sounding Reference Signals (SRS). Set it to 'unlimited' for no limitation, or 'auto' to\n"
-             "automatically derive it from the cell bandwidth, number of cells and maximum number of layers. If\n"
-             "hardware acceleration is enabled, this parameter is set to the number of the accelerator queues.")
+             "automatically derive it from the cell bandwidth, number of cells and maximum number of layers. The\n"
+             "'auto' value does not depend on the number of main pool threads. If PUSCH and SRS processing does not\n"
+             "use all of the main pool threads, set a higher value or 'unlimited'. If hardware acceleration is\n"
+             "enabled this parameter is set to the number of the accelerator queues.\n")
       ->capture_default_str()
       ->transform(concurrency_transform);
   add_option(app,
@@ -240,6 +262,13 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
       return {};
     }
     return "Invalid PUSCH DFT processor type. Accepted values [auto,cpu,metal,gpu]";
+  };
+  auto fft_type_check = [](const std::string& value) -> std::string {
+    if ((value == "auto") || (value == "hwy") || (value.rfind("hwy:", 0) == 0) || (value == "fftw") ||
+        (value == "fftw_fast") || (value == "fftw_slow") || (value == "fftz") || (value == "generic")) {
+      return {};
+    }
+    return "Invalid FFT type. Accepted values [auto,hwy,hwy:<arch>,fftw,fftw_fast,fftw_slow,fftz,generic]";
   };
 
   add_option(app,
@@ -367,12 +396,12 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
   add_option(app,
              "--pusch_dec_enable_early_stop",
              expert_phy_params.pusch_decoder_early_stop,
-             "Enables PUSCH LDPC decoder early stop")
+             "Enable PUSCH LDPC decoder early stop")
       ->capture_default_str();
   add_option(app,
              "--pusch_decoder_force_decoding",
              expert_phy_params.pusch_decoder_force_decoding,
-             "Forces PUSCH LDPC decoder to decode always")
+             "Force the PUSCH LDPC decoder to always decode")
       ->capture_default_str();
   add_option(app,
              "--pusch_sinr_calc_method",
@@ -463,8 +492,7 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              "PUSCH channel equalizer algorithm: zf and mmse.")
       ->capture_default_str()
       ->check(pusch_channel_equalizer_algorithm_method_check);
-  add_option(app, "--doa_enabled", expert_phy_params.doa_enabled, "Set to true to enable DOA features (default false).")
-      ->capture_default_str();
+  add_option(app, "--doa_enabled", expert_phy_params.doa_enabled, "Enable DOA features.")->capture_default_str();
   add_option(app,
              "--doa_antenna_distance_over_wavelength",
              expert_phy_params.doa_antenna_distance_over_wavelength,
@@ -475,8 +503,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
   add_option(app,
              "--doa_cross_polarized",
              expert_phy_params.doa_cross_polarized,
-             "Cross-polarization flag: set to true if the array elements consist of two collocated antennas with "
-             "orthogonal polarizations. Only meaningful if doa_enable is set to true.")
+             "Set to true if the array elements consist of two collocated antennas with orthogonal polarizations. Only "
+             "meaningful if doa_enabled is set to true.")
       ->capture_default_str();
   add_option(app,
              "--pusch_channel_equalizer_backend",
@@ -510,13 +538,19 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
   add_option(app,
              "--enable_phy_tap",
              expert_phy_params.enable_phy_tap,
-             "Enables or disables the PHY tap plugin if it is present while building the application.")
+             "Enable the PHY tap plugin, if the application was built with it.")
       ->capture_default_str();
   add_option(app,
              "--phy_tap_arguments",
              expert_phy_params.phy_tap_arguments,
              "PHY tap plugin argument string passed during construction.")
       ->capture_default_str();
+  add_option(app,
+             "--dft_factory",
+             expert_phy_params.dft_processor_type,
+             "FFT implementation type: auto, hwy, hwy:<arch>, fftw, fftw_fast, fftw_slow, fftz and generic.")
+      ->capture_default_str()
+      ->check(fft_type_check);
 }
 
 #ifdef DPDK_FOUND
@@ -630,6 +664,34 @@ static void manage_hal_optional(CLI::App& app, du_low_unit_config& parsed_cfg)
 }
 #endif
 
+static void configure_cli11_cuda_args(CLI::App& app, std::optional<du_low_unit_cuda_config>& config)
+{
+  config.emplace();
+
+  auto prach_acceleration_mode_check = [](const std::string& value) -> std::string {
+    if ((value == "auto") || (value == "enabled") || (value == "disabled")) {
+      return {};
+    }
+    return "Invalid PRACH acceleration mode. Accepted values [auto,enabled,disabled]";
+  };
+
+  add_option(app,
+             "--prach_acceleration_mode",
+             config->prach_acceleration_mode,
+             "PRACH detection acceleration mode: auto, enabled or disabled")
+      ->capture_default_str()
+      ->check(prach_acceleration_mode_check);
+}
+
+static void manage_cuda_optional(CLI::App& app, du_low_unit_config& parsed_cfg)
+{
+  // Clean the CUDA optional, so that it holds a value only where the configuration carries the
+  // section. The section is registered in every build, so this runs in every build as well.
+  if (app.get_subcommand("cuda")->count_all() == 0) {
+    parsed_cfg.cuda_cfg.reset();
+  }
+}
+
 static void configure_cli11_metrics_args(CLI::App& app, du_low_unit_metrics_config& metrics_params)
 {
   CLI::App* layers_subcmd = add_subcommand(app, "layers", "Layer basis metrics configuration")->configurable();
@@ -675,6 +737,18 @@ void ocudu::configure_cli11_with_du_low_config_schema(CLI::App& app, du_low_unit
   CLI::App* expert_subcmd = add_subcommand(app, "expert_execution", "Expert execution configuration")->configurable();
   configure_cli11_expert_execution_args(*expert_subcmd, parsed_cfg.expert_execution_cfg);
 
+  // CUDA section. It is present whether or not the host can run CUDA, so a configuration written
+  // for a GPU host is still accepted here and the validation names what is missing. The description
+  // of the section carries the device, or the reason there is none.
+  expected<cuda::cuda_device_description, std::string> cuda_device = cuda::get_cuda_device();
+  CLI::App*                                            cuda_subcmd =
+      add_subcommand(app,
+                     "cuda",
+                     fmt::format("CUDA configuration ({})",
+                                 cuda_device.has_value() ? cuda_device.value().name : cuda_device.error()))
+          ->configurable();
+  configure_cli11_cuda_args(*cuda_subcmd, parsed_cfg.cuda_cfg);
+
 #ifdef DPDK_FOUND
   // HAL section.
   CLI::App* hal_subcmd = add_subcommand(app, "hal", "HAL configuration")->configurable();
@@ -713,6 +787,8 @@ void ocudu::autoderive_du_low_parameters_after_parsing(CLI::App& app, du_low_uni
   if (expert_cmd->count_all() == 0 || expert_cmd->count("--max_request_headroom_slots") == 0) {
     parsed_cfg.expert_phy_cfg.nof_slots_request_headroom = parsed_cfg.expert_phy_cfg.max_processing_delay_slots;
   }
+
+  manage_cuda_optional(app, parsed_cfg);
 
 #ifdef DPDK_FOUND
   manage_hal_optional(app, parsed_cfg);

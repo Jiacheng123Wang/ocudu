@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 /// \file
-/// \brief  Logical Channel Group and UL Buffer Size format definition and levels according to 3GPP TS38.321
+/// \brief  Logical Channel Group and UL Buffer Size format definition and levels according to 3GPP TS 38.321
 /// version 15.3.0
 
 #pragma once

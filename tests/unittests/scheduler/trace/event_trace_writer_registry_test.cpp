@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "fbs/cell_event_generated.h"
+#include "lib/scheduler/logging/cell_event_tracer.h"
 #include "lib/scheduler/trace/event_trace_writer_registry.h"
 #include "trace_test_utils.h"
 #include "ocudu/scheduler/config/bwp_configuration.h"
 #include "ocudu/scheduler/result/sched_result.h"
 #include "ocudu/support/executors/manual_task_worker.h"
+#include "ocudu/support/executors/task_worker.h"
 #include "ocudu/support/timers.h"
 #include <gtest/gtest.h>
+#include <thread>
 
 using namespace ocudu;
 using namespace schedtrace;
@@ -71,6 +75,39 @@ protected:
   event_trace_writer_registry registry{flush_period, timers, worker, [this](du_cell_index_t cell_idx) {
                                          return std::make_unique<mock_event_writer>(cell_idx, written_events);
                                        }};
+
+  void TearDown() override
+  {
+    // Process the STOP events of the tracers destroyed in the test body.
+    for (unsigned i = 0; i != flush_period.count(); ++i) {
+      timers.tick();
+    }
+    worker.run_pending_tasks();
+    stop_registry();
+  }
+
+  /// Creates a cell tracer and runs the strand task that starts its periodic flush.
+  std::unique_ptr<cell_event_tracer> create_tracer(const cell_configuration& cell_cfg)
+  {
+    auto tracer = registry.create_cell_tracer(cell_cfg);
+    worker.run_pending_tasks();
+    return tracer;
+  }
+
+  void stop_registry()
+  {
+    // The stop blocks until the cell strands run, so it is called from another thread while this one runs the worker.
+    std::atomic<bool> stopped{false};
+    std::thread       stopper([this, &stopped]() {
+      registry.stop();
+      stopped = true;
+    });
+    while (not stopped) {
+      worker.run_pending_tasks();
+      std::this_thread::yield();
+    }
+    stopper.join();
+  }
 };
 
 TEST_F(event_trace_writer_registry_test, when_no_cells_are_created_then_no_events_are_pushed)
@@ -86,7 +123,7 @@ TEST_F(event_trace_writer_registry_test, when_no_cells_are_created_then_no_event
 TEST_F(event_trace_writer_registry_test, when_cell_is_created_and_slot_pushed_then_event_is_flushed_on_timer_tick)
 {
   const auto& cell_cfg = make_test_cell_cfg(to_du_cell_index(0));
-  auto        tracer   = registry.create_cell_tracer(cell_cfg);
+  auto        tracer   = create_tracer(cell_cfg);
 
   sched_result result;
   result.success = true;
@@ -110,8 +147,8 @@ TEST_F(event_trace_writer_registry_test, when_cell_is_created_and_slot_pushed_th
 
 TEST_F(event_trace_writer_registry_test, when_multiple_cells_are_created_then_each_gets_its_own_events)
 {
-  auto tracer0 = registry.create_cell_tracer(make_test_cell_cfg(to_du_cell_index(0)));
-  auto tracer1 = registry.create_cell_tracer(make_test_cell_cfg(to_du_cell_index(1)));
+  auto tracer0 = create_tracer(make_test_cell_cfg(to_du_cell_index(0)));
+  auto tracer1 = create_tracer(make_test_cell_cfg(to_du_cell_index(1)));
 
   sched_result result;
   result.success = true;
@@ -132,7 +169,7 @@ TEST_F(event_trace_writer_registry_test, when_multiple_cells_are_created_then_ea
 TEST_F(event_trace_writer_registry_test, when_tracer_is_destroyed_then_stop_event_is_flushed_and_channel_is_freed)
 {
   {
-    auto tracer = registry.create_cell_tracer(make_test_cell_cfg(to_du_cell_index(0)));
+    auto tracer = create_tracer(make_test_cell_cfg(to_du_cell_index(0)));
     // Tracer goes out of scope, pushing a STOP event to the queue.
   }
 
@@ -147,13 +184,69 @@ TEST_F(event_trace_writer_registry_test, when_tracer_is_destroyed_then_stop_even
   ASSERT_EQ(written_events.event(to_du_cell_index(0), last).value_type(), fbs::CellEventValue::CellStopEvent);
 
   // After channel destruction, the same cell index can be reused.
-  ASSERT_NO_FATAL_FAILURE(registry.create_cell_tracer(make_test_cell_cfg(to_du_cell_index(0))));
+  ASSERT_NO_FATAL_FAILURE(create_tracer(make_test_cell_cfg(to_du_cell_index(0))));
+}
+
+TEST_F(event_trace_writer_registry_test, when_cell_is_recreated_after_stop_then_new_tracer_flushes_events)
+{
+  const auto& cell_cfg = make_test_cell_cfg(to_du_cell_index(0));
+  create_tracer(cell_cfg).reset();
+  for (unsigned i = 0; i != flush_period.count(); ++i) {
+    timers.tick();
+  }
+  worker.run_pending_tasks();
+  const size_t nof_events_before = written_events.cell_events[0].size();
+
+  // Recreate the tracer for the same cell index.
+  auto         tracer = create_tracer(cell_cfg);
+  sched_result result;
+  result.success = true;
+  tracer->on_scheduler_result(slot_point{0, 3}, result, std::chrono::microseconds(0));
+  for (unsigned i = 0; i != flush_period.count(); ++i) {
+    timers.tick();
+  }
+  worker.run_pending_tasks();
+
+  // START and slot events of the new tracer are flushed.
+  ASSERT_EQ(written_events.cell_events[0].size(), nof_events_before + 2);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), nof_events_before).value_type(),
+            fbs::CellEventValue::CellStartEvent);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), nof_events_before + 1).value_as_CellSlotEvent()->slot_tx(),
+            slot_point(0, 3).count());
+}
+
+TEST_F(event_trace_writer_registry_test, when_cell_is_recreated_before_its_stop_is_flushed_then_both_runs_are_flushed)
+{
+  const auto&  cell_cfg = make_test_cell_cfg(to_du_cell_index(0));
+  sched_result result;
+  result.success = true;
+
+  auto tracer = create_tracer(cell_cfg);
+  tracer->on_scheduler_result(slot_point{0, 1}, result, std::chrono::microseconds(0));
+  tracer.reset();
+  worker.run_pending_tasks();
+
+  // Recreate the tracer before the STOP event of the previous one is flushed.
+  tracer = create_tracer(cell_cfg);
+  tracer->on_scheduler_result(slot_point{0, 2}, result, std::chrono::microseconds(0));
+  for (unsigned i = 0; i != flush_period.count(); ++i) {
+    timers.tick();
+  }
+  worker.run_pending_tasks();
+
+  // START, slot and STOP events of the first run, followed by the START and slot events of the second run.
+  ASSERT_EQ(written_events.cell_events[0].size(), 5U);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 0).value_type(), fbs::CellEventValue::CellStartEvent);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 1).value_as_CellSlotEvent()->slot_tx(), slot_point(0, 1).count());
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 2).value_type(), fbs::CellEventValue::CellStopEvent);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 3).value_type(), fbs::CellEventValue::CellStartEvent);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 4).value_as_CellSlotEvent()->slot_tx(), slot_point(0, 2).count());
 }
 
 TEST_F(event_trace_writer_registry_test, when_multiple_slots_are_pushed_then_all_are_flushed_in_one_period)
 {
   const auto& cell_cfg = make_test_cell_cfg(to_du_cell_index(0));
-  auto        tracer   = registry.create_cell_tracer(cell_cfg);
+  auto        tracer   = create_tracer(cell_cfg);
 
   sched_result result;
   result.success = true;
@@ -175,4 +268,46 @@ TEST_F(event_trace_writer_registry_test, when_multiple_slots_are_pushed_then_all
     ASSERT_EQ(written_events.event(to_du_cell_index(0), 1 + slot).value_as_CellSlotEvent()->slot_tx(),
               slot_point(0, slot).count());
   }
+}
+
+TEST(event_trace_writer_registry_stop_test,
+     when_registry_is_stopped_then_pending_events_are_flushed_before_flush_period)
+{
+  static constexpr std::chrono::milliseconds long_flush_period{60000};
+
+  event_aggregator  written_events;
+  timer_manager     timers{8};
+  task_worker       worker{"trace_worker", 64};
+  auto              worker_exec = make_task_executor(worker);
+  std::atomic<bool> stop_ticking{false};
+  std::thread       ticker([&timers, &stop_ticking]() {
+    while (not stop_ticking.load(std::memory_order_relaxed)) {
+      timers.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+  });
+
+  {
+    event_trace_writer_registry registry{
+        long_flush_period, timers, worker_exec, [&written_events](du_cell_index_t idx) {
+          return std::make_unique<mock_event_writer>(idx, written_events);
+        }};
+    auto         tracer = registry.create_cell_tracer(make_test_cell_cfg(to_du_cell_index(0)));
+    sched_result result;
+    result.success = true;
+    tracer->on_scheduler_result(slot_point{0, 7}, result, std::chrono::microseconds(0));
+    tracer.reset();
+
+    registry.stop();
+  }
+
+  stop_ticking = true;
+  ticker.join();
+  worker.stop();
+
+  // START, slot and STOP events are flushed.
+  ASSERT_EQ(written_events.cell_events[0].size(), 3U);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 0).value_type(), fbs::CellEventValue::CellStartEvent);
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 1).value_as_CellSlotEvent()->slot_tx(), slot_point(0, 7).count());
+  ASSERT_EQ(written_events.event(to_du_cell_index(0), 2).value_type(), fbs::CellEventValue::CellStopEvent);
 }

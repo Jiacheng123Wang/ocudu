@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "xnap_source_handover_preparation_procedure.h"
 #include "../xnap_asn1_converters.h"
+#include "../xnap_asn1_utils.h"
 #include "ocudu/adt/byte_buffer.h"
 #include "ocudu/asn1/xnap/common.h"
 #include "ocudu/asn1/xnap/xnap_ies.h"
@@ -36,10 +38,16 @@ xnap_source_handover_preparation_procedure::xnap_source_handover_preparation_pro
 {
 }
 
+/// Runs source handover preparation or fails immediately if XNAP shutdown has begun.
 void xnap_source_handover_preparation_procedure::operator()(
     coro_context<async_task<xnap_handover_preparation_response>>& ctx)
 {
   CORO_BEGIN(ctx);
+
+  if (ue_ctxt_list.is_stopping()) {
+    discard_cho_cell_prep();
+    CORO_EARLY_RETURN(xnap_handover_preparation_response{false});
+  }
 
   logger.log_info("\"{}\" started...", name());
 
@@ -67,6 +75,11 @@ void xnap_source_handover_preparation_procedure::operator()(
     CORO_EARLY_RETURN(xnap_handover_preparation_response{false});
   }
 
+  if (!request.is_conditional_handover) {
+    // Notify the CU-CP about the transmission of a Handover Request.
+    cu_cp_notifier.on_transmission_of_handover_request();
+  }
+
   CORO_AWAIT(transaction_sink);
 
   if (!transaction_sink.successful()) {
@@ -86,27 +99,47 @@ void xnap_source_handover_preparation_procedure::operator()(
     }
 
     if (transaction_sink.failed()) {
-      logger.log_warning("\"{}\" failed. Cause: Received Handover Preparation Failure", name());
+      logger.log_warning("\"{}\" failed. Cause: Received Handover Preparation Failure ({})",
+                         name(),
+                         asn1_utils::get_cause_str(transaction_sink.failure()->cause));
       discard_cho_cell_prep();
       CORO_EARLY_RETURN(xnap_handover_preparation_response{false});
     }
 
     // Neither a HandoverPreparationFailure nor a timeout, e.g. the transaction was cancelled because XNAP is
     // stopping. The UE context is being torn down, so do not touch it here.
-    logger.log_warning("\"{}\" failed. Cause: Transaction cancelled", name());
+    logger.log_info("\"{}\" cancelled", name());
     CORO_EARLY_RETURN(xnap_handover_preparation_response{false});
   }
 
-  peer_xnap_ue_id = uint_to_peer_xnap_ue_id(transaction_sink.response()->target_ng_ra_nnode_ue_xn_ap_id);
+  peer_xnap_ue_id = uint_to_peer_xnap_ue_id(transaction_sink.response()->target_ng_ran_node_ue_xnap_id);
+
+  // Report the forwarding tunnels the target allocated, so that the source CU-UP can be pointed at them
+  // (TS 38.423 section 9.2.1.16).
+  for (const auto& asn1_admitted_item : transaction_sink.response()->pdu_session_res_admitted_list) {
+    if (not asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target_present) {
+      continue;
+    }
+    std::optional<cu_cp_data_forwarding_info_from_target_ng_ran_node> data_forwarding_info =
+        asn1_to_data_forwarding_info_from_target(
+            asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target);
+    if (not data_forwarding_info.has_value()) {
+      logger.log_warning("Ignoring data forwarding info of psi={}. Cause: Invalid forwarding tunnel",
+                         asn1_admitted_item.pdu_session_id);
+      continue;
+    }
+    response.data_forwarding_info_from_target.emplace(uint_to_pdu_session_id(asn1_admitted_item.pdu_session_id),
+                                                      std::move(data_forwarding_info.value()));
+  }
 
   if (!request.is_conditional_handover) {
     // Set Target XNAP UE ID.
     ue_ctxt_list.update_peer_xnap_ue_id(ue_ids.local_xnap_ue_id, peer_xnap_ue_id);
 
     // Immediate HO: forward RRC Handover Command to DU Processor.
-    // TODO: Report the data forwarding tunnels of the Data Forwarding Info From Target IE (TS 38.423 section 9.2.1.19).
     ho_command.ue_index      = request.ue_index;
-    ho_command.rrc_container = transaction_sink.response()->target2_source_ng_ra_nnode_transp_container.copy();
+    ho_command.rrc_container = transaction_sink.response()->target2_source_ng_ran_node_transp_container.copy();
+    ho_command.data_forwarding_info_from_target = std::move(response.data_forwarding_info_from_target);
     CORO_AWAIT_VALUE(rrc_reconfig_success, cu_cp_notifier.on_new_rrc_handover_command(std::move(ho_command)));
     if (!rrc_reconfig_success) {
       logger.log_warning("\"{}\" failed. Cause: Received invalid Handover Command", name());
@@ -116,9 +149,9 @@ void xnap_source_handover_preparation_procedure::operator()(
     // Forward procedure result to DU manager.
     response.success = true;
   } else {
-    // CHO: return the pre-packed RRC bytes and peer UE ID to the coordinator.
+    // CHO: return the pre-packed RRC bytes, the peer UE ID and the forwarding tunnels to the coordinator.
     // Execution is deferred until the UE satisfies the CHO conditions.
-    auto packed_rrc = transaction_sink.response()->target2_source_ng_ra_nnode_transp_container.copy();
+    auto packed_rrc = transaction_sink.response()->target2_source_ng_ran_node_transp_container.copy();
     if (packed_rrc.empty()) {
       logger.log_warning("\"{}\" failed. Cause: Empty RRC container in HandoverRequest Ack (CHO)", name());
       discard_cho_cell_prep();
@@ -155,7 +188,7 @@ bool xnap_source_handover_preparation_procedure::send_handover_request()
 
   // Fill XNAP UE ID.
   // This is sent from the source to the target, so the source UE ID is the local XNAP UE ID.
-  ho_request->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(ue_ids.local_xnap_ue_id);
+  ho_request->source_ng_ran_node_ue_xnap_id = to_underlying(ue_ids.local_xnap_ue_id);
 
   // Fill cause.
   ho_request->cause.set_radio_network() = cause_radio_network_layer_opts::ho_desirable_for_radio_reasons;
@@ -245,7 +278,7 @@ bool xnap_source_handover_preparation_procedure::send_handover_cancel()
   ho_cancel_s& ho_cancel = msg.pdu.init_msg().value.ho_cancel();
 
   // This is sent from the source to the target, so the source UE ID is the local XNAP UE ID.
-  ho_cancel->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(ue_ids.local_xnap_ue_id);
+  ho_cancel->source_ng_ran_node_ue_xnap_id = to_underlying(ue_ids.local_xnap_ue_id);
 
   ho_cancel->cause.set_radio_network() = cause_radio_network_layer_opts::txn_relo_cprep_expiry;
 
@@ -295,6 +328,47 @@ void xnap_source_handover_preparation_procedure::fill_asn1_pdu_session_res_list(
       qos_flow_setup_item.qos_flow_level_qos_params =
           qos_flow_level_qos_parameters_to_asn1(qos_flow.qos_flow_level_qos_params);
       asn1_pdu_session_item.qos_flows_to_be_setup_list.push_back(qos_flow_setup_item);
+    }
+
+    // Fill the Data Forwarding and Offloading Info from source NG-RAN node IE (TS 38.423 Section 9.2.1.17). The IE
+    // mandates a non-empty QoS Flows To Be Forwarded List, so it is only sent once a flow is proposed.
+    if (pdu_session_item.data_forwarding_info_from_source.has_value()) {
+      const cu_cp_data_forwarding_info_from_source& forwarding_info =
+          pdu_session_item.data_forwarding_info_from_source.value();
+      for (const auto& qos_flow_to_be_forwarded : forwarding_info.qos_flows_to_be_forwarded) {
+        if (not qos_flow_to_be_forwarded.dl_forwarding.value_or(false)) {
+          continue;
+        }
+        qos_f_lows_to_be_forwarded_item_s asn1_qos_flow_to_be_forwarded;
+        asn1_qos_flow_to_be_forwarded.qos_flow_id       = to_underlying(qos_flow_to_be_forwarded.qos_flow_id);
+        asn1_qos_flow_to_be_forwarded.dl_dataforwarding = dl_forwarding_opts::dl_forwarding_proposed;
+        // The UL Forwarding IE is mandatory and shall be ignored by the target.
+        asn1_qos_flow_to_be_forwarded.ul_dataforwarding = ul_forwarding_opts::ul_forwarding_proposed;
+        asn1_pdu_session_item.dataforwardinginfofrom_source.qos_flows_to_be_forwarded.push_back(
+            asn1_qos_flow_to_be_forwarded);
+        asn1_pdu_session_item.dataforwardinginfofrom_source_present = true;
+      }
+    }
+
+    if (asn1_pdu_session_item.dataforwardinginfofrom_source_present) {
+      for (const auto& drbs_to_qos_flows_map_item :
+           pdu_session_item.data_forwarding_info_from_source->drbs_to_qos_flows_map_list) {
+        drb_to_qos_flow_map_item_s asn1_drb_item;
+        asn1_drb_item.drb_id = to_underlying(drbs_to_qos_flows_map_item.drb_id);
+        for (const auto& assoc_qos_flow : drbs_to_qos_flows_map_item.associated_qos_flow_list) {
+          qos_flow_item_s asn1_qos_flow_item;
+          asn1_qos_flow_item.qfi = to_underlying(assoc_qos_flow.qos_flow_id);
+          if (assoc_qos_flow.qos_flow_map_ind.has_value()) {
+            asn1_qos_flow_item.qos_flow_map_ind_present = true;
+            asn1_qos_flow_item.qos_flow_map_ind =
+                assoc_qos_flow.qos_flow_map_ind.value() == cu_cp_qos_flow_map_indication::ul
+                    ? qos_flow_map_ind_opts::options::ul
+                    : qos_flow_map_ind_opts::options::dl;
+          }
+          asn1_drb_item.qos_flows_list.push_back(asn1_qos_flow_item);
+        }
+        asn1_pdu_session_item.dataforwardinginfofrom_source.source_drb_to_qos_flow_map.push_back(asn1_drb_item);
+      }
     }
 
     pdu_session_res_list.push_back(asn1_pdu_session_item);

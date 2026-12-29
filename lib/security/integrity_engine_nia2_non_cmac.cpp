@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -81,7 +82,7 @@ integrity_engine_nia2_non_cmac::compute_mac(security::sec_mac& mac, const byte_b
   msg[3] = count & 0xff;
   msg[4] = (bearer_id << 3) | (to_number(direction) << 2);
   std::fill(msg.begin() + 5, msg.begin() + 8, 0);
-  std::copy(v.begin(), v.end(), msg.begin() + 8);
+  copy(v.begin(), v.end(), msg.begin() + 8);
   std::fill(msg.begin() + len + 8, msg.end(), 0);
 
   // MAC-I generation
@@ -155,7 +156,6 @@ security_status integrity_engine_nia2_non_cmac::verify_integrity(byte_buffer& bu
   if (status != security_status::success) {
     return status;
   }
-  span m_exp{mac.data(), sec_mac_len};
 
   // Verify MAC-I.
   if (!std::equal(mac.begin(), mac.end(), m_rx.begin(), m_rx.end())) {
@@ -174,10 +174,12 @@ security_status integrity_engine_nia2_non_cmac::verify_integrity(byte_buffer& bu
       }
     }
     // Integrity failure.
+    security::sec_mac mac_rx;
+    copy(m_rx.begin(), m_rx.end(), mac_rx.begin());
     logger.warning("Integrity check failed. count={}", count);
     logger.warning("K_int: {}", k_128_int);
-    logger.warning("MAC-I received: {:x}", m_rx);
-    logger.warning("MAC-I expected: {}", m_exp);
+    logger.warning("MAC-I received: {}", mac_rx);
+    logger.warning("MAC-I expected: {}", mac);
     logger.warning(v.begin(), v.end(), "Message input:");
     return security_status::integrity_failure;
   }

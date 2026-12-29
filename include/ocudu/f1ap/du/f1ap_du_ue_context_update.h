@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,6 +61,9 @@ struct f1ap_ue_context_update_request {
   /// \brief If true, the gnb-DU shall generate a cell group configuration using full configuration. Otherwise, delta,
   /// should be used.
   bool full_config_required;
+  /// \brief If true, the gNB-DU shall include its cell group configuration of the UE in the response, as per
+  /// TS 38.473 section 8.3.4.2.
+  bool gnb_du_cfg_query = false;
   /// \brief measConfig selected by the CU-CP. If non-empty, the gnb-DU shall deduce which changes to measConfig need
   /// to be applied as per TS 38.473, 8.3.1.2.
   byte_buffer meas_cfg;
@@ -71,6 +75,9 @@ struct f1ap_ue_context_update_request {
   byte_buffer source_cell_group_cfg;
   /// Container with the UE-CapabilityRAT-ContainerList, as per TS 38.331.
   byte_buffer ue_cap_rat_list;
+  /// \brief Container with the LocationMeasurementInfo of the UE, as per TS 38.331. If non-empty, the gNB-DU configures
+  /// a measurement gap for the location measurements of the UE.
+  byte_buffer location_meas_info;
   /// Indiction that the CU-CP has received the RRC reconfiguration complete.
   bool rrc_recfg_complete_ind;
   /// \brief Optional CHO trigger. If set, this context update is part of a Conditional Handover procedure.
@@ -95,11 +102,14 @@ struct f1ap_ue_context_update_response {
   byte_buffer          cell_group_cfg;
   byte_buffer          meas_gap_cfg;
   bool                 full_config_present = false;
+  /// Set when the update failed after the UE configuration was partly applied. The gNB-DU then requests the UE release
+  /// with a UE Context Release Request (TS 38.473 section 8.3.2) once the failure is sent.
+  bool ue_release_required = false;
 };
 
 /// \brief Request Command for F1AP UE CONTEXT Release Request.
 struct f1ap_ue_context_release_request {
-  enum class cause_type { rlf_mac, rlf_rlc, other };
+  enum class cause_type : uint8_t { rlf_mac, rlf_rlc, ue_config_failure, other };
 
   du_ue_index_t ue_index;
   cause_type    cause;

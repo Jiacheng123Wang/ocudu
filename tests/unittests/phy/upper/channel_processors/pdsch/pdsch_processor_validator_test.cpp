@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,6 +18,9 @@ using namespace ocudu;
 
 namespace {
 
+// Resource grid size in PRB, smaller than MAX_NOF_PRBS.
+constexpr unsigned grid_nof_prb = 106;
+
 // Valid PDSCH configuration used as a base for the test cases.
 const pdsch_processor::pdu_t base_pdu = {.context          = std::nullopt,
                                          .slot             = {0, 19},
@@ -32,6 +36,7 @@ const pdsch_processor::pdu_t base_pdu = {.context          = std::nullopt,
                                          .scrambling_id    = 0,
                                          .n_scid           = false,
                                          .nof_cdm_groups_without_data = 1,
+                                         .dmrs_ports                  = {1},
                                          .freq_alloc                  = rb_allocation::make_type1(0, 52),
                                          .start_symbol_index          = 2,
                                          .nof_symbols                 = 12,
@@ -63,6 +68,13 @@ const std::vector<test_case_t> pdsch_processor_validator_test_data = {
      },
      fmt::format(R"(Invalid BWP configuration, i\.e\., \[0, {}\) for the given RB allocation, i\.e\., \[0, 52\)\.)",
                  MAX_NOF_PRBS + 1)},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.bwp_size_rb            = grid_nof_prb + 1;
+       return pdu;
+     },
+     fmt::format(R"(Invalid BWP configuration, i\.e\., \[0, {}\) for the given RB allocation, i\.e\., \[0, 52\)\.)",
+                 grid_nof_prb + 1)},
     {[] {
        pdsch_processor::pdu_t pdu = base_pdu;
        pdu.dmrs_symbol_mask       = {true};
@@ -114,10 +126,60 @@ const std::vector<test_case_t> pdsch_processor_validator_test_data = {
      R"(The number of CDM groups without data \(i\.e\., 3\) must not exceed the maximum supported by the DM-RS type \(i\.e\., 2\)\.)"},
     {[] {
        pdsch_processor::pdu_t pdu = base_pdu;
-       pdu.freq_alloc             = rb_allocation::make_type0({1, 0, 1, 0, 1, 0});
+       pdu.dmrs_ports             = {1, 1};
        return pdu;
      },
-     R"(Only contiguous VRB mask allocation is currently supported\.)"},
+     R"(The number of DM-RS ports \(i\.e\., 2\) must be equal to the number of layers \(i\.e\., 1\)\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.codewords.push_back(pdu.codewords.front());
+       return pdu;
+     },
+     R"(The number of codewords \(i\.e\., 2\) does not correspond to the number of layers \(i\.e\., 1\)\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.dmrs_ports             = dmrs_port_mask(DMRS_MAX_NPORTS);
+       pdu.dmrs_ports.set(8);
+       return pdu;
+     },
+     R"(The DM-RS ports \(i\.e\., 000100000000\) exceed the maximum number of ports for DM-RS Type1 \(i\.e\., 8\)\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.precoding_and_beamforming =
+           precoding_beamforming_configuration::make_wideband(precoding_weight_matrix({cf_t()}, 1, 1));
+       return pdu;
+     },
+     R"(The precoding weights of codeword 0 are zero for all beams and PRGs\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu    = base_pdu;
+       pdu.precoding_and_beamforming = precoding_beamforming_configuration::make_wideband(
+           precoding_weight_matrix({cf_t(1.0F, 0.0F), cf_t(1.0F, 0.0F)}, 1, 2), {to_beam_id(0), to_beam_id(0)});
+       return pdu;
+     },
+     R"(The beam 0 is repeated in PRG 0\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.dmrs_ports             = dmrs_port_mask(DMRS_MAX_NPORTS);
+       pdu.dmrs_ports.set(2);
+       return pdu;
+     },
+     R"(The DM-RS ports \(i\.e\., 000000000100\) belong to CDM groups that carry data \(number of CDM groups without data is 1\)\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.dmrs_ports             = dmrs_port_mask(DMRS_MAX_NPORTS);
+       pdu.dmrs_ports.set(4);
+       return pdu;
+     },
+     R"(The DM-RS ports \(i\.e\., 000000010000\) require double-symbol DM-RS, but the DM-RS symbol mask \(i\.e\., \{2, 7, 11\}\) is not composed of adjacent symbol pairs\.)"},
+    {[] {
+       pdsch_processor::pdu_t pdu      = base_pdu;
+       pdu.nof_cdm_groups_without_data = 2;
+       pdu.dmrs_ports                  = dmrs_port_mask(DMRS_MAX_NPORTS);
+       pdu.dmrs_ports.set(2);
+       pdu.ptrs = {ptrs_frequency_density::two, ptrs_time_density::one, ptrs_re_offset::offset00, 0};
+       return pdu;
+     },
+     R"(PT-RS is only supported if the DM-RS port mask \(i\.e\., 000000000100\) includes port index 0\.)"},
     {[] {
        pdsch_processor::pdu_t pdu = base_pdu;
        pdu.tbs_lbrm               = units::bytes(0);
@@ -165,6 +227,24 @@ const std::vector<test_case_t> pdsch_processor_validator_test_data = {
        return pdu;
      },
      R"(Reserved REs collide with DM-RS\.)"},
+    {[] {
+       // A single OFDM symbol carrying DM-RS on both CDM groups leaves no resource element for data.
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.dmrs_symbol_mask       = bounded_bitset<MAX_NSYMB_PER_SLOT>(MAX_NSYMB_PER_SLOT);
+       pdu.dmrs_symbol_mask.set(2);
+       pdu.start_symbol_index          = 2;
+       pdu.nof_symbols                 = 1;
+       pdu.nof_cdm_groups_without_data = 2;
+       return pdu;
+     },
+     R"(The PDSCH allocation has no data resource elements\.)"},
+    {[] {
+       // An empty frequency allocation leaves no resource block for the transmission.
+       pdsch_processor::pdu_t pdu = base_pdu;
+       pdu.freq_alloc             = rb_allocation::make_type1(0, 0);
+       return pdu;
+     },
+     R"(The PDSCH allocation has no resource blocks\.)"},
 };
 
 class pdschProcessorFixture : public ::testing::TestWithParam<test_case_t>
@@ -265,7 +345,7 @@ TEST_P(pdschProcessorFixture, pdschProcessorValidatorDeathTest)
   const test_case_t& param = GetParam();
 
   // Make sure the configuration is invalid.
-  error_type<std::string> validator_out = pdu_validator->is_valid(param.get_pdu());
+  error_type<std::string> validator_out = pdu_validator->is_valid(param.get_pdu(), grid_nof_prb);
   ASSERT_FALSE(validator_out.has_value()) << "Validation should fail.";
   ASSERT_TRUE(std::regex_match(validator_out.error(), std::regex(param.expr))) << fmt::format(
       R"(The assertion message "{}" doesn't match the expected pattern "{}".)", validator_out.error(), param.expr);

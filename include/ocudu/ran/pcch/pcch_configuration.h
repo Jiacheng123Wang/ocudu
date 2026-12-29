@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -31,7 +32,7 @@ struct pcch_config {
   enum class nof_po_per_pf { four = 4, two = 2, one = 1 };
   /// Number of paging frames per DRX cycle. nAndPagingFrameOffset in TS 38.331 in divided into \c nof_pf and \c
   /// paging_frame_offset. e.g. for value oneEighthT and DRX value of 32 RF gives nof. paging frames per DRX cycle is 4.
-  enum class nof_pf_per_drx_cycle { oneT = 1, halfT = 2, quarterT = 4, oneEighthT = 8, oneSixteethT = 16 };
+  enum class nof_pf_per_drx_cycle { oneT = 1, halfT = 2, quarterT = 4, oneEighthT = 8, oneSixteenthT = 16 };
 
   /// \brief Points out the type of first PDCCH monitoring occasion for paging of each PO of the PF.
   enum class first_pdcch_monitoring_occasion_of_po_type {

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,7 +17,10 @@
 #include "fbs/slot_input_generated.h"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "ocudu/adt/span.h"
+#include "ocudu/ran/du_cell_index.h"
 #include "ocudu/ran/subcarrier_spacing.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
+#include <vector>
 
 namespace ocudu {
 
@@ -28,6 +32,7 @@ struct rach_indication_message;
 struct harq_ack_event;
 struct sr_event;
 struct csi_report_event;
+struct ul_crc_event;
 struct ul_sched_info;
 struct dl_msg_alloc;
 struct sib_information;
@@ -54,6 +59,11 @@ flatbuffers::Offset<fbs::CellStartEvent> convert_cell_cfg_to_fb(flatbuffers::Fla
 
 /// Convert a flatbuffer start event into the original cell configuration.
 void convert_fb_to_cell_cfg(cell_configuration& cell_cfg, const fbs::CellStartEvent& start_event);
+
+/// \brief Builds the CORESET configurations of a decoded DL BWP, except CORESET#0.
+///
+/// CORESET#0 is only constructible from the MIB parameters, which the trace does not carry.
+std::vector<coreset_configuration> make_coreset_cfgs(const dl_bwp_configuration& dl_bwp);
 
 /// Convert a PUCCH resource to the respective flatbuffer table.
 flatbuffers::Offset<fbs::PucchResource> convert_pucch_resource_to_fb(flatbuffers::FlatBufferBuilder& fbb,
@@ -92,7 +102,9 @@ flatbuffers::Offset<fbs::Pdsch> convert_pdsch_to_fb(flatbuffers::FlatBufferBuild
 
 /// \brief Convert a flatbuffer PDSCH into the original UE PDSCH allocation.
 ///
-/// \p dl_bwp provides the out-of-band cell context the PDSCH points into.
+/// \p dl_bwp provides the out-of-band cell context the PDSCH points into. \p pdsch must be default-constructed, as
+/// the codewords and the logical channel grants are appended. Only the TA command MAC CEs of the logical channel
+/// grants are part of the wire format, and they are restored in the first TB.
 void convert_fb_to_pdsch(dl_msg_alloc& pdsch, const fbs::Pdsch& fb, const bwp_configuration* dl_bwp);
 
 /// Convert a SIB PDSCH allocation to the respective flatbuffer table.
@@ -160,16 +172,24 @@ const coreset_configuration& get_stub_coreset_cfg(unsigned cs_id);
 /// define them.
 fbs::DlPdcch convert_dl_pdcch_to_fb(const pdcch_dl_information& pdcch);
 
-/// Convert a flatbuffer DL PDCCH into the original DL PDCCH allocation, resolving the coreset ID to a stub coreset.
-void convert_fb_to_dl_pdcch(pdcch_dl_information& pdcch, const fbs::DlPdcch& fb);
+/// \brief Convert a flatbuffer DL PDCCH into the original DL PDCCH allocation.
+///
+/// The coreset ID is resolved to the CORESET of \p coresets with that ID, or to a stub CORESET if absent.
+void convert_fb_to_dl_pdcch(pdcch_dl_information&             pdcch,
+                            const fbs::DlPdcch&               fb,
+                            span<const coreset_configuration> coresets = {});
 
 /// \brief Convert a UL PDCCH allocation to the respective flatbuffer struct.
 ///
 /// As with the DL, the wire format carries only a summary of the DCI payload (see fbs::UlPdcch).
 fbs::UlPdcch convert_ul_pdcch_to_fb(const pdcch_ul_information& pdcch);
 
-/// Convert a flatbuffer UL PDCCH into the original UL PDCCH allocation, resolving the coreset ID to a stub coreset.
-void convert_fb_to_ul_pdcch(pdcch_ul_information& pdcch, const fbs::UlPdcch& fb);
+/// \brief Convert a flatbuffer UL PDCCH into the original UL PDCCH allocation.
+///
+/// The coreset ID is resolved as in convert_fb_to_dl_pdcch.
+void convert_fb_to_ul_pdcch(pdcch_ul_information&             pdcch,
+                            const fbs::UlPdcch&               fb,
+                            span<const coreset_configuration> coresets = {});
 
 /// Convert a PRACH occasion to the respective flatbuffer struct.
 fbs::Prach convert_prach_to_fb(const prach_occasion_info& prach);
@@ -185,12 +205,15 @@ void convert_fb_to_failed_attempts(failed_alloc_attempts& failed_attempts, const
 
 /// Convert a scheduler decision to the respective flatbuffer table.
 flatbuffers::Offset<fbs::SlotDecision> convert_decision_to_fb(flatbuffers::FlatBufferBuilder& fbb,
-                                                              const sched_result&             result);
+                                                              sched_slot_result_reader        result);
 
-/// Convert a flatbuffer SlotDecision into the original scheduler decision.
-void convert_fb_to_decision(sched_result&             result,
-                            const fbs::SlotDecision&  decision,
-                            const cell_configuration& cell_cfg);
+/// \brief Convert a flatbuffer SlotDecision into the original scheduler decision.
+///
+/// \p coresets resolves the coreset IDs of the PDCCHs, see convert_fb_to_dl_pdcch.
+void convert_fb_to_decision(sched_slot_result_builder         result,
+                            const fbs::SlotDecision&          decision,
+                            const cell_configuration&         cell_cfg,
+                            span<const coreset_configuration> coresets = {});
 
 /// Convert a RACH indication to the respective flatbuffer table.
 flatbuffers::Offset<fbs::RachIndication> convert_rach_indication_to_fb(flatbuffers::FlatBufferBuilder& fbb,
@@ -224,6 +247,16 @@ flatbuffers::Offset<fbs::CsiReportEvent> convert_csi_report_event_to_fb(flatbuff
 
 /// Convert a flatbuffer CSI report event into the original CSI report event.
 void convert_fb_to_csi_report_event(csi_report_event& event, const fbs::CsiReportEvent& input, subcarrier_spacing scs);
+
+/// Convert a UL CRC event to the respective flatbuffer table.
+flatbuffers::Offset<fbs::CrcEvent> convert_ul_crc_event_to_fb(flatbuffers::FlatBufferBuilder& fbb,
+                                                              const ul_crc_event&             event);
+
+/// Convert a flatbuffer CRC event into the original UL CRC event.
+void convert_fb_to_ul_crc_event(ul_crc_event&        event,
+                                const fbs::CrcEvent& input,
+                                subcarrier_spacing   scs,
+                                du_cell_index_t      cell_index);
 
 } // namespace schedtrace
 } // namespace ocudu

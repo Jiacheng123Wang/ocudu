@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -24,6 +25,8 @@ struct uplink_request_handler_impl_config {
   unsigned sector;
   /// PRACH Contol-Plane enabled flag.
   bool is_prach_cp_enabled;
+  /// Requests every PRACH time-domain occasion of a slot, one Control-Plane message per occasion.
+  bool is_prach_multiple_td_occasions_enabled = false;
   /// PRACH eAxC.
   static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC> prach_eaxc;
   /// Uplink data eAxC.
@@ -34,8 +37,6 @@ struct uplink_request_handler_impl_config {
   cyclic_prefix cp;
   /// Subcarrier spacing.
   subcarrier_spacing scs;
-  /// Uplink request processing time in microseconds.
-  std::chrono::microseconds ul_processing_time;
   /// Transmission window timing parameters for delay management.
   tx_window_timing_parameters tx_timing_params;
   /// If set to true, logs late events as warnings, otherwise as info.
@@ -82,6 +83,7 @@ public:
 private:
   ocudulog::basic_logger&                                 logger;
   const bool                                              is_prach_cp_enabled;
+  const bool                                              is_prach_multiple_td_occasions_enabled;
   const cyclic_prefix                                     cp;
   const std::optional<tdd_ul_dl_config_common>            tdd_config;
   const static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC>   prach_eaxc;

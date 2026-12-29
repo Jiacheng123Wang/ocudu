@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -83,7 +84,7 @@ void sub_scheduler_test_environment::run_slot()
   // Run slot for the derived class.
   do_run_slot();
 
-  result_logger.on_scheduler_result(res_grid[0].result);
+  result_logger.on_scheduler_result(res_grid[0].result_reader());
 
   // Check sched result consistency.
   ASSERT_NO_FATAL_FAILURE(test_scheduler_result_consistency(cell_cfg, res_grid));

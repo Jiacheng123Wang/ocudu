@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "tests/test_doubles/utils/test_rng.h"
@@ -313,6 +314,23 @@ protected:
     }
   }
 
+  void test_shifted()
+  {
+    const unsigned          bitset_size = this->get_random_size();
+    const std::vector<bool> vec         = this->create_random_vector(bitset_size);
+    bitset_type             bitmap(vec.begin(), vec.end());
+
+    const unsigned new_size = test_rng::uniform_int<unsigned>(0, bitset_type::max_size());
+    const unsigned offset   = test_rng::uniform_int<unsigned>(0, new_size);
+
+    bitset_type shifted_bitmap = bitmap.shifted(offset, new_size);
+    ASSERT_EQ(shifted_bitmap.size(), new_size);
+    for (unsigned i = 0; i != new_size; ++i) {
+      const bool expected = i >= offset and i - offset < bitset_size and bitmap.test(i - offset);
+      ASSERT_EQ(shifted_bitmap.test(i), expected) << "mismatch at position " << i << " with offset " << offset;
+    }
+  }
+
   void test_resize_keeps_existing_bit_values()
   {
     const unsigned large_size   = this->get_random_size(2);
@@ -463,6 +481,7 @@ TYPED_TEST(bounded_bitset_tester, all_tests_combined)
   this->test_fill_ones();
   this->test_fill_zeros();
   this->test_slice();
+  this->test_shifted();
   this->test_resize_keeps_existing_bit_values();
   this->test_copy_preserves_size_and_values();
   this->test_binary_format_is_mirror_of_binary_format_reverse();
@@ -701,6 +720,35 @@ TEST(bounded_bitset_test, two_word_bitset_format)
   ASSERT_EQ(fmt::format("{:x}", bitset), fmt::format("{:xr}", bitset_reversed));
   ASSERT_EQ(fmt::format("{:xr}", bitset), fmt::format("{:x}", bitset_reversed));
   ASSERT_EQ(fmt::format("{:n}", bitset), fmt::format("{:nr}", bitset));
+}
+
+TEST(bounded_bitset_test, word_multiple_size_bitset_format)
+{
+  bounded_bitset<128> bitset(128);
+  bitset.set(0);
+  bitset.set(5);
+  bounded_bitset<128, true> bitset_reversed(128);
+  bitset_reversed.set(0);
+  bitset_reversed.set(5);
+
+  ASSERT_EQ(fmt::format("{:x}", bitset), "00000000000000000000000000000021");
+  ASSERT_EQ(fmt::format("{:xr}", bitset), "84000000000000000000000000000000");
+  ASSERT_EQ(fmt::format("{:x}", bitset), fmt::format("{:xr}", bitset_reversed));
+  ASSERT_EQ(fmt::format("{:xr}", bitset), fmt::format("{:x}", bitset_reversed));
+
+  bitset.set(127);
+  bitset_reversed.set(127);
+  ASSERT_EQ(fmt::format("{:x}", bitset), "80000000000000000000000000000021");
+  ASSERT_EQ(fmt::format("{:xr}", bitset), "84000000000000000000000000000001");
+  ASSERT_EQ(fmt::format("{:x}", bitset), fmt::format("{:xr}", bitset_reversed));
+  ASSERT_EQ(fmt::format("{:xr}", bitset), fmt::format("{:x}", bitset_reversed));
+
+  bitset.resize(64);
+  bitset_reversed.resize(64);
+  ASSERT_EQ(fmt::format("{:x}", bitset), "0000000000000021");
+  ASSERT_EQ(fmt::format("{:xr}", bitset), "8400000000000000");
+  ASSERT_EQ(fmt::format("{:x}", bitset), fmt::format("{:xr}", bitset_reversed));
+  ASSERT_EQ(fmt::format("{:xr}", bitset), fmt::format("{:x}", bitset_reversed));
 }
 
 TEST(BoundedBitset, bitwise_resize)

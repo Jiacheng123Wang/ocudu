@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,7 +11,7 @@
 
 using namespace ocudu;
 
-/// Contains the parameters describing the antenna single-panel configurations according to TS38.214 Table 5.2.2.2.1-2.
+/// Contains the parameters describing the antenna single-panel configurations according to TS 38.214 Table 5.2.2.2.1-2.
 static constexpr auto single_panel_antenna_configurations = to_array<pmi_codebook_single_panel_info>({
     {2, 1, 4, 1},  // Row 0
     {2, 2, 4, 4},  // Row 1

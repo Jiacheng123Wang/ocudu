@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/ocudulog/logger.h"
 #include "ocudu/phy/antenna_ports.h"
+#include "ocudu/ran/pdsch/pdsch_mcs.h"
 #include "ocudu/ran/precoding/precoding_constants.h"
 #include "ocudu/ran/resource_block.h"
 #include "ocudu/support/cli11_utils.h"
@@ -16,11 +18,11 @@ namespace ocudu {
 
 namespace {
 
-std::optional<pusch_mcs_table> to_mcs_table_impl(const char* str)
+std::optional<pdsch_mcs_table> to_mcs_table_impl(const char* str)
 {
   for (unsigned table_idx = 0; table_idx != 5; ++table_idx) {
-    pusch_mcs_table cur_table = static_cast<pusch_mcs_table>(table_idx);
-    if (strcmp(str, pusch_mcs_table_to_string(cur_table)) == 0) {
+    auto cur_table = static_cast<pdsch_mcs_table>(table_idx);
+    if (strcmp(str, to_string(cur_table)) == 0) {
       return cur_table;
     }
   }
@@ -56,7 +58,7 @@ static std::optional<port_channel_estimator_fd_smoothing_strategy> parse_fd_smoo
   return std::nullopt;
 }
 
-std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char** argv)
+expected<pxsch_bler_test_configuration, int> parse_configuration(int argc, char** argv)
 {
   CLI::App                      app{"OCUDU PxSCH BLER test"};
   pxsch_bler_test_configuration cfg;
@@ -69,6 +71,12 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
                  cfg.channel_fading_distribution,
                  "Channel fading distribution: uniform-phase, rayleigh, butler")
       ->check(CLI::IsMember({"uniform-phase", "rayleigh", "butler"}));
+
+  app.add_option("--doppler-hz", cfg.doppler_Hz, "Maximum Doppler frequency in Hz. Zero disables time correlation")
+      ->check(CLI::Range(0.0F, 2000.0F));
+
+  app.add_option("--mimo-correlation", cfg.mimo_correlation, "MIMO correlation level: low, medium, high")
+      ->check(CLI::IsMember({"low", "medium", "high"}));
 
   app.add_flag("-D,--enable-dc-position", cfg.enable_dc_position, "Enable DC position");
 
@@ -87,13 +95,14 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
       ->check(CLI::Range(1u, static_cast<unsigned>(MAX_NOF_PRBS)));
 
   app.add_option_function<std::string>(
-      "-M,--mcs-table",
-      [&cfg](const std::string& value) {
-        std::optional<pusch_mcs_table> table = to_mcs_table_impl(value.c_str());
-        report_error_if_not(table, "Invalid MCS table {}", value);
-        cfg.mcs_table = table.value();
-      },
-      "MCS table");
+         "-M,--mcs-table",
+         [&cfg](const std::string& value) {
+           std::optional<pdsch_mcs_table> table = to_mcs_table_impl(value.c_str());
+           report_error_if_not(table, "Invalid MCS table {}", value);
+           cfg.mcs_table = table.value();
+         },
+         "MCS table")
+      ->check(CLI::IsMember(std::array<std::string, 4>({"qam64", "qam256", "qam64LowSe", "qam1024"})));
 
   app.add_option("-m,--mcs-index", cfg.mcs_index, "MCS index")->check(CLI::Range(0u, 31u));
 
@@ -104,7 +113,7 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
       ->check(CLI::Range(0U, 1024U));
 
   app.add_option("-R,--repetitions", cfg.nof_repetitions, "Number of slots to process")
-      ->check(CLI::Range(1u, static_cast<unsigned>(std::numeric_limits<unsigned>::max())));
+      ->check(CLI::Range(1u, std::numeric_limits<unsigned>::max()));
 
   app.add_option("-T,--pxsch-type", cfg.pxsch_type, "PxSCH implementation type: auto, acc100")
       ->check(CLI::IsMember({"auto", "neon", "avx", "avx512", "acc100"}));
@@ -126,6 +135,16 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
         cfg.fd_smoothing_strategy = strat.value();
       },
       "FD smoothing strategy: none, mean, filter");
+
+  app.add_option_function<std::string>(
+         "--equalizer",
+         [&cfg](const std::string& value) {
+           cfg.equalizer_algorithm =
+               (value == "mmse") ? channel_equalizer_algorithm_type::mmse : channel_equalizer_algorithm_type::zf;
+         },
+         "Channel equalizer algorithm: zf, mmse")
+      ->default_str("mmse")
+      ->check(CLI::IsMember({"zf", "mmse"}));
 
   app.add_option_function<std::string>(
       "-A,--dmrs-additional-positions",
@@ -151,6 +170,8 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
       ->check(CLI::IsMember({0, 1, 2, 3, 4}))
       ->default_val(0);
 
+  app.add_option("--eal-args", cfg.eal_arguments, "EAL arguments for the hardware-accelerated PxSCH implementations");
+
   app.add_flag("-v,--stats", cfg.show_stats, "Show preliminary stats");
 
   app.add_option("-l,--log-level", cfg.log_level, "Log level: none, error, warning, info, debug")
@@ -163,8 +184,12 @@ std::optional<pxsch_bler_test_configuration> parse_configuration(int argc, char*
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& e) {
-    app.exit(e);
-    return std::nullopt;
+    return make_unexpected(app.exit(e));
+  }
+
+  if (((cfg.doppler_Hz != 0) || (cfg.mimo_correlation != "low")) && (cfg.channel_fading_distribution != "rayleigh")) {
+    fmt::print(stderr, "Doppler and MIMO correlation require the rayleigh fading distribution.\n");
+    return make_unexpected(EXIT_FAILURE);
   }
 
   return cfg;

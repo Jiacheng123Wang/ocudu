@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/bit_encoding.h"
@@ -142,7 +143,7 @@ bool bit_decoder::unpack_bytes(span<uint8_t> bytes)
 
   // Aligned case
   if (offset == 0) {
-    std::copy(it, it + bytes.size(), bytes.begin());
+    copy(it, it + bytes.size(), bytes.begin());
     it += bytes.size();
     return true;
   }

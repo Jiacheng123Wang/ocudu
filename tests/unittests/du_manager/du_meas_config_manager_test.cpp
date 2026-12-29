@@ -1,12 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
+#include "lib/du/du_high/du_manager/converters/asn1_rrc_config_helpers.h"
 #include "lib/du/du_high/du_manager/ran_resource_management/du_meas_config_manager.h"
 #include "tests/ocudu_test_requirements.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/rrc_nr/sys_info.h"
+#include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
+#include "ocudu/du/du_cell_config_helpers.h"
 #include "ocudu/ran/ssb/ssb_properties.h"
+#include "ocudu/scheduler/rrm/ue_capability_summary.h"
 #include "fmt/format.h"
 #include "fmt/ranges.h"
 #include <gtest/gtest.h>
@@ -505,6 +510,259 @@ TEST(du_meas_config_manager_ntn_test, timing_advance_moves_the_gap_off_the_uplin
   EXPECT_EQ(0, gap.offset % 20);
   EXPECT_EQ(meas_gap_length::ms6, gap.mgl);
   EXPECT_EQ(meas_gap_repetition_period::ms80, gap.mgrp);
+}
+
+// ---------- Location measurements ----------
+
+using prs_len = nr_prs_meas_info_r16_s::nr_meas_prs_len_r16_opts::options;
+
+// PRS measurement window of one frequency layer.
+struct prs_window {
+  unsigned period_ms;
+  uint8_t  offset_ms;
+  prs_len  len;
+};
+
+byte_buffer make_location_meas_info(std::initializer_list<prs_window> windows)
+{
+  location_meas_info_c info;
+  auto&                prs_list = info.set_nr_prs_meas_r16();
+  for (const prs_window& w : windows) {
+    nr_prs_meas_info_r16_s prs_info;
+    prs_info.nr_meas_prs_len_r16.value = w.len;
+    auto& repeat_and_offset            = prs_info.nr_meas_prs_repeat_and_offset_r16;
+    switch (w.period_ms) {
+      case 20:
+        repeat_and_offset.set_ms20_r16() = w.offset_ms;
+        break;
+      case 40:
+        repeat_and_offset.set_ms40_r16() = w.offset_ms;
+        break;
+      case 80:
+        repeat_and_offset.set_ms80_r16() = w.offset_ms;
+        break;
+      default:
+        repeat_and_offset.set_ms160_r16() = w.offset_ms;
+        break;
+    }
+    prs_list.push_back(prs_info);
+  }
+  byte_buffer   buf;
+  asn1::bit_ref bref{buf};
+  report_fatal_error_if_not(asn1::pack(bref, info) == asn1::OCUDUASN_SUCCESS, "Failed to pack LocationMeasurementInfo");
+  return buf;
+}
+
+// UE capabilities supporting all the gap patterns.
+const ue_capability_summary* all_gap_patterns_ue_caps()
+{
+  static const ue_capability_summary ue_caps = [] {
+    ue_capability_summary caps;
+    caps.supported_meas_gaps = supported_meas_gap_patterns::all();
+    return caps;
+  }();
+  return &ue_caps;
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_window_is_added_to_the_meas_gap_when_they_fit)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+  ue_cfg.ssb_meas_gap = meas_gap_config{0, meas_gap_length::ms3, meas_gap_repetition_period::ms40};
+  ue_cfg.meas_gap     = ue_cfg.ssb_meas_gap;
+
+  // The gap [0, 3) every 40ms and the PRS window [3, 4.5) every 80ms fit in a 5.5ms gap at offset 0 every 40ms.
+  ASSERT_TRUE(mng.update(ue_cfg, {}, make_location_meas_info({{80, 3, prs_len::ms1dot5}}), all_gap_patterns_ue_caps()));
+
+  EXPECT_EQ(ue_cfg.meas_gap, (meas_gap_config{0, meas_gap_length::ms5dot5, meas_gap_repetition_period::ms40}));
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_window_that_does_not_fit_with_the_meas_gap_is_rejected)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+  const meas_gap_config  ssb_gap{0, meas_gap_length::ms6, meas_gap_repetition_period::ms40};
+  ue_cfg.ssb_meas_gap = ssb_gap;
+  ue_cfg.meas_gap     = ssb_gap;
+
+  ASSERT_FALSE(mng.update(ue_cfg, {}, make_location_meas_info({{80, 30, prs_len::ms3}}), all_gap_patterns_ue_caps()));
+
+  EXPECT_EQ(ue_cfg.meas_gap, ssb_gap);
+  EXPECT_TRUE(ue_cfg.prs_meas_gaps.empty());
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_windows_of_several_layers_share_one_gap)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  // At MGRP=20 the windows are [18, 19.5) and [1, 2.5), as 21 mod 20 = 1. The gap wraps around the period: it starts
+  // at 18 and spans 4.5ms, which rounds up to MGL=5.5ms.
+  ASSERT_TRUE(mng.update(ue_cfg,
+                         {},
+                         make_location_meas_info({{20, 18, prs_len::ms1dot5}, {40, 21, prs_len::ms1dot5}}),
+                         all_gap_patterns_ue_caps()));
+
+  EXPECT_EQ(ue_cfg.meas_gap, (meas_gap_config{18, meas_gap_length::ms5dot5, meas_gap_repetition_period::ms20}));
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_windows_too_far_apart_are_rejected)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  // The windows start 15ms apart every 80ms, so they lie at least 5ms apart for any shorter gap period too.
+  ASSERT_FALSE(mng.update(ue_cfg,
+                          {},
+                          make_location_meas_info({{80, 30, prs_len::ms3}, {80, 45, prs_len::ms3}}),
+                          all_gap_patterns_ue_caps()));
+
+  EXPECT_FALSE(ue_cfg.meas_gap.has_value());
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_windows_apart_do_not_use_a_10ms_gap)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  // The windows [30, 33) and [36, 39) every 80ms span 9ms. A 10ms gap encloses them, but no PRS window needs 10ms.
+  ASSERT_FALSE(mng.update(ue_cfg,
+                          {},
+                          make_location_meas_info({{80, 30, prs_len::ms3}, {80, 36, prs_len::ms3}}),
+                          all_gap_patterns_ue_caps()));
+
+  EXPECT_FALSE(ue_cfg.meas_gap.has_value());
+}
+
+TEST(du_meas_config_manager_location_meas_test, longer_gap_is_used_when_the_ue_does_not_support_the_shortest_one)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  // Without UE capabilities, only the mandatory patterns 0 (MGL=6ms, MGRP=40ms) and 1 (MGL=6ms, MGRP=80ms) apply.
+  ASSERT_TRUE(mng.update(ue_cfg, {}, make_location_meas_info({{40, 5, prs_len::ms3}}), nullptr));
+
+  EXPECT_EQ(ue_cfg.meas_gap, (meas_gap_config{5, meas_gap_length::ms6, meas_gap_repetition_period::ms40}));
+}
+
+TEST(du_meas_config_manager_location_meas_test, shorter_gap_period_is_used_when_the_ue_does_not_support_the_prs_one)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  // No mandatory gap pattern repeats every 160ms, but the one repeating every 80ms still meets every PRS occasion.
+  ASSERT_TRUE(mng.update(ue_cfg, {}, make_location_meas_info({{160, 100, prs_len::ms3}}), nullptr));
+
+  EXPECT_EQ(ue_cfg.meas_gap, (meas_gap_config{20, meas_gap_length::ms6, meas_gap_repetition_period::ms80}));
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_length_of_10ms_is_rejected_without_gap_pattern_24)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  ASSERT_FALSE(mng.update(ue_cfg, {}, make_location_meas_info({{80, 30, prs_len::ms10}}), nullptr));
+
+  EXPECT_FALSE(ue_cfg.meas_gap.has_value());
+}
+
+TEST(du_meas_config_manager_location_meas_test, prs_length_of_10ms_is_signalled_with_mgl_r16)
+{
+  du_meas_config_manager mng{{}};
+  du_ue_resource_config  ue_cfg;
+
+  ASSERT_TRUE(mng.update(ue_cfg, {}, make_location_meas_info({{80, 30, prs_len::ms10}}), all_gap_patterns_ue_caps()));
+  ASSERT_EQ(ue_cfg.meas_gap, (meas_gap_config{30, meas_gap_length::ms10, meas_gap_repetition_period::ms80}));
+
+  meas_gap_cfg_s asn1_gap;
+  calculate_meas_gap_config_diff(asn1_gap, std::nullopt, ue_cfg.meas_gap);
+  ASSERT_TRUE(asn1_gap.gap_ue.is_present());
+  const gap_cfg_s& gap_ue = asn1_gap.gap_ue->setup();
+  ASSERT_TRUE(gap_ue.mgl_r16_present);
+  EXPECT_EQ(gap_ue.mgl_r16.value, gap_cfg_s::mgl_r16_opts::ms10);
+  EXPECT_EQ(gap_ue.mgrp.value, gap_cfg_s::mgrp_opts::ms80);
+  EXPECT_EQ(gap_ue.gap_offset, 30);
+}
+
+class du_meas_config_manager_meas_cfg_with_prs_test : public ::testing::Test
+{
+protected:
+  du_meas_config_manager_meas_cfg_with_prs_test()
+  {
+    ue_cfg.cell_group.cells.emplace(SERVING_PCELL_IDX, ue_cell_config{});
+    ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.cell_index = to_du_cell_index(0);
+    ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).bwps.emplace_back();
+    // The SR of the UE is in the last slot of its period, so it does not collide with the gap.
+    ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pucch.sr_offset =
+        sr_periodicity_to_slot(cell_cfgs[0].ran.init_bwp.pucch.sr_period) - 1;
+    ue_caps.supported_meas_gaps = supported_meas_gap_patterns::all();
+  }
+
+  // Applies a measConfig with an SSB whose SMTC lasts 1ms every 40ms, at offset 0, together with the given
+  // LocationMeasurementInfo. For an inter-frequency SSB, the SSB gap starts at 0 and lasts at most 3ms.
+  bool update_meas_cfg(const byte_buffer& location_meas_info, bool inter_freq = true)
+  {
+    meas_cfg_s meas_cfg;
+    meas_cfg.meas_obj_to_add_mod_list.resize(1);
+    auto& meas_obj_nr            = meas_cfg.meas_obj_to_add_mod_list[0].meas_obj.set_meas_obj_nr();
+    meas_obj_nr.ssb_freq_present = true;
+    meas_obj_nr.ssb_freq         = cell_cfgs[0].ran.dl_cfg_common.freq_info_dl.absolute_frequency_ssb.value();
+    if (inter_freq) {
+      meas_obj_nr.ssb_freq += 100;
+    }
+    meas_obj_nr.smtc1_present = true;
+    meas_obj_nr.smtc1         = make_smtc(ssb_periodicity::ms40, 0, smtc_duration::sf1);
+
+    byte_buffer   buf;
+    asn1::bit_ref bref{buf};
+    report_fatal_error_if_not(asn1::pack(bref, meas_cfg) == asn1::OCUDUASN_SUCCESS, "Failed to pack measConfig");
+    return mng.update(ue_cfg, buf, location_meas_info, &ue_caps);
+  }
+
+  std::vector<du_cell_config> cell_cfgs{config_helpers::make_default_du_cell_config()};
+  du_meas_config_manager      mng{cell_cfgs};
+  du_ue_resource_config       ue_cfg;
+  ue_capability_summary       ue_caps;
+};
+
+TEST_F(du_meas_config_manager_meas_cfg_with_prs_test, gap_encloses_the_ssb_and_the_prs)
+{
+  ASSERT_TRUE(update_meas_cfg(make_location_meas_info({{80, 3, prs_len::ms1dot5}})));
+
+  ASSERT_TRUE(ue_cfg.ssb_meas_gap.has_value());
+  EXPECT_EQ(ue_cfg.meas_gap, (meas_gap_config{0, meas_gap_length::ms5dot5, meas_gap_repetition_period::ms40}));
+}
+
+TEST_F(du_meas_config_manager_meas_cfg_with_prs_test, prs_that_do_not_fit_with_the_ssb_are_rejected)
+{
+  // The PRS starts 10ms after the SSB gap for every gap period, too far apart to share a gap.
+  EXPECT_FALSE(update_meas_cfg(make_location_meas_info({{80, 10, prs_len::ms3}})));
+
+  // A rejected update leaves the UE configuration unchanged.
+  EXPECT_FALSE(ue_cfg.ssb_meas_gap.has_value());
+  EXPECT_FALSE(ue_cfg.meas_gap.has_value());
+  EXPECT_TRUE(ue_cfg.prs_meas_gaps.empty());
+}
+
+TEST_F(du_meas_config_manager_meas_cfg_with_prs_test, meas_cfg_without_location_meas_info_removes_the_prs)
+{
+  ASSERT_TRUE(update_meas_cfg(make_location_meas_info({{80, 3, prs_len::ms1dot5}})));
+
+  ASSERT_TRUE(update_meas_cfg({}));
+
+  ASSERT_TRUE(ue_cfg.ssb_meas_gap.has_value());
+  EXPECT_EQ(ue_cfg.meas_gap, ue_cfg.ssb_meas_gap);
+  EXPECT_TRUE(ue_cfg.prs_meas_gaps.empty());
+}
+
+TEST_F(du_meas_config_manager_meas_cfg_with_prs_test, intra_freq_meas_cfg_without_location_meas_info_releases_the_gap)
+{
+  ASSERT_TRUE(update_meas_cfg(make_location_meas_info({{80, 3, prs_len::ms1dot5}}), /* inter_freq */ false));
+  ASSERT_TRUE(ue_cfg.meas_gap.has_value());
+
+  ASSERT_TRUE(update_meas_cfg({}, /* inter_freq */ false));
+
+  EXPECT_FALSE(ue_cfg.meas_gap.has_value());
 }
 
 } // namespace

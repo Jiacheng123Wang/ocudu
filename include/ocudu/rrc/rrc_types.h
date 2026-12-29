@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -99,6 +100,9 @@ struct cu_cp_ue_cho_candidate {
   nr_cell_global_id_t target_cgi;         // Target cell CGI (includes NCI) for measId lookup
   byte_buffer         prepared_rrc_recfg; // Plain ASN.1-encoded RRC Reconfiguration for target cell
 };
+
+/// Outcome of a procedure that sends an RRC message to the UE and waits for the response.
+enum class rrc_procedure_outcome { success, failure, cancelled };
 
 struct rrc_reconfiguration_procedure_request {
   std::optional<rrc_radio_bearer_config> radio_bearer_cfg;

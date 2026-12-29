@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,6 +15,7 @@
 #include "ocudu/ran/du_types.h"
 #include "ocudu/ran/pdcch/pdcch_candidates.h"
 #include "ocudu/ran/resource_allocation/vrb_to_prb.h"
+#include "ocudu/ran/sch/sch_constants.h"
 #include "ocudu/ran/serv_cell_index.h"
 #include "ocudu/scheduler/config/bwp_configuration.h"
 #include <optional>
@@ -31,9 +33,11 @@ using crb_index_list = static_vector<uint16_t, pdcch_constants::MAX_NOF_RB_PDCCH
 
 /// \brief Grouping of common and UE-dedicated information associated with a given search space.
 struct search_space_info {
-  const search_space_configuration*              cfg     = nullptr;
-  const sched_coreset_config*                    coreset = nullptr;
-  const sched_bwp_config*                        bwp     = nullptr;
+  const search_space_configuration* cfg     = nullptr;
+  const sched_coreset_config*       coreset = nullptr;
+  const sched_bwp_config*           bwp     = nullptr;
+  /// PDSCH parameters of the cell.
+  const cell_pdsch_res_config*                   cell_pdsch = nullptr;
   crb_interval                                   dl_crb_lims;
   crb_interval                                   ul_crb_lims;
   std::optional<vrb_to_prb::interleaved_mapping> interleaved_mapping;
@@ -70,12 +74,22 @@ struct search_space_info {
     return pdsch_cfg_list[pdsch_td_res_index].size();
   }
 
+  /// Returns the PDSCH configuration of a single-user transmission with the given number of layers.
   const pdsch_config_params& get_pdsch_config(unsigned pdsch_td_res_index, unsigned nof_layers) const
   {
-    ocudu_assert(pdsch_cfg_list.size() > pdsch_td_res_index and pdsch_cfg_list[pdsch_td_res_index].size() >= nof_layers,
+    ocudu_assert(pdsch_cfg_list.size() > pdsch_td_res_index and nof_layers > 0 and
+                     pdsch_cfg_list[pdsch_td_res_index].size() >= nof_layers,
                  "get_pdsch_config: Invalid params");
     return pdsch_cfg_list[pdsch_td_res_index][nof_layers - 1];
   }
+
+  /// \brief Returns the PDSCH configuration of a transmission on the given DM-RS ports.
+  ///
+  /// The number of layers is the number of DM-RS ports. Only DCI format 1_1 can signal DM-RS ports and CDM groups
+  /// without data other than the ones of the configuration returned for that number of layers.
+  pdsch_config_params get_pdsch_config(unsigned              pdsch_td_res_index,
+                                       const dmrs_port_mask& dmrs_ports,
+                                       unsigned              nof_cdm_groups_without_data) const;
 
   /// \brief Assigns computed PDCCH candidates to a SearchSpace.
   void update_pdcch_candidates(const std::vector<std::array<pdcch_candidate_list, NOF_AGGREGATION_LEVELS>>& candidates);
@@ -127,10 +141,9 @@ public:
 
   const std::optional<drx_config>& get_drx_cfg() const { return drx_cfg; }
 
-  /// Returns whether UE dedicated configuration is considered complete or not for scheduling the UE as a non-fallback
-  /// UE.
-  /// \remark UE can be scheduled in fallback scheduler even if UE does not have a complete UE dedicated configuration.
-  bool is_cfg_dedicated_complete() const;
+  /// \brief Returns whether the UE has a dedicated configuration in this cell.
+  /// \remark A UE without dedicated configuration uses only the common configuration of the cell, in fallback mode.
+  bool has_dedicated_cfg() const;
 
   /// Get BWP information given a BWP-Id.
   bool                    has_bwp_id(bwp_id_t bwp_id) const { return cell_ded->bwps.contains(bwp_id); }
@@ -179,38 +192,81 @@ public:
   /// own. Callers holding a \c ue_cell should use \c ue_cell::is_ul_enabled, which supplies it.
   bool is_ul_enabled(slot_point ul_slot, std::optional<std::chrono::microseconds> reported_ul_ta) const;
 
-  /// Get CSI-MeasConfig for the UE.
-  const csi_meas_config* csi_meas_cfg() const
+  /// \brief Returns whether the UE has a CSI configuration in this cell.
+  /// \remark A UE with a dedicated configuration has a CSI configuration if the cell configures CSI.
+  bool has_csi_cfg() const
   {
-    return cell_ded->csi_meas_cfg.has_value() ? &*cell_ded->csi_meas_cfg : nullptr;
+    return has_dedicated_cfg() and cell_cfg_common.bwp_res[to_bwp_id(0)].dl().csi.has_value();
   }
 
-  /// PDSCH parameters common to all BWPs.
-  const pdsch_serving_cell_config* pdsch_serving_cell_cfg() const
+  /// \brief Gets the CSI report configuration of the UE.
+  /// \remark Call it only for a UE with a CSI configuration.
+  const csi_report_configuration& csi_report_cfg() const
   {
-    return cell_ded->pdsch_serv_cell_cfg.has_value() ? &*cell_ded->pdsch_serv_cell_cfg.value() : nullptr;
+    return cell_cfg_common.bwp_res[to_bwp_id(0)].dl().csi.value().report(init_bwp().ul.ue_cfg()->csi.codebook);
   }
 
-  /// PUSCH parameters common to all BWPs.
-  const pusch_serving_cell_config* pusch_serving_cell_cfg() const
+  /// \brief Number of PRBs of overhead that the PDSCH scheduling of the UE assumes.
+  ///
+  /// It is \c xOverhead of the PDSCH-ServingCellConfig, as per TS 38.214, Section 5.1.3.2. A UE without dedicated
+  /// configuration has none.
+  unsigned pdsch_nof_oh_prb() const
   {
-    return cell_ded->pusch_serv_cell_cfg.has_value() ? &*cell_ded->pusch_serv_cell_cfg.value() : nullptr;
+    return has_dedicated_cfg() ? static_cast<unsigned>(cell_cfg_common.bwp_res[to_bwp_id(0)].dl().pdsch.x_ov_head)
+                               : static_cast<unsigned>(x_overhead::not_set);
   }
 
-  time_alignment_group::id_t tag_id() const { return cell_ded->tag_id; }
+  /// Gets the maximum number of front-loaded DMRS symbols of the PUSCH of the cell.
+  dmrs_max_length pusch_dmrs_max_len() const { return cell_cfg_common.bwp_res[init_bwp().id].ul().pusch.dmrs_max_len; }
+
+  /// \brief Number of PRBs of overhead that the PUSCH scheduling of the UE assumes.
+  ///
+  /// It is \c xOverhead of the PUSCH-ServingCellConfig, as per TS 38.214, Section 6.1.4.2. A UE without dedicated
+  /// configuration has none.
+  unsigned pusch_nof_oh_prb() const
+  {
+    return has_dedicated_cfg() ? static_cast<unsigned>(cell_cfg_common.bwp_res[to_bwp_id(0)].ul().pusch.x_ov_head)
+                               : static_cast<unsigned>(x_overhead::not_set);
+  }
+
+  /// Returns whether the UE has a configured grant.
+  bool has_cg() const { return init_bwp().ul.ue_cfg() != nullptr and init_bwp().ul.ue_cfg()->cg.has_value(); }
+
+  /// Returns the configured grant parameters of the cell, which are the same for all the UEs. Valid only if the UE has
+  /// a CG.
+  const cell_cg_res_config& cg_cfg() const
+  {
+    ocudu_assert(has_cg(), "The UE has no configured grant");
+    return cell_cfg_common.bwp_res[to_bwp_id(0)].ul().cg.value();
+  }
+
+  /// Returns the configured grant resources of the UE. Valid only if the UE has a CG.
+  const ue_cg_config& ue_cg() const
+  {
+    ocudu_assert(has_cg(), "The UE has no configured grant");
+    return init_bwp().ul.ue_cfg()->cg.value();
+  }
+
+  /// Returns the beta offsets of the UCI that the UE multiplexes on the PUSCH.
+  const beta_offsets& pusch_uci_beta_offsets() const
+  {
+    return cell_cfg_common.bwp_res[to_bwp_id(0)].ul().pusch.uci_beta_offsets;
+  }
+
+  /// [Implementation-defined] Scaling of the UCI on the PUSCH.
+  static constexpr alpha_scaling_opt pusch_uci_alpha_scaling = alpha_scaling_opt::f1;
+
+  /// \brief Transport block size for limited buffer rate matching of the UE PDSCHs.
+  ///
+  /// Parameter \f$TBS_{LBRM}\f$ of TS 38.212, Section 5.4.2.1, derived from the UE configuration.
+  units::bytes pdsch_tbs_lbrm() const { return pdsch_tbs_lbrm_value; }
 
   /// Determines the use of transform precoding for DCI Format 0_1 for C-RNTI.
   bool use_pusch_transform_precoding_dci_0_1() const
   {
-    // If the UE is not configured with the higher layer parameter transformPrecoder in pusch-Config, determine the
-    // transform precoder use according to parameter msg3-transformPrecoder.
-    if (init_bwp().ul.pusch_ded() == nullptr or
-        init_bwp().ul.pusch_ded()->trans_precoder == pusch_config::transform_precoder::not_set) {
-      return cell_cfg_common.use_msg3_transform_precoder();
-    }
-
-    // Otherwise, determine the use of transform pecoding according to transformPrecoder in pusch-Config.
-    return init_bwp().ul.pusch_ded()->trans_precoder == pusch_config::transform_precoder::enabled;
+    // Without dedicated configuration, the UE uses the transform precoding of the msg3.
+    return has_dedicated_cfg() ? cell_cfg_common.bwp_res[to_bwp_id(0)].ul().pusch.transform_precoding_enabled
+                               : cell_cfg_common.use_msg3_transform_precoder();
   }
 
   /// \brief Gets the PUSCH transmit scheme codebook configuration.
@@ -220,9 +276,6 @@ public:
 
   /// \brief Gets the SRS transmit number of ports.
   const auto& get_srs_nof_ports() const { return init_bwp().ul.ue_cfg()->srs.nof_ports; }
-
-  /// \brief Test whether the given slot is a Configured Grant opportunity for this UE.
-  bool is_cg_slot(slot_point slot) const;
 
 private:
   void configure_bwp_cfg(bwp_id_t bwpid, const sched_bwp_config& bwp);
@@ -238,6 +291,9 @@ private:
 
   /// Number of DL ports for this UE.
   unsigned nof_dl_ports = 1;
+
+  /// Transport block size for limited buffer rate matching of the UE PDSCHs.
+  units::bytes pdsch_tbs_lbrm_value = tbs_lbrm_default;
 
   // Parameters relative to the RRM of a UE.
   sched_ue_resource_alloc_config ue_res_alloc_cfg;
@@ -307,6 +363,14 @@ public:
   /// Get DRX configuration for the UE cell group.
   const std::optional<drx_config>& drx_cfg() const { return ue_drx_cfg; }
 
+  /// Whether the UE accepts a Differential Koffset MAC CE, as per TS 38.321, Section 5.18.24.
+  bool supports_ue_specific_koffset() const { return ue_specific_koffset_supported; }
+
+  /// \brief RACH-less handover of the UE into its PCell, as per TS 38.321, Section 5.33.
+  ///
+  /// Absent when the UE is not being handed over without random access.
+  const std::optional<rach_less_ho_config>& rach_less_ho() const { return rach_less_ho_cfg; }
+
 private:
   // List of configured logical channels
   logical_channel_config_list_ptr lc_list;
@@ -319,6 +383,12 @@ private:
 
   // DRX config for the UE cell group.
   std::optional<drx_config> ue_drx_cfg;
+
+  // Whether the UE accepts a Differential Koffset MAC CE.
+  bool ue_specific_koffset_supported = false;
+
+  // RACH-less handover of the UE into its PCell.
+  std::optional<rach_less_ho_config> rach_less_ho_cfg;
 
   // CS-RNTI for Configured Grants
   std::optional<rnti_t> cs_rnti;

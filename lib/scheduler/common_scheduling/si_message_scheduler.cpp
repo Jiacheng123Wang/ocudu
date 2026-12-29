@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -341,7 +342,8 @@ void si_message_scheduler::fill_si_grant(cell_slot_resource_allocator& res_grid,
 
   // Fill SI-message DCI.
   static constexpr unsigned si_indicator = 1;
-  auto&                     si_pdcch     = res_grid.result.dl.dl_pdcchs.back();
+  auto                      dl_res       = res_grid.result_builder().dl();
+  auto&                     si_pdcch     = dl_res.dl_pdcchs().back();
   build_dci_f1_0_si_rnti(si_pdcch.dci,
                          cell_cfg.params.dl_cfg_common.init_dl_bwp,
                          si_crbs_grant,
@@ -350,7 +352,9 @@ void si_message_scheduler::fill_si_grant(cell_slot_resource_allocator& res_grid,
                          si_indicator);
 
   // Add SIBs of the SI-message to list of SIB information to pass to lower layers.
-  sib_information& si = res_grid.result.dl.bc.sibs.emplace_back();
+  sib_information* si_pdu = dl_res.sibs().emplace_back();
+  ocudu_assert(si_pdu != nullptr, "No space available in scheduler SIB outputs for slot={}", res_grid.slot);
+  sib_information& si = *si_pdu;
   si.si_indicator     = sib_information::si_indicator_type::other_si;
   si.si_msg_index     = si_message;
   si.sibs             = si_sched_cfg.si_messages[si_message].sibs;

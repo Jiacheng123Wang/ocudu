@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/executors/task_worker_pool.h"
@@ -225,9 +226,8 @@ void task_worker_pool<QueuePolicy>::wait_pending_tasks()
                 cvar_caller_return.notify_one();
               }
             })) {
-      // Queue was deactivated.
-      std::unique_lock<std::mutex> lock(mutex);
-      count_workers_not_sync--;
+      // A stopped queue leaves the queued sync tasks unrun, so the workers and the caller would block forever.
+      report_fatal_error("wait_pending_tasks() called concurrently with stop() in pool \"{}\"", pool_name);
     }
   }
 

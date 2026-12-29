@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -63,7 +64,10 @@ private:
 
   void add_ue_to_grid(const ue_cell_configuration& ue_cfg, bool is_reconf);
 
-  void add_resource(rnti_t crnti, srs_periodicity period, unsigned offset, srs_config::srs_res_id res_id);
+  /// Adds a periodic SRS resource to all the slots of the SRS slot wheel that it maps to.
+  /// \return false, and adds the resource to no slot, if one of those slots is full or already has the resource.
+  [[nodiscard]] bool add_resource(rnti_t crnti, srs_periodicity period, unsigned offset, srs_config::srs_res_id res_id);
+
   void rem_resource(rnti_t crnti, srs_periodicity period, unsigned offset, srs_config::srs_res_id res_id);
 
   // Cell configuration.

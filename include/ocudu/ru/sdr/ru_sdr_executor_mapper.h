@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,6 +26,9 @@ public:
 
   /// Retrieves lower physical layer executor for uplink demodulation.
   virtual task_executor& uplink_executor() = 0;
+
+  /// Retrieves lower physical layer executor for the uplink OFDM demodulation tasks.
+  virtual task_executor& uplink_demodulation_executor() = 0;
 
   /// Retrieves lower physical layer executor for PRACH demodulation.
   virtual task_executor& prach_executor() = 0;

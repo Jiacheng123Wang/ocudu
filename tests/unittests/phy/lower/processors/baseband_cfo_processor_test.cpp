@@ -1,127 +1,133 @@
-// SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
-
-/// \file
-/// \brief The two properties behind the uplink processor's decision to skip the CFO pass.
-///
-/// uplink_processor_impl hands the assembled symbol to baseband_cfo_processor::process() only when
-/// applies_compensation() is true, so a sector with no offset in effect passes the samples to the PRACH
-/// and PUxCH processors exactly as the radio delivered them. Two properties make that safe:
-///
-///   1. the int16 -> float -> int16 scaling the ci16 path applies to every sample is the identity -
-///      convert(ci16 -> cf_t, 1/32767) followed by convert(cf_t -> ci16, 32767) gives back the input for
-///      every int16 - so the pass itself cannot change the samples, and
-///   2. applies_compensation() is true exactly when process() modifies the samples, so a run that
-///      skips the pass cannot silently drop a compensation that was due.
-///
-/// Both are tested here rather than argued: property 1 depends on the rounding of the platform's
-/// SIMD conversion (vcvtnq_s32_f32 on Apple Silicon, _mm_cvtps_epi32 / _mm512_cvt_roundps_epi32 on
-/// x86), and property 2 is the contract between the two functions.
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "baseband_cfo_processor.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_dynamic.h"
-#include "ocudu/ocuduvec/conversion.h"
-#include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
-#include <random>
+#include <limits>
+#include <vector>
 
 using namespace ocudu;
 
 namespace {
 
-/// A single-channel buffer of \c nof_samples integer samples, all set to \p value.
-baseband_gateway_buffer_dynamic make_buffer(unsigned nof_samples, ci16_t value)
-{
-  baseband_gateway_buffer_dynamic buffer(1, nof_samples);
-  span<ci16_t>                    channel = buffer.get_writer().get_channel_buffer(0);
-  std::fill(channel.begin(), channel.end(), value);
-  return buffer;
-}
+/// Sampling rate of the tests.
+const sampling_rate srate = sampling_rate::from_MHz(1.92);
+/// Number of samples of each processed buffer.
+constexpr unsigned nof_samples = 1920;
+/// Amplitude of the input samples.
+constexpr int16_t amplitude = 16000;
+/// Maximum phase error, in radians, caused by the 16-bit quantization and the single-precision phase.
+constexpr double max_phase_error = 1e-3;
 
-/// Copies the samples of the first channel of \p buffer.
-std::vector<ci16_t> read_channel(const baseband_gateway_buffer_dynamic& buffer)
+class BasebandCfoProcessorFixture : public ::testing::Test
 {
-  span<const ci16_t> channel = buffer.get_reader().get_channel_buffer(0);
-  return {channel.begin(), channel.end()};
-}
+protected:
+  /// \brief Processes one buffer of constant samples, as done once per slot, and returns the phase of each output
+  /// sample.
+  /// \param timestamp Timestamp of the first sample of the buffer.
+  std::vector<double> process_buffer(baseband_gateway_timestamp timestamp)
+  {
+    baseband_gateway_buffer_dynamic buffer(1, nof_samples);
+    std::fill(buffer[0].begin(), buffer[0].end(), ci16_t(amplitude, 0));
 
-/// All the values an int16 sample can take, plus the extremes first: the identity has to hold at
-/// -32768 (which the float mapping of a full-scale int16 reaches exactly) as well as at 0.
-std::vector<ci16_t> all_int16_values()
-{
-  std::vector<ci16_t> values;
-  values.reserve(65536);
-  values.emplace_back(static_cast<int16_t>(-32768), static_cast<int16_t>(-32768));
-  values.emplace_back(static_cast<int16_t>(32767), static_cast<int16_t>(32767));
-  values.emplace_back(static_cast<int16_t>(-32768), static_cast<int16_t>(32767));
-  for (int32_t re = -32768; re != 32768; ++re) {
-    values.emplace_back(static_cast<int16_t>(re), static_cast<int16_t>(-re - 1));
+    cfo_processor.advance_to(timestamp);
+    cfo_processor.next_cfo_command();
+    cfo_processor.process(buffer.get_writer());
+
+    std::vector<double> phases;
+    for (ci16_t sample : buffer[0]) {
+      phases.push_back(std::atan2(sample.imag(), sample.real()));
+    }
+    return phases;
   }
-  return values;
-}
+
+  /// \brief Asserts that the phase of each sample follows the given CFO, modulo 2 pi.
+  /// \param phases         Phases of the samples of a buffer.
+  /// \param initial_phase  Expected phase of the first sample, in radians.
+  /// \param cfo_Hz         CFO applied to the buffer.
+  /// \param first_sample   Index of the first sample, for the failure message.
+  /// \return The expected phase of the sample that follows the buffer.
+  static double assert_phases(span<const double> phases, double initial_phase, double cfo_Hz, unsigned first_sample)
+  {
+    double expected_phase = initial_phase;
+    for (unsigned i_sample = 0, i_end = phases.size(); i_sample != i_end; ++i_sample) {
+      double error = std::remainder(phases[i_sample] - expected_phase, TWOPI);
+      // Stop at the first error, so that a phase jump reports one sample instead of the whole buffer.
+      if (std::abs(error) >= max_phase_error) {
+        ADD_FAILURE() << "Sample " << first_sample + i_sample << " phase error " << error << " rad.";
+        break;
+      }
+      expected_phase += TWOPI * cfo_Hz / srate.to_Hz<double>();
+    }
+    return initial_phase + TWOPI * cfo_Hz * phases.size() / srate.to_Hz<double>();
+  }
+
+  baseband_cfo_processor cfo_processor{srate};
+};
 
 } // namespace
 
-TEST(BasebandCfoProcessorTest, TheInt16RoundTripIsTheIdentity)
+TEST_F(BasebandCfoProcessorFixture, PhaseIsContinuousAcrossBuffers)
 {
-  const std::vector<ci16_t> samples = all_int16_values();
+  // A CFO that is not a multiple of the buffer rate, so that the phase does not complete whole cycles in a buffer.
+  constexpr double cfo_Hz = 1234.5;
+  cfo_processor.schedule_cfo_command({}, cfo_Hz);
 
-  std::vector<cf_t>  as_float(samples.size());
-  std::vector<ci16_t> back(samples.size());
-
-  // Exactly what uplink_processor_impl does around the compensation.
-  ocuduvec::convert(span<cf_t>(as_float), span<const ci16_t>(samples), ocuduvec::scaling_factor_ci16_to_cf);
-  ocuduvec::convert(span<ci16_t>(back), span<const cf_t>(as_float), ocuduvec::scaling_factor_cf_to_ci16);
-
-  for (size_t i = 0; i != samples.size(); ++i) {
-    ASSERT_EQ(back[i], samples[i]) << "the round trip changed sample " << i << " (" << samples[i].real() << ","
-                                   << samples[i].imag() << ")";
+  double phase = 0;
+  for (unsigned i_buffer = 0; i_buffer != 3; ++i_buffer) {
+    std::vector<double> phases = process_buffer(i_buffer * nof_samples);
+    phase                      = assert_phases(phases, phase, cfo_Hz, i_buffer * nof_samples);
   }
 }
 
-TEST(BasebandCfoProcessorTest, CompensationIsAppliedExactlyWhenItIsAnnounced)
+TEST_F(BasebandCfoProcessorFixture, PhaseIsContinuousAcrossCfoUpdates)
 {
-  const sampling_rate srate = sampling_rate::from_MHz(7.68);
-  baseband_cfo_processor cfo(srate);
+  constexpr double cfo1_Hz = 1234.5;
+  constexpr double cfo2_Hz = -567.8;
 
-  // Fresh processor: nothing scheduled, so nothing to apply and nothing may change. The probe has to
-  // be able to say that nothing asked for a compensation at all (see [ul_cfo]).
-  ASSERT_FALSE(cfo.applies_compensation());
-  ASSERT_EQ(cfo.get_nof_scheduled_commands(), 0) << "a fresh processor reports a command that was never scheduled";
-  ASSERT_FLOAT_EQ(cfo.get_cfo_hz(), 0.0F);
-  {
-    baseband_gateway_buffer_dynamic samples = make_buffer(64, ci16_t(1000, -2000));
-    const std::vector<ci16_t>       before  = read_channel(samples);
-    cfo.process(samples.get_writer());
-    ASSERT_EQ(read_channel(samples), before) << "process() modified the samples although it announced no compensation";
+  // The first buffer uses the first CFO.
+  cfo_processor.schedule_cfo_command({}, cfo1_Hz);
+  std::vector<double> phases = process_buffer(0);
+  double              phase  = assert_phases(phases, 0, cfo1_Hz, 0);
+
+  // The second buffer uses the second CFO and starts where the first one ended.
+  cfo_processor.schedule_cfo_command({}, cfo2_Hz);
+  phases = process_buffer(nof_samples);
+  phase  = assert_phases(phases, phase, cfo2_Hz, nof_samples);
+
+  // The third buffer starts after the phase advanced with the negative CFO.
+  phases = process_buffer(2 * nof_samples);
+  assert_phases(phases, phase, cfo2_Hz, 2 * nof_samples);
+}
+
+TEST_F(BasebandCfoProcessorFixture, PhaseFollowsTimeAcrossSkippedSamples)
+{
+  constexpr double cfo_Hz = 1234.5;
+  cfo_processor.schedule_cfo_command({}, cfo_Hz);
+
+  // The phase advances through the skipped buffers as if they were processed.
+  for (unsigned i_buffer : {0U, 1U, 5U}) {
+    std::vector<double> phases = process_buffer(i_buffer * nof_samples);
+    assert_phases(
+        phases, TWOPI * cfo_Hz * i_buffer * nof_samples / srate.to_Hz<double>(), cfo_Hz, i_buffer * nof_samples);
   }
+}
 
-  // A command of 0 Hz leaves no offset in effect either.
-  ASSERT_TRUE(cfo.schedule_cfo_command(std::chrono::system_clock::now(), 0.0F));
-  cfo.next_cfo_command();
-  ASSERT_FALSE(cfo.applies_compensation());
+TEST_F(BasebandCfoProcessorFixture, NonFiniteCfoIsRejected)
+{
+  constexpr double cfo_Hz = 1234.5;
+  cfo_processor.schedule_cfo_command({}, cfo_Hz);
+  std::vector<double> phases = process_buffer(0);
+  double              phase  = assert_phases(phases, 0, cfo_Hz, 0);
 
-  // A non-zero command is announced and applied.
-  const float cfo_hz = 100.0F;
-  ASSERT_TRUE(cfo.schedule_cfo_command(std::chrono::system_clock::now(), cfo_hz));
-  cfo.next_cfo_command();
-  ASSERT_TRUE(cfo.applies_compensation());
-  ASSERT_EQ(cfo.get_nof_scheduled_commands(), 2) << "both accepted commands must be counted (0 Hz included)";
-  ASSERT_FLOAT_EQ(cfo.get_cfo_hz(), cfo_hz);
-  {
-    const unsigned                  nof_samples = 64;
-    baseband_gateway_buffer_dynamic samples     = make_buffer(nof_samples, ci16_t(32767, 0));
-    cfo.process(samples.get_writer());
-
-    const std::vector<ci16_t> rotated = read_channel(samples);
-    for (unsigned i = 0; i != nof_samples; ++i) {
-      // The first sample of the block is always rotated by exp(j*2*pi*cfo*0) = 1, the rest advance by the normalized
-      // frequency. A full-scale int16 sample is what the ci16 <-> cf_t scaling maps 1.0 to, so the analytic result is
-      // cos/sin scaled by 32767; the tolerance leaves room for the rounding of the SIMD rotation.
-      const float phase = TWOPI * (cfo_hz / srate.to_Hz<float>()) * static_cast<float>(i);
-      EXPECT_NEAR(rotated[i].real(), std::lround(std::cos(phase) * 32767.0F), 2) << "sample " << i;
-      EXPECT_NEAR(rotated[i].imag(), std::lround(std::sin(phase) * 32767.0F), 2) << "sample " << i;
-    }
-  }
+  // Non-finite CFO and drift values are rejected, so the processor keeps the valid CFO and its phase.
+  ASSERT_FALSE(cfo_processor.schedule_cfo_command({}, std::numeric_limits<float>::quiet_NaN()));
+  ASSERT_FALSE(cfo_processor.schedule_cfo_command({}, std::numeric_limits<float>::infinity()));
+  ASSERT_FALSE(cfo_processor.schedule_cfo_command({}, 0, std::numeric_limits<float>::infinity()));
+  phases = process_buffer(nof_samples);
+  assert_phases(phases, phase, cfo_Hz, nof_samples);
 }

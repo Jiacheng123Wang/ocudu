@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,7 +13,7 @@ add_library(ocudu_du_config_validators STATIC ${SOURCES})
 # through the generated headers. Declaring it here is also what gets the archive placed after this one on the link
 # line: GNU ld scans archives in order, so an executable that pulls libocudu_du_config_validators.a in after
 # librrc_nr_asn1.a (as du_cell_config_ssb_validation_test did) fails with an undefined reference to to_number().
-target_link_libraries(ocudu_du_config_validators sched_config rrc_nr_asn1)
+target_link_libraries(ocudu_du_config_validators sched_config sched_rrm rrc_nr_asn1)
 
 add_library(ocudu_o_du STATIC
         o_du_impl.cpp

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,8 +19,12 @@ TEST(inactive_ta_management_system_test, add_ue_returns_inactive_manager)
   expert_cfg.ue.ta_control.ta_cmd_offset_threshold = -1;
   ta_management_system ta_sys(expert_cfg.ue.ta_control);
 
-  ue_logical_channel_repository ue_lc_chs;
-  ue_ta_manager ta_mgr = ta_sys.add_ue(time_alignment_group::id_t{0}, subcarrier_spacing::kHz15, ue_lc_chs.view());
+  logical_channel_config_pool   cfg_pool;
+  logical_channel_system        lc_ch_sys;
+  ue_logical_channel_repository ue_lc_chs =
+      lc_ch_sys.create_ue(to_du_ue_index(0), subcarrier_spacing::kHz15, cfg_pool.create({}));
+  ue_ta_manager ta_mgr = ta_sys.add_ue(
+      time_alignment_group::id_t{0}, subcarrier_spacing::kHz15, subcarrier_spacing::kHz15, ue_lc_chs.view());
 
   ASSERT_FALSE(ta_mgr.active()) << "TA manager should be inactive when TA management is disabled";
   auto ta_mgr_moved = std::move(ta_mgr);
@@ -47,7 +52,7 @@ protected:
     ta_sys.slot_indication(next_sl_tx);
   }
 
-  unsigned add_ue()
+  unsigned add_ue(unsigned ntn_koffset = 0)
   {
     unsigned ue_index;
     if (free_list.empty()) {
@@ -59,8 +64,8 @@ protected:
     auto ret = ues.insert(std::make_pair(ue_index, ue_context{}));
     ocudu_assert(ret.second, "Failed to insert UE in the repository");
     auto& u     = ret.first->second;
-    u.ue_lc_chs = lc_ch_sys.create_ue(to_du_ue_index(ue_index), ul_scs, false, cfg_pool.create({}));
-    u.ta_mgr    = ta_sys.add_ue(time_alignment_group::id_t{0}, ul_scs, u.ue_lc_chs.view());
+    u.ue_lc_chs = lc_ch_sys.create_ue(to_du_ue_index(ue_index), ul_scs, cfg_pool.create({}));
+    u.ta_mgr    = ta_sys.add_ue(time_alignment_group::id_t{0}, ul_scs, ul_scs, u.ue_lc_chs.view(), ntn_koffset);
     return ue_index;
   }
 
@@ -308,12 +313,176 @@ TEST_F(single_ue_ta_manager_test, n_ta_indications_considered_after_prohibit_per
   ASSERT_EQ(ta_cmd_ce.ta_cmd, new_ta_cmd2) << "New TA command does not match the expected TA command value";
 }
 
+TEST_F(single_ue_ta_manager_test, ta_cmd_is_clamped_to_its_maximum_for_a_late_ue_beyond_its_range)
+{
+  const float   ul_sinr      = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+  const int64_t ta_unit_n_ta = 16 * 64 / pow2(to_numerology_value(ul_scs));
+
+  // The UE arrives 40 TA units late, beyond the +32 units that one TA command can correct.
+  ta_mgr->handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(31) + 40 * ta_unit_n_ta, ul_sinr);
+
+  std::optional<dl_msg_lc_info> ta_cmd_mac_ce_alloc = run_until_next_ta_cmd();
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "Missing TA command CE allocation";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, 63);
+}
+
+TEST_F(single_ue_ta_manager_test, ta_cmd_is_clamped_to_its_minimum_for_an_early_ue_beyond_its_range)
+{
+  const float   ul_sinr      = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+  const int64_t ta_unit_n_ta = 16 * 64 / pow2(to_numerology_value(ul_scs));
+
+  // The UE arrives 40 TA units early, beyond the -31 units that one TA command can correct.
+  ta_mgr->handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(31) - 40 * ta_unit_n_ta, ul_sinr);
+
+  std::optional<dl_msg_lc_info> ta_cmd_mac_ce_alloc = run_until_next_ta_cmd();
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "Missing TA command CE allocation";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, 0);
+}
+
+TEST_F(single_ue_ta_manager_test, ta_cmd_is_not_delayed_by_samples_of_measurement_windows_without_ta_cmd)
+{
+  const unsigned meas_period = expert_cfg.ue.ta_control.measurement_period;
+  const float    ul_sinr     = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+
+  // The UE stays aligned over several measurement windows, with one N_TA update per slot.
+  for (unsigned i = 0; i != 4 * meas_period; ++i) {
+    ta_mgr->handle_ul_n_ta_update_indication(
+        time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(31), ul_sinr);
+    run_slot();
+    ASSERT_FALSE(fetch_ta_cmd_mac_ce_allocation().has_value()) << "TA command triggered for an aligned UE";
+  }
+
+  // The UE arrives one TA unit late. The first measurement window that only holds late samples ends within two
+  // measurement periods.
+  const uint8_t                 new_ta_cmd = 32;
+  std::optional<dl_msg_lc_info> ta_cmd_mac_ce_alloc;
+  for (unsigned i = 0; i != 2 * meas_period and not ta_cmd_mac_ce_alloc.has_value(); ++i) {
+    ta_mgr->handle_ul_n_ta_update_indication(
+        time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd), ul_sinr);
+    run_slot();
+    ta_cmd_mac_ce_alloc = fetch_ta_cmd_mac_ce_allocation();
+  }
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "TA command delayed by samples of earlier measurement windows";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, new_ta_cmd);
+}
+
+TEST_F(single_ue_ta_manager_test, n_ta_updates_at_the_timing_set_by_a_ta_cmd_are_not_outliers)
+{
+  // The UE applies a TA command k + 1 slots after its PDSCH, as per TS 38.213, Section 4.2. k = 5 at 30 kHz.
+  static constexpr unsigned ta_cmd_apply_delay = 6;
+  ASSERT_EQ(ul_scs, subcarrier_spacing::kHz30);
+  const unsigned meas_period  = expert_cfg.ue.ta_control.measurement_period;
+  const float    ul_sinr      = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+  const uint8_t  late_ta_cmd  = 32;
+  const int64_t  late_n_ta    = compute_n_ta_diff_leading_to_new_ta_cmd(late_ta_cmd);
+  const int64_t  aligned_n_ta = compute_n_ta_diff_leading_to_new_ta_cmd(31);
+  // A few T_c of measurement jitter, so the outlier detection has a non-zero spread.
+  const auto jitter = [](unsigned i) { return (static_cast<int64_t>(i % 3) - 1) * 8; };
+
+  // The UE arrives one TA unit late, with one N_TA update per slot, until the TA command.
+  std::optional<dl_msg_lc_info> ta_cmd_mac_ce_alloc;
+  for (unsigned i = 0; i != 2 * meas_period and not ta_cmd_mac_ce_alloc.has_value(); ++i) {
+    ta_mgr->handle_ul_n_ta_update_indication(time_alignment_group::id_t{0}, late_n_ta + jitter(i), ul_sinr);
+    run_slot();
+    ta_cmd_mac_ce_alloc = fetch_ta_cmd_mac_ce_allocation();
+  }
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "Missing TA command CE allocation";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, late_ta_cmd);
+
+  // N_TA updates are discarded until the UE applies the TA command.
+  for (unsigned i = 0; i != expert_cfg.ue.ta_control.measurement_prohibit_period + ta_cmd_apply_delay; ++i) {
+    run_slot();
+  }
+
+  // One last N_TA update of an uplink the UE sent before applying the TA command. Then the UE arrives aligned, with
+  // fewer N_TA updates per measurement window than the outlier detection needs to follow a one TA unit step.
+  static constexpr unsigned n_ta_update_period = 8;
+  ta_mgr->handle_ul_n_ta_update_indication(time_alignment_group::id_t{0}, late_n_ta, ul_sinr);
+  for (unsigned i = 0; i != 2 * meas_period; ++i) {
+    run_slot();
+    ASSERT_FALSE(fetch_ta_cmd_mac_ce_allocation().has_value())
+        << "TA command repeated for a UE that applied the previous one";
+    if (i % n_ta_update_period == 0) {
+      ta_mgr->handle_ul_n_ta_update_indication(time_alignment_group::id_t{0}, aligned_n_ta + jitter(i), ul_sinr);
+    }
+  }
+}
+
 /// Test fixture for the TA management of a multiple UEs.
 class multi_ue_ta_manager_test : public base_ta_management_system_test, public ::testing::Test
 {
 protected:
   multi_ue_ta_manager_test() = default;
 };
+
+TEST_F(multi_ue_ta_manager_test, n_ta_indications_ignored_until_the_ue_applies_the_ta_cmd)
+{
+  // The UE applies a TA command k + 1 slots after its PDSCH, as per TS 38.213, Section 4.2. k = 5 at 30 kHz.
+  static constexpr unsigned ta_cmd_apply_delay = 6;
+  ASSERT_EQ(ul_scs, subcarrier_spacing::kHz30);
+  const unsigned ue_index = add_ue();
+  run_slot();
+
+  const uint8_t new_ta_cmd = 33;
+  const float   ul_sinr    = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+  ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd), ul_sinr);
+  ASSERT_TRUE(run_until_next_ta_cmd(ue_index, expert_cfg.ue.ta_control.measurement_period).has_value())
+      << "Missing TA command CE allocation";
+
+  for (unsigned i = 0; i != expert_cfg.ue.ta_control.measurement_prohibit_period + ta_cmd_apply_delay; ++i) {
+    ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+        time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd), ul_sinr);
+    run_slot();
+    ASSERT_FALSE(fetch_ta_cmd_mac_ce_allocation(ue_index).has_value())
+        << "TA command should not be triggered before the UE applies the previous one";
+  }
+  ASSERT_FALSE(run_until_next_ta_cmd(ue_index).has_value())
+      << "N_TA updates measured before the UE applied the TA command were not discarded";
+
+  // N_TA updates count again once the UE applied the TA command.
+  const uint8_t new_ta_cmd2 = 40;
+  ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd2), ul_sinr);
+  const auto ta_cmd_mac_ce_alloc = run_until_next_ta_cmd(ue_index, expert_cfg.ue.ta_control.measurement_period);
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "Missing TA command CE allocation";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, new_ta_cmd2);
+}
+
+TEST_F(multi_ue_ta_manager_test, n_ta_indications_ignored_until_the_ue_applies_the_ta_cmd_past_its_koffset)
+{
+  // In NTN, K_offset delays the TA command further, as per TS 38.213, Section 4.2.
+  const unsigned ntn_koffset = 40;
+  const unsigned ue_index    = add_ue(ntn_koffset);
+  run_slot();
+
+  const uint8_t new_ta_cmd = 33;
+  const float   ul_sinr    = expert_cfg.ue.ta_control.update_measurement_ul_sinr_threshold + 10;
+  ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd), ul_sinr);
+  ASSERT_TRUE(run_until_next_ta_cmd(ue_index, expert_cfg.ue.ta_control.measurement_period).has_value())
+      << "Missing TA command CE allocation";
+
+  for (unsigned i = 0; i != expert_cfg.ue.ta_control.measurement_prohibit_period + ntn_koffset; ++i) {
+    ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+        time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd), ul_sinr);
+    run_slot();
+    ASSERT_FALSE(fetch_ta_cmd_mac_ce_allocation(ue_index).has_value())
+        << "TA command should not be triggered before the UE applies the previous one";
+  }
+  ASSERT_FALSE(run_until_next_ta_cmd(ue_index).has_value())
+      << "N_TA updates measured before the UE applied the TA command were not discarded";
+
+  // N_TA updates count again once the UE applied the TA command.
+  const uint8_t new_ta_cmd2 = 40;
+  ues.at(ue_index).ta_mgr.handle_ul_n_ta_update_indication(
+      time_alignment_group::id_t{0}, compute_n_ta_diff_leading_to_new_ta_cmd(new_ta_cmd2), ul_sinr);
+  const auto ta_cmd_mac_ce_alloc = run_until_next_ta_cmd(ue_index, expert_cfg.ue.ta_control.measurement_period);
+  ASSERT_TRUE(ta_cmd_mac_ce_alloc.has_value()) << "Missing TA command CE allocation";
+  ASSERT_EQ(std::get<ta_cmd_ce_payload>(ta_cmd_mac_ce_alloc->ce_payload).ta_cmd, new_ta_cmd2);
+}
 
 TEST_F(multi_ue_ta_manager_test, ta_cmd_is_successfully_triggered_for_multiple_ues)
 {

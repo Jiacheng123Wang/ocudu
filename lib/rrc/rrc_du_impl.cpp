@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 #include "ue/rrc_asn1_converters.h"
 #include "ue/rrc_asn1_helpers.h"
 #include "ue/rrc_measurement_types_asn1_converters.h"
+#include "ue/rrc_ue_security_helpers.h"
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/rrc_nr/cell_group_config.h"
@@ -57,7 +59,7 @@ rrc_du_impl::get_cell_info(const std::vector<cu_cp_du_served_cells_item>& served
 
     asn1::cbit_ref                  bref_meas{served_cell.served_cell_info.meas_timing_cfg};
     asn1::rrc_nr::meas_timing_cfg_s asn1_meas_timing_cfg;
-    if (asn1_meas_timing_cfg.unpack(bref_meas) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(asn1_meas_timing_cfg, bref_meas) != asn1::OCUDUASN_SUCCESS) {
       logger.error("nci={}: Failed to unpack Measurement Timing Config container", nci);
       continue;
     }
@@ -85,7 +87,7 @@ rrc_du_impl::get_cell_info(const std::vector<cu_cp_du_served_cells_item>& served
     // Unpack SIB1 to store timers.
     asn1::rrc_nr::sib1_s sib1_msg;
     asn1::cbit_ref       bref2(served_cell.gnb_du_sys_info.value().sib1_msg);
-    if (sib1_msg.unpack(bref2) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(sib1_msg, bref2) != asn1::OCUDUASN_SUCCESS) {
       logger.error("nci={}: Failed to unpack SIB1", nci);
       continue;
     }
@@ -189,7 +191,7 @@ std::optional<std::chrono::system_clock::time_point> rrc_du_impl::get_ref_time_r
 {
   ref_time_r16_s rrc_ref_time;
   asn1::cbit_ref bref{encoded};
-  if (rrc_ref_time.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(rrc_ref_time, bref) != asn1::OCUDUASN_SUCCESS) {
     logger.error("Failed to unpack ReferenceTime-r16 container");
     return std::nullopt;
   }
@@ -211,7 +213,7 @@ std::optional<arfcn_t> rrc_du_impl::get_ssb_arfcn(const byte_buffer& encoded)
 
   meas_timing_cfg_s meas_timing_cfg;
   asn1::cbit_ref    bref{encoded};
-  if (meas_timing_cfg.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(meas_timing_cfg, bref) != asn1::OCUDUASN_SUCCESS) {
     logger.warning("Failed to unpack MeasurementTimingConfiguration container");
     return std::nullopt;
   }
@@ -235,16 +237,10 @@ byte_buffer rrc_du_impl::get_rrc_reject()
 {
   // Pack RRC Reconfig.
   dl_ccch_msg_s dl_ccch_msg;
-  if (cfg.rrc_reject_wait_time.has_value()) {
-    //  Send RRCReject including waitTime IE with the provided rrc_reject_wait_time value.
-    //  SRB1 was not created, so we create a RRC Container with RRCReject.
-    rrc_reject_ies_s& reject = dl_ccch_msg.msg.set_c1().set_rrc_reject().crit_exts.set_rrc_reject();
-    // Add waitTime field
-    reject.wait_time_present = true;
-    reject.wait_time         = cfg.rrc_reject_wait_time.value().count();
-  } else {
-    dl_ccch_msg.msg.set_c1().set_rrc_reject().crit_exts.set_rrc_reject();
-  }
+  // The RRC Reject always includes the waitTime field (TS 38.331 section 6.2.2, RRCReject-IEs field descriptions).
+  rrc_reject_ies_s& reject = dl_ccch_msg.msg.set_c1().set_rrc_reject().crit_exts.set_rrc_reject();
+  reject.wait_time_present = true;
+  reject.wait_time         = cfg.rrc_reject_wait_time.count();
   return pack_into_pdu(dl_ccch_msg, "RRCReject");
 }
 
@@ -253,48 +249,67 @@ byte_buffer rrc_du_impl::pack_meas_config(const rrc_meas_cfg& meas_cfg)
   return pack_into_pdu(meas_config_to_rrc_asn1(meas_cfg), "RRCMeasConfig");
 }
 
-std::optional<rrc_resume_context_t> rrc_du_impl::get_rrc_resume_context(byte_buffer rrc_container)
+std::optional<ul_ccch_msg_info_t> rrc_du_impl::parse_ul_ccch_msg(byte_buffer rrc_container)
 {
   if (rrc_container.empty()) {
     return std::nullopt;
   }
   // Unpack RRC container.
-  if (rrc_container.length() <= 6) {
+  if (rrc_container.length() <= ul_ccch_msg_max_size_bytes) {
     logger.debug("Unpacking 48 bit msg3");
 
     // 48 bits RRC Resume Request containing Short-I-RNTI.
     ul_ccch_msg_s ul_ccch_msg;
     {
       asn1::cbit_ref bref(rrc_container);
-      if (ul_ccch_msg.unpack(bref) != asn1::OCUDUASN_SUCCESS or
+      if (asn1::unpack(ul_ccch_msg, bref) != asn1::OCUDUASN_SUCCESS or
           ul_ccch_msg.msg.type().value != ul_ccch_msg_type_c::types_opts::c1) {
         logger.error(rrc_container.begin(), rrc_container.end(), "Failed to unpack CCCH UL PDU");
         return std::nullopt;
       }
     }
 
-    if (ul_ccch_msg.msg.c1().type().value != ul_ccch_msg_type_c::c1_c_::types_opts::rrc_resume_request) {
-      return rrc_resume_context_t{.is_resume = false};
+    // Handle message.
+    switch (ul_ccch_msg.msg.c1().type().value) {
+      case ul_ccch_msg_type_c::c1_c_::types_opts::rrc_setup_request: {
+        establishment_cause_t cause = asn1_to_establishment_cause(
+            ul_ccch_msg.msg.c1().rrc_setup_request().rrc_setup_request.establishment_cause.value);
+        // Notify metrics about attempted RRC connection establishment.
+        handle_attempted_rrc_setup(cause);
+        return ul_ccch_msg_info_t{cause};
+      }
+      case ul_ccch_msg_type_c::c1_c_::types_opts::rrc_reest_request:
+        // Notify metrics about attempted RRC connection reestablishment.
+        handle_attempted_rrc_reestablishment();
+        return ul_ccch_msg_info_t{rrc_reest_request_t{}};
+      case ul_ccch_msg_type_c::c1_c_::types_opts::rrc_resume_request: {
+        // Notify metrics about attempted RRC connection resume.
+        handle_attempted_rrc_resume(
+            asn1_to_resume_cause(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_cause));
+
+        // Extract Short-I-RNTI.
+        expected<short_i_rnti_t> resume_id = short_i_rnti_t::from_uint(
+            static_cast<uint32_t>(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_id.to_number()));
+        if (!resume_id.has_value()) {
+          logger.error("Invalid Resume ID in RRC Resume Request (ASN.1 short-i-rnti=0x{:x})",
+                       ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_id.to_number());
+          return std::nullopt;
+        }
+
+        rrc_resume_context_t resume_context{
+            .is_resume     = true,
+            .rrc_resume_id = resume_id.value(),
+            .resume_cause =
+                asn1_to_resume_cause(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_cause),
+            .resume_mac_i =
+                to_short_mac_i(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_mac_i.to_number()),
+        };
+        return ul_ccch_msg_info_t{std::move(resume_context)};
+      }
+      default:
+        logger.error("Unsupported CCCH UL message type");
+        return std::nullopt;
     }
-
-    // Notify metrics about attempted RRC connection resume.
-    handle_attempted_rrc_resume(
-        asn1_to_resume_cause(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_cause));
-
-    // Extract Short-I-RNTI.
-    expected<short_i_rnti_t> resume_id = short_i_rnti_t::from_uint(
-        static_cast<uint32_t>(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_id.to_number()));
-    if (!resume_id.has_value()) {
-      logger.error("Invalid Resume ID in RRC Resume Request (ASN.1 short-i-rnti=0x{:x})",
-                   ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_id.to_number());
-      return std::nullopt;
-    }
-
-    return rrc_resume_context_t{
-        .is_resume     = true,
-        .rrc_resume_id = resume_id.value(),
-        .resume_cause = asn1_to_resume_cause(ul_ccch_msg.msg.c1().rrc_resume_request().rrc_resume_request.resume_cause),
-    };
   }
 
   // 64 bits RRC Resume Request containing Full-I-RNTI.
@@ -302,7 +317,7 @@ std::optional<rrc_resume_context_t> rrc_du_impl::get_rrc_resume_context(byte_buf
   ul_ccch1_msg_s ul_ccch1_msg;
   {
     asn1::cbit_ref bref(rrc_container);
-    if (ul_ccch1_msg.unpack(bref) != asn1::OCUDUASN_SUCCESS or
+    if (asn1::unpack(ul_ccch1_msg, bref) != asn1::OCUDUASN_SUCCESS or
         ul_ccch1_msg.msg.type().value != ul_ccch1_msg_type_c::types_opts::c1) {
       logger.error(rrc_container.begin(), rrc_container.end(), "Failed to unpack CCCH UL PDU");
       return std::nullopt;
@@ -310,8 +325,14 @@ std::optional<rrc_resume_context_t> rrc_du_impl::get_rrc_resume_context(byte_buf
   }
 
   if (ul_ccch1_msg.msg.c1().type().value != ul_ccch1_msg_type_c::c1_c_::types_opts::rrc_resume_request1) {
-    return rrc_resume_context_t{.is_resume = false};
+    // UL-CCCH1 only ever carries a RRCResumeRequest1; any other message here is unexpected.
+    logger.error("Unsupported CCCH UL message type");
+    return std::nullopt;
   }
+
+  // Notify metrics about attempted RRC connection resume.
+  handle_attempted_rrc_resume(
+      asn1_to_resume_cause(ul_ccch1_msg.msg.c1().rrc_resume_request1().rrc_resume_request1.resume_cause));
 
   // Extract Full-I-RNTI.
   expected<full_i_rnti_t> resume_id =
@@ -322,12 +343,15 @@ std::optional<rrc_resume_context_t> rrc_du_impl::get_rrc_resume_context(byte_buf
     return std::nullopt;
   }
 
-  return rrc_resume_context_t{
+  rrc_resume_context_t resume_context{
       .is_resume     = true,
       .rrc_resume_id = resume_id.value(),
       .resume_cause =
           asn1_to_resume_cause(ul_ccch1_msg.msg.c1().rrc_resume_request1().rrc_resume_request1.resume_cause),
+      .resume_mac_i =
+          to_short_mac_i(ul_ccch1_msg.msg.c1().rrc_resume_request1().rrc_resume_request1.resume_mac_i.to_number()),
   };
+  return ul_ccch_msg_info_t{std::move(resume_context)};
 }
 
 rrc_ue_interface* rrc_du_impl::add_ue(const rrc_ue_creation_message& msg)
@@ -338,25 +362,32 @@ rrc_ue_interface* rrc_du_impl::add_ue(const rrc_ue_creation_message& msg)
     // Unpack DU to CU container.
     asn1::rrc_nr::cell_group_cfg_s cell_group_cfg;
     asn1::cbit_ref                 bref_cell({msg.du_to_cu_container.begin(), msg.du_to_cu_container.end()});
-    if (cell_group_cfg.unpack(bref_cell) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(cell_group_cfg, bref_cell) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Failed to unpack DU to CU RRC container - aborting user creation");
       return nullptr;
     }
 
     if (logger.debug.enabled()) {
       asn1::json_writer js;
-      cell_group_cfg.to_json(js);
+      asn1::to_json(js, cell_group_cfg);
       logger.debug("Containerized MasterCellGroup: {}", js.to_string());
     }
   }
 
   // Create UE object.
-  cu_cp_ue_index_t ue_index             = msg.ue_index;
-  rrc_ue_cfg_t     ue_cfg               = {};
+  cu_cp_ue_index_t ue_index = msg.ue_index;
+  auto             cell_it  = cell_info_db.find(msg.cell.cgi);
+  if (cell_it == cell_info_db.end()) {
+    logger.error("ue={}: No cell info for nci={} - aborting UE creation", ue_index, msg.cell.cgi.nci);
+    return nullptr;
+  }
+  const rrc_cell_info& cell_info = cell_it->second;
+
+  rrc_ue_cfg_t ue_cfg                   = {};
   ue_cfg.force_reestablishment_fallback = cfg.force_reestablishment_fallback;
   ue_cfg.force_resume_fallback          = cfg.force_resume_fallback;
   ue_cfg.rrc_procedure_guard_time_ms    = cfg.rrc_procedure_guard_time_ms;
-  ue_cfg.meas_timings                   = cell_info_db.at(msg.cell.cgi).meas_timings;
+  ue_cfg.meas_timings                   = cell_info.meas_timings;
   ue_cfg.rrc_reject_wait_time           = cfg.rrc_reject_wait_time;
 
   // Copy RRC cell and add SSB ARFCN.
@@ -367,8 +398,8 @@ rrc_ue_interface* rrc_du_impl::add_ue(const rrc_ue_creation_message& msg)
   }
   rrc_cell_context rrc_cell   = msg.cell;
   rrc_cell.ssb_arfcn          = ue_cfg.meas_timings.front().freq_and_timing.value().carrier_freq;
-  rrc_cell.timers             = cell_info_db.at(msg.cell.cgi).timers;
-  rrc_cell.plmn_identity_list = cell_info_db.at(msg.cell.cgi).plmn_identity_list;
+  rrc_cell.timers             = cell_info.timers;
+  rrc_cell.plmn_identity_list = cell_info.plmn_identity_list;
 
   // Add RRC UE to RRC DU adapter.
   rrc_ue_rrc_du_adapters.emplace(ue_index, rrc_ue_rrc_du_adapter{get_rrc_du_connection_event_handler()});
@@ -434,6 +465,11 @@ void rrc_du_impl::handle_rrc_inactive()
   metrics_aggregator.aggregate_successful_rrc_inactive();
 }
 
+void rrc_du_impl::handle_rrc_connection_setup_time(std::chrono::milliseconds setup_time)
+{
+  metrics_aggregator.aggregate_rrc_connection_setup_time(setup_time);
+}
+
 void rrc_du_impl::handle_attempted_rrc_setup(establishment_cause_t cause)
 {
   metrics_aggregator.aggregate_attempted_connection_establishment(cause);
@@ -442,6 +478,11 @@ void rrc_du_impl::handle_attempted_rrc_setup(establishment_cause_t cause)
 void rrc_du_impl::handle_failed_rrc_connection_establishment(establishment_fail_cause_t cause)
 {
   metrics_aggregator.aggregate_failed_connection_establishment(cause);
+}
+
+void rrc_du_impl::handle_idle_state_rrc_release_without_suspend_config()
+{
+  metrics_aggregator.aggregate_idle_state_rrc_release_without_suspend_config();
 }
 
 void rrc_du_impl::handle_attempted_rrc_reestablishment()
@@ -457,6 +498,11 @@ void rrc_du_impl::handle_successful_rrc_reestablishment()
 void rrc_du_impl::handle_successful_rrc_reestablishment_fallback()
 {
   metrics_aggregator.aggregate_successful_connection_reestablishment(false);
+}
+
+void rrc_du_impl::handle_attempted_rrc_reestablishment_followed_by_rrc_setup()
+{
+  metrics_aggregator.aggregate_attempted_connection_reestablishment_followed_by_rrc_setup();
 }
 
 void rrc_du_impl::handle_attempted_rrc_resume(resume_cause_t cause)
@@ -480,9 +526,19 @@ void rrc_du_impl::handle_rrc_resume_followed_by_network_release(resume_cause_t c
   metrics_aggregator.aggregate_connection_resume_followed_by_network_release(cause);
 }
 
+void rrc_du_impl::handle_rrc_resume_followed_by_suspension(resume_cause_t cause)
+{
+  metrics_aggregator.aggregate_connection_resume_followed_by_suspension(cause);
+}
+
 void rrc_du_impl::handle_attempted_rrc_resume_followed_by_rrc_setup(resume_cause_t cause)
 {
   metrics_aggregator.aggregate_attempted_connection_resume_followed_by_rrc_setup(cause);
+}
+
+void rrc_du_impl::handle_eps_fallback_redirection()
+{
+  metrics_aggregator.aggregate_eps_fallback_redirection();
 }
 
 void rrc_du_impl::release_ues()

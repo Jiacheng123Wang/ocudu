@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,8 +8,11 @@ add_executable(sched_event_tracer_test
                event_builder_pool_test.cpp
                event_converter_test.cpp
                event_trace_writer_registry_test.cpp
-               sched_event_tracer_file_test.cpp)
+               sched_event_tracer_file_test.cpp
+               trace_file_format_test.cpp)
 target_link_libraries(sched_event_tracer_test schedtrace schedtrace_fbs scheduler_test_utils ocudu_support ocudulog gtest gtest_main)
+get_property(SCHEDTRACE_BINARY_SCHEMA GLOBAL PROPERTY SCHEDTRACE_BINARY_SCHEMA)
+target_compile_definitions(sched_event_tracer_test PRIVATE SCHEDTRACE_BINARY_SCHEMA="${SCHEDTRACE_BINARY_SCHEMA}")
 gtest_discover_tests(sched_event_tracer_test)
 
 add_executable(trace_to_log_test trace_to_log_test.cpp)

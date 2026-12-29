@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -54,6 +55,8 @@ void bearer_context_release_procedure::handle_bearer_context_release_complete()
   if (transaction_sink.successful()) {
     ue_ctxt_list[ue_index].logger.log_info("\"{}\" finished successfully", name());
 
+  } else if (transaction_sink.cancelled()) {
+    ue_ctxt_list[ue_index].logger.log_info("\"{}\" cancelled", name());
   } else {
     ue_ctxt_list[ue_index].logger.log_warning("\"{}\" failed. Cause: timeout.", name());
   }

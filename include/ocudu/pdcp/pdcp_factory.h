@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,8 +26,6 @@ struct pdcp_entity_creation_message {
   pdcp_tx_upper_control_notifier* tx_upper_cn;
   pdcp_rx_upper_data_notifier*    rx_upper_dn;
   pdcp_rx_upper_control_notifier* rx_upper_cn;
-  timer_factory                   ue_dl_timer_factory;
-  timer_factory                   ue_ul_timer_factory;
   timer_factory                   ue_ctrl_timer_factory;
   task_executor*                  ue_dl_executor;
   task_executor*                  ue_ul_executor;

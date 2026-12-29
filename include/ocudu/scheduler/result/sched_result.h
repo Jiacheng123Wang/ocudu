@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "ocudu/adt/stable_id_map.h"
 #include "ocudu/scheduler/result/csi_rs_info.h"
+#include "ocudu/scheduler/result/detail/sched_pdu_types.h"
 #include "ocudu/scheduler/result/pdcch_info.h"
 #include "ocudu/scheduler/result/pdsch_info.h"
 #include "ocudu/scheduler/result/prach_info.h"
@@ -19,21 +21,21 @@ namespace ocudu {
 /// Scheduler decision made for DL in a given slot.
 struct dl_sched_result {
   /// Number of DL symbols active for this slot.
-  unsigned nof_dl_symbols;
+  unsigned nof_dl_symbols = 0;
   /// Allocated DL PDCCHs. Includes both SIB, RAR and Data PDCCHs.
-  pdcch_dl_info_list dl_pdcchs;
+  pooled_pdu_list<pdcch_dl_information> dl_pdcchs;
   /// Allocated UL PDCCHs.
-  pdcch_ul_info_list ul_pdcchs;
+  pooled_pdu_list<pdcch_ul_information> ul_pdcchs;
   /// Allocation of SSB and SIBs.
   dl_broadcast_allocation bc;
   /// Allocation of dedicated RARs.
-  static_vector<rar_information, MAX_RAR_PDUS_PER_SLOT> rar_grants;
+  pooled_pdu_list<rar_information> rar_grants;
   /// Allocation of Paging messages.
   static_vector<dl_paging_allocation, MAX_PAGING_PDUS_PER_SLOT> paging_grants;
   /// Allocation of dedicated UE messages.
-  static_vector<dl_msg_alloc, MAX_UE_PDUS_PER_SLOT> ue_grants;
+  pooled_pdu_list<dl_msg_alloc> ue_grants;
   /// Allocation of CSI-RS messages.
-  static_vector<csi_rs_info, MAX_CSI_RS_PDUS_PER_SLOT> csi_rs;
+  pooled_pdu_list<csi_rs_info> csi_rs;
   /// Allocation of DL-PRS transmission occasions.
   static_vector<prs_info, MAX_PRS_PDUS_PER_SLOT> prs;
 };
@@ -41,9 +43,9 @@ struct dl_sched_result {
 /// Scheduler decision made for UL in a given slot.
 struct ul_sched_result {
   /// Number of UL symbols active for this slot.
-  unsigned nof_ul_symbols;
+  unsigned nof_ul_symbols = 0;
   /// PUSCH grants allocated in the current slot.
-  static_vector<ul_sched_info, MAX_PUSCH_PDUS_PER_SLOT> puschs;
+  pooled_pdu_list<ul_sched_info> puschs;
   /// PRACH occasions within the given slot.
   static_vector<prach_occasion_info, MAX_PRACH_OCCASIONS_PER_SLOT> prachs;
   /// PUCCH grants allocated in the current slot.

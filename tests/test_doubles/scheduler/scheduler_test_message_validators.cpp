@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -218,7 +219,7 @@ bool test_helper::is_valid_ul_sched_info(const ul_sched_info& grant)
   return true;
 }
 
-bool test_helper::is_valid_dl_msg_alloc_list(span<const dl_msg_alloc>                    grants,
+bool test_helper::is_valid_dl_msg_alloc_list(pdu_span<dl_msg_alloc>                      grants,
                                              const std::optional<coreset_configuration>& coreset0)
 {
   static_vector<rnti_t, MAX_UE_PDUS_PER_SLOT> rntis;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -72,13 +73,8 @@ inline std::optional<uint8_t> get_transaction_id(const asn1::f1ap::init_msg_s& o
       return out.value.pws_cancel_request()->transaction_id;
     case init_types::gnb_du_res_coordination_request:
       return out.value.gnb_du_res_coordination_request()->transaction_id;
-    case init_types::f1_removal_request: {
-      const auto& list = *out.value.f1_removal_request();
-      if (list.size() == 0) {
-        return std::nullopt;
-      }
-      return list[0]->transaction_id();
-    }
+    case init_types::f1_removal_request:
+      return out.value.f1_removal_request()->transaction_id;
       // TODO: Remaining cases.
     case init_types::error_ind:
       return out.value.error_ind()->transaction_id;
@@ -262,6 +258,14 @@ inline std::optional<gnb_cu_ue_f1ap_id_t> get_gnb_cu_ue_f1ap_id(const asn1::f1ap
   using init_msg_types = f1ap_elem_procs_o::init_msg_c::types_opts;
 
   switch (init_msg.value.type().value) {
+    case init_msg_types::e_c_id_meas_initiation_request:
+      return (gnb_cu_ue_f1ap_id_t)init_msg.value.e_c_id_meas_initiation_request()->gnb_cu_ue_f1ap_id;
+    case init_msg_types::e_c_id_meas_termination_cmd:
+      return (gnb_cu_ue_f1ap_id_t)init_msg.value.e_c_id_meas_termination_cmd()->gnb_cu_ue_f1ap_id;
+    case init_msg_types::e_c_id_meas_report:
+      return (gnb_cu_ue_f1ap_id_t)init_msg.value.e_c_id_meas_report()->gnb_cu_ue_f1ap_id;
+    case init_msg_types::e_c_id_meas_fail_ind:
+      return (gnb_cu_ue_f1ap_id_t)init_msg.value.e_c_id_meas_fail_ind()->gnb_cu_ue_f1ap_id;
     case init_msg_types::ue_context_setup_request:
       return (gnb_cu_ue_f1ap_id_t)init_msg.value.ue_context_setup_request()->gnb_cu_ue_f1ap_id;
     case init_msg_types::ue_context_release_cmd:

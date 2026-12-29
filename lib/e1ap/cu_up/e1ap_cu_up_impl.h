@@ -1,25 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "common/e1ap_logger.h"
 #include "cu_up/e1ap_cu_up_metrics_collector.h"
 #include "e1ap_cu_up_connection_handler.h"
 #include "ue_context/e1ap_cu_up_ue_context.h"
 #include "ocudu/asn1/e1ap/e1ap.h"
 #include "ocudu/e1ap/cu_up/e1ap_configuration.h"
-#include "ocudu/e1ap/cu_up/e1ap_cu_up.h"
-#include "ocudu/support/executors/task_executor.h"
-#include "ocudu/support/timers.h"
 
 namespace ocudu::ocuup {
 
 class e1ap_event_manager;
 
 /// E1AP CU-CP implementation.
-class e1ap_cu_up_impl final : public e1ap_interface
+class e1ap_cu_up_impl final : public e1ap_interface, public e1ap_event_handler
 {
 public:
   e1ap_cu_up_impl(const e1ap_configuration& e1ap_cfg_, const e1ap_cu_up_impl_dependencies& dependencies);
@@ -29,6 +26,7 @@ public:
   [[nodiscard]] bool connect_to_cu_cp() override;
 
   // See interface for documentation.
+  async_task<void>                    disconnect_from_cu_cp() override;
   async_task<cu_up_e1_setup_response> handle_cu_up_e1_setup_request(const cu_up_e1_setup_request& request) override;
 
   // See interface for documentation.
@@ -36,6 +34,9 @@ public:
 
   // See interface for documentation.
   void handle_message(const e1ap_message& msg) override;
+
+  // See interface for documentation.
+  void handle_connection_loss() override;
 
   // See interface for documentation.
   void handle_bearer_context_inactivity_notification(const e1ap_bearer_context_inactivity_notification& msg) override;
@@ -49,7 +50,7 @@ public:
   // See interface for documentation.
   size_t get_nof_ues() const override { return ue_ctxt_list.size(); }
 
-  /// Gets the E1 index.
+  // See interface for documentation.
   cu_up_e1_index_t get_e1_index() const override { return e1ap_cfg.e1_index; }
 
 private:
@@ -57,13 +58,14 @@ private:
   class e1ap_message_notifier_with_logging final : public e1ap_message_notifier
   {
   public:
-    e1ap_message_notifier_with_logging(e1ap_cu_up_impl& parent_, e1ap_message_notifier& notifier_);
+    e1ap_message_notifier_with_logging(e1ap_cu_up_impl& parent_, std::unique_ptr<e1ap_message_notifier> notifier_);
 
+    // See interface for documentation.
     void on_new_message(const e1ap_message& msg) override;
 
   private:
-    e1ap_cu_up_impl&       parent;
-    e1ap_message_notifier& notifier;
+    e1ap_cu_up_impl&                       parent;
+    std::unique_ptr<e1ap_message_notifier> notifier;
   };
 
   /// \brief Log an E1AP Tx/Rx PDU.
@@ -88,6 +90,9 @@ private:
   /// \param[in] msg The Bearer Context Release Command.
   void handle_bearer_context_release_command(const asn1::e1ap::bearer_context_release_cmd_s& msg);
 
+  /// Sends a Bearer Context Release Complete for the given Bearer Context Release Command.
+  void send_bearer_context_release_complete(const asn1::e1ap::bearer_context_release_cmd_s& msg);
+
   /// \brief Notify about the reception of a CU-UP E1AP reset.
   /// \param[in] msg The received outcome message.
   void handle_cu_up_e1ap_reset(const asn1::e1ap::reset_s& msg);
@@ -109,11 +114,11 @@ private:
   timer_manager& timers;
   task_executor& cu_up_exec;
 
-  e1ap_cu_up_connection_handler                       connection_handler;
-  std::unique_ptr<e1ap_message_notifier_with_logging> pdu_notifier;
-
   /// Repository of UE Contexts.
   e1ap_ue_context_list ue_ctxt_list;
+
+  e1ap_cu_up_connection_handler                       connection_handler;
+  std::unique_ptr<e1ap_message_notifier_with_logging> pdu_notifier;
 
   std::unique_ptr<e1ap_event_manager> ev_mng;
 

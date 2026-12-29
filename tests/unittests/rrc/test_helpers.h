@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -39,10 +40,16 @@ public:
   bool on_ul_nas_transport_message(const cu_cp_ul_nas_transport& msg) override
   {
     logger.info("Received UL NAS Transport message");
+    ++nof_ul_nas_transport_msgs;
+    last_ul_nas_transport_location = msg.user_location_info;
     return true;
   }
 
   bool initial_ue_msg_received = false;
+  /// Number of UL NAS Transport messages the RRC UE forwarded.
+  unsigned nof_ul_nas_transport_msgs = 0;
+  /// User Location Information of the last UL NAS Transport message the RRC UE forwarded.
+  std::optional<cu_cp_user_location_info_nr> last_ul_nas_transport_location;
 
 private:
   bool                    ue_context_release_outcome = false;
@@ -54,8 +61,9 @@ class dummy_rrc_ue_cu_cp_adapter : public rrc_ue_context_update_notifier, public
 public:
   void add_ue_context(rrc_ue_reestablishment_context_response context) { reest_context = std::move(context); }
 
-  bool next_ue_setup_response          = true;
-  bool next_ue_setup_complete_response = true;
+  bool                  next_ue_setup_response          = true;
+  bool                  next_ue_setup_complete_response = true;
+  amf_selection_request last_amf_selection_request;
 
   /// Outcome and payload the dummy answers a UE context retrieval with, plus the last request it saw.
   bool                                            context_retrieval_succeeds = false;
@@ -65,11 +73,16 @@ public:
   byte_buffer                                     retrieved_rrc_context;
   std::optional<rrc_ue_context_retrieval_request> last_context_retrieval_request;
 
-  bool on_ue_setup_request() override { return next_ue_setup_response; }
+  bool on_ue_setup_request(establishment_cause_t establishment_cause) override { return next_ue_setup_response; }
 
-  bool on_ue_setup_complete_received(const plmn_identity& plmn) override { return next_ue_setup_complete_response; }
+  bool on_ue_setup_complete_received(const amf_selection_request& request) override
+  {
+    last_amf_selection_request = request;
+    return next_ue_setup_complete_response;
+  }
 
-  rrc_ue_reestablishment_context_response on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti) override
+  rrc_ue_reestablishment_context_response
+  on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti, reest_cause_t reest_cause) override
   {
     logger.info("old_pci={} old_c-rnti={}: Received RRC Reestablishment Request", old_pci, old_c_rnti);
 
@@ -105,19 +118,20 @@ public:
     });
   }
 
-  async_task<bool> on_rrc_reestablishment_context_modification_required() override
+  async_task<rrc_procedure_outcome> on_rrc_reestablishment_context_modification_required() override
   {
     logger.info("Received Reestablishment Context Modification Required");
 
-    return launch_async([](coro_context<async_task<bool>>& ctx) mutable {
+    return launch_async([](coro_context<async_task<rrc_procedure_outcome>>& ctx) mutable {
       CORO_BEGIN(ctx);
-      CORO_RETURN(true);
+      CORO_RETURN(rrc_procedure_outcome::success);
     });
   }
 
   void on_rrc_reestablishment_failure(const cu_cp_ue_context_release_request& request) override
   {
     logger.info("ue={}: Received RRC Reestablishment failure notification", request.ue_index);
+    ++nof_rrc_reestablishment_failures;
   }
 
   void on_rrc_reestablishment_complete(cu_cp_ue_index_t old_ue_index) override
@@ -128,6 +142,7 @@ public:
   async_task<bool> on_ue_transfer_required(cu_cp_ue_index_t old_ue_index) override
   {
     logger.info("Requested a UE context transfer from old_ue={}.", old_ue_index);
+    ++nof_ue_context_transfers;
     return launch_async([](coro_context<async_task<bool>>& ctx) mutable {
       CORO_BEGIN(ctx);
       CORO_RETURN(true);
@@ -145,12 +160,29 @@ public:
     });
   }
 
-  void on_up_context_setup_required(const up_context& ctxt) override { logger.info("UP context setup requested"); }
+  bool on_up_context_validation_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) override
+  {
+    ++nof_up_context_validation_requests;
+    return up_context_validation_succeeds;
+  }
+
+  bool on_up_context_setup_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) override
+  {
+    logger.info("UP context setup requested");
+    ++nof_up_context_setup_requests;
+    return up_context_setup_succeeds;
+  }
 
   void on_ue_location_update() override
   {
     logger.info("UE location update reported");
     ++nof_ue_location_updates;
+  }
+
+  void on_location_measurement_indication() override
+  {
+    logger.info("Location measurement indication received");
+    ++nof_location_meas_indications;
   }
 
   up_context on_up_context_required() override
@@ -188,18 +220,32 @@ public:
     return next_meas_cfg;
   }
 
-  void on_measurement_report(const rrc_meas_results& meas_results) override {}
+  void on_measurement_report(const rrc_meas_results& meas_results) override
+  {
+    logger.info("Measurement report received");
+    ++nof_measurement_reports;
+  }
 
   /// If set, on_measurement_config_request() returns this value; allows tests to inject a real config.
   std::optional<rrc_meas_cfg> next_meas_cfg;
 
   /// Returned by on_up_context_required(); allows tests to inject the UE's active DRBs.
   up_context up_ctxt;
+  unsigned   nof_rrc_reestablishment_failures   = 0;
+  unsigned   nof_ue_context_transfers           = 0;
+  unsigned   nof_up_context_validation_requests = 0;
+  bool       up_context_validation_succeeds     = true;
+  bool       up_context_setup_succeeds          = true;
+  unsigned   nof_up_context_setup_requests      = 0;
 
   cu_cp_ue_context_release_request last_cu_cp_ue_context_release_request;
 
   /// Counts the coarse UE location updates reported to the CU-CP.
   unsigned nof_ue_location_updates = 0;
+  /// Number of location measurement starts and stops the RRC UE notified.
+  unsigned nof_location_meas_indications = 0;
+  /// Number of measurement reports the RRC UE forwarded.
+  unsigned nof_measurement_reports = 0;
 
 private:
   rrc_ue_reestablishment_context_response reest_context = {};
@@ -209,27 +255,51 @@ private:
 class dummy_rrc_ue_rrc_du_adapter : public rrc_ue_event_notifier
 {
 public:
-  void on_new_rrc_connection() override {}
+  void on_new_rrc_connection() override { ++nof_new_rrc_connections; }
 
-  void on_attempted_rrc_connection_establishment(establishment_cause_t cause) override {}
+  void on_successful_rrc_connection_establishment(establishment_cause_t     cause,
+                                                  std::chrono::milliseconds setup_time) override
+  {
+  }
 
-  void on_successful_rrc_connection_establishment(establishment_cause_t cause) override {}
+  void on_failed_rrc_connection_establishment(establishment_fail_cause_t cause) override
+  {
+    ++nof_failed_rrc_connection_establishments;
+    last_establishment_fail_cause = cause;
+  }
 
-  void on_failed_rrc_connection_establishment(establishment_fail_cause_t cause) override {}
-
-  void on_attempted_rrc_connection_reestablishment() override {}
+  void on_idle_state_rrc_release_without_suspend_config() override { ++nof_idle_state_rrc_release_messages; }
 
   void on_successful_rrc_connection_reestablishment() override {}
 
   void on_successful_rrc_connection_reestablishment_fallback() override {}
 
+  void on_attempted_rrc_connection_reestablishment_followed_by_rrc_setup() override {}
+
   void on_successful_rrc_connection_resume(resume_cause_t cause) override {}
 
   void on_successful_rrc_connection_resume_with_fallback(resume_cause_t cause) override {}
 
-  void on_rrc_connection_resume_followed_by_network_release(resume_cause_t cause) override {}
+  void on_rrc_connection_resume_followed_by_network_release(resume_cause_t cause) override
+  {
+    ++nof_resume_followed_by_network_release;
+  }
 
   void on_attempted_rrc_connection_resume_followed_by_rrc_setup(resume_cause_t cause) override {}
+
+  void on_eps_fallback_redirection() override {}
+
+  /// Counts the new RRC connections the RRC UE reported.
+  unsigned nof_new_rrc_connections = 0;
+
+  /// Counts the failed RRC connection establishments the RRC UE reported.
+  unsigned                   nof_failed_rrc_connection_establishments = 0;
+  establishment_fail_cause_t last_establishment_fail_cause            = establishment_fail_cause_t::other;
+  /// Counts the RRC connection resumes followed by network release the RRC UE reported.
+  unsigned nof_resume_followed_by_network_release = 0;
+
+  /// Counts the idle-state RRC release messages the RRC UE reported.
+  unsigned nof_idle_state_rrc_release_messages = 0;
 };
 
 } // namespace ocudu::ocucp

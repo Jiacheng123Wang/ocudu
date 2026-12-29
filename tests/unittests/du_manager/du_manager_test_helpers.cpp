@@ -1,21 +1,26 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_manager_test_helpers.h"
 #include "lib/du/du_high/du_manager/du_manager_mem_resources_factory.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/du/du_high/du_manager/du_manager.h"
 #include "ocudu/du/du_high/du_qos_config_helpers.h"
 #include "ocudu/mac/config/mac_cell_group_config_factory.h"
 #include "ocudu/mac/config/mac_config_helpers.h"
 #include "ocudu/rlc/rlc_srb_config_factory.h"
 #include "ocudu/scheduler/config/ran_cell_config_helper.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
+#include "ocudu/support/async/sync_wait.h"
+#include <thread>
 
 using namespace ocudu;
 using namespace odu;
 
-dummy_ue_resource_configurator_factory::dummy_ue_resource_configurator_factory()
+dummy_ue_resource_configurator_factory::dummy_ue_resource_configurator_factory() :
+  cell_rrm(make_cell_rrm_config(config_helpers::make_default_ran_cell_config()))
 {
   next_context_update_result.srbs.emplace(srb_id_t::srb1);
   auto& new_srb   = next_context_update_result.srbs[srb_id_t::srb1];
@@ -120,6 +125,14 @@ du_manager_test_bench::du_manager_test_bench(span<const du_cell_config> cells) :
   du_mng_exec(worker),
   ue_exec_mapper(worker),
   cell_exec_mapper(worker),
+  phy_cell_op_ctrls(du_cells.size()),
+  phy_cell_op_ctrl_ptrs([this]() {
+    std::vector<phy_cell_operation_controller*> ptrs;
+    for (auto& ctrl : phy_cell_op_ctrls) {
+      ptrs.push_back(&ctrl);
+    }
+    return ptrs;
+  }()),
   params{{"ocudu", (gnb_du_id_t)1, 1, du_cells},
          {timers, du_mng_exec, ue_exec_mapper, cell_exec_mapper},
          {f1ap, f1ap, f1ap},
@@ -137,7 +150,7 @@ du_manager_test_bench::du_manager_test_bench(span<const du_cell_config> cells) :
           rlc_srb_rx_window_seg_pool_size,
           rlc_srb_tx_window_seg_size,
           rlc_srb_tx_window_seg_pool_size},
-         {mac}},
+         {mac, {}, phy_cell_op_ctrl_ptrs}},
   mem_resources(create_du_manager_mem_resources(params)),
   cell_mng(params),
   logger(ocudulog::fetch_basic_logger("DU-MNG"))
@@ -150,6 +163,24 @@ du_manager_test_bench::du_manager_test_bench(span<const du_cell_config> cells) :
 
   // Add cells to cell manager.
   for (const auto& cell : du_cells) {
-    cell_mng.add_cell(cell);
+    cell_mng.add_cell(cell, make_cell_rrm_config(cell.ran));
   }
+}
+
+void du_manager_test_bench::start(du_manager& du_mng)
+{
+  sync_wait([&du_mng](task_executor& exec) { return du_mng.get_controller().start(exec); },
+            [this]() {
+              worker.run_pending_tasks();
+              std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            });
+}
+
+void du_manager_test_bench::stop(du_manager& du_mng)
+{
+  sync_wait([&du_mng](task_executor& exec) { return du_mng.get_controller().stop(exec); },
+            [this]() {
+              worker.run_pending_tasks();
+              std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            });
 }

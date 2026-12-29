@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -29,7 +30,8 @@ public:
                      f1ap_du_configurator&      du_configurator_,
                      task_executor&             ctrl_exec_,
                      task_executor&             ue_exec_,
-                     timer_manager&             timers_);
+                     timer_manager&             timers_,
+                     bool                       is_redcap_);
 
   /// \brief Packs and forwards the initial UL RRC message transfer as per TS 38.473 section 8.4.1.
   /// \param[in] sdu contains the UL-CCCH message that is packed in the RRC container of the initial UL RRC message
@@ -51,14 +53,16 @@ private:
   f1ap_ue_context&          ue_ctxt;
   const nr_cell_global_id_t nr_cgi;
   byte_buffer               du_cu_rrc_container;
-  f1ap_message_notifier&    f1ap_notifier;
-  f1c_rx_sdu_notifier&      sdu_notifier;
-  f1ap_event_manager&       ev_manager;
-  f1ap_du_configurator&     du_configurator;
-  task_executor&            ctrl_exec;
-  task_executor&            ue_exec;
-  timer_manager&            timers;
-  ocudulog::basic_logger&   logger;
+  /// Early RedCap indication for Initial UL RRC Message Transfer.
+  const bool              is_redcap;
+  f1ap_message_notifier&  f1ap_notifier;
+  f1c_rx_sdu_notifier&    sdu_notifier;
+  f1ap_event_manager&     ev_manager;
+  f1ap_du_configurator&   du_configurator;
+  task_executor&          ctrl_exec;
+  task_executor&          ue_exec;
+  timer_manager&          timers;
+  ocudulog::basic_logger& logger;
 };
 
 class f1c_other_srb_du_bearer final : public f1c_bearer
@@ -115,6 +119,13 @@ private:
 
   /// Handle RRC Delivery Report as per TS 38.473, Section 8.4.4.
   void handle_rrc_delivery_report(uint32_t trigger_pdcp_sn, uint32_t highest_in_order_pdcp_sn) const;
+
+  /// Registers a DL PDU as the carrier of the pending UE configuration, if one is awaited.
+  void track_pending_config_message(const byte_buffer& pdu);
+  /// Marks the message carrying the pending UE configuration as delivered, if covered by \c highest_pdcp_sn.
+  void handle_pending_config_delivery(uint32_t highest_pdcp_sn);
+  /// Marks the pending UE configuration as applied and notifies the DU.
+  void confirm_ue_config_applied();
 
   f1ap_ue_context&        ue_ctxt;
   srb_id_t                srb_id;

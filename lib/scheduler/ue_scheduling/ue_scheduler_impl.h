@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,8 +20,6 @@
 
 namespace ocudu {
 
-class configured_grant_scheduler_impl;
-
 /// \brief Interface of data scheduler that is used to allocate UE DL and UL grants in a given slot.
 /// The data_scheduler object will be common to all cells and slots.
 class ue_scheduler_impl final : public ue_scheduler
@@ -40,6 +39,8 @@ private:
 
   void run_sched_strategy(du_cell_index_t cell_index);
 
+  void post_process_results(du_cell_index_t cell_index, slot_point sl_tx);
+
   struct cell_context final : public ue_cell_scheduler {
     ue_scheduler_impl& parent;
 
@@ -58,7 +59,7 @@ private:
     intra_slice_scheduler intra_slice_sched;
 
     /// Configured Grant scheduler.
-    std::unique_ptr<configured_grant_scheduler_impl> cg_sched;
+    std::unique_ptr<configured_grant_scheduler> cg_sched;
 
     /// Triggered UL grant sub-scheduler.
     triggered_ul_grant_scheduler trig_ul_sched;

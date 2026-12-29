@@ -1,21 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pucch_allocator_impl.h"
+#include "../config/time_domain_mapper.h"
+#include "../support/sched_result_helpers.h"
 #include "pucch_allocator_helpers.h"
 #include "pucch_collision_manager.h"
 #include "ocudu/ocudulog/log_channel.h"
 #include "ocudu/ocudulog/ocudulog.h"
-#include "ocudu/ran/csi_report/csi_report_config_helpers.h"
 #include "ocudu/ran/csi_report/csi_report_on_pucch_helpers.h"
 #include "ocudu/ran/pucch/pucch_configuration.h"
 #include "ocudu/ran/pucch/pucch_uci_bits.h"
 #include "ocudu/ran/resource_allocation/ofdm_symbol_range.h"
-#include "ocudu/scheduler/config/serving_cell_config_factory.h"
 #include "ocudu/scheduler/resource_grid_util.h"
 #include "ocudu/scheduler/result/pucch_info.h"
-#include "ocudu/scheduler/result/sched_result.h"
 #include "ocudu/support/ocudu_assert.h"
 #include "fmt/std.h"
 #include <algorithm>
@@ -29,6 +29,9 @@ struct pucch_allocator_impl::alloc_context {
   alloc_type type;
   rnti_t     rnti;
   slot_point slot;
+  /// PDSCH slot of a dedicated HARQ-ACK. It is invalid for the other allocation types, and for a dedicated HARQ-ACK
+  /// grant that is exempt from the reserve for fallback UEs.
+  slot_point ded_pdsch_slot;
 
   const char* type_str() const
   {
@@ -55,18 +58,13 @@ struct pucch_allocator_impl::alloc_context {
   }
 };
 
-// Helper function to create the CSI report configuration from the cell configuration, if CSI is configured in the cell.
-static std::optional<csi_report_configuration> get_csi_report_cfg(const ran_cell_config& cell_cfg)
+// Helper function to get the CSI report on PUCCH of the cell, if the cell configures periodic CSI reports.
+static std::optional<csi_report_configuration> get_csi_report_cfg(const cell_dl_bwp_res_config& cell_dl_res)
 {
-  if (not cell_cfg.init_bwp.csi.has_value()) {
+  if (not cell_dl_res.csi.has_value() or cell_dl_res.csi->pucch_report() == nullptr) {
     return std::nullopt;
   }
-
-  // Note that even though the CSI-MeasConfig is not equal accross UEs, the parameters needed for the CSI report
-  // configuration are the same, so we can just compute it from the cell configuration.
-  // TODO: we should not need the complete CSI-MeasConfig to get the csi_report_configuration.
-  return create_csi_report_configuration(
-      config_helpers::make_default_ue_cell_config(cell_cfg).serv_cell_cfg.csi_meas_cfg.value());
+  return *cell_dl_res.csi->pucch_report();
 }
 
 // As per Section 9.2.1, TS 38.213, Resource Set ID 1 is used once more than 2 UCI bits need to be carried on the
@@ -84,15 +82,16 @@ pucch_allocator_impl::pucch_allocator_impl(const cell_configuration& cell_cfg_,
   cell_cfg(cell_cfg_),
   max_pucch_grants_per_slot(max_pucchs_per_slot),
   max_ul_grants_per_slot(max_ul_grants_per_slot_),
+  nof_reserved_common_grants(get_nof_ul_grants_reserved_for_common_pucch(max_pucchs_per_slot, max_ul_grants_per_slot_)),
   cell_resources(cell_cfg_.bwp_res[to_bwp_id(0)].ul().pucch),
   res_params(cell_cfg.params.init_bwp.pucch.resources),
-  csi_report_cfg(get_csi_report_cfg(cell_cfg.params)),
+  csi_report_cfg(get_csi_report_cfg(cell_cfg_.bwp_res[to_bwp_id(0)].dl())),
   col_manager(cell_cfg_),
   logger(ocudulog::fetch_basic_logger("SCHED"))
 {
   // The ring must be at least 1 slot larger than the max. UL allocation delay, to take into account the current slot.
   const unsigned ring_size =
-      get_pow2_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(cell_cfg.ntn_cs_koffset) + 1);
+      get_pow2_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(cell_cfg.ntn_ul_alloc_delay_slots()) + 1);
   slots_ctx.resize(ring_size);
 }
 
@@ -125,10 +124,11 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_harq_ack(cell_resourc
                                                                     rnti_t                      tcrnti,
                                                                     unsigned                    k0,
                                                                     unsigned                    k1,
-                                                                    const pdcch_dl_information& dci_info)
+                                                                    const pdcch_dl_information& dci_info,
+                                                                    unsigned                    ntn_koffset)
 {
   // Get the slot allocation grid considering the PDSCH delay (k0) and the PUCCH delay wrt PDSCH (k1).
-  cell_slot_resource_allocator& pucch_slot_alloc = res_alloc[k0 + k1 + res_alloc.cfg.ntn_cs_koffset];
+  cell_slot_resource_allocator& pucch_slot_alloc = res_alloc[cell_cfg.ul_delay(k0 + k1 + ntn_koffset)];
   auto&                         slot_ctx         = slots_ctx[pucch_slot_alloc.slot.count()];
   alloc_context                 alloc_ctx{alloc_context::alloc_type::common_harq_ack, tcrnti, pucch_slot_alloc.slot};
 
@@ -142,7 +142,7 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_harq_ack(cell_resourc
   }
 
   // The common grant won't ever be multiplexed with SR/CSI grants from the same UE
-  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result, 1U)) {
+  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result_reader(), 1U, false)) {
     alloc_ctx.log_skipped_alloc(logger.info, "max number of UL/PUCCH grants reached");
     return std::nullopt;
   }
@@ -169,12 +169,12 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_harq_ack(cell_resourc
 
   // Update the UE grants.
   ue_grants grants               = existing_ue_grants != nullptr ? *existing_ue_grants : ue_grants{};
-  grants.common                  = pucch_slot_alloc.result.ul.pucchs.emplace();
+  grants.common                  = pucch_slot_alloc.result_builder().ul().pucchs().emplace();
   grants.d_pri                   = *d_pri;
   slot_ctx.ue_grants_map[tcrnti] = grants;
 
   // Fill scheduler output.
-  pucch_info& common_pdu = pucch_slot_alloc.result.ul.pucchs[*grants.common];
+  pucch_info& common_pdu = pucch_slot_alloc.result_builder().ul().pucchs()[*grants.common];
   pucch_helper::fill_common_pdu(common_pdu, cell_cfg, new_common_res, tcrnti);
 
   // Commit the change to the collision manager. The dedicated grants, if any, are unaffected by this function and
@@ -188,10 +188,11 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_and_ded_harq_ack(cell
                                                                             const ue_cell_configuration& ue_cell_cfg,
                                                                             unsigned                     k0,
                                                                             unsigned                     k1,
-                                                                            const pdcch_dl_information&  dci_info)
+                                                                            const pdcch_dl_information&  dci_info,
+                                                                            unsigned                     ntn_koffset)
 {
   // Get the slot allocation grid considering the PDSCH delay (k0) and the PUCCH delay wrt PDSCH (k1).
-  cell_slot_resource_allocator& pucch_slot_alloc = res_alloc[k0 + k1 + res_alloc.cfg.ntn_cs_koffset];
+  cell_slot_resource_allocator& pucch_slot_alloc = res_alloc[cell_cfg.ul_delay(k0 + k1 + ntn_koffset)];
   auto&                         slot_ctx         = slots_ctx[pucch_slot_alloc.slot.count()];
   alloc_context alloc_ctx{alloc_context::alloc_type::common_and_ded_harq_ack, ue_cell_cfg.crnti, pucch_slot_alloc.slot};
 
@@ -209,7 +210,7 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_and_ded_harq_ack(cell
     old_grants = *existing_grants;
   }
 
-  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result.ul.pucchs);
+  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result_builder().ul().pucchs());
   ++uci_bits.harq_ack_nof_bits;
   ocudu_assert(uci_bits.harq_ack_nof_bits == 1U, "PUCCH grant for HARQ-ACK has already been allocated");
 
@@ -227,11 +228,11 @@ std::optional<unsigned> pucch_allocator_impl::alloc_common_and_ded_harq_ack(cell
   const auto& new_common_res = pucch_helper::get_common_resource(cell_cfg, dci_info.ctx, *d_pri);
 
   // Update the UE grants.
-  new_grants->common                        = pucch_slot_alloc.result.ul.pucchs.emplace();
+  new_grants->common                        = pucch_slot_alloc.result_builder().ul().pucchs().emplace();
   slot_ctx.ue_grants_map[ue_cell_cfg.crnti] = *new_grants;
 
   // Fill scheduler output.
-  pucch_info& common_pdu = pucch_slot_alloc.result.ul.pucchs[*new_grants->common];
+  pucch_info& common_pdu = pucch_slot_alloc.result_builder().ul().pucchs()[*new_grants->common];
   pucch_helper::fill_common_pdu(common_pdu, cell_cfg, new_common_res, ue_cell_cfg.crnti);
 
   // Commit the common resource to the collision manager (the dedicated grants were already committed inside \c
@@ -245,16 +246,19 @@ std::optional<unsigned> pucch_allocator_impl::alloc_ded_harq_ack(cell_resource_a
                                                                  const ue_cell_configuration& ue_cell_cfg,
                                                                  unsigned                     k0,
                                                                  unsigned                     k1,
+                                                                 unsigned                     ntn_koffset,
                                                                  pucch_repetition_factor      max_rep_factor)
 {
   // NOTE: This function does not check whether there are PUSCH grants allocated for the same UE. The check needs to
   // be performed by the caller.
 
   // Get the slot allocation grid considering the PDSCH delay (k0) and the PUCCH delay wrt PDSCH (k1).
-  const unsigned                anchor_delay     = k0 + k1 + res_alloc.cfg.ntn_cs_koffset;
+  const unsigned                anchor_delay     = res_alloc.cfg.ul_delay(k0 + k1 + ntn_koffset);
   cell_slot_resource_allocator& pucch_slot_alloc = res_alloc[anchor_delay];
   auto&                         slot_ctx         = slots_ctx[pucch_slot_alloc.slot.count()];
-  alloc_context alloc_ctx{alloc_context::alloc_type::ded_harq_ack, ue_cell_cfg.crnti, pucch_slot_alloc.slot};
+
+  alloc_context alloc_ctx{
+      alloc_context::alloc_type::ded_harq_ack, ue_cell_cfg.crnti, pucch_slot_alloc.slot, res_alloc[k0].slot};
 
   ue_grants* existing_grants = slot_ctx.find_ue_grants(ue_cell_cfg.crnti);
   if (not can_allocate_pucch(pucch_slot_alloc, existing_grants, alloc_ctx)) {
@@ -274,7 +278,7 @@ std::optional<unsigned> pucch_allocator_impl::alloc_ded_harq_ack(cell_resource_a
     old_grants = *existing_grants;
   }
 
-  const pucch_uci_bits old_bits = old_grants.uci_bits(pucch_slot_alloc.result.ul.pucchs);
+  const pucch_uci_bits old_bits = old_grants.uci_bits(pucch_slot_alloc.result_builder().ul().pucchs());
   pucch_uci_bits       new_bits = old_bits;
   ++new_bits.harq_ack_nof_bits;
 
@@ -348,6 +352,10 @@ std::optional<unsigned> pucch_allocator_impl::alloc_ded_harq_ack(cell_resource_a
     // The UE has no PUCCH grants left in this slot, so the regular path below allocates a brand new one.
     existing_grants = nullptr;
     old_grants      = ue_grants{};
+    // The single-slot grant replaces the burst grant just released from this slot, so it does not take any grant
+    // that the burst left free. Checking it against the reserve for fallback UEs would drop the HARQ-ACK bits already
+    // allocated to the burst whenever the reserve has been taken since the burst was allocated.
+    alloc_ctx.ded_pdsch_slot = slot_point{};
   }
 
   if (res_set_unchanged) {
@@ -396,7 +404,7 @@ bool pucch_allocator_impl::alloc_sr_opportunity(cell_slot_resource_allocator& pu
     old_grants = *existing_grants;
   }
 
-  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result.ul.pucchs);
+  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result_builder().ul().pucchs());
   ocudu_assert(uci_bits.sr_bits == sr_nof_bits::no_sr, "SR has already been allocated");
   uci_bits.sr_bits = sr_nof_bits::one;
 
@@ -435,7 +443,7 @@ bool pucch_allocator_impl::alloc_csi_opportunity(cell_slot_resource_allocator& p
     old_grants = *existing_grants;
   }
 
-  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result.ul.pucchs);
+  pucch_uci_bits uci_bits = old_grants.uci_bits(pucch_slot_alloc.result_builder().ul().pucchs());
   ocudu_assert(uci_bits.csi_part1_nof_bits == 0U, "CSI has already been allocated");
   uci_bits.csi_part1_nof_bits = get_csi_report_pucch_size(*csi_report_cfg).part1_size.value();
 
@@ -473,24 +481,24 @@ pucch_uci_bits pucch_allocator_impl::remove_ue_uci_from_pucch(cell_slot_resource
                slot_alloc.slot);
 
   // Get the UCI bits that were allocated for the UE in this slot.
-  pucch_uci_bits removed_uci_info = existing_ue_grants->uci_bits(slot_alloc.result.ul.pucchs);
+  pucch_uci_bits removed_uci_info = existing_ue_grants->uci_bits(slot_alloc.result_builder().ul().pucchs());
 
   // Remove the PUCCH PDUs and free the resources.
   bool all_found = true;
   if (existing_ue_grants->harq_ack.has_value()) {
-    const auto& pdu = slot_alloc.result.ul.pucchs[*existing_ue_grants->harq_ack];
+    const auto& pdu = slot_alloc.result_builder().ul().pucchs()[*existing_ue_grants->harq_ack];
     all_found &= col_manager.free(slot_alloc, *pdu.res, ue_cell_cfg.crnti);
-    slot_alloc.result.ul.pucchs.erase(*existing_ue_grants->harq_ack);
+    slot_alloc.result_builder().ul().pucchs().erase(*existing_ue_grants->harq_ack);
   }
   if (existing_ue_grants->sr.has_value()) {
-    const auto& pdu = slot_alloc.result.ul.pucchs[*existing_ue_grants->sr];
+    const auto& pdu = slot_alloc.result_builder().ul().pucchs()[*existing_ue_grants->sr];
     all_found &= col_manager.free(slot_alloc, *pdu.res, ue_cell_cfg.crnti);
-    slot_alloc.result.ul.pucchs.erase(*existing_ue_grants->sr);
+    slot_alloc.result_builder().ul().pucchs().erase(*existing_ue_grants->sr);
   }
   if (existing_ue_grants->csi.has_value()) {
-    const auto& pdu = slot_alloc.result.ul.pucchs[*existing_ue_grants->csi];
+    const auto& pdu = slot_alloc.result_builder().ul().pucchs()[*existing_ue_grants->csi];
     all_found &= col_manager.free(slot_alloc, *pdu.res, ue_cell_cfg.crnti);
-    slot_alloc.result.ul.pucchs.erase(*existing_ue_grants->csi);
+    slot_alloc.result_builder().ul().pucchs().erase(*existing_ue_grants->csi);
   }
   ocudu_assert(all_found, "Failed to free all PUCCH resources for UE with RNTI {}", ue_cell_cfg.crnti);
 
@@ -632,7 +640,8 @@ pucch_allocator_impl::find_harq_ack_burst_candidate(cell_resource_allocator&    
                                                     const pucch_uci_bits&        bits,
                                                     pucch_repetition_factor      max_rep_factor,
                                                     unsigned                     anchor_delay,
-                                                    span<const slot_point>       released_slots)
+                                                    span<const slot_point>       released_slots,
+                                                    slot_point                   ded_pdsch_slot)
 {
   // Repetition factors are static, per-PRI, cell-configured values. n1 is not searched here: a single-slot
   // transmission is not a repetition burst, and is allocated through the regular path instead, which also takes care
@@ -665,8 +674,13 @@ pucch_allocator_impl::find_harq_ack_burst_candidate(cell_resource_allocator&    
         continue;
       }
 
-      std::optional<burst_slot_list> slots = find_burst_slots(
-          res_alloc, res, static_cast<unsigned>(factor), anchor_delay, released_slots, ue_cell_cfg.crnti);
+      std::optional<burst_slot_list> slots = find_burst_slots(res_alloc,
+                                                              res,
+                                                              static_cast<unsigned>(factor),
+                                                              anchor_delay,
+                                                              released_slots,
+                                                              ue_cell_cfg.crnti,
+                                                              ded_pdsch_slot);
       if (slots.has_value()) {
         return harq_ack_burst_candidate{.pri = pri, .slots = *slots};
       }
@@ -681,7 +695,8 @@ pucch_allocator_impl::find_burst_slots(cell_resource_allocator& res_alloc,
                                        unsigned                 nof_slots,
                                        unsigned                 anchor_delay,
                                        span<const slot_point>   released_slots,
-                                       rnti_t                   rnti)
+                                       rnti_t                   rnti,
+                                       slot_point               ded_pdsch_slot)
 {
   burst_slot_list slots;
   for (unsigned delay = anchor_delay; slots.size() != nof_slots and delay <= res_alloc.max_ul_slot_alloc_delay;
@@ -717,10 +732,11 @@ pucch_allocator_impl::find_burst_slots(cell_resource_allocator& res_alloc,
         return std::nullopt;
       }
       const bool ue_has_pusch =
-          std::any_of(sl.result.ul.puschs.begin(), sl.result.ul.puschs.end(), [rnti](const ul_sched_info& pusch) {
-            return pusch.pusch_cfg.rnti == rnti;
-          });
-      if (ue_has_pusch or not is_there_space_for_new_pucch_grants(sl.result, 1)) {
+          std::any_of(sl.result_reader().ul().puschs().begin(),
+                      sl.result_reader().ul().puschs().end(),
+                      [rnti](const ul_sched_info& pusch) { return pusch.pusch_cfg.rnti == rnti; });
+      if (ue_has_pusch or not is_there_space_for_new_pucch_grants(
+                              sl.result_reader(), 1, must_reserve_for_fallback(ded_pdsch_slot, sl.slot))) {
         return std::nullopt;
       }
     }
@@ -780,10 +796,10 @@ void pucch_allocator_impl::release_harq_ack_burst(cell_resource_allocator& res_a
                  burst_slot,
                  rnti);
 
-    const pucch_info&           pdu   = sl.result.ul.pucchs[*grants->harq_ack];
+    const pucch_info&           pdu   = sl.result_builder().ul().pucchs()[*grants->harq_ack];
     [[maybe_unused]] const bool freed = col_manager.free(sl, *pdu.res, rnti);
     ocudu_assert(freed, "Failed to free the PUCCH resource of the repetition burst slot={}", burst_slot);
-    sl.result.ul.pucchs.erase(*grants->harq_ack);
+    sl.result_builder().ul().pucchs().erase(*grants->harq_ack);
     slot_ctx.ue_grants_map.erase(rnti);
   }
 }
@@ -796,8 +812,8 @@ std::optional<unsigned> pucch_allocator_impl::try_alloc_harq_ack_burst(cell_reso
                                                                        span<const slot_point>       released_slots,
                                                                        const alloc_context&         alloc_ctx)
 {
-  const std::optional<harq_ack_burst_candidate> candidate =
-      find_harq_ack_burst_candidate(res_alloc, ue_cell_cfg, bits, max_rep_factor, anchor_delay, released_slots);
+  const std::optional<harq_ack_burst_candidate> candidate = find_harq_ack_burst_candidate(
+      res_alloc, ue_cell_cfg, bits, max_rep_factor, anchor_delay, released_slots, alloc_ctx.ded_pdsch_slot);
   if (not candidate.has_value()) {
     return std::nullopt;
   }
@@ -821,7 +837,7 @@ void pucch_allocator_impl::commit_dedicated_grant_diff(cell_slot_resource_alloca
   static_vector<const pucch_resource*, ue_grants::max_nof_ue_grants> old_res;
   auto                                                               add_old_res = [&](std::optional<stable_id_t> id) {
     if (id.has_value()) {
-      old_res.push_back(pucch_slot_alloc.result.ul.pucchs[*id].res);
+      old_res.push_back(pucch_slot_alloc.result_builder().ul().pucchs()[*id].res);
     }
   };
   add_old_res(old_grants.harq_ack);
@@ -902,7 +918,9 @@ pucch_allocator_impl::multiplex_and_allocate_pucch(cell_slot_resource_allocator&
   const unsigned nof_extra_grants = new_grants.nof_grants() >= old_grants.nof_grants(false)
                                         ? new_grants.nof_grants() - old_grants.nof_grants(false)
                                         : 0U;
-  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result, nof_extra_grants)) {
+  if (not is_there_space_for_new_pucch_grants(pucch_slot_alloc.result_reader(),
+                                              nof_extra_grants,
+                                              must_reserve_for_fallback(alloc_ctx.ded_pdsch_slot, alloc_ctx.slot))) {
     alloc_ctx.log_skipped_alloc(logger.info, "max number of UL/PUCCH grants reached");
     return std::nullopt;
   }
@@ -911,7 +929,7 @@ pucch_allocator_impl::multiplex_and_allocate_pucch(cell_slot_resource_allocator&
   commit_dedicated_grant_diff(pucch_slot_alloc, old_grants, new_grants, alloc_ctx.rnti);
 
   // Allocate the grant PDUs.
-  auto& pucch_pdus = pucch_slot_alloc.result.ul.pucchs;
+  auto& pucch_pdus = pucch_slot_alloc.result_builder().ul().pucchs();
 
   // Note: we won't be touching the common HARQ-ACK PDU.
   auto pdu_indices = old_grants.pdu_indices(false);
@@ -1174,7 +1192,7 @@ std::optional<unsigned> pucch_allocator_impl::update_harq_ack_bits(cell_slot_res
                                                                    unsigned                      harq_ack_nof_bits,
                                                                    const alloc_context&          alloc_ctx)
 {
-  auto& pucch_pdus = pucch_slot_alloc.result.ul.pucchs;
+  auto& pucch_pdus = pucch_slot_alloc.result_builder().ul().pucchs();
 
   for (auto pdu_idx : grants.pdu_indices(false)) {
     pucch_info& pdu = pucch_pdus[pdu_idx];
@@ -1248,8 +1266,8 @@ bool pucch_allocator_impl::can_allocate_fallback_pucch(const cell_slot_resource_
   // schedule both, but this will never happen in the current implementation due to:
   // - PUSCH taking all symbols unless SRS is configured for the last N symbols.
   // - SRS using all RBs.
-  if (std::any_of(pucch_slot_alloc.result.ul.puschs.begin(),
-                  pucch_slot_alloc.result.ul.puschs.end(),
+  if (std::any_of(pucch_slot_alloc.result_reader().ul().puschs().begin(),
+                  pucch_slot_alloc.result_reader().ul().puschs().end(),
                   [rnti = alloc_ctx.rnti](const ul_sched_info& pusch) { return pusch.pusch_cfg.rnti == rnti; })) {
     alloc_ctx.log_skipped_alloc(logger.debug, "existing PUSCH for the same UE");
     return false;
@@ -1275,17 +1293,46 @@ bool pucch_allocator_impl::can_allocate_fallback_pucch(const cell_slot_resource_
   return true;
 }
 
-bool pucch_allocator_impl::is_there_space_for_new_pucch_grants(const sched_result& slot_result,
-                                                               unsigned            nof_grants_to_allocate) const
-
+bool pucch_allocator_impl::must_reserve_for_fallback(slot_point ded_pdsch_slot, slot_point pucch_slot) const
 {
-  int max_nof_pucch_grants = slot_result.ul.pucchs.capacity();
+  if (not ded_pdsch_slot.valid()) {
+    return false;
+  }
+  // Fallback UEs are scheduled first in a PDSCH slot. If they can reach this PUCCH slot from it, they had their chance.
+  // Their k1 is not the k1 of the dedicated HARQ-ACK, because they use only the cell-specific K-offset.
+  const int fallback_k1 = (pucch_slot - ded_pdsch_slot) - static_cast<int>(cell_cfg.ntn_k_mac_slots) -
+                          static_cast<int>(cell_cfg.ntn_cs_koffset);
+  if (fallback_k1 < 0 or fallback_k1 > static_cast<int>(fallback_max_k1)) {
+    return true;
+  }
+  const span<const uint8_t> fallback_k1s =
+      cell_cfg.init_bwp.ul.td_mapper().common_k1_candidates(ded_pdsch_slot.count());
+  return std::find(fallback_k1s.begin(), fallback_k1s.end(), fallback_k1) == fallback_k1s.end();
+}
+
+bool pucch_allocator_impl::is_there_space_for_new_pucch_grants(sched_slot_result_reader slot_result,
+                                                               unsigned                 nof_grants_to_allocate,
+                                                               bool                     reserve_for_fallback) const
+{
+  // A multiplexing that adds no grant is not rejected because of the reserve.
+  if (reserve_for_fallback and nof_grants_to_allocate == 0) {
+    return true;
+  }
+
+  int max_nof_pucch_grants = slot_result.ul().pucchs().capacity();
   // [Implementation-defined] We only allow a max number of PUCCH grants per slot.
   max_nof_pucch_grants = std::min(max_nof_pucch_grants, static_cast<int>(max_pucch_grants_per_slot));
   // [Implementation-defined] We only allow a max number of PUCCH + PUSCH grants per slot.
-  max_nof_pucch_grants = std::min(
-      max_nof_pucch_grants, static_cast<int>(max_ul_grants_per_slot) - static_cast<int>(slot_result.ul.puschs.size()));
+  max_nof_pucch_grants =
+      std::min(max_nof_pucch_grants,
+               static_cast<int>(max_ul_grants_per_slot) - static_cast<int>(slot_result.ul().puschs().size()));
 
-  const int nof_total_pucchs = slot_result.ul.pucchs.size() + nof_grants_to_allocate;
+  // Dedicated HARQ-ACK grants that fallback UEs cannot precede would otherwise leave no grants for the common HARQ-ACK
+  // of fallback UEs in slots loaded with dedicated PUCCHs.
+  if (reserve_for_fallback) {
+    max_nof_pucch_grants -= static_cast<int>(nof_reserved_common_grants);
+  }
+
+  const int nof_total_pucchs = slot_result.ul().pucchs().size() + nof_grants_to_allocate;
   return nof_total_pucchs <= max_nof_pucch_grants;
 }

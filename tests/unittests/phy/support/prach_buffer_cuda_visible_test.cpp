@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: Copyright (C) 2021-2026 DeepSig Inc
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,14 +30,10 @@ class prach_buffer_cuda_visible_test : public ::testing::Test
 protected:
   void SetUp() override
   {
-    if (!has_cuda_device()) {
-      GTEST_SKIP() << "No CUDA device available";
-    }
+    ASSERT_TRUE(has_cuda_device()) << "No CUDA device available";
 
     buffer = create_prach_buffer_cuda_visible(nof_antennas, nof_td_occasions, nof_fd_occasions, true);
-    if (buffer == nullptr) {
-      GTEST_SKIP() << "No CUDA device is available for a shared PRACH buffer";
-    }
+    ASSERT_NE(buffer, nullptr) << "No CUDA device is available for a shared PRACH buffer";
   }
 
   std::unique_ptr<prach_buffer> buffer;

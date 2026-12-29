@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -61,10 +62,10 @@ static void fill_si_scheduler_config(si_scheduling_config&                si_sch
   si_sched_cfg = make_si_scheduling_info_config(cell_cfg, sib1_len, si_payload_sizes, pws_payload_sizes);
 }
 
-void du_cell_manager::add_cell(const du_cell_config& cell_cfg)
+void du_cell_manager::add_cell(const du_cell_config& cell_cfg, const cell_rrm_config& rrm)
 {
   // Verify that DU cell configuration is valid. Abort application otherwise.
-  auto ret = is_du_cell_config_valid(cell_cfg);
+  auto ret = is_du_cell_config_valid(cell_cfg, cfg.mac.sched_cfg);
   if (not ret.has_value()) {
     report_error("ERROR: Invalid DU Cell Configuration. Cause: {}.\n", ret.error());
   }
@@ -81,6 +82,7 @@ void du_cell_manager::add_cell(const du_cell_config& cell_cfg)
   // Save config.
   du_cell_context& cell = *cells.emplace_back(std::make_unique<du_cell_context>());
   cell.cfg              = cell_cfg;
+  cell.rrm              = rrm;
   cell.state            = du_cell_context::state_t::inactive;
   cell.live_barred      = cell_cfg.cell_barred;
   cell.si_cfg.sib1      = sib1.copy();
@@ -181,7 +183,7 @@ du_cell_manager::handle_cell_reconf_request(const du_cell_param_config_request& 
 
           if ((policy_cfg.rbs.min() != min_prb) or (policy_cfg.rbs.max() != max_prb)) {
             // Policy configuration has been updated.
-            result.slice_reconf_req->rrm_policies.push_back(
+            result.slice_reconf_req->policies_to_modify.push_back(
                 du_cell_slice_reconfig_request::rrm_policy_config{policy_member, {min_prb, max_prb}});
           }
 
@@ -193,7 +195,7 @@ du_cell_manager::handle_cell_reconf_request(const du_cell_param_config_request& 
         logger.warning("No RRM policy member found for {} in cell {}", policy_member, cell_index);
       }
 
-      if (result.slice_reconf_req->rrm_policies.full()) {
+      if (result.slice_reconf_req->policies_to_modify.full()) {
         logger.warning("RRM policy update list is full. Discarding further updates for cell {}", cell_index);
         break;
       }
@@ -228,7 +230,7 @@ du_cell_manager::handle_cell_reconf_request(const du_cell_param_config_request& 
   result.cell_index           = cell_index;
   result.cu_notif_required    = si_updated;
   result.sched_notif_required = si_updated;
-  if (result.slice_reconf_req->rrm_policies.empty()) {
+  if (result.slice_reconf_req->policies_to_modify.empty()) {
     // No RRM policy changes.
     result.slice_reconf_req.reset();
   }

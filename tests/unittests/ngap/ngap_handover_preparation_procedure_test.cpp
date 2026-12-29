@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -62,6 +63,43 @@ TEST_F(ngap_test, when_source_gnb_handover_preparation_triggered_then_ho_command
   // Procedure should have succeeded.
   ASSERT_TRUE(t.ready());
   ASSERT_TRUE(t.get().success);
+}
+
+/// Test that the handover preparation fails when the UE context is removed while it waits for the Handover Command.
+TEST_F(ngap_test, when_ue_context_is_removed_during_handover_preparation_then_handover_preparation_fails)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-4");
+
+  // Setup UE context
+  cu_cp_ue_index_t ue_index = create_ue();
+  run_dl_nas_transport(ue_index); // needed to allocate AMF UE id.
+
+  // Manually add existing PDU sessions to UP manager.
+  add_pdu_session_to_up_manager(
+      ue_index,
+      uint_to_pdu_session_id(1),
+      pdu_session_type_t::ipv4,
+      up_transport_layer_info{transport_layer_address::create_from_string("127.0.0.1"), int_to_gtpu_teid(1)},
+      uint_to_drb_id(1),
+      uint_to_qos_flow_id(0));
+
+  test_ues.at(ue_index).rrc_ue_handler.set_ho_preparation_message({});
+
+  ngap_handover_preparation_request request =
+      generate_handover_preparation_request(ue_index,
+                                            ue_mng.find_ue(ue_index)->get_up_resource_manager().get_pdu_sessions_map(),
+                                            nr_cell_identity::create({1, 22}, 1).value(),
+                                            22);
+
+  async_task<ngap_handover_preparation_response>         t = ngap->handle_handover_preparation_request(request);
+  lazy_task_launcher<ngap_handover_preparation_response> t_launcher(t);
+  ASSERT_FALSE(t.ready());
+
+  // Removing the UE context cancels the pending Handover Command transaction.
+  ngap->remove_ue_context(ue_index);
+
+  ASSERT_TRUE(t.ready());
+  ASSERT_FALSE(t.get().success);
 }
 
 /// Test that a UE without a PDU session is not handed over, as the PDU Session Resource List IE of the HANDOVER
@@ -139,7 +177,14 @@ TEST_F(ngap_test, when_handover_command_reports_forwarding_tunnels_then_they_are
   ASSERT_EQ(forwarding_info.qos_flows_accepted_for_data_forwarding_list.size(), 1U);
   EXPECT_EQ(forwarding_info.qos_flows_accepted_for_data_forwarding_list[0], uint_to_qos_flow_id(1));
 
-  EXPECT_TRUE(forwarding_info.data_forwarding_resp_drb_item_list.empty());
+  ASSERT_EQ(forwarding_info.data_forwarding_resp_drb_item_list.size(), 1U);
+  EXPECT_EQ(forwarding_info.data_forwarding_resp_drb_item_list[0].drb_id, uint_to_drb_id(1));
+  ASSERT_TRUE(forwarding_info.data_forwarding_resp_drb_item_list[0].dl_forwarding_up_tnl.has_value());
+  EXPECT_FALSE(forwarding_info.data_forwarding_resp_drb_item_list[0].ul_forwarding_up_tnl.has_value());
+
+  // The DRB level and the PDU session level tunnels are distinct endpoints.
+  EXPECT_NE(forwarding_info.data_forwarding_resp_drb_item_list[0].dl_forwarding_up_tnl.value(),
+            forwarding_info.pdu_session_level_dl_data_forwarding_info.value());
 }
 
 /// Test that the Handover Required correctly encodes the target PLMN in the TargetID's Global gNB-ID and in the
@@ -200,7 +245,7 @@ TEST_F(ngap_test, when_target_plmn_differs_from_serving_plmn_then_handover_requi
   // Source-to-Target Transparent Container's Target Cell ID must carry the target PLMN as well.
   asn1::cbit_ref bref(ho_required->source_to_target_transparent_container);
   asn1::ngap::source_ngran_node_to_target_ngran_node_transparent_container_s transparent_container;
-  ASSERT_EQ(transparent_container.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(transparent_container, bref), asn1::OCUDUASN_SUCCESS);
   EXPECT_EQ(transparent_container.target_cell_id.nr_cgi().plmn_id.to_bytes(), target_plmn.to_bytes());
 }
 
@@ -240,7 +285,7 @@ TEST_F(ngap_test, when_source_gnb_handover_preparation_triggered_then_drb_to_qos
 
   asn1::cbit_ref bref(ho_required->source_to_target_transparent_container);
   asn1::ngap::source_ngran_node_to_target_ngran_node_transparent_container_s transparent_container;
-  ASSERT_EQ(transparent_container.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(transparent_container, bref), asn1::OCUDUASN_SUCCESS);
 
   ASSERT_EQ(transparent_container.pdu_session_res_info_list.size(), 1U);
   const auto& pdu_session_res_info_item = transparent_container.pdu_session_res_info_list[0];
@@ -288,7 +333,7 @@ TEST_F(ngap_test, when_source_gnb_handover_preparation_triggered_then_dl_data_fo
   // Every QoS flow of the PDU session is proposed for DL forwarding.
   asn1::cbit_ref bref(ho_required->source_to_target_transparent_container);
   asn1::ngap::source_ngran_node_to_target_ngran_node_transparent_container_s transparent_container;
-  ASSERT_EQ(transparent_container.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(transparent_container, bref), asn1::OCUDUASN_SUCCESS);
   ASSERT_EQ(transparent_container.pdu_session_res_info_list.size(), 1U);
   const auto& qos_flow_info_list = transparent_container.pdu_session_res_info_list[0].qos_flow_info_list;
   ASSERT_EQ(qos_flow_info_list.size(), 1U);
@@ -299,6 +344,6 @@ TEST_F(ngap_test, when_source_gnb_handover_preparation_triggered_then_dl_data_fo
   ASSERT_EQ(ho_required->pdu_session_res_list_ho_rqd.size(), 1U);
   asn1::cbit_ref                     transfer_bref(ho_required->pdu_session_res_list_ho_rqd[0].ho_required_transfer);
   asn1::ngap::ho_required_transfer_s ho_required_transfer;
-  ASSERT_EQ(ho_required_transfer.unpack(transfer_bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(ho_required_transfer, transfer_bref), asn1::OCUDUASN_SUCCESS);
   EXPECT_FALSE(ho_required_transfer.direct_forwarding_path_availability_present);
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -84,6 +85,8 @@ struct ue_rrc_context_creation_request {
   std::optional<rrc_ue_transfer_context> prev_context;
   // This is necessary to deterimine whether this is a RRC Resume request and to use the previous context accordingly.
   byte_buffer rrc_container;
+  /// NR RedCap UE identification from Initial UL RRC Message Transfer.
+  bool is_redcap = false;
 };
 
 /// \brief Response by CU-CP to F1AP-CU request to create UE RRC context.
@@ -136,6 +139,13 @@ public:
 
   /// \brief Indicates reception of a Reference Time Information Report from the gNB-DU as per TS 38.473 section 8.12.2.
   virtual void on_ref_time_info_report(const f1ap_time_ref_info& info) = 0;
+
+  /// \brief Indicates reception of an E-CID Measurement Report from the gNB-DU as per TS 38.473 section 8.13.14.
+  virtual void on_e_cid_measurement_report(const e_cid_measurement_report_t& report) = 0;
+
+  /// \brief Indicates reception of an E-CID Measurement Failure Indication from the gNB-DU as per TS 38.473
+  /// section 8.13.13.
+  virtual void on_e_cid_measurement_failure_indication(const e_cid_measurement_failure_indication_t& ind) = 0;
 };
 
 /// Methods to get statistics of the F1AP.

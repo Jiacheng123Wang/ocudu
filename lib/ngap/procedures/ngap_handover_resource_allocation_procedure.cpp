@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -46,9 +47,18 @@ void ngap_handover_resource_allocation_procedure::operator()(coro_context<async_
       ngap_ue_context& ue_ctxt = ue_ctxt_list[ho_ack.ue_index];
       ue_ctxt_list.update_amf_ue_id(ue_ctxt.ue_ids.ran_ue_id, amf_ue_id);
 
+      // Store the GUAMI of the AMF that serves the UE, and the Allowed NSSAI of the UE.
+      ue_ctxt.serving_guami = request.guami;
+      ue_ctxt.allowed_nssai = request.allowed_nssai;
+
       // Store Core Network Assist Info for Inactive if present.
       if (request.core_network_assist_info_for_inactive.has_value()) {
         ue_ctxt.core_network_assist_info_for_inactive = request.core_network_assist_info_for_inactive.value();
+      }
+
+      // Store Redirection for Voice EPS Fallback if present.
+      if (request.redirection_voice_fallback.has_value()) {
+        ue_ctxt.redirection_voice_fallback = request.redirection_voice_fallback;
       }
 
       // Store RRC inactive transition report request if present.
@@ -82,6 +92,12 @@ void ngap_handover_resource_allocation_procedure::operator()(coro_context<async_
 
 bool ngap_handover_resource_allocation_procedure::create_ngap_ue(cu_cp_ue_index_t ue_index)
 {
+  // Another UE context may have taken the AMF-UE-ID while this procedure was suspended.
+  if (ue_ctxt_list.contains(amf_ue_id)) {
+    logger.warning("ue={} amf_ue={}: AMF-UE-ID is already in use by another UE context", ue_index, amf_ue_id);
+    return false;
+  }
+
   // Create NGAP UE.
   // Allocate RAN-UE-ID.
   ran_ue_id_t ran_ue_id = ue_ctxt_list.allocate_ran_ue_id();

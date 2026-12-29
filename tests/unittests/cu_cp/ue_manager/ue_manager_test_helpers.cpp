@@ -1,27 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ue_manager_test_helpers.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/cu_cp/cu_cp_configuration_helpers.h"
-#include "ocudu/ran/cu_cp_types.h"
 #include <gtest/gtest.h>
-#include <memory>
 
 using namespace ocudu;
 using namespace ocucp;
 
-ue_manager_test::ue_manager_test() : ue_manager_test(config_helpers::make_default_cu_cp_config().node.gnb_id) {}
+ue_manager_test::ue_manager_test() : ue_manager_test(ocucp::cu_cp_configuration{}.node.gnb_id) {}
 
 ue_manager_test::ue_manager_test(gnb_id_t gnb_id_) :
   cu_cp_cfg([this, gnb_id_]() {
-    cu_cp_configuration cucfg     = config_helpers::make_default_cu_cp_config();
-    cucfg.services.timers         = &timers;
-    cucfg.services.cu_cp_executor = &cu_worker;
-    cucfg.admission.max_nof_dus   = 6;
-    cucfg.admission.max_nof_ues   = cucfg.admission.max_nof_dus * ues_per_du;
-    cucfg.node.gnb_id             = gnb_id_;
+    cu_cp_configuration cucfg;
+    cucfg.admission.max_nof_dus = 6;
+    cucfg.admission.max_nof_ues = cucfg.admission.max_nof_dus * ues_per_du;
+    cucfg.node.gnb_id           = gnb_id_;
     return cucfg;
   }()),
   ue_cfg([this]() {

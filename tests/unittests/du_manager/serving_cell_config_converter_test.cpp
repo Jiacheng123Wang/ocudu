@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,7 +7,7 @@
 #include "lib/du/du_high/du_manager/converters/asn1_rrc_config_helpers.h"
 #include "tests/ocudu_test_requirements.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/rrc_nr/cell_group_config.h"
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/du/du_cell_config_helpers.h"
@@ -14,16 +15,40 @@
 #include "ocudu/scheduler/config/csi_helper.h"
 #include "ocudu/scheduler/config/ran_cell_config_helper.h"
 #include "ocudu/scheduler/config/rlm_helper.h"
+#include "ocudu/scheduler/config/serving_cell_config_builder.h"
 #include "ocudu/scheduler/config/serving_cell_config_factory.h"
+#include <functional>
 #include <gtest/gtest.h>
 
 using namespace ocudu;
 
+/// Cell of the UEs of the tests that do not need a custom cell.
+static const odu::du_cell_config& default_cell_cfg()
+{
+  static const odu::du_cell_config cfg = config_helpers::make_default_du_cell_config();
+  return cfg;
+}
+
+/// Resources that the RRM allocates to the UEs of the default cell.
+static const cell_rrm_config& default_cell_rrm()
+{
+  static const cell_rrm_config rrm = make_cell_rrm_config(default_cell_cfg().ran);
+  return rrm;
+}
+
+/// Resources that the RRM allocates to the UEs of the default cell, when the cell enables the PDSCH repetitions.
+static cell_rrm_config make_cell_rrm_with_pdsch_repetitions()
+{
+  odu::du_cell_config cell                    = default_cell_cfg();
+  cell.ran.init_bwp.pdsch.max_nof_repetitions = 8;
+  return make_cell_rrm_config(cell.ran);
+}
+
 static odu::du_ue_resource_config make_initial_du_ue_resource_config()
 {
   odu::du_ue_resource_config dest_cfg{};
-  dest_cfg.cell_group.cells.emplace(
-      SERVING_PCELL_IDX, config_helpers::make_default_ue_cell_config(config_helpers::make_default_ran_cell_config()));
+  dest_cfg.cell_group.cells.emplace(SERVING_PCELL_IDX,
+                                    config_helpers::make_default_ue_cell_config(default_cell_cfg().ran));
   dest_cfg.cell_group.mcg_cfg = config_helpers::make_initial_mac_cell_group_config();
   return dest_cfg;
 }
@@ -31,14 +56,6 @@ static odu::du_ue_resource_config make_initial_du_ue_resource_config()
 static pusch_config make_initial_pusch_config()
 {
   pusch_config cfg{};
-  cfg.tx_cfg = tx_scheme_codebook{.max_rank        = 1,
-                                  .codebook_subset = tx_scheme_codebook_subset::fully_and_partial_and_non_coherent};
-  cfg.pusch_mapping_type_b_dmrs.emplace();
-  cfg.pusch_mapping_type_b_dmrs.value().trans_precoder_disabled.emplace();
-  cfg.pusch_mapping_type_b_dmrs.value().ptrs = ptrs_uplink_config{
-      .trans_precoder_disabled = {ptrs_uplink_config::transform_precoder_disabled{.f_density = {2, 4},
-                                                                                  .t_density = {7, 8}}},
-      .trans_precoder_enabled  = {ptrs_uplink_config::transform_precoder_enabled{.sampl_density = {2, 5}}}};
 
   cfg.pusch_pwr_ctrl = pusch_config::pusch_power_control{.msg3_alpha               = alpha::alpha1,
                                                          .p0_nominal_without_grant = -76,
@@ -54,25 +71,6 @@ static pusch_config make_initial_pusch_config()
       .sri_pusch_pathloss_ref_rs_id = static_cast<pusch_config::pusch_power_control::pusch_pathloss_ref_rs_id>(0),
       .sri_p0_pusch_alphaset_id     = static_cast<p0_pusch_alphaset_id>(0),
       .closed_loop_idx = pusch_config::pusch_power_control::sri_pusch_pwr_ctrl::sri_pusch_closed_loop_index::i0});
-  cfg.res_alloc = pusch_config::resource_allocation::resource_allocation_type_1;
-  cfg.pusch_td_alloc_list.resize(1);
-  cfg.pusch_td_alloc_list[0].k2       = 4;
-  cfg.pusch_td_alloc_list[0].map_type = sch_mapping_type::typeA;
-  cfg.pusch_td_alloc_list[0].symbols  = {0, 14};
-  cfg.trans_precoder                  = pusch_config::transform_precoder::disabled;
-
-  cfg.uci_cfg.emplace();
-  auto& uci_cfg   = cfg.uci_cfg.value();
-  uci_cfg.scaling = alpha_scaling_opt::f1;
-  beta_offsets b_offset{};
-  b_offset.beta_offset_ack_idx_1    = 9;
-  b_offset.beta_offset_ack_idx_2    = 9;
-  b_offset.beta_offset_ack_idx_3    = 9;
-  b_offset.beta_offset_csi_p1_idx_1 = 6;
-  b_offset.beta_offset_csi_p1_idx_2 = 6;
-  b_offset.beta_offset_csi_p2_idx_1 = 6;
-  b_offset.beta_offset_csi_p2_idx_2 = 6;
-  uci_cfg.beta_offsets_cfg          = uci_on_pusch::beta_offsets_semi_static{b_offset};
 
   return cfg;
 }
@@ -114,7 +112,7 @@ TEST(serving_cell_config_converter_test, test_default_initial_ue_pdcch_cfg_conve
 {
   auto                           dest_cfg = make_initial_du_ue_resource_config();
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -144,7 +142,7 @@ TEST(serving_cell_config_converter_test, test_ue_pdcch_cfg_release_conversion)
   odu::du_ue_resource_config dest_cfg = make_initial_du_ue_resource_config();
   dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.init_dl_bwp.pdcch_cfg.reset();
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -163,115 +161,105 @@ TEST(serving_cell_config_converter_test, test_default_initial_ue_pdsch_cfg_conve
 {
   auto                           dest_cfg = make_initial_du_ue_resource_config();
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
 
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
+  auto& rrc_sp_cell_cfg_ded = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
 
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present, dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.has_value());
+  ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present);
   // Since its initial setup and no source cell group config was provided pdsch must be of setup type.
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.is_setup());
 
-  if (dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.has_value()) {
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().data_scrambling_id_pdsch_present,
-              dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().data_scrambling_id_pdsch.has_value());
-    if (dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().data_scrambling_id_pdsch.has_value()) {
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().data_scrambling_id_pdsch,
-                dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().data_scrambling_id_pdsch.value());
-    }
+  // The initial PDSCH-Config has the values of the cell.
+  const cell_pdsch_rrm_config& cell_pdsch = default_cell_rrm().pdsch;
+  const cell_csi_rrm_config&   cell_csi   = default_cell_rrm().csi;
+  const auto&                  rrc_pdsch  = rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup();
 
-    if (dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().pdsch_mapping_type_a_dmrs.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().dmrs_dl_for_pdsch_map_type_a_present);
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().dmrs_dl_for_pdsch_map_type_a.is_setup());
-    }
+  ASSERT_TRUE(rrc_pdsch.dmrs_dl_for_pdsch_map_type_a_present);
+  ASSERT_TRUE(rrc_pdsch.dmrs_dl_for_pdsch_map_type_a.is_setup());
 
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().tci_states_to_add_mod_list.size(),
-              dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().tci_states.size());
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().tci_states_to_release_list.size(), 0);
+  ASSERT_EQ(rrc_pdsch.tci_states_to_add_mod_list.size(), 1);
+  ASSERT_EQ(rrc_pdsch.tci_states_to_release_list.size(), 0);
 
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().rate_match_pattern_to_add_mod_list.size(),
-              dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.value().rate_match_pattrn.size());
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().rate_match_pattern_to_release_list.size(), 0);
-  }
+  ASSERT_EQ(rrc_pdsch.zp_csi_rs_res_to_add_mod_list.size(), cell_csi.zp_csi_rs_res_list.size());
+  ASSERT_EQ(rrc_pdsch.p_zp_csi_rs_res_set_present, cell_csi.p_zp_csi_rs_res.has_value());
+
+  ASSERT_EQ(rrc_pdsch.rbg_size,
+            cell_pdsch.rbg_sz == rbg_size::config1 ? asn1::rrc_nr::pdsch_cfg_s::rbg_size_opts::cfg1
+                                                   : asn1::rrc_nr::pdsch_cfg_s::rbg_size_opts::cfg2);
+  ASSERT_EQ(rrc_pdsch.prb_bundling_type.type(),
+            asn1::rrc_nr::pdsch_cfg_s::prb_bundling_type_c_::types_opts::static_bundling);
+  ASSERT_EQ(rrc_pdsch.prb_bundling_type.static_bundling().bundle_size_present, cell_pdsch.prb_bundle_size.has_value());
+
+  // The values that the PDSCH does not use are not signalled.
+  ASSERT_FALSE(rrc_pdsch.data_scrambling_id_pdsch_present);
+  ASSERT_FALSE(rrc_pdsch.dmrs_dl_for_pdsch_map_type_b_present);
+  ASSERT_EQ(rrc_pdsch.rate_match_pattern_to_add_mod_list.size(), 0);
 }
 
-TEST(serving_cell_config_converter_test, test_ue_pdsch_cfg_release_conversion)
+TEST(serving_cell_config_converter_test, test_pdsch_cfg_conversion_of_cell_values)
 {
-  odu::du_ue_resource_config dest_cfg = make_initial_du_ue_resource_config();
-  auto                       src_cfg  = dest_cfg;
-  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.init_dl_bwp.pdsch_cfg.reset();
+  auto dest_cfg = make_initial_du_ue_resource_config();
+
+  cell_rrm_config cell_rrm       = default_cell_rrm();
+  cell_rrm.pdsch.dmrs_add_pos    = dmrs_additional_positions::pos1;
+  cell_rrm.pdsch.rbg_sz          = rbg_size::config2;
+  cell_rrm.pdsch.prb_bundle_size = pdsch_prb_bundle_size::n4;
+
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, cell_rrm);
 
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
-
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
-
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present,
-            not dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.has_value());
-  // PDSCH Config is released due to absence in dest cell group config.
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.type(), asn1::setup_release_opts::release);
+  const auto& rrc_pdsch = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup();
+  ASSERT_TRUE(rrc_pdsch.dmrs_dl_for_pdsch_map_type_a.setup().dmrs_add_position_present);
+  ASSERT_EQ(rrc_pdsch.dmrs_dl_for_pdsch_map_type_a.setup().dmrs_add_position,
+            asn1::rrc_nr::dmrs_dl_cfg_s::dmrs_add_position_opts::pos1);
+  ASSERT_EQ(rrc_pdsch.rbg_size, asn1::rrc_nr::pdsch_cfg_s::rbg_size_opts::cfg2);
+  ASSERT_TRUE(rrc_pdsch.prb_bundling_type.static_bundling().bundle_size_present);
+  ASSERT_EQ(rrc_pdsch.prb_bundling_type.static_bundling().bundle_size,
+            asn1::rrc_nr::pdsch_cfg_s::prb_bundling_type_c_::static_bundling_s_::bundle_size_opts::n4);
 }
 
-TEST(serving_cell_config_converter_test, test_ue_custom_pdsch_cfg_conversion)
+TEST(serving_cell_config_converter_test, test_pdsch_cfg_conversion_of_ue_values)
 {
-  auto                       src_cfg = make_initial_du_ue_resource_config();
-  odu::du_ue_resource_config dest_cfg{src_cfg};
-  // Add new configuration to be setup.
-  auto& dest_pdsch_cfg = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.init_dl_bwp.pdsch_cfg.value();
-  dest_pdsch_cfg.tci_states.push_back(tci_state{
-      .state_id  = static_cast<tci_state_id_t>(1),
-      .qcl_type1 = {.ref_sig  = {.type   = qcl_info::reference_signal::reference_signal_type::csi_rs,
-                                 .csi_rs = static_cast<nzp_csi_rs_res_id_t>(0)},
-                    .qcl_type = qcl_info::qcl_type::type_a},
-  });
-  dest_pdsch_cfg.tci_states.erase(dest_pdsch_cfg.tci_states.begin());
+  auto dest_cfg = make_initial_du_ue_resource_config();
 
-  dest_pdsch_cfg.pdsch_mapping_type_a_dmrs.value().additional_positions = dmrs_additional_positions::pos0;
-  dest_pdsch_cfg.pdsch_mapping_type_a_dmrs.value().scrambling_id0       = 10;
-  dest_pdsch_cfg.pdsch_mapping_type_a_dmrs.value().scrambling_id1       = 20;
+  ue_pdsch_rrm_config& dest_pdsch = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch;
+  dest_pdsch.mcs_table            = pdsch_mcs_table::qam64LowSe;
+  dest_pdsch.interleaving         = vrb_to_prb::mapping_type::interleaved_n4;
+  dest_pdsch.res_alloc            = resource_allocation::dynamic_switch;
+  dest_pdsch.dci_harq_field_size  = harq_process_num_field_size::n5;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
-
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present, dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.has_value());
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.is_setup());
-
-  if (dest_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.has_value()) {
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().dmrs_dl_for_pdsch_map_type_a_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().dmrs_dl_for_pdsch_map_type_a.is_setup());
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().tci_states_to_add_mod_list.size(), 1);
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup().tci_states_to_release_list.size(), 1);
-  }
+  const auto& rrc_pdsch = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup();
+  ASSERT_TRUE(rrc_pdsch.mcs_table_present);
+  ASSERT_EQ(rrc_pdsch.mcs_table, asn1::rrc_nr::pdsch_cfg_s::mcs_table_opts::qam64_low_se);
+  ASSERT_TRUE(rrc_pdsch.vrb_to_prb_interleaver_present);
+  ASSERT_EQ(rrc_pdsch.vrb_to_prb_interleaver, asn1::rrc_nr::pdsch_cfg_s::vrb_to_prb_interleaver_opts::n4);
+  ASSERT_EQ(rrc_pdsch.res_alloc, asn1::rrc_nr::pdsch_cfg_s::res_alloc_opts::dyn_switch);
+  ASSERT_TRUE(rrc_pdsch.harq_process_num_size_dci_1_1_r17_present);
+  ASSERT_EQ(rrc_pdsch.harq_process_num_size_dci_1_1_r17, 5);
+  ASSERT_TRUE(rrc_pdsch.harq_process_num_size_dci_1_2_v1700_present);
+  ASSERT_EQ(rrc_pdsch.harq_process_num_size_dci_1_2_v1700, 5);
 }
 
 TEST(serving_cell_config_converter_test, test_ue_pdsch_td_alloc_list_r16_conversion)
 {
   auto                       src_cfg = make_initial_du_ue_resource_config();
   odu::du_ue_resource_config dest_cfg{src_cfg};
-  auto& dest_pdsch_cfg = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.init_dl_bwp.pdsch_cfg.value();
-  dest_pdsch_cfg.pdsch_td_alloc_list.push_back({.k0 = 0, .map_type = sch_mapping_type::typeA, .symbols = {2, 14}});
-  dest_pdsch_cfg.pdsch_td_alloc_list.push_back(
-      {.k0 = 0, .map_type = sch_mapping_type::typeA, .symbols = {2, 14}, .rep_number = 8});
-  dest_pdsch_cfg.slot_based_repetition_enabled = true;
+  const cell_rrm_config      cell_rrm  = make_cell_rrm_with_pdsch_repetitions();
+  const auto&                cell_list = cell_rrm.pdsch.rep_td_alloc_list;
+  ASSERT_FALSE(cell_list.empty());
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.max_nof_repetitions = 8;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
 
   auto& rrc_pdsch_cfg = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup();
-  ASSERT_TRUE(rrc_pdsch_cfg.ext);
   ASSERT_TRUE(rrc_pdsch_cfg.pdsch_time_domain_alloc_list_r16.is_present());
   ASSERT_TRUE(rrc_pdsch_cfg.pdsch_time_domain_alloc_list_r16->is_setup());
 
@@ -282,53 +270,69 @@ TEST(serving_cell_config_converter_test, test_ue_pdsch_td_alloc_list_r16_convers
             asn1::rrc_nr::repeat_scheme_cfg_r16_c::types_opts::slot_based_r16);
   ASSERT_TRUE(rrc_pdsch_cfg.repeat_scheme_cfg_r16->setup().slot_based_r16().is_setup());
   const auto& rrc_list = rrc_pdsch_cfg.pdsch_time_domain_alloc_list_r16->setup();
-  ASSERT_EQ(rrc_list.size(), 2);
-  ASSERT_FALSE(rrc_list[0].repeat_num_r16_present);
-  ASSERT_TRUE(rrc_list[1].repeat_num_r16_present);
-  ASSERT_EQ(rrc_list[1].repeat_num_r16.to_number(), 8);
-  ASSERT_EQ(rrc_list[0].start_symbol_and_len_r16, rrc_list[1].start_symbol_and_len_r16);
+  ASSERT_EQ(rrc_list.size(), cell_list.size());
+  for (unsigned i = 0, e = rrc_list.size(); i != e; ++i) {
+    // Only the last entry carries the repetitions of the UE.
+    ASSERT_EQ(rrc_list[i].repeat_num_r16_present, i + 1 == e);
+  }
+  ASSERT_EQ(rrc_list.back().repeat_num_r16.to_number(), 8);
 
   // The generated cell group config must be packable.
   byte_buffer   packed;
   asn1::bit_ref bref{packed};
-  ASSERT_EQ(rrc_cell_grp_cfg.pack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::pack(bref, rrc_cell_grp_cfg), asn1::OCUDUASN_SUCCESS);
 }
 
 TEST(serving_cell_config_converter_test, test_ue_pdsch_td_alloc_list_r16_release_conversion)
 {
-  auto src_cfg = make_initial_du_ue_resource_config();
-  src_cfg.cell_group.cells.at(SERVING_PCELL_IDX)
-      .serv_cell_cfg.init_dl_bwp.pdsch_cfg->pdsch_td_alloc_list.push_back(
-          {.k0 = 0, .map_type = sch_mapping_type::typeA, .symbols = {2, 14}, .rep_number = 2});
+  const cell_rrm_config cell_rrm = make_cell_rrm_with_pdsch_repetitions();
+
+  auto src_cfg                                                                 = make_initial_du_ue_resource_config();
+  src_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.max_nof_repetitions = 2;
   odu::du_ue_resource_config dest_cfg{src_cfg};
-  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.init_dl_bwp.pdsch_cfg->pdsch_td_alloc_list.clear();
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.max_nof_repetitions = 1;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
 
   auto& rrc_pdsch_cfg = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg.setup();
   ASSERT_TRUE(rrc_pdsch_cfg.pdsch_time_domain_alloc_list_r16.is_present());
   ASSERT_EQ(rrc_pdsch_cfg.pdsch_time_domain_alloc_list_r16->type(), asn1::setup_release_opts::release);
 }
 
-TEST(serving_cell_config_converter_test, test_ue_pusch_td_alloc_list_dci_0_1_r16_conversion)
+TEST(serving_cell_config_converter_test, test_pdsch_cfg_is_not_sent_if_repetitions_change_without_repetition_row)
 {
-  auto src_cfg = make_initial_du_ue_resource_config();
-  src_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config->init_ul_bwp.pusch_cfg =
-      make_initial_pusch_config();
+  // The cell has no repetition row, so the number of repetitions of the UE does not change its TDRA list.
+  const cell_rrm_config cell_rrm = default_cell_rrm();
+  ASSERT_TRUE(cell_rrm.pdsch.rep_td_alloc_list.empty());
+
+  auto src_cfg                                                                 = make_initial_du_ue_resource_config();
+  src_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.max_nof_repetitions = 1;
   odu::du_ue_resource_config dest_cfg{src_cfg};
-  auto&                      dest_pusch_cfg =
-      dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config->init_ul_bwp.pusch_cfg.value();
-  dest_pusch_cfg.pusch_td_alloc_list.clear();
-  dest_pusch_cfg.pusch_td_alloc_list.push_back({.k2 = 4, .map_type = sch_mapping_type::typeA, .symbols = {0, 14}});
-  dest_pusch_cfg.pusch_td_alloc_list.push_back(
-      {.k2 = 4, .map_type = sch_mapping_type::typeA, .symbols = {0, 14}, .nof_repetitions = 4});
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.max_nof_repetitions = 4;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
+
+  ASSERT_FALSE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present);
+}
+
+TEST(serving_cell_config_converter_test, test_ue_pusch_td_alloc_list_dci_0_1_r16_conversion)
+{
+  auto                       src_cfg = make_initial_du_ue_resource_config();
+  odu::du_ue_resource_config dest_cfg{src_cfg};
+  // The cell enables the PUSCH repetitions, thus its builder generates the repetition list.
+  odu::du_cell_config cell                    = default_cell_cfg();
+  cell.ran.init_bwp.pusch.max_nof_repetitions = 4;
+  const cell_rrm_config cell_rrm              = make_cell_rrm_config(cell.ran);
+  const auto&           cell_list             = cell_rrm.pusch.rep_td_alloc_list;
+  ASSERT_FALSE(cell_list.empty());
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pusch.max_nof_repetitions = 4;
+
+  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
 
   auto& rrc_pusch_cfg = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup();
-  ASSERT_TRUE(rrc_pusch_cfg.ext);
   ASSERT_TRUE(rrc_pusch_cfg.pusch_time_domain_alloc_list_dci_0_1_r16.is_present());
   ASSERT_TRUE(rrc_pusch_cfg.pusch_time_domain_alloc_list_dci_0_1_r16->is_setup());
   // pusch-RepTypeIndicatorDCI-0-1-r16 is mandatory whenever pusch-TimeDomainAllocationListDCI-0-1-r16 is configured.
@@ -338,28 +342,28 @@ TEST(serving_cell_config_converter_test, test_ue_pusch_td_alloc_list_dci_0_1_r16
   // availableSlotCounting-r17 is Cond PUSCH-RepTypeAIndicated: mandatory here since Type A is always indicated.
   ASSERT_TRUE(rrc_pusch_cfg.available_slot_count_r17_present);
   const auto& rrc_list = rrc_pusch_cfg.pusch_time_domain_alloc_list_dci_0_1_r16->setup();
-  ASSERT_EQ(rrc_list.size(), 2);
-  ASSERT_TRUE(rrc_list[0].k2_r16_present);
-  ASSERT_EQ(rrc_list[0].k2_r16, 4);
-  ASSERT_EQ(rrc_list[0].pusch_alloc_list_r16.size(), 1);
-  // numberOfRepetitions-r16 is mandatory present in the DCI 0_1 list; a single transmission is encoded as n1.
-  ASSERT_TRUE(rrc_list[0].pusch_alloc_list_r16[0].nof_repeats_r16_present);
-  ASSERT_EQ(rrc_list[0].pusch_alloc_list_r16[0].nof_repeats_r16.to_number(), 1);
-  ASSERT_EQ(rrc_list[1].pusch_alloc_list_r16.size(), 1);
-  ASSERT_TRUE(rrc_list[1].pusch_alloc_list_r16[0].nof_repeats_r16_present);
-  ASSERT_EQ(rrc_list[1].pusch_alloc_list_r16[0].nof_repeats_r16.to_number(), 4);
+  ASSERT_EQ(rrc_list.size(), cell_list.size());
+  for (unsigned i = 0, e = rrc_list.size(); i != e; ++i) {
+    ASSERT_TRUE(rrc_list[i].k2_r16_present);
+    ASSERT_EQ(rrc_list[i].k2_r16, cell_list[i].k2);
+    ASSERT_EQ(rrc_list[i].pusch_alloc_list_r16.size(), 1);
+    // numberOfRepetitions-r16 is mandatory present in the DCI 0_1 list; a single transmission is encoded as n1.
+    ASSERT_TRUE(rrc_list[i].pusch_alloc_list_r16[0].nof_repeats_r16_present);
+    // Only the last entry carries the repetitions of the UE.
+    ASSERT_EQ(rrc_list[i].pusch_alloc_list_r16[0].nof_repeats_r16.to_number(), i + 1 == e ? 4 : 1);
+  }
 
   // The generated cell group config must be packable.
   byte_buffer   packed;
   asn1::bit_ref bref{packed};
-  ASSERT_EQ(rrc_cell_grp_cfg.pack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::pack(bref, rrc_cell_grp_cfg), asn1::OCUDUASN_SUCCESS);
 }
 
 TEST(serving_cell_config_converter_test, test_default_initial_ue_uplink_cfg_conversion)
 {
   auto                           dest_cfg = make_initial_du_ue_resource_config();
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -371,48 +375,6 @@ TEST(serving_cell_config_converter_test, test_default_initial_ue_uplink_cfg_conv
 
   if (dest_sp_cell_cfg_ded.ul_config.has_value()) {
     ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp_present);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present,
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.has_value());
-    if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.is_setup());
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_add_mod_list.size(),
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().pucch_res_set.size());
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_release_list.size(), 0);
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_add_mod_list.size(),
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().pucch_res_list.size());
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_release_list.size(), 0);
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format1_present,
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_1_common_param.has_value());
-      if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_1_common_param.has_value()) {
-        ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format1.is_setup());
-      }
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2_present,
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_2_common_param.has_value());
-      if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_2_common_param.has_value()) {
-        ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2.is_setup());
-      }
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3_present,
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_3_common_param.has_value());
-      if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_3_common_param.has_value()) {
-        ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3.is_setup());
-      }
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4_present,
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_4_common_param.has_value());
-      if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_4_common_param.has_value()) {
-        ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4.is_setup());
-      }
-
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_add_mod_list.size(),
-                dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().sr_res_list.size());
-      ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_release_list.size(), 0);
-    }
   }
 }
 
@@ -420,199 +382,216 @@ TEST(serving_cell_config_converter_test, test_default_initial_ue_dl_bwp_conversi
 {
   auto                           dest_cfg = make_initial_du_ue_resource_config();
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
 
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
+  auto& rrc_sp_cell_cfg_ded = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
 
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.dl_bwp_to_add_mod_list.size(), dest_sp_cell_cfg_ded.dl_bwps.size());
+  // Only the initial DL BWP is configured.
+  ASSERT_EQ(rrc_sp_cell_cfg_ded.dl_bwp_to_add_mod_list.size(), 0);
   ASSERT_EQ(rrc_sp_cell_cfg_ded.dl_bwp_to_release_list.size(), 0);
 }
 
-TEST(serving_cell_config_converter_test, test_default_initial_ue_pucch_cfg_conversion)
+namespace {
+
+/// Test fixture of the PUCCH-Config conversion of a UE with a given cell configuration.
+class pucch_cfg_conversion_test : public ::testing::Test
 {
-  auto                           dest_cfg = make_initial_du_ue_resource_config();
-  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
-
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
-
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
-
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg_present, dest_sp_cell_cfg_ded.ul_config.has_value());
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present);
-  // Since its initial setup and no source cell group config was provided pucch must be of setup type.
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.is_setup());
-
-  if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.has_value()) {
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_add_mod_list.size(),
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().pucch_res_set.size());
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_release_list.size(), 0);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_add_mod_list.size(),
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().pucch_res_list.size());
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_release_list.size(), 0);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_add_mod_list.size(),
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().sr_res_list.size());
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_release_list.size(), 0);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().dl_data_to_ul_ack.size(),
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().dl_data_to_ul_ack.size());
-
-    if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_1_common_param.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format1_present);
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format1.is_setup());
-    }
-
-    if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_2_common_param.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2_present);
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2.is_setup());
-    }
-
-    if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_3_common_param.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3_present);
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3.is_setup());
-    }
-
-    if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().format_4_common_param.has_value()) {
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4_present);
-      ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4.is_setup());
-    }
+protected:
+  /// Makes the configuration of a UE in the cell. The UE does not support PUCCH repetition.
+  odu::du_ue_resource_config make_ue_cfg() const
+  {
+    odu::du_ue_resource_config cfg{};
+    cfg.cell_group.cells.emplace(SERVING_PCELL_IDX, config_helpers::make_default_ue_cell_config(cell_cfg.ran));
+    cfg.cell_group.mcg_cfg = config_helpers::make_initial_mac_cell_group_config();
+    return cfg;
   }
+
+  /// Gets the resources that the RRM allocates to the PCell of a UE.
+  static ue_rrm_config& pcell_rrm(odu::du_ue_resource_config& ue_cfg)
+  {
+    return ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm;
+  }
+
+  /// Gets the cell group that the diff of two UE configurations generates.
+  asn1::rrc_nr::cell_group_cfg_s diff(const odu::du_ue_resource_config& src, const odu::du_ue_resource_config& dest)
+  {
+    asn1::rrc_nr::cell_group_cfg_s cell_group;
+    odu::calculate_cell_group_config_diff(cell_group, src, dest, make_cell_rrm_config(cell_cfg.ran));
+    return cell_group;
+  }
+
+  /// Gets the PUCCH-Config that the diff of two UE configurations generates.
+  asn1::rrc_nr::pucch_cfg_s diff_pucch_cfg(const odu::du_ue_resource_config& src,
+                                           const odu::du_ue_resource_config& dest)
+  {
+    const auto cell_group = diff(src, dest);
+    EXPECT_TRUE(cell_group.sp_cell_cfg_present);
+    EXPECT_TRUE(cell_group.sp_cell_cfg.sp_cell_cfg_ded_present);
+    EXPECT_TRUE(cell_group.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg_present);
+    EXPECT_TRUE(cell_group.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg.init_ul_bwp_present);
+    EXPECT_TRUE(cell_group.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present);
+    return cell_group.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup();
+  }
+
+  unsigned res_set_size() const { return cell_cfg.ran.init_bwp.pucch.resources.res_set_size.value(); }
+
+  odu::du_cell_config cell_cfg = config_helpers::make_default_du_cell_config();
+};
+
+} // namespace
+
+TEST_F(pucch_cfg_conversion_test, initial_setup_sends_the_whole_pucch_config)
+{
+  const auto dest_cfg = make_ue_cfg();
+  const auto layout   = config_helpers::make_ue_pucch_res_layout(make_cell_rrm_config(cell_cfg.ran).pucch.res,
+                                                               dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm);
+
+  const auto pucch = diff_pucch_cfg({}, dest_cfg);
+
+  ASSERT_EQ(pucch.res_set_to_add_mod_list.size(), 2);
+  ASSERT_EQ(pucch.res_set_to_release_list.size(), 0);
+  ASSERT_EQ(pucch.res_to_add_mod_list.size(), layout.res_list.size());
+  ASSERT_EQ(pucch.res_to_release_list.size(), 0);
+  ASSERT_EQ(pucch.sched_request_res_to_add_mod_list.size(), 1);
+  ASSERT_EQ(pucch.sched_request_res_to_release_list.size(), 0);
+  ASSERT_GT(pucch.dl_data_to_ul_ack.size(), 0);
+  ASSERT_TRUE(pucch.format1_present and pucch.format1.is_setup());
+  ASSERT_TRUE(pucch.format2_present and pucch.format2.is_setup());
+  ASSERT_TRUE(pucch.format3_present and pucch.format3.is_setup());
+  ASSERT_TRUE(pucch.format4_present and pucch.format4.is_setup());
 }
 
-TEST(serving_cell_config_converter_test, test_ue_custom_pucch_cfg_conversion)
+TEST_F(pucch_cfg_conversion_test, format_3_and_4_common_params_carry_the_additional_dmrs_and_pi2_bpsk)
 {
-  auto                       src_cfg = make_initial_du_ue_resource_config();
-  odu::du_ue_resource_config dest_cfg{src_cfg};
-  // Add new configuration to be setup. Assume PUCCH Config is present in initial cell group config.
-  auto& dest_pucch_cfg =
-      dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.pucch_cfg.value();
+  cell_cfg.ran.init_bwp.pucch.resources.f2_or_f3_or_f4_params =
+      pucch_f3_params{.additional_dmrs = true, .pi2_bpsk = true};
 
-  // >> PUCCH Resource Set 1.
-  dest_pucch_cfg.pucch_res_set.emplace_back();
-  dest_pucch_cfg.pucch_res_set.back().id = ocudu::pucch_res_set_id::set_1;
-  dest_pucch_cfg.pucch_res_set.back().resources.emplace_back(pucch_res_id_t::make_ded(1, 1));
-  // Remove first element.
-  dest_pucch_cfg.pucch_res_set.erase(dest_pucch_cfg.pucch_res_set.begin());
+  const auto pucch = diff_pucch_cfg({}, make_ue_cfg());
 
-  // >>> PUCCH resource 2.
-  pucch_resource res_basic;
-  res_basic.res_id         = pucch_res_id_t::make_ded(14, 14);
-  res_basic.starting_prb   = 40;
-  res_basic.second_hop_prb = 50;
-  res_basic.syms           = ofdm_symbol_range::start_and_len(13, 1);
-  res_basic.format_params.emplace<pucch_resource::f2_config>(pucch_resource::f2_config{.nof_prbs = 1});
-  dest_pucch_cfg.pucch_res_list.push_back(res_basic);
-
-  // Remove first element.
-  dest_pucch_cfg.pucch_res_list.erase(dest_pucch_cfg.pucch_res_list.begin());
-
-  dest_pucch_cfg.dl_data_to_ul_ack.push_back(2);
-  dest_pucch_cfg.dl_data_to_ul_ack.push_back(3);
-
-  // Release default one.
-  dest_pucch_cfg.format_1_common_param.reset();
-
-  // Note: Set a configuration different from the one already existing the starting config; this will trigger the
-  // calculate_cell_group_config_diff() to add an element in format2 in the generated ASN1 message.
-  dest_pucch_cfg.format_2_common_param.emplace();
-  dest_pucch_cfg.format_2_common_param.value().max_c_rate                = max_pucch_code_rate::dot_08;
-  dest_pucch_cfg.format_2_common_param.value().simultaneous_harq_ack_csi = true;
-
-  dest_pucch_cfg.format_3_common_param.emplace();
-  dest_pucch_cfg.format_3_common_param.value().max_c_rate = max_pucch_code_rate::dot_08;
-  dest_pucch_cfg.format_3_common_param.value().nof_slots  = pucch_common_all_formats::num_of_slots::n2;
-
-  dest_pucch_cfg.format_4_common_param.emplace();
-  dest_pucch_cfg.format_4_common_param.value().max_c_rate      = max_pucch_code_rate::dot_60;
-  dest_pucch_cfg.format_4_common_param.value().additional_dmrs = true;
-
-  // >>> SR Resource.
-  dest_pucch_cfg.sr_res_list.push_back(
-      scheduling_request_resource_config{.sr_res_id    = 2,
-                                         .sr_id        = uint_to_sched_req_id(1),
-                                         .period       = sr_periodicity::sl_80,
-                                         .offset       = 0,
-                                         .pucch_res_id = pucch_res_id_t::make_ded(1, 1)});
-
-  // Remove first element.
-  dest_pucch_cfg.sr_res_list.erase(dest_pucch_cfg.sr_res_list.begin());
-
-  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
-
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
-
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
-
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg_present, dest_sp_cell_cfg_ded.ul_config.has_value());
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present);
-  // Since its initial setup and no source cell group config was provided pucch must be of setup type.
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.is_setup());
-
-  if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.has_value()) {
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_add_mod_list.size(), 1);
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_set_to_release_list.size(), 1);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_add_mod_list.size(), 1);
-    auto& pucch_res1 = rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_add_mod_list[0];
-    ASSERT_EQ(pucch_res1.pucch_res_id, 14);
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().res_to_release_list.size(), 1);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_add_mod_list.size(), 1);
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().sched_request_res_to_release_list.size(), 1);
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().dl_data_to_ul_ack.size(),
-              dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.value().dl_data_to_ul_ack.size());
-
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format1.type(),
-              asn1::setup_release_opts::release);
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format2.is_setup());
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format3.is_setup());
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.setup().format4.is_setup());
-  }
+  ASSERT_TRUE(pucch.format3_present and pucch.format3.is_setup());
+  ASSERT_TRUE(pucch.format3.setup().add_dmrs_present);
+  ASSERT_TRUE(pucch.format3.setup().pi2_bpsk_present);
+  // The Format 2 common parameters do not carry them.
+  ASSERT_TRUE(pucch.format2_present and pucch.format2.is_setup());
+  ASSERT_FALSE(pucch.format2.setup().add_dmrs_present);
 }
 
-TEST(serving_cell_config_converter_test, test_ue_pucch_cfg_release_conversion)
+TEST_F(pucch_cfg_conversion_test, unchanged_pucch_config_is_not_sent)
 {
-  auto                       src_cfg = make_initial_du_ue_resource_config();
-  odu::du_ue_resource_config dest_cfg{src_cfg};
-  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.pucch_cfg.reset();
+  const auto cfg        = make_ue_cfg();
+  const auto cell_group = diff(cfg, cfg);
 
-  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  ASSERT_FALSE(cell_group.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present);
+}
 
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
+TEST_F(pucch_cfg_conversion_test, changing_the_sr_offset_modifies_only_the_sr_resource)
+{
+  const auto                 src_cfg  = make_ue_cfg();
+  odu::du_ue_resource_config dest_cfg = src_cfg;
+  pcell_rrm(dest_cfg).pucch.sr_offset += 1;
 
-  auto rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
+  const auto pucch = diff_pucch_cfg(src_cfg, dest_cfg);
 
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg_present,
-            not dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pucch_cfg.has_value());
-  // PUCCH Config is released due to absence in dest cell group config.
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pucch_cfg.type(), asn1::setup_release_opts::release);
+  ASSERT_EQ(pucch.sched_request_res_to_add_mod_list.size(), 1);
+  ASSERT_EQ(pucch.sched_request_res_to_add_mod_list[0].periodicity_and_offset.sl40(),
+            pcell_rrm(dest_cfg).pucch.sr_offset);
+  ASSERT_EQ(pucch.res_to_add_mod_list.size(), 0);
+  ASSERT_EQ(pucch.res_set_to_add_mod_list.size(), 0);
+}
+
+TEST_F(pucch_cfg_conversion_test, changing_the_resource_set_config_modifies_only_the_harq_ack_resources)
+{
+  cell_cfg.ran.init_bwp.pucch.resources.nof_cell_res_set_configs = 2;
+  const auto                 src_cfg                             = make_ue_cfg();
+  odu::du_ue_resource_config dest_cfg                            = src_cfg;
+  pcell_rrm(dest_cfg).pucch.res_set_cfg_id                       = pucch_resource_set_config_id(1);
+
+  const auto pucch = diff_pucch_cfg(src_cfg, dest_cfg);
+
+  // The resources of both HARQ-ACK sets change. The SR, the CSI, the resource sets and the SR config do not.
+  ASSERT_EQ(cell_cfg.ran.init_bwp.pucch.resources.format_01(), pucch_format::FORMAT_1);
+  ASSERT_EQ(pucch.res_to_add_mod_list.size(), 2 * res_set_size());
+  for (const auto& res : pucch.res_to_add_mod_list) {
+    ASSERT_NE(res.pucch_res_id, res_set_size());
+    ASSERT_NE(res.pucch_res_id,
+              config_helpers::ue_csi_res_id(cell_cfg.ran.init_bwp.pucch.resources.res_set_size.value()));
+  }
+  ASSERT_EQ(pucch.res_to_release_list.size(), 0);
+  ASSERT_EQ(pucch.res_set_to_add_mod_list.size(), 0);
+  ASSERT_EQ(pucch.sched_request_res_to_add_mod_list.size(), 0);
+}
+
+TEST_F(pucch_cfg_conversion_test, removing_the_periodic_csi_report_releases_the_csi_resource)
+{
+  const auto                 src_cfg  = make_ue_cfg();
+  odu::du_ue_resource_config dest_cfg = src_cfg;
+  ASSERT_TRUE(pcell_rrm(dest_cfg).csi.periodic_report.has_value());
+  pcell_rrm(dest_cfg).csi.periodic_report.reset();
+
+  const auto pucch = diff_pucch_cfg(src_cfg, dest_cfg);
+
+  ASSERT_EQ(pucch.res_to_release_list.size(), 1);
+  ASSERT_EQ(pucch.res_to_release_list[0],
+            config_helpers::ue_csi_res_id(cell_cfg.ran.init_bwp.pucch.resources.res_set_size.value()));
+  ASSERT_EQ(pucch.res_to_add_mod_list.size(), 0);
+}
+
+TEST_F(pucch_cfg_conversion_test, repetition_is_sent_only_for_the_formats_with_the_repetition_enabled)
+{
+  auto& res_params        = cell_cfg.ran.init_bwp.pucch.resources;
+  res_params.harq_ack_rep = pucch_harq_ack_rep_params{
+      .sinr_thresholds = {-5.0F, 0.0F},
+      .factors_per_res = std::vector<pucch_repetition_factor>(res_set_size(), pucch_repetition_factor::n4)};
+  ASSERT_EQ(res_params.format_01(), pucch_format::FORMAT_1);
+  ASSERT_EQ(res_params.format_234(), pucch_format::FORMAT_2);
+
+  // The repetition is disabled.
+  auto ue_cfg = make_ue_cfg();
+  EXPECT_FALSE(diff_pucch_cfg({}, ue_cfg).res_to_add_mod_list_ext_v1610.is_present());
+
+  // The repetition is enabled for F1/3/4 only. The first resource is F1, and the first resource of Set 1 is F2.
+  pcell_rrm(ue_cfg).pucch.rep_f1_3_4_enabled = true;
+  auto pucch                                 = diff_pucch_cfg({}, ue_cfg);
+  ASSERT_TRUE(pucch.res_to_add_mod_list_ext_v1610.is_present());
+  auto& ext = *pucch.res_to_add_mod_list_ext_v1610;
+  ASSERT_EQ(ext.size(), pucch.res_to_add_mod_list.size());
+  ASSERT_TRUE(ext[0].pucch_repeat_nrof_slots_r17_present);
+  ASSERT_EQ(ext[0].pucch_repeat_nrof_slots_r17.value,
+            asn1::rrc_nr::pucch_res_ext_v1610_s::pucch_repeat_nrof_slots_r17_opts::n4);
+  ASSERT_FALSE(ext[res_set_size() + 1].pucch_repeat_nrof_slots_r17_present);
+
+  // The repetition is enabled for F0/2 only.
+  pcell_rrm(ue_cfg).pucch.rep_f1_3_4_enabled = false;
+  pcell_rrm(ue_cfg).pucch.rep_f0_2_enabled   = true;
+  pucch                                      = diff_pucch_cfg({}, ue_cfg);
+  ASSERT_TRUE(pucch.res_to_add_mod_list_ext_v1610.is_present());
+  ASSERT_FALSE((*pucch.res_to_add_mod_list_ext_v1610)[0].pucch_repeat_nrof_slots_r17_present);
+  ASSERT_TRUE((*pucch.res_to_add_mod_list_ext_v1610)[res_set_size() + 1].pucch_repeat_nrof_slots_r17_present);
+}
+
+TEST_F(pucch_cfg_conversion_test, disabling_the_repetition_sends_the_resources_without_the_repetition)
+{
+  auto& res_params        = cell_cfg.ran.init_bwp.pucch.resources;
+  res_params.harq_ack_rep = pucch_harq_ack_rep_params{
+      .sinr_thresholds = {-5.0F, 0.0F},
+      .factors_per_res = std::vector<pucch_repetition_factor>(res_set_size(), pucch_repetition_factor::n4)};
+
+  auto src_cfg                                 = make_ue_cfg();
+  pcell_rrm(src_cfg).pucch.rep_f1_3_4_enabled  = true;
+  auto dest_cfg                                = src_cfg;
+  pcell_rrm(dest_cfg).pucch.rep_f1_3_4_enabled = false;
+
+  // resourceToAddModListExt-v1610 is Need N, so it must be present for pucch-RepetitionNrofSlots-r17 to be released.
+  const auto pucch = diff_pucch_cfg(src_cfg, dest_cfg);
+  ASSERT_GT(pucch.res_to_add_mod_list.size(), 0);
+  ASSERT_TRUE(pucch.res_to_add_mod_list_ext_v1610.is_present());
+  ASSERT_EQ(pucch.res_to_add_mod_list_ext_v1610->size(), pucch.res_to_add_mod_list.size());
+  for (const auto& ext : *pucch.res_to_add_mod_list_ext_v1610) {
+    ASSERT_FALSE(ext.pucch_repeat_nrof_slots_r17_present);
+  }
 }
 
 TEST(serving_cell_config_converter_test, test_initial_pusch_cfg_conversion)
@@ -622,7 +601,7 @@ TEST(serving_cell_config_converter_test, test_initial_pusch_cfg_conversion)
       make_initial_pusch_config();
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -638,15 +617,37 @@ TEST(serving_cell_config_converter_test, test_initial_pusch_cfg_conversion)
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.is_setup());
 
   if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pusch_cfg.has_value()) {
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_b_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_b.is_setup());
+    // The initial PUSCH-Config has the values of the cell.
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_a_present);
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_a.is_setup());
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().uci_on_pusch_present);
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().uci_on_pusch.is_setup());
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().transform_precoder_present);
 
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup()
-                    .dmrs_ul_for_pusch_map_type_b.setup()
-                    .phase_tracking_rs_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup()
-                    .dmrs_ul_for_pusch_map_type_b.setup()
-                    .phase_tracking_rs.is_setup());
+    const cell_pusch_rrm_config& cell_pusch = default_cell_rrm().pusch;
+    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().transform_precoder,
+              cell_pusch.transform_precoding_enabled ? asn1::rrc_nr::pusch_cfg_s::transform_precoder_opts::enabled
+                                                     : asn1::rrc_nr::pusch_cfg_s::transform_precoder_opts::disabled);
+    const auto& rrc_beta = rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().uci_on_pusch.setup().beta_offsets;
+    ASSERT_EQ(rrc_beta.type(), asn1::rrc_nr::uci_on_pusch_s::beta_offsets_c_::types_opts::semi_static);
+    const auto& beta          = cell_pusch.uci_beta_offsets;
+    const auto  value_or_zero = [](const beta_offsets::uint_opt& opt) -> unsigned {
+      return opt.has_value() ? opt.value() : 0;
+    };
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx1_present, beta.beta_offset_ack_idx_1.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx1, value_or_zero(beta.beta_offset_ack_idx_1));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx2_present, beta.beta_offset_ack_idx_2.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx2, value_or_zero(beta.beta_offset_ack_idx_2));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx3_present, beta.beta_offset_ack_idx_3.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_ack_idx3, value_or_zero(beta.beta_offset_ack_idx_3));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part1_idx1_present, beta.beta_offset_csi_p1_idx_1.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part1_idx1, value_or_zero(beta.beta_offset_csi_p1_idx_1));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part1_idx2_present, beta.beta_offset_csi_p1_idx_2.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part1_idx2, value_or_zero(beta.beta_offset_csi_p1_idx_2));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part2_idx1_present, beta.beta_offset_csi_p2_idx_1.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part2_idx1, value_or_zero(beta.beta_offset_csi_p2_idx_1));
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part2_idx2_present, beta.beta_offset_csi_p2_idx_2.has_value());
+    ASSERT_EQ(rrc_beta.semi_static().beta_offset_csi_part2_idx2, value_or_zero(beta.beta_offset_csi_p2_idx_2));
 
     ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_pwr_ctrl_present);
     ASSERT_EQ(
@@ -674,9 +675,6 @@ TEST(serving_cell_config_converter_test, test_initial_pusch_cfg_conversion)
                   .init_ul_bwp.pusch_cfg.value()
                   .pusch_pwr_ctrl.value()
                   .p0_alphasets.size());
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_time_domain_alloc_list_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_time_domain_alloc_list.is_setup());
   }
 }
 
@@ -689,7 +687,7 @@ TEST(serving_cell_config_converter_test, test_pusch_p0_nominal_without_grant_ove
   dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.pusch_cfg = pusch_cfg;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -710,14 +708,9 @@ TEST(serving_cell_config_converter_test, test_ue_custom_pusch_cfg_conversion)
   odu::du_ue_resource_config dest_cfg{src_cfg};
   auto&                      dest_pusch_cfg =
       dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.pusch_cfg.value();
-  // Add new/remove configurations.
-  dest_pusch_cfg.pusch_mapping_type_a_dmrs.emplace();
-  dest_pusch_cfg.pusch_mapping_type_a_dmrs.value().trans_precoder_enabled.emplace(
-      dmrs_uplink_config::transform_precoder_enabled());
-  dest_pusch_cfg.pusch_mapping_type_a_dmrs.value().trans_precoder_enabled.value().is_seq_hopping_enabled = true;
-  // Release.
-  dest_pusch_cfg.pusch_mapping_type_b_dmrs.reset();
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pusch.mcs_table = pusch_mcs_table::qam256;
 
+  // Add new/remove configurations.
   dest_pusch_cfg.pusch_pwr_ctrl.value().p0_alphasets.push_back(pusch_config::pusch_power_control::p0_pusch_alphaset{
       .id = static_cast<p0_pusch_alphaset_id>(1), .p0 = 2, .p0_pusch_alpha = alpha::alpha05});
   // Erase/Release.
@@ -741,11 +734,8 @@ TEST(serving_cell_config_converter_test, test_ue_custom_pusch_cfg_conversion)
   dest_pusch_cfg.pusch_pwr_ctrl.value().sri_pusch_mapping.erase(
       dest_pusch_cfg.pusch_pwr_ctrl.value().sri_pusch_mapping.begin());
 
-  dest_pusch_cfg.pusch_td_alloc_list.push_back(pusch_time_domain_resource_allocation{
-      .k2 = 4, .map_type = ocudu::sch_mapping_type::typeB, .symbols = ofdm_symbol_range{2, 12}});
-
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -760,12 +750,11 @@ TEST(serving_cell_config_converter_test, test_ue_custom_pusch_cfg_conversion)
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.is_setup());
 
   if (dest_sp_cell_cfg_ded.ul_config.value().init_ul_bwp.pusch_cfg.has_value()) {
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_a_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_a.is_setup());
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_b_present);
-    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_b.type(),
-              asn1::setup_release_opts::release);
+    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().mcs_table_present);
+    ASSERT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().mcs_table.value,
+              asn1::rrc_nr::pusch_cfg_s::mcs_table_opts::qam256);
+    // The cell values are not sent again.
+    ASSERT_FALSE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().dmrs_ul_for_pusch_map_type_a_present);
 
     ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_pwr_ctrl_present);
     ASSERT_EQ(
@@ -787,9 +776,6 @@ TEST(serving_cell_config_converter_test, test_ue_custom_pusch_cfg_conversion)
                   .init_ul_bwp.pusch_cfg.value()
                   .pusch_pwr_ctrl.value()
                   .p0_alphasets.size());
-
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_time_domain_alloc_list_present);
-    ASSERT_TRUE(rrc_sp_cell_cfg_ded.ul_cfg.init_ul_bwp.pusch_cfg.setup().pusch_time_domain_alloc_list.is_setup());
   }
 }
 
@@ -802,7 +788,7 @@ TEST(serving_cell_config_converter_test, test_ue_pusch_cfg_release_conversion)
   dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.pusch_cfg.reset();
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -825,7 +811,7 @@ TEST(serving_cell_config_converter_test, test_initial_srs_cfg_conversion)
       make_initial_srs_config();
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -899,7 +885,7 @@ TEST(serving_cell_config_converter_test, test_ue_custom_srs_cfg_conversion)
   dest_pusch_cfg.srs_res_list.erase(dest_pusch_cfg.srs_res_list.begin());
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -932,7 +918,7 @@ TEST(serving_cell_config_converter_test, test_ue_srs_cfg_release_conversion)
   dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.ul_config.value().init_ul_bwp.srs_cfg.reset();
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -952,20 +938,17 @@ TEST(serving_cell_config_converter_test, test_initial_pdsch_serving_cell_cfg_con
 {
   auto dest_cfg = make_initial_du_ue_resource_config();
 
-  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.pdsch_serv_cell_cfg->nof_harq_proc =
-      pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n8;
+  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pdsch.nof_harqs = 8;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
 
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
+  auto& rrc_sp_cell_cfg_ded = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
 
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present, dest_sp_cell_cfg_ded.pdsch_serv_cell_cfg.has_value());
   // Since its initial setup and no source cell group config was provided PDSCH serving cell config must be of setup
   // type.
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.is_setup());
@@ -973,6 +956,133 @@ TEST(serving_cell_config_converter_test, test_initial_pdsch_serving_cell_cfg_con
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().max_mimo_layers_present);
   ASSERT_FALSE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().nrof_harq_processes_for_pdsch_present)
       << "For 8 HARQs, this flag can be avoided";
+  ASSERT_FALSE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().xoverhead_present)
+      << "The UE is not given xOverhead by default";
+  ASSERT_FALSE(rrc_sp_cell_cfg_ded.ul_cfg.pusch_serving_cell_cfg.setup().xoverhead_present)
+      << "The UE is not given xOverhead by default";
+}
+
+TEST(serving_cell_config_converter_test, max_mimo_layers_is_only_encoded_when_configured)
+{
+  for (std::optional<unsigned> max_mimo_layers : {std::optional<unsigned>{}, {1U}, {2U}, {4U}}) {
+    auto src_cfg = make_initial_du_ue_resource_config();
+
+    odu::du_ue_resource_config dest_cfg{src_cfg};
+    auto&                      dest_pcell = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX);
+    // Change a field of the main group of PDSCH-ServingCellConfig, to force the conversion of the PDSCH config.
+    dest_pcell.rrm.pdsch.nof_harqs      = 12;
+    dest_pcell.rrm.pdsch.max_nof_layers = max_mimo_layers;
+
+    asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
+    odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
+
+    // The field is in an extension addition group of PDSCH-ServingCellConfig, as per TS 38.331, Section 6.3.2.
+    byte_buffer   packed;
+    asn1::bit_ref bref{packed};
+    ASSERT_EQ(asn1::pack(bref, rrc_cell_grp_cfg), asn1::OCUDUASN_SUCCESS);
+
+    asn1::rrc_nr::cell_group_cfg_s unpacked;
+    asn1::cbit_ref                 cbref{packed};
+    ASSERT_EQ(asn1::unpack(unpacked, cbref), asn1::OCUDUASN_SUCCESS);
+
+    const auto& pdsch_serving_cell_cfg = unpacked.sp_cell_cfg.sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup();
+    ASSERT_EQ(pdsch_serving_cell_cfg.max_mimo_layers_present, max_mimo_layers.has_value());
+    if (max_mimo_layers.has_value()) {
+      ASSERT_EQ(pdsch_serving_cell_cfg.max_mimo_layers, *max_mimo_layers);
+    }
+  }
+}
+
+/// Each value that the DU signals in the PDSCH-Config, the PDSCH-ServingCellConfig and the PUSCH-ServingCellConfig must
+/// trigger the conversion of its IE on its own, because the values change independently (e.g. after the UE capability
+/// update).
+TEST(serving_cell_config_converter_test, serving_cell_cfg_is_sent_when_one_of_its_values_changes)
+{
+  struct change {
+    const char*                          name;
+    std::function<void(ue_cell_config&)> apply;
+    bool                                 pdsch_expected;
+    bool                                 pusch_expected;
+    bool                                 pdsch_cfg_expected = false;
+  };
+  const std::vector<change> changes = {
+      {"none", [](ue_cell_config&) {}, false, false},
+      {"nof_dl_harqs", [](ue_cell_config& c) { c.rrm.pdsch.nof_harqs = 12; }, true, false},
+      {"dl_feedback_disabled", [](ue_cell_config& c) { c.rrm.pdsch.harq_feedback_disabled.set(3); }, true, false},
+      {"max_mimo_layers", [](ue_cell_config& c) { c.rrm.pdsch.max_nof_layers = 4; }, true, false},
+      {"nof_ul_harqs", [](ue_cell_config& c) { c.rrm.pusch.nof_harqs = 32; }, false, true},
+      {"ul_mode", [](ue_cell_config& c) { c.rrm.pusch.harq_mode.reset(5); }, false, true},
+      {"mcs_table",
+       [](ue_cell_config& c) {
+         c.rrm.pdsch.mcs_table =
+             c.rrm.pdsch.mcs_table == pdsch_mcs_table::qam64 ? pdsch_mcs_table::qam256 : pdsch_mcs_table::qam64;
+       },
+       false,
+       false,
+       true},
+      {"interleaving",
+       [](ue_cell_config& c) { c.rrm.pdsch.interleaving = vrb_to_prb::mapping_type::interleaved_n2; },
+       false,
+       false,
+       true},
+      {"res_alloc",
+       [](ue_cell_config& c) { c.rrm.pdsch.res_alloc = resource_allocation::dynamic_switch; },
+       false,
+       false,
+       true},
+      {"dci_harq_field_size",
+       [](ue_cell_config& c) { c.rrm.pdsch.dci_harq_field_size = harq_process_num_field_size::n5; },
+       false,
+       false,
+       true},
+  };
+
+  for (const change& chg : changes) {
+    SCOPED_TRACE(chg.name);
+    auto                       src_cfg = make_initial_du_ue_resource_config();
+    odu::du_ue_resource_config dest_cfg{src_cfg};
+    chg.apply(dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX));
+
+    asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
+    odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
+
+    const auto& rrc_sp_cell_cfg_ded = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
+    EXPECT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present, chg.pdsch_expected);
+    EXPECT_EQ(rrc_sp_cell_cfg_ded.ul_cfg.pusch_serving_cell_cfg_present, chg.pusch_expected);
+    EXPECT_EQ(rrc_sp_cell_cfg_ded.init_dl_bwp.pdsch_cfg_present, chg.pdsch_cfg_expected);
+    if (chg.pdsch_cfg_expected) {
+      // The PDSCH-Config is only sent if the BWP that holds it is present too.
+      EXPECT_TRUE(rrc_sp_cell_cfg_ded.init_dl_bwp_present);
+    }
+  }
+}
+
+TEST(serving_cell_config_converter_test, test_pusch_serving_cell_cfg_conversion)
+{
+  auto src_cfg = make_initial_du_ue_resource_config();
+
+  odu::du_ue_resource_config dest_cfg{src_cfg};
+  auto&                      dest_pcell = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX);
+  dest_pcell.rrm.pusch.nof_harqs        = 32;
+  dest_pcell.rrm.pusch.harq_mode.reset(5);
+  cell_rrm_config cell_rrm = default_cell_rrm();
+  cell_rrm.pusch.x_ov_head = x_overhead::xoh6;
+
+  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
+
+  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
+  const auto& rrc_ul_cfg = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded.ul_cfg;
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg_present);
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg.is_setup());
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg.setup().nrof_harq_processes_for_pusch_r17_present);
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg.setup().ul_harq_mode_r17.is_present());
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg.setup().ul_harq_mode_r17->is_setup());
+  EXPECT_EQ(rrc_ul_cfg.pusch_serving_cell_cfg.setup().ul_harq_mode_r17->setup().to_number(),
+            dest_pcell.rrm.pusch.harq_mode.to_uint64());
+  ASSERT_TRUE(rrc_ul_cfg.pusch_serving_cell_cfg.setup().xoverhead_present);
+  EXPECT_EQ(rrc_ul_cfg.pusch_serving_cell_cfg.setup().xoverhead.value,
+            asn1::rrc_nr::pusch_serving_cell_cfg_s::xoverhead_opts::xoh6);
 }
 
 TEST(serving_cell_config_converter_test, test_custom_pdsch_serving_cell_cfg_conversion)
@@ -980,60 +1090,30 @@ TEST(serving_cell_config_converter_test, test_custom_pdsch_serving_cell_cfg_conv
   auto src_cfg = make_initial_du_ue_resource_config();
 
   odu::du_ue_resource_config dest_cfg{src_cfg};
-  auto&                      dest_pdsch_serving_cell_cfg =
-      dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.pdsch_serv_cell_cfg.value();
-  // Add new/remove configurations. Need not be valid configuration.
-  dest_pdsch_serving_cell_cfg.code_block_group_tx.emplace(pdsch_code_block_group_transmission{
-      .max_cbg_per_tb                   = pdsch_code_block_group_transmission::max_code_block_groups_per_tb::n8,
-      .code_block_group_flush_indicator = true});
-
-  dest_pdsch_serving_cell_cfg.x_ov_head     = ocudu::x_overhead::xoh6;
-  dest_pdsch_serving_cell_cfg.nof_harq_proc = ocudu::pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n12;
-  dest_pdsch_serving_cell_cfg.pucch_cell    = to_serv_cell_index(1);
-  dest_pdsch_serving_cell_cfg.processing_type_2_enabled = false;
+  auto&                      dest_pcell = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX);
+  // Change the configuration. Need not be valid configuration.
+  dest_pcell.rrm.pdsch.nof_harqs = 12;
+  dest_pcell.rrm.pdsch.harq_feedback_disabled.set(3);
+  cell_rrm_config cell_rrm = default_cell_rrm();
+  cell_rrm.pdsch.x_ov_head = x_overhead::xoh12;
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, cell_rrm);
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
 
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
+  auto& rrc_sp_cell_cfg_ded = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
 
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present, dest_sp_cell_cfg_ded.pdsch_serv_cell_cfg.has_value());
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.is_setup());
 
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().code_block_group_tx_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().code_block_group_tx.is_setup());
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().max_mimo_layers_present);
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().nrof_harq_processes_for_pdsch_present);
+  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().dl_harq_feedback_disabled_r17.is_present());
   ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().xoverhead_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().pucch_cell_present);
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().processing_type2_enabled_present);
-}
-
-TEST(serving_cell_config_converter_test, test_pdsch_serving_cell_cfg_release_conversion)
-{
-  auto                       src_cfg = make_initial_du_ue_resource_config();
-  odu::du_ue_resource_config dest_cfg{src_cfg};
-  dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.pdsch_serv_cell_cfg.reset();
-
-  asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
-
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
-  ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
-
-  auto& rrc_sp_cell_cfg_ded  = rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded;
-  auto& dest_sp_cell_cfg_ded = dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg;
-
-  ASSERT_TRUE(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present);
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg_present,
-            not dest_sp_cell_cfg_ded.pdsch_serv_cell_cfg.has_value());
-  // PDSCH Serving Cell Config is released due to absence in dest cell group config.
-  ASSERT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.type(), asn1::setup_release_opts::release);
+  ASSERT_EQ(rrc_sp_cell_cfg_ded.pdsch_serving_cell_cfg.setup().xoverhead.value,
+            asn1::rrc_nr::pdsch_serving_cell_cfg_s::xoverhead_opts::xoh12);
 }
 
 static csi_meas_config make_test_csi_meas_cfg()
@@ -1056,7 +1136,7 @@ TEST(serving_cell_config_converter_test, test_initial_csi_meas_cfg_conversion)
   }
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, {}, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -1160,15 +1240,12 @@ TEST(serving_cell_config_converter_test, test_custom_csi_meas_cfg_conversion)
   // Add new/remove configurations. Configuration need not be valid.
   dest_csi_meas_cfg.csi_im_res_list.push_back(dest_csi_meas_cfg.csi_im_res_list[0]);
   dest_csi_meas_cfg.csi_im_res_list.push_back(dest_csi_meas_cfg.csi_im_res_list[1]);
-  dest_csi_meas_cfg.csi_im_res_list.back().res_id = static_cast<csi_im_res_id_t>(1);
-  dest_csi_meas_cfg.csi_im_res_list.back().csi_im_res_element_pattern.emplace(
-      csi_im_resource::csi_im_resource_element_pattern{
-          .pattern_type        = csi_im_resource::csi_im_resource_element_pattern_type::pattern0,
-          .subcarrier_location = 2,
-          .symbol_location     = 2});
-  dest_csi_meas_cfg.csi_im_res_list.back().freq_band_rbs = {4, 4 + 48};
-  dest_csi_meas_cfg.csi_im_res_list.back().csi_res_period.emplace(csi_resource_periodicity::slots64);
-  dest_csi_meas_cfg.csi_im_res_list.back().csi_res_offset.emplace(11);
+  dest_csi_meas_cfg.csi_im_res_list.back().res_id              = static_cast<csi_im_res_id_t>(1);
+  dest_csi_meas_cfg.csi_im_res_list.back().subcarrier_location = 4;
+  dest_csi_meas_cfg.csi_im_res_list.back().symbol_location     = 2;
+  dest_csi_meas_cfg.csi_im_res_list.back().freq_band_rbs       = {4, 4 + 48};
+  dest_csi_meas_cfg.csi_im_res_list.back().csi_res_period      = csi_resource_periodicity::slots64;
+  dest_csi_meas_cfg.csi_im_res_list.back().csi_res_offset      = 11;
 
   // Add new/remove configurations.
   dest_csi_meas_cfg.csi_im_res_set_list.push_back(dest_csi_meas_cfg.csi_im_res_set_list[0]);
@@ -1271,7 +1348,7 @@ TEST(serving_cell_config_converter_test, test_custom_csi_meas_cfg_conversion)
       csi_semi_persistent_on_pusch_trigger_state{.associated_report_cfg_info = static_cast<csi_report_config_id_t>(1)});
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -1324,7 +1401,7 @@ TEST(serving_cell_config_converter_test, test_csi_meas_cfg_release_conversion)
   dest_cfg.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg.csi_meas_cfg.reset();
 
   asn1::rrc_nr::cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg_present);
   ASSERT_TRUE(rrc_cell_grp_cfg.sp_cell_cfg.sp_cell_cfg_ded_present);
@@ -1416,7 +1493,7 @@ TEST(serving_cell_config_converter_test, test_rlm_cfg_conversion)
           dest_cfg.cell_group.cells.begin()->second.serv_cell_cfg.csi_meas_cfg.value().nzp_csi_rs_res_list));
 
   cell_group_cfg_s rrc_cell_grp_cfg;
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   unsigned nof_rlm_resources = 1U;
   validate_basic_sp_cell_cfg(rrc_cell_grp_cfg, nof_rlm_resources);
@@ -1434,7 +1511,7 @@ TEST(serving_cell_config_converter_test, test_rlm_cfg_conversion)
           rlm_params,
           dest_cfg.cell_group.cells.begin()->second.serv_cell_cfg.csi_meas_cfg.value().nzp_csi_rs_res_list));
 
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   // Nof RLM expected resources (this depends on L_max).
   nof_rlm_resources = 4U;
@@ -1457,7 +1534,7 @@ TEST(serving_cell_config_converter_test, test_rlm_cfg_conversion)
           rlm_params,
           dest_cfg.cell_group.cells.begin()->second.serv_cell_cfg.csi_meas_cfg.value().nzp_csi_rs_res_list));
 
-  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg);
+  odu::calculate_cell_group_config_diff(rrc_cell_grp_cfg, src_cfg, dest_cfg, default_cell_rrm());
 
   // Nof RLM expected resources (this depends on L_max).
   validate_basic_sp_cell_cfg(rrc_cell_grp_cfg, nof_rlm_resources);
@@ -1475,7 +1552,7 @@ template <typename T>
 static std::string to_json_string(const T& obj)
 {
   asn1::json_writer js;
-  obj.to_json(js);
+  asn1::to_json(js, obj);
   return js.to_string();
 }
 
@@ -1489,11 +1566,8 @@ TEST(serving_cell_config_converter_test, handover_to_an_ntn_cell_carries_the_ntn
   target_cell.ran.ntn_params->ntn_cfg.k_mac                 = std::chrono::milliseconds{4};
 
   asn1::rrc_nr::recfg_with_sync_s recfg_with_sync;
-  ASSERT_TRUE(odu::calculate_reconfig_with_sync_diff(recfg_with_sync,
-                                                     target_cell,
-                                                     make_initial_du_ue_resource_config(),
-                                                     asn1::rrc_nr::ho_prep_info_s{},
-                                                     to_rnti(0x4601)));
+  odu::calculate_reconfig_with_sync_diff(
+      recfg_with_sync, target_cell, make_initial_du_ue_resource_config(), to_rnti(0x4601));
 
   // TS 38.331, ServingCellConfigCommon: the UE learns the NTN-Config of the target cell from the handover command,
   // since it cannot read SIB19 of the target cell before accessing it.
@@ -1512,11 +1586,8 @@ TEST(serving_cell_config_converter_test, handover_to_a_terrestrial_cell_carries_
   const odu::du_cell_config target_cell = config_helpers::make_default_du_cell_config();
 
   asn1::rrc_nr::recfg_with_sync_s recfg_with_sync;
-  ASSERT_TRUE(odu::calculate_reconfig_with_sync_diff(recfg_with_sync,
-                                                     target_cell,
-                                                     make_initial_du_ue_resource_config(),
-                                                     asn1::rrc_nr::ho_prep_info_s{},
-                                                     to_rnti(0x4601)));
+  odu::calculate_reconfig_with_sync_diff(
+      recfg_with_sync, target_cell, make_initial_du_ue_resource_config(), to_rnti(0x4601));
 
   ASSERT_TRUE(recfg_with_sync.sp_cell_cfg_common_present);
   ASSERT_FALSE(recfg_with_sync.sp_cell_cfg_common.ntn_cfg_r17.is_present());

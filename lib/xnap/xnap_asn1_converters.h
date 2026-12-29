@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -69,7 +70,8 @@ inline xnap_cause_t asn1_to_cause(const asn1::xnap::cause_c& asn1_cause)
       cause = static_cast<xnap_cause_misc_t>(asn1_cause.misc().value);
       break;
     default:
-      report_fatal_error("Cannot convert XNAP ASN.1 cause {} to common type", fmt::underlying(asn1_cause.type().value));
+      // The ASN.1 defines no Cause extension. Use the unspecified cause for an unknown extension.
+      cause = xnap_cause_misc_t::unspecified;
   }
 
   return cause;
@@ -88,13 +90,15 @@ inline asn1::xnap::nr_cgi_s cgi_to_asn1(const nr_cell_global_id_t& cgi)
 
 /// \brief Converts ASN.1 encoded NR-CGI into internal CGI struct.
 /// \param[in] asn1_cgi The ASN.1 encoded NR-CGI.
-/// \return The internal CGI struct.
-inline nr_cell_global_id_t asn1_to_cgi(const asn1::xnap::nr_cgi_s& asn1_cgi)
+/// \return The internal CGI struct, or an error if the CGI is invalid.
+inline expected<nr_cell_global_id_t> asn1_to_cgi(const asn1::xnap::nr_cgi_s& asn1_cgi)
 {
-  nr_cell_global_id_t cgi = {};
-  cgi.nci                 = nr_cell_identity::create(asn1_cgi.nr_ci.to_number()).value();
-  cgi.plmn_id             = plmn_identity::from_bytes(asn1_cgi.plmn_id.to_bytes()).value();
-  return cgi;
+  auto nci  = nr_cell_identity::create(asn1_cgi.nr_ci.to_number());
+  auto plmn = plmn_identity::from_bytes(asn1_cgi.plmn_id.to_bytes());
+  if (not nci.has_value() or not plmn.has_value()) {
+    return make_unexpected(default_error_t{});
+  }
+  return nr_cell_global_id_t{plmn.value(), nci.value()};
 }
 
 /// \brief Converts internal GUAMI struct into ASN.1 encoded GUAMI.
@@ -437,16 +441,23 @@ inline void up_transport_layer_info_to_asn1(asn1::xnap::up_transport_layer_info_
   tla_to_asn1_bitstring(asn1_up_tp_layer_info.gtp_tunnel().tnl_address, up_tp_layer_info.tp_address);
 }
 
-/// \brief Converts type \c up_transport_layer_info to an ASN.1 type.
-/// \param[in] asn1_up_tp_layer_info ASN.1 object where the result of the conversion is stored.
-/// \returns the converted UP Transport Layer Info object.
-inline up_transport_layer_info
+/// \brief Converts an ASN.1 UP Transport Layer Information to type \c up_transport_layer_info.
+/// \param[in] asn1_up_tp_layer_info ASN.1 object to convert.
+/// \returns the converted UP Transport Layer Info object, or an error if the peer chose the choice extension instead
+/// of a GTP tunnel or sent an unsupported transport layer address.
+inline expected<up_transport_layer_info>
 asn1_to_up_transport_layer_info(const asn1::xnap::up_transport_layer_info_c& asn1_up_tp_layer_info)
 {
-  up_transport_layer_info up_tp_layer_info;
-  up_tp_layer_info.tp_address = tla_from_asn1_bitstring(asn1_up_tp_layer_info.gtp_tunnel().tnl_address);
-  up_tp_layer_info.gtp_teid   = gtpu_teid_t(asn1_up_tp_layer_info.gtp_tunnel().gtp_teid.to_number());
-  return up_tp_layer_info;
+  if (asn1_up_tp_layer_info.type() != asn1::xnap::up_transport_layer_info_c::types_opts::gtp_tunnel) {
+    return make_unexpected(default_error_t{});
+  }
+  expected<transport_layer_address> tp_address =
+      tla_from_asn1_bitstring(asn1_up_tp_layer_info.gtp_tunnel().tnl_address);
+  if (not tp_address.has_value()) {
+    return make_unexpected(default_error_t{});
+  }
+  return up_transport_layer_info{tp_address.value(),
+                                 gtpu_teid_t(asn1_up_tp_layer_info.gtp_tunnel().gtp_teid.to_number())};
 }
 
 /// \brief Convert common type PDU session resource admitted item to ASN.1.
@@ -482,54 +493,120 @@ inline bool pdu_session_res_admitted_item_to_asn1(asn1::xnap::pdu_session_res_ad
     asn1_admitted_item.pdu_session_res_admitted_info.qos_flows_not_admitted_list.push_back(
         asn1_qos_flow_not_admitted_item);
   }
-  // > Fill data forwarding info from target.
+  // > Fill data forwarding info from target. The QoS flows accepted for data forwarding are mandatory in that IE, so
+  // it is only reported once this target accepted at least one of them (TS 38.423 section 9.2.1.19).
   const auto& data_forwarding_info_from_target = admitted_item.data_forwarding_info_from_target;
-  // >> Fill QoS flows accepted for data forwarding list.
-  for (const auto& qfi : data_forwarding_info_from_target->qos_flows_accepted_for_data_forwarding_list) {
-    asn1::xnap::qos_f_lows_accepted_to_be_forwarded_item_s asn1_qos_flow_accepted_for_data_forwarding_item;
-    // Fill QoS flow ID.
-    asn1_qos_flow_accepted_for_data_forwarding_item.qos_flow_id = to_underlying(qfi);
-    asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
-        .qos_flows_accepted_for_data_forwarding_list.push_back(asn1_qos_flow_accepted_for_data_forwarding_item);
-  }
-  // >> Fill PDU session level DL data forwarding info.
-  if (data_forwarding_info_from_target->pdu_session_level_dl_data_forwarding_info.has_value()) {
-    asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
-        .pdu_session_level_dl_data_forwarding_info_present = true;
-    up_transport_layer_info_to_asn1(
-        asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
-            .pdu_session_level_dl_data_forwarding_info,
-        data_forwarding_info_from_target->pdu_session_level_dl_data_forwarding_info.value());
-  }
-  // >> Fill PDU session level UL data forwarding info.
-  if (data_forwarding_info_from_target->pdu_session_level_ul_data_forwarding_info.has_value()) {
-    asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
-        .pdu_session_level_ul_data_forwarding_info_present = true;
-    up_transport_layer_info_to_asn1(
-        asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
-            .pdu_session_level_ul_data_forwarding_info,
-        data_forwarding_info_from_target->pdu_session_level_ul_data_forwarding_info.value());
-  }
-  // >> Fill data forwarding resp DRB item list.
-  for (const auto& drb_item : data_forwarding_info_from_target->data_forwarding_resp_drb_item_list) {
-    asn1::xnap::data_forwarding_resp_drb_item_s asn1_drb_item;
-    // Fill DRB ID.
-    asn1_drb_item.drb_id = to_underlying(drb_item.drb_id);
-    // Fill DL forwarding UP TNL.
-    if (drb_item.dl_forwarding_up_tnl.has_value()) {
-      asn1_drb_item.dl_forwarding_up_tnl_present = true;
-      up_transport_layer_info_to_asn1(asn1_drb_item.dl_forwarding_up_tnl, drb_item.dl_forwarding_up_tnl.value());
+  if (data_forwarding_info_from_target.has_value() and
+      not data_forwarding_info_from_target->qos_flows_accepted_for_data_forwarding_list.empty()) {
+    asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target_present = true;
+    // >> Fill QoS flows accepted for data forwarding list.
+    for (const auto& qfi : data_forwarding_info_from_target->qos_flows_accepted_for_data_forwarding_list) {
+      asn1::xnap::qos_f_lows_accepted_to_be_forwarded_item_s asn1_qos_flow_accepted_for_data_forwarding_item;
+      // Fill QoS flow ID.
+      asn1_qos_flow_accepted_for_data_forwarding_item.qos_flow_id = to_underlying(qfi);
+      asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+          .qos_flows_accepted_for_data_forwarding_list.push_back(asn1_qos_flow_accepted_for_data_forwarding_item);
     }
-    // Fill UL forwarding UP TNL.
-    if (drb_item.ul_forwarding_up_tnl.has_value()) {
-      asn1_drb_item.ul_forwarding_up_tnl_present = true;
-      up_transport_layer_info_to_asn1(asn1_drb_item.ul_forwarding_up_tnl, drb_item.ul_forwarding_up_tnl.value());
+    // >> Fill PDU session level DL data forwarding info.
+    if (data_forwarding_info_from_target->pdu_session_level_dl_data_forwarding_info.has_value()) {
+      asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+          .pdu_session_level_dl_data_forwarding_info_present = true;
+      up_transport_layer_info_to_asn1(
+          asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+              .pdu_session_level_dl_data_forwarding_info,
+          data_forwarding_info_from_target->pdu_session_level_dl_data_forwarding_info.value());
     }
-    asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target.data_forwarding_resp_drb_item_list
-        .push_back(asn1_drb_item);
+    // >> Fill PDU session level UL data forwarding info.
+    if (data_forwarding_info_from_target->pdu_session_level_ul_data_forwarding_info.has_value()) {
+      asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+          .pdu_session_level_ul_data_forwarding_info_present = true;
+      up_transport_layer_info_to_asn1(
+          asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+              .pdu_session_level_ul_data_forwarding_info,
+          data_forwarding_info_from_target->pdu_session_level_ul_data_forwarding_info.value());
+    }
+    // >> Fill data forwarding resp DRB item list.
+    for (const auto& drb_item : data_forwarding_info_from_target->data_forwarding_resp_drb_item_list) {
+      asn1::xnap::data_forwarding_resp_drb_item_s asn1_drb_item;
+      // Fill DRB ID.
+      asn1_drb_item.drb_id = to_underlying(drb_item.drb_id);
+      // Fill DL forwarding UP TNL.
+      if (drb_item.dl_forwarding_up_tnl.has_value()) {
+        asn1_drb_item.dl_forwarding_up_tnl_present = true;
+        up_transport_layer_info_to_asn1(asn1_drb_item.dl_forwarding_up_tnl, drb_item.dl_forwarding_up_tnl.value());
+      }
+      // Fill UL forwarding UP TNL.
+      if (drb_item.ul_forwarding_up_tnl.has_value()) {
+        asn1_drb_item.ul_forwarding_up_tnl_present = true;
+        up_transport_layer_info_to_asn1(asn1_drb_item.ul_forwarding_up_tnl, drb_item.ul_forwarding_up_tnl.value());
+      }
+      asn1_admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target
+          .data_forwarding_resp_drb_item_list.push_back(asn1_drb_item);
+    }
   }
 
   return true;
+}
+
+/// \brief Convert an XNAP ASN.1 Data Forwarding Info from target NG-RAN node to
+/// \c cu_cp_data_forwarding_info_from_target_ng_ran_node.
+/// \param[in] asn1_data_forwarding_info The ASN.1 Data Forwarding Info from target NG-RAN node
+/// (TS 38.423 section 9.2.1.19).
+/// \return The forwarding tunnels the source shall send the data it still holds for the UE to, or std::nullopt if a
+/// tunnel cannot be read.
+inline std::optional<cu_cp_data_forwarding_info_from_target_ng_ran_node> asn1_to_data_forwarding_info_from_target(
+    const asn1::xnap::data_forwarding_info_from_target_ngran_node_s& asn1_data_forwarding_info)
+{
+  cu_cp_data_forwarding_info_from_target_ng_ran_node data_forwarding_info;
+
+  // Fill QoS flows accepted for data forwarding.
+  for (const auto& asn1_qos_flow : asn1_data_forwarding_info.qos_flows_accepted_for_data_forwarding_list) {
+    data_forwarding_info.qos_flows_accepted_for_data_forwarding_list.push_back(
+        uint_to_qos_flow_id(asn1_qos_flow.qos_flow_id));
+  }
+
+  // Fill PDU session level DL data forwarding info.
+  if (asn1_data_forwarding_info.pdu_session_level_dl_data_forwarding_info_present) {
+    expected<up_transport_layer_info> tnl_info =
+        asn1_to_up_transport_layer_info(asn1_data_forwarding_info.pdu_session_level_dl_data_forwarding_info);
+    if (not tnl_info.has_value()) {
+      return std::nullopt;
+    }
+    data_forwarding_info.pdu_session_level_dl_data_forwarding_info = tnl_info.value();
+  }
+
+  // Fill PDU session level UL data forwarding info.
+  if (asn1_data_forwarding_info.pdu_session_level_ul_data_forwarding_info_present) {
+    expected<up_transport_layer_info> tnl_info =
+        asn1_to_up_transport_layer_info(asn1_data_forwarding_info.pdu_session_level_ul_data_forwarding_info);
+    if (not tnl_info.has_value()) {
+      return std::nullopt;
+    }
+    data_forwarding_info.pdu_session_level_ul_data_forwarding_info = tnl_info.value();
+  }
+
+  // Fill data forwarding response DRB list.
+  for (const auto& asn1_drb_item : asn1_data_forwarding_info.data_forwarding_resp_drb_item_list) {
+    cu_cp_data_forwarding_resp_drb_item drb_item;
+    drb_item.drb_id = uint_to_drb_id(asn1_drb_item.drb_id);
+    if (asn1_drb_item.dl_forwarding_up_tnl_present) {
+      expected<up_transport_layer_info> tnl_info = asn1_to_up_transport_layer_info(asn1_drb_item.dl_forwarding_up_tnl);
+      if (not tnl_info.has_value()) {
+        return std::nullopt;
+      }
+      drb_item.dl_forwarding_up_tnl = tnl_info.value();
+    }
+    if (asn1_drb_item.ul_forwarding_up_tnl_present) {
+      expected<up_transport_layer_info> tnl_info = asn1_to_up_transport_layer_info(asn1_drb_item.ul_forwarding_up_tnl);
+      if (not tnl_info.has_value()) {
+        return std::nullopt;
+      }
+      drb_item.ul_forwarding_up_tnl = tnl_info.value();
+    }
+    data_forwarding_info.data_forwarding_resp_drb_item_list.push_back(drb_item);
+  }
+
+  return data_forwarding_info;
 }
 
 /// \brief Convert XNAP ASN.1 to \c cu_cp_tx_bw.
@@ -589,10 +666,10 @@ inline cu_cp_nr_freq_info asn1_to_nr_freq_info(const asn1::xnap::nr_freq_info_s&
   return nr_freq_info;
 }
 
-/// \brief Convert F1AP ASN.1 to \c cu_cp_nr_mode_info.
+/// \brief Convert XNAP ASN.1 to \c cu_cp_nr_mode_info.
 /// \param[in] asn1_nr_mode_info The ASN.1 type NR mode info.
-/// \return The common type NR mode info.
-inline cu_cp_nr_mode_info asn1_to_nr_mode_info(const asn1::xnap::nr_mode_info_c& asn1_nr_mode_info)
+/// \return The common type NR mode info, or std::nullopt if the mode is neither FDD nor TDD.
+inline std::optional<cu_cp_nr_mode_info> asn1_to_nr_mode_info(const asn1::xnap::nr_mode_info_c& asn1_nr_mode_info)
 {
   cu_cp_nr_mode_info nr_mode_info;
 
@@ -628,7 +705,8 @@ inline cu_cp_nr_mode_info asn1_to_nr_mode_info(const asn1::xnap::nr_mode_info_c&
 
     nr_mode_info = tdd_info;
   } else {
-    report_fatal_error("Invalid NR mode.");
+    // E.g. an NR-U cell, which the CU-CP does not support.
+    return std::nullopt;
   }
 
   return nr_mode_info;
@@ -754,14 +832,19 @@ inline asn1::xnap::served_cell_info_nr_s served_cell_info_nr_to_asn1(const cu_cp
 
 /// \brief Convert XNAP ASN.1 to \c cu_cp_served_cell_info.
 /// \param[in] asn1_served_cell The ASN.1 type served cell info.
-/// \return The common type served cell info.
-inline cu_cp_served_cell_info asn1_to_served_cell_info(const asn1::xnap::served_cell_info_nr_s& asn1_served_cell)
+/// \return The common type served cell info, or an error if the CGI is invalid or the NR mode is not supported.
+inline expected<cu_cp_served_cell_info>
+asn1_to_served_cell_info(const asn1::xnap::served_cell_info_nr_s& asn1_served_cell)
 {
   cu_cp_served_cell_info served_cell;
 
   // Fill PCI and cell id.
   served_cell.nr_pci = asn1_served_cell.nr_pci;
-  served_cell.nr_cgi = asn1_to_cgi(asn1_served_cell.cell_id);
+  auto cgi           = asn1_to_cgi(asn1_served_cell.cell_id);
+  if (not cgi.has_value()) {
+    return make_unexpected(cgi.error());
+  }
+  served_cell.nr_cgi = *cgi;
 
   // Fill TAC.
   served_cell.five_gs_tac = asn1_served_cell.tac.to_number();
@@ -780,7 +863,11 @@ inline cu_cp_served_cell_info asn1_to_served_cell_info(const asn1::xnap::served_
   }
 
   // Fill NR mode info.
-  served_cell.nr_mode_info = asn1_to_nr_mode_info(asn1_served_cell.nr_mode_info);
+  std::optional<cu_cp_nr_mode_info> nr_mode_info = asn1_to_nr_mode_info(asn1_served_cell.nr_mode_info);
+  if (not nr_mode_info.has_value()) {
+    return make_unexpected(default_error_t{});
+  }
+  served_cell.nr_mode_info = nr_mode_info.value();
 
   // Fill measurement timing configuration.
   served_cell.meas_timing_cfg = asn1_served_cell.meas_timing_cfg.copy();
@@ -825,15 +912,20 @@ inline asn1::xnap::event_type_e location_reporting_event_type_to_asn1(location_r
 
 /// \brief Convert XNAP ASN1 area_of_interest_item_s to common type.
 /// \param[in] asn1_aoi The XNAP ASN1 area of interest item.
-/// \return The common area of interest item.
-inline area_of_interest_item asn1_to_area_of_interest_item(const asn1::xnap::area_of_interest_item_s& asn1_aoi)
+/// \return The common area of interest item, or an error if a PLMN identity is invalid.
+inline expected<area_of_interest_item>
+asn1_to_area_of_interest_item(const asn1::xnap::area_of_interest_item_s& asn1_aoi)
 {
   area_of_interest_item aoi_item;
   aoi_item.location_report_ref_id = asn1_aoi.request_ref_id;
 
   for (const auto& asn1_tai : asn1_aoi.list_of_tai_sin_ao_i) {
+    expected<plmn_identity> plmn = plmn_identity::from_bytes(asn1_tai.plmn_id.to_bytes());
+    if (not plmn.has_value()) {
+      return make_unexpected(plmn.error());
+    }
     tai_t tai;
-    tai.plmn_id = plmn_identity::from_bytes(asn1_tai.plmn_id.to_bytes()).value();
+    tai.plmn_id = plmn.value();
     tai.tac     = asn1_tai.tac.to_number();
     aoi_item.aio.tai_list.push_back(tai);
   }
@@ -842,8 +934,12 @@ inline area_of_interest_item asn1_to_area_of_interest_item(const asn1::xnap::are
     if (asn1_cell.ng_ran_cell_id.type() != asn1::xnap::ng_ran_cell_id_c::types_opts::nr) {
       continue;
     }
+    expected<plmn_identity> plmn = plmn_identity::from_bytes(asn1_cell.plmn_id.to_bytes());
+    if (not plmn.has_value()) {
+      return make_unexpected(plmn.error());
+    }
     nr_cell_global_id_t cgi;
-    cgi.plmn_id = plmn_identity::from_bytes(asn1_cell.plmn_id.to_bytes()).value();
+    cgi.plmn_id = plmn.value();
     cgi.nci     = nr_cell_identity::create(asn1_cell.ng_ran_cell_id.nr().to_number()).value();
     aoi_item.aio.cell_list.push_back(cgi);
   }
@@ -852,9 +948,13 @@ inline area_of_interest_item asn1_to_area_of_interest_item(const asn1::xnap::are
     if (asn1_ran_node.global_ng_ran_node_id.type() != asn1::xnap::global_ng_ran_node_id_c::types_opts::gnb) {
       continue;
     }
-    const auto&         asn1_gnb = asn1_ran_node.global_ng_ran_node_id.gnb();
+    const auto&             asn1_gnb = asn1_ran_node.global_ng_ran_node_id.gnb();
+    expected<plmn_identity> plmn     = plmn_identity::from_bytes(asn1_gnb.plmn_id.to_bytes());
+    if (not plmn.has_value()) {
+      return make_unexpected(plmn.error());
+    }
     cu_cp_global_gnb_id gnb;
-    gnb.plmn_id = plmn_identity::from_bytes(asn1_gnb.plmn_id.to_bytes()).value();
+    gnb.plmn_id = plmn.value();
     if (asn1_gnb.gnb_id.type() == asn1::xnap::gnb_id_choice_c::types_opts::gnb_id) {
       gnb.gnb_id.id         = asn1_gnb.gnb_id.gnb_id().to_number();
       gnb.gnb_id.bit_length = asn1_gnb.gnb_id.gnb_id().length();
@@ -867,15 +967,20 @@ inline area_of_interest_item asn1_to_area_of_interest_item(const asn1::xnap::are
 
 /// \brief Convert XNAP ASN1 location_report_info_s to common type.
 /// \param[in] asn1_info The XNAP ASN1 location reporting information.
-/// \return The common location report request type.
-inline location_report_request asn1_to_location_report_info(const asn1::xnap::location_report_info_s& asn1_info)
+/// \return The common location report request type, or an error if an area of interest is invalid.
+inline expected<location_report_request>
+asn1_to_location_report_info(const asn1::xnap::location_report_info_s& asn1_info)
 {
   location_report_request req;
   req.location_reporting_type = asn1_to_location_reporting_event_type(asn1_info.event_type);
   req.location_report_area    = location_report_request::report_area::cell;
 
   for (const auto& asn1_aoi_item : asn1_info.area_of_interest) {
-    req.area_of_interest_list.push_back(asn1_to_area_of_interest_item(asn1_aoi_item));
+    expected<area_of_interest_item> aoi_item = asn1_to_area_of_interest_item(asn1_aoi_item);
+    if (not aoi_item.has_value()) {
+      return make_unexpected(aoi_item.error());
+    }
+    req.area_of_interest_list.push_back(aoi_item.value());
   }
 
   return req;

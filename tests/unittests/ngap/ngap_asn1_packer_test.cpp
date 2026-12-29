@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -74,7 +75,7 @@ TEST_F(ngap_asn1_packer_test, when_packing_successful_then_pdu_matches_tv)
 
   // Compare packed message with captured test vector.
   ASSERT_EQ(gw->last_pdu.length(), sizeof(ng_setup_request_packed));
-  ASSERT_TRUE(std::equal(gw->last_pdu.begin(), gw->last_pdu.end(), ng_setup_request_packed));
+  ASSERT_TRUE(equal(gw->last_pdu.begin(), gw->last_pdu.end(), ng_setup_request_packed));
 }
 
 /// Test successful packing and unpacking.
@@ -132,7 +133,7 @@ TEST_F(ngap_asn1_packer_test, when_unpack_init_ctx_extract_sec_params_correctly)
 
   asn1::cbit_ref      bref(buf);
   ocucp::ngap_message msg = {};
-  ASSERT_EQ(msg.pdu.unpack(bref), asn1::OCUDUASN_SUCCESS);
+  ASSERT_EQ(asn1::unpack(msg.pdu, bref), asn1::OCUDUASN_SUCCESS);
 
   const asn1::ngap::ngap_pdu_c&                   pdu     = msg.pdu;
   const asn1::ngap::init_context_setup_request_s& request = pdu.init_msg().value.init_context_setup_request();

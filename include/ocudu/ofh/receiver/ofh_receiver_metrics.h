@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -44,6 +45,7 @@ struct message_decoding_performance_metrics {
 struct receiver_metrics {
   closed_rx_window_metrics             closed_window_metrics;
   received_messages_metrics            rx_messages_metrics;
+  received_messages_metrics            rx_prach_messages_metrics;
   message_decoding_performance_metrics rx_decoding_perf_metrics;
   ether::receiver_metrics              eth_receiver_metrics;
 };

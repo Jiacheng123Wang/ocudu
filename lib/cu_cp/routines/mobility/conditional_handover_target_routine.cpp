@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -71,7 +72,19 @@ void conditional_handover_target_routine::operator()(coro_context<async_task<voi
                name());
 
   // Transfer NGAP/E1AP UE context from source to target.
-  cu_cp_handler.handle_handover_ue_context_push(request.source_ue_index, request.target_ue_index);
+  CORO_AWAIT_VALUE(ue_context_moved,
+                   cu_cp_handler.handle_handover_ue_context_push(request.source_ue_index, request.target_ue_index));
+  if (not ue_context_moved) {
+    logger.warning("target_ue={} source_ue={}: \"{}\" failed to transfer the source UE context",
+                   request.target_ue_index,
+                   request.source_ue_index,
+                   name());
+    release_cmd          = {};
+    release_cmd.ue_index = request.target_ue_index;
+    release_cmd.cause    = ngap_cause_radio_network_t::unspecified;
+    CORO_AWAIT_VALUE(release_complete, ue_context_release_handler.handle_ue_context_release_command(release_cmd));
+    CORO_EARLY_RETURN();
+  }
 
   target_ue = ue_mng.find_du_ue(request.target_ue_index);
   if (target_ue == nullptr) {
@@ -79,21 +92,24 @@ void conditional_handover_target_routine::operator()(coro_context<async_task<voi
     CORO_EARLY_RETURN();
   }
 
-  // Activate target user plane with updated UP security keys.
-  bearer_ctx_mod_request = request.bearer_context_mod_request;
-  if (!fill_bearer_context_security_info(bearer_ctx_mod_request,
-                                         target_ue->get_security_manager().get_up_as_config())) {
-    CORO_EARLY_RETURN();
-  }
-  bearer_ctx_mod_request.ue_index = request.target_ue_index;
+  // Activate target user plane with updated UP security keys. The context push gave the target UE a CU-UP only if it
+  // transferred an E1AP UE context, which a UE without PDU sessions doesn't have.
+  if (cu_up_db.find_cu_up_processor(target_ue->get_cu_up_index()) != nullptr) {
+    bearer_ctx_mod_request = request.bearer_context_mod_request;
+    if (!fill_bearer_context_security_info(bearer_ctx_mod_request,
+                                           target_ue->get_security_manager().get_up_as_config())) {
+      CORO_EARLY_RETURN();
+    }
+    bearer_ctx_mod_request.ue_index = request.target_ue_index;
 
-  CORO_AWAIT_VALUE(bearer_ctx_mod_response,
-                   cu_up_db.find_cu_up_processor(target_ue->get_cu_up_index())
-                       ->get_e1ap_bearer_context_manager()
-                       .handle_bearer_context_modification_request(bearer_ctx_mod_request));
-  if (!bearer_ctx_mod_response.success) {
-    logger.warning("target_ue={}: CU-UP bearer context modification failed", request.target_ue_index);
-    CORO_EARLY_RETURN();
+    CORO_AWAIT_VALUE(bearer_ctx_mod_response,
+                     cu_up_db.find_cu_up_processor(target_ue->get_cu_up_index())
+                         ->get_e1ap_bearer_context_manager()
+                         .handle_bearer_context_modification_request(bearer_ctx_mod_request));
+    if (!bearer_ctx_mod_response.success) {
+      logger.warning("target_ue={}: CU-UP bearer context modification failed", request.target_ue_index);
+      CORO_EARLY_RETURN();
+    }
   }
 
   // Notify target DU that RRC reconfiguration is complete (flushes F1-U UL buffers).
@@ -112,7 +128,7 @@ void conditional_handover_target_routine::operator()(coro_context<async_task<voi
     target_ue->get_cho_context().reset();
   }
 
-  mobility_mng.get_metrics_handler().aggregate_successful_handover_execution();
+  mobility_mng.get_metrics_handler().aggregate_successful_intra_gnb_cho_execution();
 
   logger.info(
       "target_ue={} source_ue={}: CHO inter-DU completion finalized", request.target_ue_index, request.source_ue_index);

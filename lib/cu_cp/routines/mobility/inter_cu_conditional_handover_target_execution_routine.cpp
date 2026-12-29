@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -99,7 +100,8 @@ void inter_cu_conditional_handover_target_execution_routine::operator()(coro_con
   // Step 5: Send Path Switch Request to AMF.
   path_switch_req = fill_path_switch_request();
   CORO_AWAIT_VALUE(path_switch_response,
-                   ngap.get_ngap_control_message_handler().handle_path_switch_request_required(path_switch_req));
+                   ngap.get_ngap_control_message_handler().handle_path_switch_request_required(path_switch_req,
+                                                                                               execution_ctxt.guami));
   if (!std::holds_alternative<cu_cp_path_switch_request_ack>(path_switch_response)) {
     logger.warning("ue={}: \"{}\" failed. Cause: Path Switch Request rejected by AMF", ue->get_ue_index(), name());
     ue_context_release_request = {.ue_index                         = ue->get_ue_index(),
@@ -125,8 +127,6 @@ void inter_cu_conditional_handover_target_execution_routine::operator()(coro_con
   ue_context_mod_request.ue_index               = ue->get_ue_index();
   ue_context_mod_request.rrc_recfg_complete_ind = f1ap_rrc_recfg_complete_ind::true_value;
   CORO_AWAIT(f1ap.handle_ue_context_modification_request(ue_context_mod_request));
-
-  mobility_mng.get_metrics_handler().aggregate_successful_handover_execution();
 
   // Clear the CHO target role context; the UE is now the serving UE on this CU and may become a CHO source.
   ue->get_cho_context().reset();
@@ -166,6 +166,11 @@ bool inter_cu_conditional_handover_target_execution_routine::fill_e1ap_bearer_co
   ng_request.emplace();
   slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_res_to_modify_item>& pdu_sessions =
       ng_request->pdu_session_res_to_modify_list;
+  if (ue->get_ue_context().inter_gnb_handover_full_config) {
+    // With full configuration, the PDCP SN and HFN of the DRBs start from 0 (TS 38.300 section 9.2.3.2.2).
+    logger.info("ue={}: Ignoring SN Status Transfer. Cause: The handover uses full configuration", ue->get_ue_index());
+    return true;
+  }
   for (const cu_cp_drbs_subject_to_status_transfer_item& ngap_drb : sn_status->drbs_subject_to_status_transfer_list) {
     // TS 38.423 Section 8.2.2.1: the list reflects the source's DRB configuration and is not guaranteed to be a
     // subset of the DRBs admitted at this target. DRB IDs are allocated independently by each RAN node (TS 38.300
@@ -204,10 +209,6 @@ bool inter_cu_conditional_handover_target_execution_routine::fill_e1ap_bearer_co
     drb_item.pdcp_sn_status_info->pdcp_status_transfer_dl.hfn     = ngap_drb.drb_status_dl.dl_count.hfn;
     drb_item.pdcp_sn_status_info->pdcp_status_transfer_dl.pdcp_sn = ngap_drb.drb_status_dl.dl_count.sn;
 
-    drb_item.pdcp_cfg.emplace();
-    fill_e1ap_drb_pdcp_config(*drb_item.pdcp_cfg, drb_ctx.pdcp_cfg);
-    drb_item.pdcp_cfg->pdcp_reest = true;
-
     ps_item.drb_to_modify_list_ng_ran.emplace(drb_item.drb_id, drb_item);
   }
   return true;
@@ -222,11 +223,15 @@ bool inter_cu_conditional_handover_target_execution_routine::initialize_reconfig
     return true;
   }
 
+  // Longest T304 (TS 38.331 section 6.3.2), for a cell without T304. A shorter guess could drop the UE.
+  static constexpr std::chrono::milliseconds max_t304{10000};
+
   // Fall back to T304 + 1s guard when no CHO window was signalled.
   std::optional<std::chrono::milliseconds> t304_ms = ue->get_rrc_ue()->get_cell_context().timers.t304;
   if (!t304_ms.has_value()) {
-    logger.warning("ue={}: T304 not configured in cell context, using default 2000ms", ue->get_ue_index());
-    t304_ms = std::chrono::milliseconds{2000};
+    logger.warning(
+        "ue={}: T304 not configured in cell context, using default {}ms", ue->get_ue_index(), max_t304.count());
+    t304_ms = max_t304;
   }
 
   reconf_timeout =

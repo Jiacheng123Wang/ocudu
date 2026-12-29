@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,6 +28,7 @@ if (ENABLE_CUDA)
             resource_grid_cuda_visible_factory.cpp)
 else (ENABLE_CUDA)
     list(APPEND OCUDU_PHY_SUPPORT_SOURCES
+            cuda_device_unavailable.cpp
             prach_buffer_cuda_visible_factory_unavailable.cpp
             resource_grid_cuda_visible_factory_unavailable.cpp)
 endif (ENABLE_CUDA)

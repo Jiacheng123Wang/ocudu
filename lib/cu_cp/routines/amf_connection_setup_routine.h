@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -28,7 +29,6 @@ public:
 private:
   void handle_connection_setup_result();
 
-  ngap_repository&                                          ngap_db;
   std::unordered_map<cu_cp_amf_index_t, std::atomic<bool>>& amfs_connected;
   cu_cp_ng_setup_complete_notifier*                         ng_setup_notifier;
   std::map<cu_cp_amf_index_t, ngap_interface*>              ngaps;
@@ -40,6 +40,8 @@ private:
 
   ngap_ng_setup_result result_msg = {};
   bool                 success    = false;
+  /// True if every AMF is connected.
+  bool all_connected = true;
 };
 
 } // namespace ocudu::ocucp

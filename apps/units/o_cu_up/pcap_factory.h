@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,12 +14,14 @@ namespace ocudu {
 
 struct o_cu_up_dlt_pcaps {
   std::unique_ptr<dlt_pcap> ngu;
+  std::unique_ptr<dlt_pcap> xnu;
   std::unique_ptr<dlt_pcap> f1u;
   std::unique_ptr<dlt_pcap> e1ap;
   std::unique_ptr<dlt_pcap> e2ap;
 
   std::unique_ptr<signal_observer> ngu_sig_handler;
   std::unique_ptr<signal_observer> f1u_sig_handler;
+  std::unique_ptr<signal_observer> xnu_sig_handler;
   std::unique_ptr<signal_observer> e1ap_sig_handler;
   std::unique_ptr<signal_observer> e2ap_sig_handler;
 
@@ -27,6 +30,9 @@ struct o_cu_up_dlt_pcaps {
   {
     if (ngu) {
       ngu->close();
+    }
+    if (xnu) {
+      xnu->close();
     }
     if (f1u) {
       f1u->close();
@@ -44,10 +50,12 @@ struct o_cu_up_dlt_pcaps {
   {
     ngu_sig_handler.reset();
     f1u_sig_handler.reset();
+    xnu_sig_handler.reset();
     e1ap_sig_handler.reset();
     e2ap_sig_handler.reset();
 
     ngu.reset();
+    xnu.reset();
     f1u.reset();
     e1ap.reset();
     e2ap.reset();
@@ -61,14 +69,19 @@ inline o_cu_up_dlt_pcaps create_o_cu_up_dlt_pcaps(const o_cu_up_unit_config&  un
 {
   o_cu_up_dlt_pcaps pcaps;
 
-  const auto& cu_pcaps  = unit_cfg.cu_up_cfg.pcap_cfg;
-  pcaps.ngu             = cu_pcaps.ngu.enabled ? create_gtpu_pcap(cu_pcaps.ngu.filename, exec_mapper.get_ngu_executor())
-                                               : create_null_dlt_pcap();
+  const auto& cu_pcaps = unit_cfg.cu_up_cfg.pcap_cfg;
+  pcaps.ngu            = cu_pcaps.ngu.enabled ? create_gtpu_pcap(cu_pcaps.ngu.filename, exec_mapper.get_ngu_executor())
+                                              : create_null_dlt_pcap();
+
   pcaps.ngu_sig_handler = std::make_unique<signal_observer>(signal_source, [&pcaps]() { pcaps.ngu->flush(); });
 
   pcaps.f1u             = cu_pcaps.f1u.enabled ? create_gtpu_pcap(cu_pcaps.f1u.filename, exec_mapper.get_f1u_executor())
                                                : create_null_dlt_pcap();
   pcaps.f1u_sig_handler = std::make_unique<signal_observer>(signal_source, [&pcaps]() { pcaps.f1u->flush(); });
+
+  pcaps.xnu             = cu_pcaps.xnu.enabled ? create_gtpu_pcap(cu_pcaps.xnu.filename, exec_mapper.get_xnu_executor())
+                                               : create_null_dlt_pcap();
+  pcaps.xnu_sig_handler = std::make_unique<signal_observer>(signal_source, [&pcaps]() { pcaps.xnu->flush(); });
 
   pcaps.e1ap = cu_pcaps.e1ap.enabled ? create_e1ap_pcap(cu_pcaps.e1ap.filename, exec_mapper.get_e1ap_executor())
                                      : create_null_dlt_pcap();

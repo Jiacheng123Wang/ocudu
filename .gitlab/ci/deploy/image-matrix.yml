@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 # Common image build setup and matrix definitions.
@@ -14,7 +15,6 @@
     DOCKER_UHD_VERSION: "4.6.0.0"
     DOCKER_DPDK_VERSION: "25.11.2"
     DOCKER_ROHC_VERSION: "2.3.1"
-    PKG_VERSIONS: ""
     EXTRA_CMAKE_ARGS: "-DCMAKE_BUILD_TYPE=Release"
     REGISTRY_URI: ${CI_REGISTRY}/${CI_PROJECT_PATH}/images
     MODE: publish
@@ -118,13 +118,19 @@
       ENABLE_DPDK=${ENABLE_DPDK};\
       EXTRA_CMAKE_ARGS=${EXTRA_CMAKE_ARGS}"
     - |
-      if [ -n "${PKG_VERSIONS}" ]; then
-        BUILD_ARGS="${BUILD_ARGS};PKG_VERSIONS=${PKG_VERSIONS}"
-      fi
-    - |
       IMAGE_REF="${REGISTRY_URI}/${NAME}:${VERSION}"
       echo "Publishing image ${IMAGE_REF}"
       echo "IMAGE_REF=${IMAGE_REF}" > build.env
+  script:
+    - !reference [.docker-builder, script]
+    # Moving per-variant tag (e.g. ubuntu-24.04-avx2-latest), re-pointed only by
+    # the nightly once the image is published and attested.
+    - |
+      if [ "${MODE}" = "publish" ] && [ -z "${PROMOTE_IMAGE_TAG:-}" ] && [ "${CI_PIPELINE_SCHEDULE_DESCRIPTION}" = "Nightly" ]; then
+        LATEST_REF="${IMAGE_NAME}:${TAG_OS}-${OS_VERSION}${TAG_DRIVER}-${SIMD}-latest"
+        regctl image copy "${IMAGE_NAME_VERSION}" "${LATEST_REF}"
+        echo "Image ${LATEST_REF} pushed"
+      fi
   artifacts:
     reports:
       dotenv: build.env
@@ -140,6 +146,22 @@
       allow_failure: true
     - if: $CI_PIPELINE_SCHEDULE_DESCRIPTION =~ /Nightly/
     - if: $ON_MAIN
+
+# UBI 10 minor release of the Red Hat images: the base image, its builder and the image tag.
+# update_rpm_pkgs lifts the image to the newest minor release in the repos, so keep this
+# on the current one, or the tag names an older release than the image holds.
+variables:
+  RH_OS_VERSION: "10.3"
+
+# Prepend to the rules of every Red Hat job. They need the non-cloud ocudu-rhel-* runners
+# and Docker Hub credentials, so they only run where RH_DOCKERHUB_REGISTRY_URI is set (not in forks),
+# and never in MRs: the Nightly builds the images, main builds, promotes and preflights them.
+.rh-gate:
+  rules:
+    - if: $RH_DOCKERHUB_REGISTRY_URI == null || $RH_DOCKERHUB_REGISTRY_URI == ""
+      when: never
+    - if: $ON_MR
+      when: never
 
 .matrix-legacy-image:
   parallel:

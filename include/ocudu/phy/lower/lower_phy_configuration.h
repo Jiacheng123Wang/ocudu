@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,21 +7,19 @@
 
 #include "ocudu/gateways/baseband/baseband_gateway.h"
 #include "ocudu/ocudulog/ocudulog.h"
-#include "ocudu/phy/lower/amplitude_controller/amplitude_controller_factories.h"
 #include "ocudu/phy/lower/lower_phy_error_notifier.h"
-#include "ocudu/phy/lower/lower_phy_metrics_notifier.h"
 #include "ocudu/phy/lower/lower_phy_rx_symbol_notifier.h"
-#include "ocudu/phy/lower/lower_phy_timing_notifier.h"
-#include "ocudu/phy/lower/modulation/ofdm_demodulator.h"
-#include "ocudu/phy/lower/modulation/ofdm_modulator.h"
 #include "ocudu/phy/lower/sampling_rate.h"
 #include "ocudu/ran/antenna_topology.h"
 #include "ocudu/ran/cyclic_prefix.h"
 #include "ocudu/ran/n_ta_offset.h"
 #include "ocudu/ran/subcarrier_spacing.h"
 #include "ocudu/support/executors/task_executor.h"
+#include <string>
 
 namespace ocudu {
+
+class lower_phy_timing_notifier;
 
 /// \brief Lower physical layer baseband gateway buffer size policy.
 ///
@@ -61,15 +60,13 @@ struct lower_phy_configuration {
   float dft_window_offset;
   /// \brief DFT (FFT) processor implementation of the uplink receive path.
   ///
-  /// Use one of these options:
-  /// - \c cpu: the default CPU implementation (FFTZ when available, the generic DFT otherwise), or
-  /// - \c metal: the Metal GPU implementation (Apple Silicon only; 2^k*3^m sizes up to the
-  ///   kernel maximum, with a transparent per-configuration fallback for the rest, e.g. the
-  ///   PRACH FFT sizes).
+  /// Accepts the CPU DFT types of \ref create_dft_processor_factory and \c metal for the Metal GPU implementation
+  /// (Apple Silicon only, with a transparent per-configuration fallback to the CPU implementation). \c auto selects
+  /// the platform default.
   ///
-  /// \note Uplink receive only: the OFDM demodulator and the PRACH demodulator consume this
-  /// choice; the downlink transmit path (the OFDM modulator) always runs the CPU implementation.
-  std::string dft_processor_type = "cpu";
+  /// \note Uplink receive only: the OFDM demodulator and the PRACH demodulator consume this choice. The downlink
+  /// transmit path (the OFDM modulator) runs the CPU implementation.
+  std::string dft_processor_type = "auto";
   /// \brief Write the demodulated uplink symbols into the resource grid from the device.
   ///
   /// Part of the uplink PHY pipeline mode: the fused lane keeps the resource grid on the device so the transform output
@@ -104,19 +101,12 @@ struct lower_phy_configuration {
   unsigned max_nof_prach_concurrent_requests = 1;
   /// Baseband receive buffer size policy.
   lower_phy_baseband_buffer_size_policy baseband_rx_buffer_size_policy;
-  /// Amplitude control parameters, including baseband gain and clipping.
-  amplitude_controller_clipping_config amplitude_config;
-  /// \brief Whether the lower PHY metrics (average power, peak power, clipping) are consumed.
+  /// \brief Transmit baseband gain back-off in decibels.
   ///
-  /// The uplink processor measures the samples of every symbol for them. Nothing reads those values
-  /// unless the application exposes a metrics collector for this sector
-  /// (ru_metrics_collector: see ru_sdr_impl::get_metrics_collector(), which returns null when the RU
-  /// metrics are disabled), so the caller turns the measurement off with this flag - and the samples
-  /// of a symbol are then not read on the host for anything.
-  ///
-  /// Defaults to true: a caller that does not know about the application's metrics configuration
-  /// keeps the historical behaviour.
-  bool are_metrics_enabled = true;
+  /// The transmit signal is normalized so its average power is equal to the full scale of the radio device. The
+  /// back-off then lowers the signal power to accommodate its peak-to-average power ratio. Samples that exceed the full
+  /// scale saturate.
+  float gain_backoff_dB = 0.0F;
 };
 
 /// Lower physical layer dependencies.
@@ -131,8 +121,6 @@ struct lower_phy_dependencies {
   lower_phy_timing_notifier& timing_notifier;
   /// Provides the error handler to notify runtime errors.
   lower_phy_error_notifier& error_notifier;
-  /// Provides the metrics handler to notify runtime measurements.
-  lower_phy_metrics_notifier& metric_notifier;
   /// Receive task executor.
   task_executor& rx_task_executor;
   /// Transmit task executor.
@@ -141,6 +129,8 @@ struct lower_phy_dependencies {
   task_executor& dl_task_executor;
   /// Uplink task executor.
   task_executor& ul_task_executor;
+  /// Uplink OFDM demodulation task executor.
+  task_executor& ul_demod_task_executor;
   /// PRACH asynchronous task executor.
   task_executor& prach_async_executor;
 };
@@ -148,10 +138,7 @@ struct lower_phy_dependencies {
 /// Returns true if the given lower PHY configuration is valid, otherwise false.
 inline bool is_valid_lower_phy_config(const lower_phy_configuration& config)
 {
-  if ((config.dft_processor_type != "cpu") && (config.dft_processor_type != "metal")) {
-    return false;
-  }
-
+  (void)config;
   return true;
 }
 

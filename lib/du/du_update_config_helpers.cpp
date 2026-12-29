@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -46,14 +47,15 @@ static prb_interval find_pucch_inner_prbs(const pucch_resource& res, unsigned bw
 }
 
 prb_interval config_helpers::find_largest_prb_interval_without_pucch(const pucch_resource_builder_params& user_params,
-                                                                     unsigned                             bwp_size)
+                                                                     unsigned                             bwp_size,
+                                                                     unsigned dedicated_pucch_rb_start)
 {
   // Compute the cell PUCCH resource list, depending on which parameter that has been passed.
-  const std::vector<pucch_resource>& res_list = generate_cell_pucch_res_list(user_params, bwp_size);
+  const cell_pucch_resources cell_res = generate_cell_pucch_res_list(user_params, bwp_size, dedicated_pucch_rb_start);
 
   prb_interval prb_without_pucch = {0, bwp_size};
 
-  for (const auto& pucch_res : res_list) {
+  for (const auto& pucch_res : cell_res.resources) {
     prb_interval inner_prbs = find_pucch_inner_prbs(pucch_res, bwp_size);
     prb_without_pucch.set(std::max(prb_without_pucch.start(), inner_prbs.start()),
                           std::min(prb_without_pucch.stop(), inner_prbs.stop()));
@@ -63,11 +65,12 @@ prb_interval config_helpers::find_largest_prb_interval_without_pucch(const pucch
 
 unsigned config_helpers::compute_prach_frequency_start(const pucch_resource_builder_params& user_params,
                                                        unsigned                             bwp_size,
-                                                       bool                                 is_long_prach)
+                                                       unsigned                             dedicated_pucch_rb_start,
+                                                       unsigned                             nof_prach_guardband_rbs)
 {
-  // This is to preserve a guardband between the PUCCH and PRACH.
-  const unsigned pucch_to_prach_guardband = is_long_prach ? 0U : 3U;
-  return find_largest_prb_interval_without_pucch(user_params, bwp_size).start() + pucch_to_prach_guardband;
+  // Leave room for the guardband the scheduler reserves below the PRACH, so that it does not overlap the PUCCH.
+  return find_largest_prb_interval_without_pucch(user_params, bwp_size, dedicated_pucch_rb_start).start() +
+         nof_prach_guardband_rbs;
 }
 
 void config_helpers::compute_nof_sr_csi_pucch_res(pucch_resource_builder_params& user_params,

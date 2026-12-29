@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,29 +19,23 @@
 using namespace ocudu;
 using namespace ocudu::detail;
 
-// Returns the pucch_resource associated to a given column in the collision/multiplexing region matrices.
-static const pucch_resource& get_res(const cell_pucch_res_config& cell_resources, unsigned res_idx)
+// Returns the pucch_resource with the given ID.
+static const pucch_resource& get_res(const cell_pucch_res_config& cell_resources, pucch_res_id_t res_id)
 {
-  if (res_idx < pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES) {
-    return cell_resources.common[res_idx];
+  if (res_id.is_cmn()) {
+    return cell_resources.common[res_id.r_pucch()];
   }
-  return cell_resources.dedicated[res_idx - pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES];
+  return cell_resources.dedicated.resources[res_id.ded_id()];
 }
 
 /// Returns the index of a given PUCCH resource in the collision/multiplexing region matrices.
 static unsigned get_res_idx(const cell_pucch_res_config& cell_resources, const pucch_res_id_t& res_id)
 {
-  if (res_id.is_cmn()) {
-    ocudu_assert(res_id.cmn().r_pucch < cell_resources.common.size(),
-                 "Invalid r_pucch for common PUCCH resource: {}",
-                 res_id.cmn().r_pucch);
-    return res_id.cmn().r_pucch;
-  }
-  ocudu_assert(res_id.ded().cell_res_id < cell_resources.dedicated.size(),
-               "PUCCH cell resource ID {} exceeds the size of the dedicated cell resource list ({})",
-               res_id.ded().cell_res_id,
-               cell_resources.dedicated.size());
-  return res_id.ded().cell_res_id + pucch_constants::MAX_NOF_CELL_COMMON_PUCCH_RESOURCES;
+  ocudu_assert(res_id.value() < cell_resources.nof_total_res(),
+               "PUCCH resource ID {} exceeds the number of cell resources ({})",
+               res_id,
+               cell_resources.nof_total_res());
+  return res_id.value();
 }
 
 // Computes a grant_info for one hop of a pucch_resource, for use with the UL resource grid.
@@ -71,7 +66,8 @@ collision_matrix make_collision_matrix(const cell_pucch_res_config& cell_resourc
 
     // Note: The collision matrix is symmetric.
     for (size_t j = i + 1; j != cell_resources.nof_total_res(); ++j) {
-      if (pucch_resources_collide(get_res(cell_resources, i), get_res(cell_resources, j))) {
+      if (pucch_resources_collide(get_res(cell_resources, pucch_res_id_t::from_idx(i)),
+                                  get_res(cell_resources, pucch_res_id_t::from_idx(j)))) {
         matrix[i].set(j);
         matrix[j].set(i);
       }
@@ -101,7 +97,7 @@ mux_regions_matrix make_mux_regions_matrix(const cell_pucch_res_config& cell_res
   static_vector<mux_region, pucch_constants::MAX_NOF_TOT_CELL_RESOURCES> tmp_regions;
 
   for (size_t i = 0; i != cell_resources.nof_total_res(); ++i) {
-    const auto& res = get_res(cell_resources, i);
+    const auto& res = get_res(cell_resources, pucch_res_id_t::from_idx(i));
 
     // Find if the resource belongs to an existing multiplexing region.
     auto* region_it = std::find_if(tmp_regions.begin(), tmp_regions.end(), [&res](const mux_region& region) {
@@ -141,7 +137,7 @@ pucch_collision_manager::pucch_collision_manager(const cell_configuration& cell_
   mux_matrix(make_mux_regions_matrix(cell_cfg.bwp_res[to_bwp_id(0)].ul().pucch)),
   mux_region_lookup(build_mux_region_lookup(mux_matrix)),
   // The ring must be at least 1 slot larger than the max. UL allocation delay, to take into account the current slot.
-  slots_ctx(get_pow2_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(cell_cfg.ntn_cs_koffset) + 1),
+  slots_ctx(get_pow2_allocator_ring_size_gt_min(get_max_slot_ul_alloc_delay(cell_cfg.ntn_ul_alloc_delay_slots()) + 1),
             {slot_context(cell_cfg)})
 {
 }

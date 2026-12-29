@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "sctp_network_gateway_common_impl.h"
@@ -12,6 +13,117 @@
 
 using namespace ocudu;
 
+#if defined(__linux__)
+template <>
+struct fmt::formatter<sctp_sac_state> : fmt::formatter<std::string_view> {
+  auto format(sctp_sac_state v, fmt::format_context& ctx) const
+  {
+    std::string_view name = "UNKNOWN";
+    switch (v) {
+      case SCTP_COMM_UP:
+        name = "SCTP_COMM_UP";
+        break;
+      case SCTP_COMM_LOST:
+        name = "SCTP_COMM_LOST";
+        break;
+      case SCTP_RESTART:
+        name = "SCTP_RESTART";
+        break;
+      case SCTP_SHUTDOWN_COMP:
+        name = "SCTP_SHUTDOWN_COMP";
+        break;
+      case SCTP_CANT_STR_ASSOC:
+        name = "SCTP_CANT_STR_ASSOC";
+        break;
+    }
+    return fmt::formatter<std::string_view>::format(name, ctx);
+  }
+};
+
+namespace {
+
+/// SCTP error cause code (RFC 9260, Section 3.3.10).
+enum class sctp_error_cause : uint16_t {
+  no_error                   = 0,
+  invalid_stream_id          = 1,
+  missing_mandatory_param    = 2,
+  stale_cookie               = 3,
+  out_of_resource            = 4,
+  unresolvable_address       = 5,
+  unrecognized_chunk_type    = 6,
+  invalid_mandatory_param    = 7,
+  unrecognized_params        = 8,
+  no_user_data               = 9,
+  cookie_in_shutdown         = 10,
+  restart_with_new_addresses = 11,
+  user_initiated_abort       = 12,
+  protocol_violation         = 13,
+};
+
+/// Converts sac_error to an error cause. Linux fills it with the cause code in network byte order.
+sctp_error_cause to_sctp_error_cause(uint16_t sac_error)
+{
+  return static_cast<sctp_error_cause>(ntohs(sac_error));
+}
+
+} // namespace
+
+template <>
+struct fmt::formatter<sctp_error_cause> : fmt::formatter<std::string_view> {
+  auto format(sctp_error_cause v, fmt::format_context& ctx) const
+  {
+    std::string_view name;
+    switch (v) {
+      case sctp_error_cause::no_error:
+        name = "NO_ERROR";
+        break;
+      case sctp_error_cause::invalid_stream_id:
+        name = "INVALID_STREAM_ID";
+        break;
+      case sctp_error_cause::missing_mandatory_param:
+        name = "MISSING_MANDATORY_PARAM";
+        break;
+      case sctp_error_cause::stale_cookie:
+        name = "STALE_COOKIE";
+        break;
+      case sctp_error_cause::out_of_resource:
+        name = "OUT_OF_RESOURCE";
+        break;
+      case sctp_error_cause::unresolvable_address:
+        name = "UNRESOLVABLE_ADDRESS";
+        break;
+      case sctp_error_cause::unrecognized_chunk_type:
+        name = "UNRECOGNIZED_CHUNK_TYPE";
+        break;
+      case sctp_error_cause::invalid_mandatory_param:
+        name = "INVALID_MANDATORY_PARAM";
+        break;
+      case sctp_error_cause::unrecognized_params:
+        name = "UNRECOGNIZED_PARAMS";
+        break;
+      case sctp_error_cause::no_user_data:
+        name = "NO_USER_DATA";
+        break;
+      case sctp_error_cause::cookie_in_shutdown:
+        name = "COOKIE_IN_SHUTDOWN";
+        break;
+      case sctp_error_cause::restart_with_new_addresses:
+        name = "RESTART_WITH_NEW_ADDRESSES";
+        break;
+      case sctp_error_cause::user_initiated_abort:
+        name = "USER_INITIATED_ABORT";
+        break;
+      case sctp_error_cause::protocol_violation:
+        name = "PROTOCOL_VIOLATION";
+        break;
+      default:
+        return fmt::format_to(ctx.out(), "UNKNOWN({})", static_cast<uint16_t>(v));
+    }
+    return fmt::formatter<std::string_view>::format(name, ctx);
+  }
+};
+
+#endif // defined(__linux__)
 sockaddr_searcher::sockaddr_searcher(const std::string& address, int port, ocudulog::basic_logger& logger)
 {
   // Platform mapping lives in the backend: macOS has no native SCTP support, so getaddrinfo() rejects the
@@ -170,8 +282,13 @@ bool sctp_network_gateway_common_impl::validate_and_log_sctp_notification(span<c
       if (n->sac_state == SCTP_COMM_LOST || n->sac_state == SCTP_CANT_STR_ASSOC) {
         logger.debug("{}: Rx SCTP_ASSOC_CHANGE: sac_state={} sac_error={} sac_assoc_id={}",
                      node_cfg.if_name,
+#if defined(__linux__)
+                     static_cast<sctp_sac_state>(n->sac_state),
+                     to_sctp_error_cause(n->sac_error),
+#else
                      n->sac_state,
                      n->sac_error,
+#endif
                      n->sac_assoc_id);
       } else {
         logger.debug("{}: Rx SCTP_ASSOC_CHANGE: sac_state={} sac_assoc_id={}",

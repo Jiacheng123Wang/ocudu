@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -175,21 +176,19 @@ static void configure_cli11_pdcch_common_args(CLI::App& app, pdcch_common_unit_c
   add_option(app,
              "--ss1_n_candidates",
              common_params.ss1_n_candidates,
-             "Number of PDCCH candidates per aggregation level for SearchSpace#1. Default: {0, 0, 2, 0, 0}")
+             "Number of PDCCH candidates per aggregation level for SearchSpace#1")
       ->default_function(get_vector_default_function(span<const uint8_t>(common_params.ss1_n_candidates)))
       ->capture_default_str()
       ->enum_values({0, 1, 2, 3, 4, 5, 6, 8});
 
   add_option(app, "--ss0_index", common_params.ss0_index, "SearchSpace#0 index")->capture_default_str()->range(0, 15);
 
-  // NOTE: The CORESET duration of 3 symbols is only permitted if the dmrs-typeA-Position information element has
-  // been set to 3. And, we use only pos2 or pos1.
   add_option(app,
              "--max_coreset0_duration",
              common_params.max_coreset0_duration,
              "Maximum CORESET#0 duration in OFDM symbols to consider when deriving CORESET#0 index")
       ->capture_default_str()
-      ->range(1, 2);
+      ->range(1, 3);
 }
 
 static void configure_cli11_pdcch_dedicated_args(CLI::App& app, pdcch_dedicated_unit_config& ded_params)
@@ -197,31 +196,29 @@ static void configure_cli11_pdcch_dedicated_args(CLI::App& app, pdcch_dedicated_
   add_option(app,
              "--coreset1_rb_start",
              ded_params.coreset1_rb_start,
-             "Starting Common Resource Block (CRB) number for CORESET 1 relative to CRB 0. Default: CRB0")
+             "Starting Common Resource Block (CRB) number for CORESET 1 relative to CRB 0. If not set, CRB 0 is used")
       ->capture_default_str()
       ->range(0, 275);
 
   add_option(app,
              "--coreset1_l_crb",
              ded_params.coreset1_l_crb,
-             "Length of CORESET 1 in number of CRBs. Default: Across entire BW of cell")
+             "Length of CORESET 1 in number of CRBs. If not set, it extends to the end of the cell bandwidth")
       ->capture_default_str()
       ->range(0, 275);
 
-  // NOTE: The CORESET duration of 3 symbols is only permitted if the dmrs-typeA-Position information element has been
-  // set to 3. And, we use only pos2 or pos1.
   add_option(app,
              "--coreset1_duration",
              ded_params.coreset1_duration,
-             "Duration of CORESET 1 in number of OFDM symbols. Default: Max(2, Nof. CORESET#0 symbols)")
+             "Duration of CORESET#1 in number of OFDM symbols. If not set, the CORESET#0 duration is used")
       ->capture_default_str()
-      ->range(1, 2);
+      ->range(1, 3);
 
   add_option(app,
              "--ss2_n_candidates",
              ded_params.ss2_n_candidates,
-             "Number of PDCCH candidates per aggregation level for SearchSpace#2. Default: {0, 0, 0, 0, 0} i.e. "
-             "auto-compute nof. candidates")
+             "Number of PDCCH candidates per aggregation level for SearchSpace#2. All zeros auto-computes the number "
+             "of candidates")
       ->default_function(get_vector_default_function(span<const uint8_t>(ded_params.ss2_n_candidates)))
       ->capture_default_str()
       ->enum_values({0, 1, 2, 3, 4, 5, 6, 8});
@@ -229,7 +226,8 @@ static void configure_cli11_pdcch_dedicated_args(CLI::App& app, pdcch_dedicated_
   add_option(app,
              "--dci_format_0_1_and_1_1",
              ded_params.dci_format_0_1_and_1_1,
-             "DCI format to use in UE dedicated SearchSpace#2")
+             "Use the non-fallback DCI formats 0_1/1_1 (true) or the fallback formats 0_0/1_0 (false) in UE dedicated "
+             "SearchSpace#2")
       ->capture_default_str();
   add_option_function<std::string>(
       app,
@@ -286,10 +284,10 @@ static void configure_cli11_pdsch_args(CLI::App& app, du_high_unit_pdsch_config&
         }
       },
       "Disable DL HARQ Feedback (only for NTN cells).\n"
-      "If set to true, applies the mask 0x0fffffff and disables HARQ feedback for all except the first four HARQs\n."
+      "If set to true, applies the mask 0x0fffffff and disables HARQ feedback for all except the first four HARQs.\n"
       "If set to a string, it must be a 32-bit bitmap (0x… or 0b…) of the HARQ processes to disable.\n"
-      "The bit set to 1 indicates HARQ processes with disabled DL HARQ feedback and the bit set to 0,\n"
-      "identify HARQ processes with enabled DL HARQ feedback."
+      "The bit set to 1 indicates HARQ processes with disabled DL HARQ feedback and the bit set to 0\n"
+      "identifies HARQ processes with enabled DL HARQ feedback.\n"
       "The leftmost bit corresponds to HARQ process ID 0; bits for unconfigured HARQ process IDs are ignored.\n")
       ->default_str("false")
       ->check(CLI::IsMember({"true", "false"}) | CLI::Validator(
@@ -321,9 +319,9 @@ static void configure_cli11_pdsch_args(CLI::App& app, du_high_unit_pdsch_config&
   add_option(app,
              "--max_consecutive_kos",
              pdsch_params.max_consecutive_kos,
-             "Maximum number of HARQ-ACK consecutive KOs before an Radio Link Failure is reported")
+             "Maximum number of HARQ-ACK consecutive KOs before a Radio Link Failure is reported")
       ->capture_default_str();
-  add_option(app, "--rv_sequence", pdsch_params.rv_sequence, "RV sequence for PUSCH. (e.g. [0 2 3 1]")
+  add_option(app, "--rv_sequence", pdsch_params.rv_sequence, "Redundancy version sequence for PDSCH (e.g. [0 2 3 1])")
       ->capture_default_str()
       ->enum_values({0, 1, 2, 3});
   add_option_function<std::string>(
@@ -340,7 +338,7 @@ static void configure_cli11_pdsch_args(CLI::App& app, du_high_unit_pdsch_config&
           report_fatal_error("PDSCH mcs_table={} not in {{qam64,qam256,qam64lowse}}.", value);
         }
       },
-      "MCS table to use PDSCH")
+      "MCS table to use for PDSCH")
       ->default_str("qam256")
       ->check(CLI::IsMember({"qam64", "qam256", "qam64lowse"}, CLI::ignore_case));
   add_option(app,
@@ -444,12 +442,24 @@ static void configure_cli11_pdsch_args(CLI::App& app, du_high_unit_pdsch_config&
   add_option(app, "--dmrs_additional_position", pdsch_params.dmrs_add_pos, "PDSCH DMRS additional position")
       ->capture_default_str()
       ->range(0, 3);
-  add_option(app,
-             "--interleaving_bundle_size",
-             pdsch_params.interleaving_bundle_size,
-             "PDSCH interleaving bundle size. Valid values: [0, 2, 4]")
+  add_option(app, "--interleaving_bundle_size", pdsch_params.interleaving_bundle_size, "PDSCH interleaving bundle size")
       ->capture_default_str()
       ->enum_values({0, 2, 4});
+  add_option(app,
+             "--resource_allocation",
+             pdsch_params.res_alloc,
+             "PDSCH frequency domain resource allocation type for UE-dedicated search spaces")
+      ->default_str("type1")
+      ->transform(CLI::CheckedTransformer(
+          std::map<std::string, resource_allocation>{{"type0", resource_allocation::type_0},
+                                                     {"type1", resource_allocation::type_1},
+                                                     {"dynamic_switch", resource_allocation::dynamic_switch}},
+          CLI::ignore_case));
+  add_option(app, "--rbg_size", pdsch_params.rbg_sz, "PDSCH RBG size configuration for resource allocation type 0")
+      ->default_str("config1")
+      ->transform(CLI::CheckedTransformer(
+          std::map<std::string, rbg_size>{{"config1", rbg_size::config1}, {"config2", rbg_size::config2}},
+          CLI::ignore_case));
   add_option(app,
              "--max_rank",
              pdsch_params.max_rank,
@@ -489,6 +499,8 @@ static void configure_cli11_du_rlc_args(CLI::App& app, du_high_unit_rlc_config& 
   add_option(
       app, "--srb_tx_window_seg_pool_size", rlc_cfg.srb_tx_window_seg_pool_size, "SRB TX window segment pool size")
       ->capture_default_str();
+
+  add_option(app, "--pdu_recycler_size", rlc_cfg.pdu_recycler_size, "PDU recycler queue size")->capture_default_str();
 }
 
 static void configure_cli11_du_args(CLI::App& app, du_high_unit_config& du_high_params)
@@ -679,12 +691,12 @@ static void configure_cli11_paging_args(CLI::App& app, du_high_unit_paging_confi
           pg_params.nof_pf = pcch_config::nof_pf_per_drx_cycle::quarterT;
         } else if (value == "oneEighthT") {
           pg_params.nof_pf = pcch_config::nof_pf_per_drx_cycle::oneEighthT;
-        } else if (value == "oneSixteethT") {
-          pg_params.nof_pf = pcch_config::nof_pf_per_drx_cycle::oneSixteethT;
+        } else if (value == "oneSixteenthT") {
+          pg_params.nof_pf = pcch_config::nof_pf_per_drx_cycle::oneSixteenthT;
         }
       },
-      "Number of paging frames per DRX cycle {oneT, halfT, quarterT, oneEighthT, oneSixteethT}. Default: oneT")
-      ->check(CLI::IsMember({"oneT", "halfT", "quarterT", "oneEighthT", "oneSixteethT"}, CLI::ignore_case));
+      "Number of paging frames per DRX cycle. Default: oneT")
+      ->check(CLI::IsMember({"oneT", "halfT", "quarterT", "oneEighthT", "oneSixteenthT"}, CLI::ignore_case));
   add_option(app, "--pf_offset", pg_params.pf_offset, "Paging frame offset")->capture_default_str();
   add_option(app, "--nof_po_per_pf", pg_params.nof_po_per_pf, "Number of paging occasions per paging frame")
       ->capture_default_str()
@@ -836,17 +848,17 @@ static void configure_cli11_qos_aware_policy_args(CLI::App& app, time_qos_schedu
   add_option(app,
              "--prio_enabled",
              expert_params.priority_enabled,
-             "Whether to take into account the QoS Flow priority in QoS-aware scheduling")
+             "Take the QoS Flow priority into account in QoS-aware scheduling")
       ->capture_default_str();
   add_option(app,
              "--pdb_enabled",
              expert_params.pdb_enabled,
-             "Whether to take into account the QoS Flow Packet Delay Budget (PDB) in QoS-aware scheduling")
+             "Take the QoS Flow Packet Delay Budget (PDB) into account in QoS-aware scheduling")
       ->capture_default_str();
   add_option(app,
              "--gbr_enabled",
              expert_params.gbr_enabled,
-             "Whether to take into account the QoS Flow Guaranteed Bit Rate (GBR) in QoS-aware scheduling")
+             "Take the QoS Flow Guaranteed Bit Rate (GBR) into account in QoS-aware scheduling")
       ->capture_default_str();
 }
 
@@ -1031,7 +1043,7 @@ static void configure_cli11_pusch_args(CLI::App& app, du_high_unit_pusch_config&
           pusch_params.harq_mode_b.set(i, (harq_mode_b >> (31 - i)) & 1);
         }
       },
-      "Set HARQ Mode B (only for NTN cells).\n"
+      "Enable HARQ Mode B (only for NTN cells).\n"
       "If set to true, applies the mask 0x0fffffff to set HARQ Mode B for all except the first four HARQ processes.\n"
       "If set to a string, it must be a 32-bit bitmap (0x… or 0b…) indicating which HARQ processes use Mode B.\n"
       "A bit set to 1 indicates HARQ Mode B; a bit set to 0 indicates HARQ Mode A.\n"
@@ -1066,9 +1078,9 @@ static void configure_cli11_pusch_args(CLI::App& app, du_high_unit_pusch_config&
   add_option(app,
              "--max_consecutive_kos",
              pusch_params.max_consecutive_kos,
-             "Maximum number of CRC consecutive KOs before an Radio Link Failure is reported")
+             "Maximum number of CRC consecutive KOs before a Radio Link Failure is reported")
       ->capture_default_str();
-  add_option(app, "--rv_sequence", pusch_params.rv_sequence, "RV sequence for PUSCH. (e.g. [0 2 3 1]")
+  add_option(app, "--rv_sequence", pusch_params.rv_sequence, "Redundancy version sequence for PUSCH (e.g. [0 2 3 1])")
       ->capture_default_str()
       ->enum_values({0, 1, 2, 3});
   add_option_function<std::string>(
@@ -1085,7 +1097,7 @@ static void configure_cli11_pusch_args(CLI::App& app, du_high_unit_pusch_config&
           report_fatal_error("PUSCH mcs_table={} not in {{qam64,qam256,qam64lowse}}.", value);
         }
       },
-      "MCS table to use PUSCH")
+      "MCS table to use for PUSCH")
       ->default_str(pusch_mcs_table_to_string(pusch_params.mcs_table))
       ->check(CLI::IsMember({"qam64", "qam256", "qam64lowse"}, CLI::ignore_case));
   add_option(app,
@@ -1125,7 +1137,7 @@ static void configure_cli11_pusch_args(CLI::App& app, du_high_unit_pusch_config&
              "--p0_nominal_with_grant",
              pusch_params.p0_nominal_with_grant,
              "P0 value for PUSCH with grant (except msg3). Value in dBm. Valid values must be multiple of 2 and "
-             "within the [-202, 24] interval.  Default: -76")
+             "within the [-202, 24] interval")
       ->capture_default_str()
       ->range(-202, 24)
       ->multiple_of(2);
@@ -1133,15 +1145,15 @@ static void configure_cli11_pusch_args(CLI::App& app, du_high_unit_pusch_config&
              "--p0_nominal_without_grant",
              pusch_params.p0_nominal_without_grant,
              "P0 value for PUSCH without grant. Value in dBm. Valid values must be multiple of 2 and "
-             "within the [-202, 24] interval.  Default: -76")
+             "within the [-202, 24] interval")
       ->capture_default_str()
       ->range(-202, 24)
       ->multiple_of(2);
   add_option(app,
              "--msg3_delta_power",
              pusch_params.msg3_delta_power,
-             "Target power level at the network receiver side, in dBm. Valid values must be multiple of 2 and "
-             "within the [-6, 8] interval. Default: 8")
+             "Power level corresponding to the Msg3 TPC command, in dB (TS 38.213, Table 8.2-2). Valid values must "
+             "be multiple of 2 and within the [-6, 8] interval")
       ->capture_default_str()
       ->range(-6, 8)
       ->multiple_of(2);
@@ -1328,7 +1340,7 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
              "--p0_nominal",
              pucch_params.p0_nominal,
              "Power control parameter P0 for PUCCH transmissions. Value in dBm. Valid values must be multiple of 2 and "
-             "within the [-202, 24] interval. Default: -90")
+             "within the [-202, 24] interval")
       ->capture_default_str()
       ->range(-202, 24)
       ->multiple_of(2);
@@ -1355,7 +1367,7 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
           pucch_params.formats = pucch_formats::f1_and_f4;
         }
       },
-      "PUCCH formats combination to use. Values: {f0_and_f2, f1_and_f2, f1_and_f3, f1_and_f4}. Default: f1_and_f2")
+      "PUCCH formats combination to use")
       ->default_str("f1_and_f2")
       ->check(CLI::IsMember({"f0_and_f2", "f1_and_f2", "f1_and_f3", "f1_and_f4"}, CLI::ignore_case));
   add_option(
@@ -1381,6 +1393,14 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
              "Number of PUCCH F2/F3/F4 resources available per cell for CSI")
       ->capture_default_str()
       ->range(0, 100);
+  add_option(
+      app,
+      "--nof_edge_prbs",
+      pucch_params.nof_edge_prbs,
+      "Number of PRBs at each BWP edge left free before the dedicated PUCCH resources. If not set, the dedicated "
+      "resources start after the common PUCCH resources, or at the BWP edges if pucch-ResourceCommon is 15")
+      ->capture_default_str()
+      ->range(0U, (unsigned)MAX_NOF_PRBS / 2U);
   add_option(app,
              "--f0_intraslot_freq_hop",
              pucch_params.f0_intraslot_freq_hopping,
@@ -1406,11 +1426,10 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
              pucch_params.f2_max_payload_bits,
              "Min required payload capacity in bits for PUCCH F2 resources")
       ->range(4, 40);
-  add_option_function<std::string>(
-      app,
-      "--f2_max_code_rate",
-      map_max_code_rate(pucch_params.f2_max_code_rate),
-      "PUCCH F2 max code rate {dot08, dot15, dot25, dot35, dot45, dot60, dot80}. Default: dot35")
+  add_option_function<std::string>(app,
+                                   "--f2_max_code_rate",
+                                   map_max_code_rate(pucch_params.f2_max_code_rate),
+                                   "PUCCH F2 max code rate. Default: dot35")
       ->check(CLI::IsMember({"dot08", "dot15", "dot25", "dot35", "dot45", "dot60", "dot80"}, CLI::ignore_case));
   add_option(app,
              "--f2_intraslot_freq_hop",
@@ -1425,11 +1444,10 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
              pucch_params.f3_max_payload_bits,
              "Min required payload capacity in bits for PUCCH F3 resources")
       ->range(4, 40);
-  add_option_function<std::string>(
-      app,
-      "--f3_max_code_rate",
-      map_max_code_rate(pucch_params.f3_max_code_rate),
-      "PUCCH F3 max code rate {dot08, dot15, dot25, dot35, dot45, dot60, dot80}. Default: dot35")
+  add_option_function<std::string>(app,
+                                   "--f3_max_code_rate",
+                                   map_max_code_rate(pucch_params.f3_max_code_rate),
+                                   "PUCCH F3 max code rate. Default: dot35")
       ->check(CLI::IsMember({"dot08", "dot15", "dot25", "dot35", "dot45", "dot60", "dot80"}, CLI::ignore_case));
   add_option(app,
              "--f3_intraslot_freq_hop",
@@ -1440,11 +1458,10 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
       ->capture_default_str();
   add_option(app, "--f3_pi2_bpsk", pucch_params.f3_pi2_bpsk, "Enable pi/2-BPSK modulation for PUCCH F3")
       ->capture_default_str();
-  add_option_function<std::string>(
-      app,
-      "--f4_max_code_rate",
-      map_max_code_rate(pucch_params.f4_max_code_rate),
-      "PUCCH F4 max code rate {dot08, dot15, dot25, dot35, dot45, dot60, dot80}. Default: dot35")
+  add_option_function<std::string>(app,
+                                   "--f4_max_code_rate",
+                                   map_max_code_rate(pucch_params.f4_max_code_rate),
+                                   "PUCCH F4 max code rate. Default: dot35")
       ->check(CLI::IsMember({"dot08", "dot15", "dot25", "dot35", "dot45", "dot60", "dot80"}, CLI::ignore_case));
   add_option(app,
              "--f4_intraslot_freq_hop",
@@ -1471,7 +1488,7 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
   add_option(app,
              "--max_consecutive_kos",
              pucch_params.max_consecutive_kos,
-             "Maximum number of consecutive undecoded PUCCH F2 for CSI before an Radio Link Failure is reported")
+             "Maximum number of consecutive undecoded PUCCH F2 for CSI before a Radio Link Failure is reported")
       ->capture_default_str();
   add_option(app,
              "--sinr_threshold",
@@ -1530,7 +1547,7 @@ static void configure_cli11_pucch_args(CLI::App& app, du_high_unit_pucch_config&
 
 static void configure_cli11_srs_args(CLI::App& app, du_high_unit_srs_config& srs_params)
 {
-  add_option(app, "--type_enabled", srs_params.srs_type_enabled, "Enable/disable SRS and set resource type")
+  add_option(app, "--type_enabled", srs_params.srs_type_enabled, "SRS resource type, or disabled to turn SRS off")
       ->default_str("disabled")
       ->check(CLI::IsMember({"disabled", "periodic", "aperiodic"}, CLI::ignore_case));
   add_option(app,
@@ -1595,7 +1612,7 @@ static void configure_cli11_srs_args(CLI::App& app, du_high_unit_srs_config& srs
              "--p0",
              srs_params.p0,
              "P0 value for SRS. Value in dBm. Valid values must be multiple of 2 and "
-             "within the [-202, 24] interval.  Default: -84")
+             "within the [-202, 24] interval")
       ->capture_default_str()
       ->range(-202, 24)
       ->multiple_of(2);
@@ -1611,19 +1628,16 @@ static void configure_cli11_cg_args(CLI::App& app, du_high_configured_grants& cg
       ->capture_default_str()
       ->enum_values({1U,  2U,   4U,   5U,   8U,   10U,  16U,  20U,   32U,   40U,   64U,
                      80U, 128U, 160U, 256U, 320U, 512U, 640U, 1024U, 1280U, 2560U, 5120U});
-  add_option(app, "--mcs", cg_params.mcs, "MCS index for the CG PUSCH. Values: {0,...,27}")
-      ->capture_default_str()
-      ->range(0U, 27U);
-  add_option(app,
-             "--nof_harq_processes",
-             cg_params.nof_harq_processes,
-             "Number of HARQ processes for CG transmissions. Values: {1,...,16}")
+  add_option(app, "--type2", cg_params.type2, "Use Configured Grant type 2. When false, type 1 is used")
+      ->capture_default_str();
+  add_option(app, "--mcs", cg_params.mcs, "MCS index for the CG PUSCH")->capture_default_str()->range(0U, 27U);
+  add_option(app, "--nof_harq_processes", cg_params.nof_harq_processes, "Number of HARQ processes for CG transmissions")
       ->capture_default_str()
       ->range(1U, 16U);
   add_option(app,
              "--max_nof_cg_rbs",
              cg_params.max_nof_cell_cg_rbs,
-             "Maximum number of RBs that can be allocated to CG resources at cell-level. Values: {1,...,275}")
+             "Maximum number of RBs that can be allocated to CG resources at cell-level")
       ->capture_default_str()
       ->range(1U, 275U);
   CLI::Option* grant_size_opt =
@@ -1635,10 +1649,16 @@ static void configure_cli11_cg_args(CLI::App& app, du_high_configured_grants& cg
       add_option(app,
                  "--requested_bitrate",
                  cg_params.requested_bitrate,
-                 "CG requested bitrate in KBps. When set, grant_size gets ignored. The periodicity does not change "
+                 "CG requested bitrate in kB/s. When set, grant_size gets ignored. The periodicity does not change "
                  "this bitrate, but it affects the auto-computed grant size per period.")
           ->capture_default_str()
           ->check(CLI::PositiveNumber);
+  add_option(app,
+             "--sinr_threshold",
+             cg_params.sinr_threshold_dB,
+             "SINR threshold in dB required for the CG PUSCH to be detected as transmitted")
+      ->capture_default_str()
+      ->check(CLI::Range(-30.0, 30.0));
   // If the user sets grant_size but not requested_bitrate, drop the default bitrate so that grant_size applies.
   app.parse_complete_callback([grant_size_opt, requested_bitrate_opt, &cg_params]() {
     if (grant_size_opt->count() != 0 and requested_bitrate_opt->count() == 0) {
@@ -1759,6 +1779,12 @@ static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& 
       ->capture_default_str()
       ->range(0, 4);
   add_option(app,
+             "--msg3_dtx_sinr_threshold",
+             prach_params.msg3_dtx_sinr_threshold,
+             "SINR threshold in dB below which a CBRA message 3 CRC KO is considered DTX and its retransmissions are "
+             "dropped")
+      ->capture_default_str();
+  add_option(app,
              "--backoff_indicator_snr_threshold",
              prach_params.backoff_indicator_snr_threshold,
              "SNR threshold in dB below which a detected PRACH preamble is excluded from the RAR and triggers a "
@@ -1784,23 +1810,23 @@ static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& 
              "the remaining preambles can be used for contention-free PRACHs")
       ->capture_default_str()
       ->range(1, 64);
-  add_option(app,
-             "--cfra_enabled",
-             prach_params.cfra_enabled,
-             "Whether to enable Contention-free Random Access (CFRA). If enabled, the total_nof_ra_preambles must be "
-             "lower than 64")
+  add_option(
+      app,
+      "--cfra_enabled",
+      prach_params.cfra_enabled,
+      "Enable Contention-free Random Access (CFRA). If enabled, the total_nof_ra_preambles must be lower than 64")
       ->capture_default_str();
   add_option(app,
              "--multiplex_uci_on_cf_rar_ul_grant",
              prach_params.multiplex_uci_on_cf_rar_ul_grant,
-             "Whether to allow multiplexing pending UCI into Contention-free (CF) RAR UL grants, instead of "
-             "restricting the CF RAR UL grants to slots where the UE has no PUCCH.")
+             "Allow multiplexing pending UCI into Contention-free (CF) RAR UL grants, instead of restricting the CF "
+             "RAR UL grants to slots where the UE has no PUCCH.")
       ->capture_default_str();
   add_option(app,
              "--prach_frequency_start",
              prach_params.prach_frequency_start,
-             "PRACH message frequency offset in PRBs. NOTE: When setting this parameter, it's up to user the ensure the"
-             " PRACH opportunities do not overlap with the PUCCH resources")
+             "Frequency offset of the lowest PRACH transmission occasion, in PRBs. When setting it, ensure the PRACH "
+             "occasions do not overlap with the PUCCH resources")
       ->capture_default_str()
       ->range(0, 274);
   add_option(app,
@@ -1831,10 +1857,16 @@ static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& 
       [&prach_params](const std::string& value) {
         if (value == "1") {
           prach_params.nof_ssb_per_ro = ssb_per_rach_occasions::one;
+        } else if (value == "1/2") {
+          prach_params.nof_ssb_per_ro = ssb_per_rach_occasions::one_half;
+        } else if (value == "1/4") {
+          prach_params.nof_ssb_per_ro = ssb_per_rach_occasions::one_forth;
+        } else if (value == "1/8") {
+          prach_params.nof_ssb_per_ro = ssb_per_rach_occasions::one_eighth;
         }
       },
       "Number of SSBs per RACH occasion")
-      ->enum_values({"1"});
+      ->enum_values({"1/8", "1/4", "1/2", "1"});
   add_option(app,
              "--nof_cb_preambles_per_ssb",
              prach_params.nof_cb_preambles_per_ssb,
@@ -1847,7 +1879,7 @@ static void configure_cli11_prach_args(CLI::App& app, du_high_unit_rach_config& 
   add_option(app,
              "--nof_prach_guardbands_rbs",
              prach_params.nof_prach_guardbands_rbs,
-             "Number of RBs that are used as guardband on each side of the PRACH RBs interval for short PRACH formats.")
+             "Number of RBs that are used as guardband on each side of the PRACH RBs interval.")
       ->capture_default_str()
       ->range(1U, 10U);
   add_option_object_list<du_high_unit_rach_config::ra_prioritization_slice_info>(
@@ -1903,8 +1935,8 @@ static void configure_cli11_intra_freq_neigh_cell_info_args(
     CLI::App&                                                           app,
     du_high_unit_sib_config::sib3_config::intra_freq_neigh_cell_config& neigh_info)
 {
-  add_option(app, "--pci", neigh_info.pci, "PCI")->capture_default_str()->range(0, 1007);
-  add_option(app, "--q_offset_cell", neigh_info.q_offset_cell, "PCI")
+  add_option(app, "--pci", neigh_info.pci, "PCI of the neighbour cell")->capture_default_str()->range(0, 1007);
+  add_option(app, "--q_offset_cell", neigh_info.q_offset_cell, "Cell-specific offset of the neighbour cell, in dB")
       ->capture_default_str()
       ->enum_values({-24, -22, -20, -18, -16, -14, -12, -10, -8, -6, -5, -4, -3, -2, -1, 0,
                      1,   2,   3,   4,   5,   6,   8,   10,  12, 14, 16, 18, 20, 22, 24});
@@ -1958,14 +1990,14 @@ static void configure_cli11_inter_freq_carrier_freq_info_args(
   add_option(app,
              "--thresh_x_high_p",
              config.thresh_x_high_p,
-             "Rx level threshold in dB used when reselecting to a higher priority RAT/frequency in dB")
+             "Rx level threshold in dB used when reselecting to a higher priority RAT/frequency")
       ->capture_default_str()
       ->range(0, 62)
       ->multiple_of(2);
   add_option(app,
              "--thresh_x_low_p",
              config.thresh_x_low_p,
-             "Rx level threshold in dB used when reselecting to a lower priority RAT/frequency in dB")
+             "Rx level threshold in dB used when reselecting to a lower priority RAT/frequency")
       ->capture_default_str()
       ->range(0, 62)
       ->multiple_of(2);
@@ -1997,8 +2029,7 @@ configure_cli11_carrier_freq_eutra_args(CLI::App&                               
   add_option(app, "--allowed_meas_bandwidth", config.allowed_meas_bandwidth, "Allowed measurement bandwidth")
       ->capture_default_str()
       ->enum_values({6, 15, 25, 50, 75, 100});
-  add_option(
-      app, "--presence_antenna_port1", config.presence_antenna_port1, "Whether all neighbor cells use Antenna Port 1")
+  add_option(app, "--presence_antenna_port1", config.presence_antenna_port1, "All neighbor cells use Antenna Port 1")
       ->capture_default_str();
   add_option(app,
              "--cell_reselection_priority",
@@ -2009,14 +2040,14 @@ configure_cli11_carrier_freq_eutra_args(CLI::App&                               
   add_option(app,
              "--thresh_x_high",
              config.thresh_x_high,
-             "Rx level threshold in dB used when reselecting to a higher priority RAT/frequency in dB")
+             "Rx level threshold in dB used when reselecting to a higher priority RAT/frequency")
       ->capture_default_str()
       ->range(0, 62)
       ->multiple_of(2);
   add_option(app,
              "--thresh_x_low",
              config.thresh_x_low,
-             "Rx level threshold in dB used when reselecting to a lower priority RAT/frequency in dB")
+             "Rx level threshold in dB used when reselecting to a lower priority RAT/frequency")
       ->capture_default_str()
       ->range(0, 62)
       ->multiple_of(2);
@@ -2054,10 +2085,8 @@ static void configure_cli11_sib16_slice_info_args(CLI::App&                     
                                                   du_high_unit_sib_config::sib16_config::slice_info_config& slice)
 {
   add_option(app, "--nsag_id", slice.nsag_id, "NSAG ID")->capture_default_str()->range(0, 255);
-  add_option(app,
-             "--allowed",
-             slice.allowed,
-             "Whether the list of cells in this slice info is allowed (true) or excluded (false)")
+  add_option(
+      app, "--allowed", slice.allowed, "The list of cells in this slice info is allowed (true) or excluded (false)")
       ->capture_default_str();
   add_option(
       app, "--reselection_priority", slice.reselection_priority, "Priority associated with this cell reselection slice")
@@ -2217,7 +2246,7 @@ static void configure_cli11_sib_args(CLI::App& app, du_high_unit_sib_config& sib
       "--si_sched_info",
       sib_params.si_sched_info,
       configure_cli11_si_sched_info,
-      "Configures the scheduling for each of the SI-messages broadcast by the gNB");
+      "Scheduling of each SI message broadcast by the gNB");
 
   CLI::App* sib2_subcmd = add_subcommand(app, "sib2", "SIB2 parameters");
   auto      sib2_cfg    = std::make_shared<du_high_unit_sib_config::sib2_config>();
@@ -2424,8 +2453,7 @@ static void configure_cli11_rlm_args(CLI::App& app, du_high_unit_rlm_config& rlm
   add_option_function<std::string>(app,
                                    "--rlm_resource_type",
                                    map_rlm_resource_type(rlm_params.resource_type),
-                                   "Radio Link Monitoring resource detection type {default_type, ssb, csi_rs, "
-                                   "ssb_and_csi_rs}. Default: default_type")
+                                   "Radio Link Monitoring resource detection type. Default: default_type")
       ->check(CLI::IsMember({"default_type", "ssb", "csi_rs", "ssb_and_csi_rs"}, CLI::ignore_case));
 }
 
@@ -2542,9 +2570,74 @@ static void configure_cli11_geo_coordinates_args(CLI::App&                      
   });
 }
 
+static void
+configure_cli11_antenna_orientation_args(CLI::App&                                                    app,
+                                         std::optional<du_high_unit_cell_antenna_orientation_config>& orientation_cfg)
+{
+  // The angles of the LCS to GCS Translation have the range [0, 360) degrees, as per TS 38.473, Section 9.3.1.241.
+  const CLI::Validator angle_validator(
+      [](const std::string& str) -> std::string {
+        double value = 0.0;
+        if (not CLI::detail::lexical_cast(str, value) or value < 0.0 or value >= 360.0) {
+          return "Value " + str + " not in range [0, 360)";
+        }
+        return "";
+      },
+      "[0, 360)");
+
+  // CLI11 parses the values after this function returns. The callback owns the parsed values, one instance per cell.
+  auto cfg = std::make_shared<du_high_unit_cell_antenna_orientation_config>();
+  add_option(app,
+             "--bearing",
+             cfg->bearing,
+             "Bearing of the array normal, counter-clockwise from geographic North [degree]. For example, an array "
+             "that faces East has a bearing of 270")
+      ->capture_default_str()
+      ->check(angle_validator);
+  add_option(app,
+             "--downtilt",
+             cfg->downtilt,
+             "Downtilt of the array normal [degree]. Values below 90 point the normal below the horizon. For example, "
+             "an uptilt of 5 degrees is a downtilt of 355")
+      ->capture_default_str()
+      ->check(angle_validator);
+  add_option(app,
+             "--slant",
+             cfg->slant,
+             "Slant of the array around the array normal [degree]. Change the slant by 180 degrees if the reported "
+             "angles are mirrored")
+      ->capture_default_str()
+      ->check(angle_validator);
+  add_option(app,
+             "--report_zenith_aoa",
+             cfg->report_zenith_aoa,
+             "Report the TRP angle of arrival of a linear array as the angle to the array axis (Z-AoA). Only an LMF "
+             "with Rel-17 support accepts it")
+      ->capture_default_str();
+
+  app.parse_complete_callback([&app, &orientation_cfg, cfg]() {
+    if (app.count() != 0) {
+      orientation_cfg = *cfg;
+    }
+  });
+}
+
+static void configure_cli11_redcap_args(CLI::App& app, du_high_unit_redcap_config& config)
+{
+  add_option(app, "--enabled", config.enabled, "Enable RedCap broadcast on FR1 cells up to 20 MHz")
+      ->capture_default_str();
+  add_option(app,
+             "--intra_freq_reselection",
+             config.intra_freq_reselection,
+             "Allow RedCap intra-frequency cell reselection when this cell is barred")
+      ->capture_default_str();
+  add_option(app, "--cell_barred", config.cell_barred, "Bar this cell for RedCap UEs with one or two Rx branches")
+      ->capture_default_str();
+}
+
 static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_cell_config& cell_params)
 {
-  add_option(app, "--pci", cell_params.pci, "PCI")->capture_default_str()->range(0, 1007);
+  add_option(app, "--pci", cell_params.pci, "Physical Cell ID")->capture_default_str()->range(0, 1007);
   add_option(app,
              "--sector_id",
              cell_params.sector_id,
@@ -2553,14 +2646,14 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
       ->capture_default_str()
       ->range(0U, (1U << 14) - 1U);
   add_option(app, "--dl_arfcn", cell_params.dl_f_ref_arfcn, "Downlink ARFCN")->capture_default_str();
-  add_auto_enum_option(app, "--band", cell_params.band, "NR band");
+  add_auto_enum_option(app, "--band", cell_params.band, "NR band. If not set, it is derived from the DL ARFCN");
   add_option_enum<subcarrier_spacing>(
       app,
       "--common_scs",
       cell_params.common_scs,
       {15, 30, 60, 120, 240},
       [](int value) { return to_subcarrier_spacing(std::to_string(value)); },
-      "Cell common subcarrier spacing")
+      "Cell common subcarrier spacing in kHz")
       ->capture_default_str();
   add_option_enum<bs_channel_bandwidth>(
       app,
@@ -2574,22 +2667,39 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
       ->capture_default_str();
   add_option(app, "--nof_antennas_dl", cell_params.nof_antennas_dl, "Number of antennas in downlink")
       ->capture_default_str();
+  add_option_function<std::string>(
+      app,
+      "--tx_ant_topology",
+      [&cell_params](const std::string& value) {
+        for (antenna_topology topology : all_antenna_topologies) {
+          if (value == to_string(topology)) {
+            cell_params.tx_ant_topology = topology;
+            return;
+          }
+        }
+      },
+      "Topology of the downlink antennas. If not set, it is derived from the number of downlink antennas")
+      ->enum_values(
+          views::transform(all_antenna_topologies, [](antenna_topology topology) { return to_string(topology); }));
   auto plmn_is_valid = [](const std::string& value) -> std::string {
     return plmn_identity::parse(value).has_value() ? "" : "Invalid PLMN format";
   };
-  add_option(app, "--plmn", cell_params.plmn, "PLMN")
+  add_option(app, "--plmn", cell_params.plmn, "PLMN identity (MCC followed by MNC)")
       ->capture_default_str()
       ->check(plmn_is_valid)
       ->pattern("^[0-9]{5,6}$")
       ->min_length(5)
       ->max_length(6);
-  add_option(app, "--additional_plmns", cell_params.additional_plmns, "List of PLMNs")
+  add_option(app,
+             "--additional_plmns",
+             cell_params.additional_plmns,
+             "PLMNs broadcast by the cell in addition to plmn. A cell broadcasts at most 12 PLMNs")
       ->capture_default_str()
       ->check(plmn_is_valid)
       ->pattern("^[0-9]{5,6}$")
       ->min_length(5)
       ->max_length(6);
-  add_option(app, "--tac", cell_params.tac, "TAC")->capture_default_str();
+  add_option(app, "--tac", cell_params.tac, "Tracking Area Code")->capture_default_str();
   add_option(app,
              "--additional_tacs",
              cell_params.additional_tacs,
@@ -2601,7 +2711,7 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   add_option(app,
              "--eutra_coexistence",
              cell_params.eutra_coexistence,
-             "EUTRA coexistence: set to true if cell is deployed in conjunction with EUTRA")
+             "Set to true if the cell is deployed in conjunction with E-UTRA")
       ->capture_default_str();
   add_option(app,
              "--intra_freq_reselection",
@@ -2623,7 +2733,7 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   add_option(app,
              "--pcg_p_nr_fr1",
              cell_params.pcg_cfg.p_nr_fr1,
-             "p-nr-fr1, maximum total TX power to be used by the UE in this NR cell group across in FR1")
+             "p-nr-fr1, maximum total TX power to be used by the UE in this NR cell group in FR1")
       ->capture_default_str()
       ->range(-30, 23);
 
@@ -2631,6 +2741,11 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   CLI::App* geo_coordinates_subcmd = add_subcommand(
       app, "geo_coordinates", "Geographical coordinates of the cell/TRP antenna, TS 38.473, Section 9.3.1.184");
   configure_cli11_geo_coordinates_args(*geo_coordinates_subcmd, cell_params.geo_coordinates_cfg);
+
+  // Orientation of the cell/TRP antenna array.
+  CLI::App* antenna_orientation_subcmd =
+      add_subcommand(app, "antenna_orientation", "Orientation of the cell/TRP antenna array, TS 38.901, Section 7.1.3");
+  configure_cli11_antenna_orientation_args(*antenna_orientation_subcmd, cell_params.antenna_orientation_cfg);
 
   // MAC Cell group parameters.
   CLI::App* mcg_subcmd = add_subcommand(app, "mac_cell_group", "MAC Cell Group parameters")->configurable();
@@ -2720,7 +2835,7 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   configure_cli11_scheduler_args(*sched_cfg_subcmd, cell_params.scheduler_cfg);
 
   // Scheduler TA configuration.
-  CLI::App* ta_sched_cfg_subcmd = add_subcommand(app, "ta", "Time Advance (TA) parameters")->configurable();
+  CLI::App* ta_sched_cfg_subcmd = add_subcommand(app, "ta", "Timing Advance (TA) parameters")->configurable();
   configure_cli11_ta_control_args(*ta_sched_cfg_subcmd, cell_params.ta_cfg);
 
   CLI::App* drx_subcmd = add_subcommand(app, "drx", "DRX parameters");
@@ -2736,6 +2851,9 @@ static void configure_cli11_common_cell_args(CLI::App& app, du_high_unit_base_ce
   // Radio Link Monitoring configuration.
   CLI::App* rlm_subcmd = add_subcommand(app, "rlm", "Radio Link Monitoring parameters");
   configure_cli11_rlm_args(*rlm_subcmd, cell_params.rlm_cfg);
+
+  CLI::App* redcap_subcmd = add_subcommand(app, "redcap", "RedCap parameters");
+  configure_cli11_redcap_args(*redcap_subcmd, cell_params.redcap_cfg);
 }
 
 static void configure_cli11_cells_args(CLI::App& app, du_high_unit_cell_config& cell_params)
@@ -2811,7 +2929,7 @@ static void configure_cli11_test_ue_mode_args(CLI::App& app, du_high_unit_test_m
 
 static void configure_cli11_test_mode_args(CLI::App& app, du_high_unit_test_mode_config& test_params)
 {
-  CLI::App* test_ue = add_subcommand(app, "test_ue", "automatically created UE for testing purposes");
+  CLI::App* test_ue = add_subcommand(app, "test_ue", "Automatically created UE for testing purposes");
   configure_cli11_test_ue_mode_args(*test_ue, test_params.test_ue);
 }
 
@@ -2825,7 +2943,7 @@ static void configure_cli11_pcap_args(CLI::App& app, du_high_unit_pcap_config& p
   add_option(app, "--rlc_rb_type", pcap_params.rlc.rb_type, "RLC PCAP RB type (all, srb, drb)")->capture_default_str();
   add_option(app, "--rlc_enable", pcap_params.rlc.enabled, "Enable RLC packet capture")->always_capture_default();
   add_option(app, "--mac_filename", pcap_params.mac.filename, "MAC PCAP file output path")->capture_default_str();
-  add_option(app, "--mac_type", pcap_params.mac.type, "MAC PCAP pcap type (dlt or udp)")->capture_default_str();
+  add_option(app, "--mac_type", pcap_params.mac.type, "MAC PCAP type (dlt or udp)")->capture_default_str();
   add_option(app, "--mac_enable", pcap_params.mac.enabled, "Enable MAC packet capture")->always_capture_default();
 }
 
@@ -2855,6 +2973,11 @@ static void configure_cli11_rlc_am_args(CLI::App& app, du_high_unit_rlc_am_confi
   add_option(*rlc_rx_am_subcmd, "--t-status-prohibit", rlc_am_params.rx.t_status_prohibit, "RLC AM RX t-StatusProhibit")
       ->capture_default_str();
   add_option(*rlc_rx_am_subcmd, "--max_sn_per_status", rlc_am_params.rx.max_sn_per_status, "RLC AM RX status SN limit")
+      ->capture_default_str();
+  add_option(*rlc_rx_am_subcmd,
+             "--max_nof_stored_segments",
+             rlc_am_params.rx.max_nof_stored_segments,
+             "RLC AM RX max buffered SDU segments")
       ->capture_default_str();
 }
 
@@ -2891,6 +3014,11 @@ static void configure_cli11_metrics_layers_args(CLI::App& app, du_high_unit_metr
   add_option(
       app, "--enable_du_proc", metrics_params.enable_du_proc, "Enable DU management and control procedure metrics")
       ->capture_default_str();
+  add_option(app,
+             "--enable_udp_f1u",
+             metrics_params.enable_udp_f1u,
+             "Enable UDP traffic metrics of the F1-U sockets (DU side, split F1-U only)")
+      ->capture_default_str();
 }
 
 static void configure_cli11_metrics_args(CLI::App& app, du_high_unit_metrics_config& metrics_params)
@@ -2919,6 +3047,11 @@ static void configure_cli11_rlc_um_args(CLI::App& app, du_high_unit_rlc_um_confi
   CLI::App* rlc_rx_um_subcmd = add_subcommand(app, "rx", "UM TX parameters");
   add_option(*rlc_rx_um_subcmd, "--sn", rlc_um_params.rx.sn_field_length, "RLC UM RX SN")->capture_default_str();
   add_option(*rlc_rx_um_subcmd, "--t-reassembly", rlc_um_params.rx.t_reassembly, "RLC UM t-Reassembly")
+      ->capture_default_str();
+  add_option(*rlc_rx_um_subcmd,
+             "--max_nof_stored_segments",
+             rlc_um_params.rx.max_nof_stored_segments,
+             "RLC UM RX max buffered SDU segments")
       ->capture_default_str();
 }
 
@@ -2956,10 +3089,22 @@ static void configure_cli11_qos_args(CLI::App& app, du_high_unit_qos_config& qos
   // MAC section (scheduler-facing parameters per 5QI).
   static du_high_unit_triggered_ul_grant_config trig_cfg;
   CLI::App* mac_subcmd = add_subcommand(app, "mac", "MAC scheduler parameters")->configurable();
+  add_option(*mac_subcmd,
+             "--allowed_harq_mode",
+             qos_params.mac.allowed_harq_mode,
+             "Restricts a logical channel of this 5QI to UL grants whose HARQ mode is mode_a or mode_b, as set here. "
+             "Unrestricted when unset")
+      ->enum_values({"mode_a", "mode_b"});
+  add_option(*mac_subcmd,
+             "--dl_harq_feedback",
+             qos_params.mac.dl_harq_feedback,
+             "Restricts a logical channel of this 5QI to DL HARQ processes whose feedback is enabled or disabled, "
+             "as set here. Unrestricted when unset")
+      ->enum_values({"enabled", "disabled"});
   CLI::App* trig_ul_subcmd =
       add_subcommand(*mac_subcmd, "triggered_ul_grant", "Proactive UL grant triggered by DL allocation")
           ->configurable();
-  add_option(*trig_ul_subcmd, "--delay", trig_cfg.delay, "Minimium delay between DL PDCCH and UL PDCCH in ms.")
+  add_option(*trig_ul_subcmd, "--delay", trig_cfg.delay, "Minimum delay between DL PDCCH and UL PDCCH in ms.")
       ->capture_default_str()
       ->range(1U, static_cast<unsigned>(SCHEDULER_MAX_TRIG_UL_DELAY.count()));
   add_option(*trig_ul_subcmd, "--grant_size", trig_cfg.grant_size, "Injected UL pending bytes to the BSR, max: 1500B.")
@@ -3060,7 +3205,7 @@ void ocudu::configure_cli11_with_du_high_config_schema(CLI::App& app, du_high_pa
       "--cells",
       parsed_cfg.config.cells_cfg,
       configure_cli11_cells_args,
-      "Sets the cell configuration on a per cell basis, overwriting the default configuration defined by cell_cfg",
+      "Per-cell configuration, overriding the default configuration defined by cell_cfg",
       [&parsed_cfg](du_high_unit_cell_config& cell) { cell.cell = parsed_cfg.common_cell_cfg; });
 
   // QoS section.
@@ -3069,7 +3214,7 @@ void ocudu::configure_cli11_with_du_high_config_schema(CLI::App& app, du_high_pa
       "--qos",
       parsed_cfg.config.qos_cfg,
       configure_cli11_qos_args,
-      "Configures RLC and PDCP radio bearers on a per 5QI basis.",
+      "Per-5QI RLC and PDCP radio bearer configuration",
       // The gNB declares --qos in the DU, CU-CP and CU-UP alike, so every unit parses each element and must
       // tolerate the keys owned by the sibling units.
       nullptr,
@@ -3077,7 +3222,7 @@ void ocudu::configure_cli11_with_du_high_config_schema(CLI::App& app, du_high_pa
 
   // SRB section. Parsed as a plain list; the srb_id-keyed map is built during translation.
   add_option_object_list<du_high_unit_srb_config>(
-      app, "--srbs", parsed_cfg.config.srb_cfg, configure_cli11_srb_args, "Configures signaling radio bearers.");
+      app, "--srbs", parsed_cfg.config.srb_cfg, configure_cli11_srb_args, "Signaling radio bearer configuration");
 
   // Custom frequency bands section.
   add_option_object_list<du_high_unit_custom_band_config>(app,
@@ -3123,9 +3268,9 @@ static unsigned get_or_add_ref_beam(std::vector<du_high_unit_ref_beam_config>& b
 /// dimension, then the second dimension and last the panel. The beams that the sweep needs are added to the cell.
 static void derive_ssb_beams(du_high_unit_base_cell_config& cell_cfg)
 {
-  const unsigned nof_pol      = get_nof_antenna_polarizations(cell_cfg.tx_ant_topology);
-  const unsigned nof_beams_d1 = get_nof_beams_dim1(cell_cfg.tx_ant_topology);
-  const unsigned nof_beams_d2 = get_nof_beams_dim2(cell_cfg.tx_ant_topology);
+  const unsigned nof_pol      = get_nof_antenna_polarizations(*cell_cfg.tx_ant_topology);
+  const unsigned nof_beams_d1 = get_nof_beams_dim1(*cell_cfg.tx_ant_topology);
+  const unsigned nof_beams_d2 = get_nof_beams_dim2(*cell_cfg.tx_ant_topology);
 
   std::vector<du_high_unit_ssb_beam_config*> sorted_beams;
   sorted_beams.reserve(cell_cfg.ssb_cfg.beams.size());
@@ -3175,13 +3320,14 @@ static void derive_cell_auto_params(du_high_unit_base_cell_config& cell_cfg)
 
   // If PRACH configuration Index not set, a default one is assigned.
   if (not cell_cfg.prach_cfg.prach_config_index.has_value()) {
-    if (band_helper::get_duplex_mode(cell_cfg.band.value()) == duplex_mode::FDD) {
+    if (band_helper::get_freq_range(cell_cfg.band.value()) == frequency_range::FR2) {
+      // FR2 bands, including the FDD FR2-NTN ones, share Table 6.3.3.2-4, TS 38.211.
+      cell_cfg.prach_cfg.prach_config_index = 112;
+    } else if (band_helper::get_duplex_mode(cell_cfg.band.value()) == duplex_mode::FDD) {
       cell_cfg.prach_cfg.prach_config_index = 16;
-    } else if (band_helper::get_freq_range(cell_cfg.band.value()) == frequency_range::FR1) {
+    } else {
       // Valid for TDD period of 5 ms. And, PRACH index 159 is well tested.
       cell_cfg.prach_cfg.prach_config_index = 159;
-    } else {
-      cell_cfg.prach_cfg.prach_config_index = 112;
     }
   }
 
@@ -3190,13 +3336,14 @@ static void derive_cell_auto_params(du_high_unit_base_cell_config& cell_cfg)
     cell_cfg.prach_cfg.ra_resp_window = 10U << to_numerology_value(cell_cfg.common_scs);
   }
 
-  // Derive the antenna topology from the number of downlink antennas. Every stack component of the cell uses this
-  // topology. The configuration validator rejects a number of antennas that defines no topology.
-  std::optional<antenna_topology> topology = get_single_panel_antenna_topology(cell_cfg.nof_antennas_dl);
-  if (topology.has_value()) {
-    cell_cfg.tx_ant_topology = *topology;
+  // Derive the antenna topology from the number of downlink antennas, if not configured. Every stack component of the
+  // cell uses this topology. The configuration validator rejects a cell without topology.
+  if (not cell_cfg.tx_ant_topology.has_value()) {
+    cell_cfg.tx_ant_topology = get_single_panel_antenna_topology(cell_cfg.nof_antennas_dl);
+  }
 
-    // Derive SSB beam parameters, if not manually set.
+  // Derive SSB beam parameters, if not manually set.
+  if (cell_cfg.tx_ant_topology.has_value()) {
     derive_ssb_beams(cell_cfg);
   }
 }

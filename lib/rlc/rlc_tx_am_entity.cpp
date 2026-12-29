@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -25,7 +26,8 @@ rlc_tx_am_entity::rlc_tx_am_entity(gnb_du_id_t                          gnb_du_i
                                    task_executor&                       pcell_executor_,
                                    task_executor&                       ue_executor_,
                                    timer_manager&                       timers,
-                                   rlc_drb_am_tx_window_seg_pool&       window_seg_pool) :
+                                   rlc_drb_am_tx_window_seg_pool&       window_seg_pool,
+                                   byte_buffer_recycler&                pdu_recycler_) :
   rlc_tx_entity(gnb_du_id,
                 ue_index,
                 rb_id_,
@@ -38,12 +40,12 @@ rlc_tx_am_entity::rlc_tx_am_entity(gnb_du_id_t                          gnb_du_i
                 ue_executor_,
                 timers),
   cfg(config),
-  sdu_queue(cfg.queue_size, cfg.queue_size_bytes, logger),
+  pdu_recycler(pdu_recycler_),
+  sdu_queue(cfg.queue_size, cfg.queue_size_bytes, logger, pdu_recycler),
   retx_queue(window_size(to_number(cfg.sn_field_length))),
   mod(cardinality(to_number(cfg.sn_field_length))),
   am_window_size(window_size(to_number(cfg.sn_field_length))),
   tx_window(logger, window_size(to_number(cfg.sn_field_length)), window_seg_pool),
-  pdu_recycler(window_size(to_number(cfg.sn_field_length)), logger),
   head_min_size(rlc_am_pdu_header_min_size(cfg.sn_field_length)),
   head_max_size(rlc_am_pdu_header_max_size(cfg.sn_field_length)),
   pdcp_sn_mask(pdcp_compute_sn_mask(cfg.pdcp_sn_len)),
@@ -170,20 +172,30 @@ size_t rlc_tx_am_entity::pull_pdu(span<uint8_t> rlc_pdu_buf) noexcept OCUDU_RTSA
       logger.log_debug("Cannot fit status PDU into small grant_len={}.", grant_len);
       return 0;
     }
-    rlc_am_status_pdu& status_pdu = status_provider->get_status_pdu(); // this also resets status_report_required
+    size_t pdu_len = 0;
+    {
+      rlc_am_status_pdu& status_pdu       = status_provider->get_status_pdu(); // Restarts status prohibit timer.
+      auto               on_function_exit = make_scope_exit([&]() { status_pdu.reset(); });
 
-    if (status_pdu.get_packed_size() > grant_len) {
-      if (not status_pdu.trim(grant_len)) {
-        logger.log_warning("Could not trim status PDU down to grant_len={}.", grant_len);
+      if (!status_pdu.is_valid()) {
+        logger.log_error("Status report required but no valid report provided.");
         return 0;
       }
-      logger.log_info("Trimmed status PDU to fit into grant_len={}.", grant_len);
-      logger.log_debug("Trimmed status PDU. {}", status_pdu);
-    }
-    size_t pdu_len = status_pdu.pack(rlc_pdu_buf);
-    if (pdu_len == 0) {
-      logger.log_error("Could not pack status pdu. {}", status_pdu);
-      return 0;
+      if (status_pdu.get_packed_size() > grant_len) {
+        if (not status_pdu.trim(grant_len)) {
+          logger.log_warning("Could not trim status PDU down to grant_len={}.", grant_len);
+          return 0;
+        }
+        logger.log_info("Trimmed status PDU to fit into grant_len={}.", grant_len);
+        if (logger.get_basic_logger().debug.enabled()) {
+          logger.log_debug("Trimmed status PDU. {}", status_pdu);
+        }
+      }
+      pdu_len = status_pdu.pack(rlc_pdu_buf);
+      if (pdu_len == 0) {
+        logger.log_error("Could not pack status pdu. {}", status_pdu);
+        return 0;
+      }
     }
     logger.log_info(rlc_pdu_buf.data(), pdu_len, "TX status PDU. pdu_len={} grant_len={}", pdu_len, grant_len);
 
@@ -659,7 +671,7 @@ void rlc_tx_am_entity::on_status_pdu(rlc_am_status_pdu status)
   // Redirect handling of status to pcell_executor
   if (not pcell_executor.execute(
           [this, status = std::move(status)]() mutable { handle_status_pdu(std::move(status)); })) {
-    logger.log_error("Unable to handle status report");
+    logger.log_warning("Unable to handle status report");
   }
 }
 
@@ -683,7 +695,7 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
     if (not ue_executor.execute([status = std::move(status)]() mutable {
           // leaving this scope will implicitly delete the status PDU
         })) {
-      logger.log_error("Unable to delete status report in UE executor. Deleting from pcell executor");
+      logger.log_warning("Unable to delete status report in UE executor. Deleting from pcell executor");
     }
   });
 
@@ -707,7 +719,7 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
   if (tx_mod_base(status.ack_sn) > tx_mod_base(st.tx_next + 1)) {
     logger.log_error("Ignoring status report with ack_sn={} > tx_next. {}", status.ack_sn, st);
     if (not ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-      logger.log_error("Could not trigger protocol failure on invalid ACK_SN");
+      logger.log_warning("Could not trigger protocol failure on invalid ACK_SN");
     }
     return;
   }
@@ -751,7 +763,6 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
 
   std::optional<uint32_t> max_deliv_pdcp_sn      = {}; // initialize with not value set
   std::optional<uint32_t> max_deliv_retx_pdcp_sn = {}; // initialize with not value set
-  bool                    recycle_bin_full       = false;
   for (uint32_t sn = st.tx_next_ack; tx_mod_base(sn) < tx_mod_base(stop_sn); sn = (sn + 1) % mod) {
     processed_acks++;
     if (tx_window.has_sn(sn)) {
@@ -765,11 +776,8 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
       }
       auto ack_latency = std::chrono::duration_cast<std::chrono::milliseconds>(t_start - sdu_info.time_of_departure);
       metrics_low.metrics_add_ack_latency_ms(ack_latency.count());
-      // move the PDU's byte_buffer from tx_window into pdu_recycler (if possible) for deletion off the critical path.
-      if (!pdu_recycler.add_discarded_pdu(std::move(sdu_info.sdu))) {
-        // recycle bin is full and the PDU was deleted on the spot, which may slow down this worker. Warn later.
-        recycle_bin_full = true;
-      }
+      // move the PDU's byte_buffer into the shared recycler for deletion off the RT-critical path.
+      pdu_recycler.recycle(std::move(sdu_info.sdu));
       tx_window.remove_sn(sn); // remove the from tx_window
       st.tx_next_ack = (sn + 1) % mod;
     } else {
@@ -784,9 +792,6 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
     upper_dn.on_delivered_retransmitted_sdu(max_deliv_retx_pdcp_sn.value());
   }
   logger.log_debug("Processed status report ACKs. ack_sn={} tx_next_ack={}", status.ack_sn, st.tx_next_ack);
-  if (recycle_bin_full) {
-    logger.log_warning("Could not postpone recycling of PDU byte_buffers. Performance can be impaired.");
-  }
 
   // Clear ReTx queue and rewind retx_counter (once per SN unless not started to ReTx)
   while (!retx_queue.empty()) {
@@ -855,8 +860,8 @@ void rlc_tx_am_entity::handle_status_pdu(rlc_am_status_pdu status) noexcept OCUD
 
   update_mac_buffer_state(/* force_notify */ true);
 
-  // Trigger recycling of discarded PDUs in ue_executor
-  pdu_recycler.clear_by_executor(ue_executor);
+  // Dispatch deferred destruction of recycled PDUs to the background executor.
+  pdu_recycler.flush();
 }
 
 void rlc_tx_am_entity::on_status_report_changed()
@@ -927,14 +932,14 @@ bool rlc_tx_am_entity::handle_nack(rlc_am_status_nack nack)
     logger.log_warning("Invalid NACK with so_start > so_end. nack={}, sdu_length={}", nack, sdu_length);
     nack.so_start = 0;
     if (ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-      logger.log_error("Could not trigger protocol failure on invalid NACK");
+      logger.log_warning("Could not trigger protocol failure on invalid NACK");
     }
   }
   if (nack.so_start >= sdu_length) {
     logger.log_warning("Invalid NACK with so_start >= sdu_length. nack={} sdu_length={}.", nack, sdu_length);
     nack.so_start = 0;
     if (ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-      logger.log_error("Could not trigger protocol failure on invalid NACK");
+      logger.log_warning("Could not trigger protocol failure on invalid NACK");
     }
   }
   if (nack.so_end >= sdu_length) {
@@ -942,7 +947,7 @@ bool rlc_tx_am_entity::handle_nack(rlc_am_status_nack nack)
     nack.so_end = sdu_length - 1;
     upper_cn.on_protocol_failure(rb_id);
     if (ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-      logger.log_error("Could not trigger protocol failure on invalid NACK");
+      logger.log_warning("Could not trigger protocol failure on invalid NACK");
     }
   }
 
@@ -1003,7 +1008,7 @@ void rlc_tx_am_entity::handle_changed_buffer_state()
     logger.log_debug("Triggering buffer state update to lower layer");
     // Redirect handling of status to pcell_executor
     if (not pcell_executor.defer([this]() { update_mac_buffer_state(/* force_notify */ false); })) {
-      logger.log_error("Failed to enqueue buffer state update");
+      logger.log_warning("Failed to enqueue buffer state update");
       pending_buffer_state.clear(std::memory_order_seq_cst);
     }
   } else {
@@ -1287,7 +1292,7 @@ bool rlc_tx_am_entity::valid_nack(uint32_t ack_sn, const rlc_am_status_nack& nac
   if (tx_mod_base(nack.nack_sn) > tx_mod_base(st.tx_next)) {
     logger.log_error("Ignoring status report with nack_sn={} >= tx_next. {}", nack.nack_sn, st);
     if (ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-      logger.log_error("Could not trigger protocol failure on invalid NACK");
+      logger.log_warning("Could not trigger protocol failure on invalid NACK");
     }
     return false;
   }
@@ -1299,7 +1304,7 @@ bool rlc_tx_am_entity::valid_nack(uint32_t ack_sn, const rlc_am_status_nack& nac
                        nack.nack_range,
                        st);
       if (ue_executor.defer([this]() { upper_cn.on_protocol_failure(rb_id); })) {
-        logger.log_error("Could not trigger protocol failure on invalid NACK");
+        logger.log_warning("Could not trigger protocol failure on invalid NACK");
       }
       return false;
     }

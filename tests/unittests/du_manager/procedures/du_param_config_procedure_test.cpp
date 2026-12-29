@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,6 @@
 #include "ocudu/asn1/rrc_nr/sys_info.h"
 #include "ocudu/du/du_cell_config_helpers.h"
 #include "ocudu/du/du_high/du_manager/du_manager_factory.h"
-#include "ocudu/support/executors/task_worker.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -32,23 +32,10 @@ public:
     dependencies.mac.mac_cell.wait_stop.ready_ev.set();
 
     // Start DU manager.
-    du_mng->get_controller().start();
+    dependencies.start(*du_mng);
   }
-  ~du_manager_procedure_tester()
-  {
-    std::atomic<bool> done{false};
-    worker.push_task_blocking([this, &done]() {
-      du_mng->get_controller().stop();
-      done = true;
-    });
-    while (not done) {
-      dependencies.worker.run_pending_tasks();
-      std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-    worker.wait_pending_tasks();
-  }
+  ~du_manager_procedure_tester() { dependencies.stop(*du_mng); }
 
-  task_worker                 worker{"worker", 16};
   std::vector<du_cell_config> cell_cfgs;
   du_manager_test_bench       dependencies;
   std::unique_ptr<du_manager> du_mng;
@@ -295,7 +282,7 @@ public:
     // Decode the BCCH-DL-SCH message (which wraps SIB1).
     asn1::cbit_ref                  bref{sib1_buffer};
     asn1::rrc_nr::bcch_dl_sch_msg_s bcch_msg;
-    EXPECT_EQ(bcch_msg.unpack(bref), asn1::OCUDUASN_SUCCESS);
+    EXPECT_EQ(asn1::unpack(bcch_msg, bref), asn1::OCUDUASN_SUCCESS);
 
     // Extract the SIB1 from the message.
     EXPECT_EQ(bcch_msg.msg.type().value, asn1::rrc_nr::bcch_dl_sch_msg_type_c::types_opts::c1);
@@ -376,7 +363,7 @@ public:
     // Decode the BCCH-DL-SCH message containing the SI message.
     asn1::cbit_ref                  bref{si_msg_buffer};
     asn1::rrc_nr::bcch_dl_sch_msg_s bcch_msg;
-    EXPECT_EQ(bcch_msg.unpack(bref), asn1::OCUDUASN_SUCCESS);
+    EXPECT_EQ(asn1::unpack(bcch_msg, bref), asn1::OCUDUASN_SUCCESS);
 
     // Extract the SystemInformation message.
     EXPECT_EQ(bcch_msg.msg.type().value, asn1::rrc_nr::bcch_dl_sch_msg_type_c::types_opts::c1);
@@ -388,7 +375,8 @@ public:
     const auto& si_content = sys_info.crit_exts.sys_info();
 
     for (const auto& sib_entry : si_content.sib_type_and_info) {
-      if (sib_entry.type().value == asn1::rrc_nr::sys_info_ies_s::item_c_::types_opts::sib19_v1700) {
+      if (sib_entry.type().value ==
+          asn1::rrc_nr::sys_info_ies_s::sib_type_and_info_l_item_c_::types_opts::sib19_v1700) {
         const auto& sib19_asn1 = sib_entry.sib19_v1700();
 
         // Convert ASN.1 SIB19 to our sib19_info structure.

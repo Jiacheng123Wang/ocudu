@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -93,13 +94,16 @@ f1ap_gnb_cu_configuration_update_response gnb_cu_configuration_update_procedure:
 
   if (not transaction.valid()) {
     // Transaction could not be allocated.
-    logger.warning("\"{}\" cancelled. Cause: Failed to allocate transaction", name());
+    logger.warning("\"{}\" failed. Cause: Failed to allocate transaction", name());
     return response;
   }
 
   if (transaction.aborted()) {
-    // Timeout or cancellation case.
-    logger.warning("\"{}\" cancelled. Cause: Timeout reached", name());
+    if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
+      logger.warning("\"{}\" failed. Cause: Timeout reached", name());
+    } else {
+      logger.info("\"{}\" cancelled", name());
+    }
     return response;
   }
 
@@ -143,10 +147,20 @@ static void fill_asn1_gnb_cu_configuration_update(asn1::f1ap::gnb_cu_cfg_upd_s& 
         asn1_cell.ie_exts_present                     = true;
         asn1_cell.ie_exts.available_plmn_list_present = true;
 
-        for (const auto& plmn : cell.available_plmn_list) {
-          available_plmn_list_item_s asn1_plmn;
-          asn1_plmn.plmn_id = plmn.to_bytes();
-          asn1_cell.ie_exts.available_plmn_list.push_back(asn1_plmn);
+        // Available PLMN List holds up to maxnoofBPLMNs (6) PLMNs; PLMNs 7 to 12 go in the Extended Available PLMN
+        // List (TS 38.473 section 9.2.1.10, GNB-CU CONFIGURATION UPDATE).
+        static constexpr unsigned max_nof_available_plmns = 6;
+        for (unsigned i = 0, e = cell.available_plmn_list.size(); i != e; ++i) {
+          if (i < max_nof_available_plmns) {
+            available_plmn_list_item_s asn1_plmn;
+            asn1_plmn.plmn_id = cell.available_plmn_list[i].to_bytes();
+            asn1_cell.ie_exts.available_plmn_list.push_back(asn1_plmn);
+          } else {
+            extended_available_plmn_item_s asn1_plmn;
+            asn1_plmn.plmn_id                                      = cell.available_plmn_list[i].to_bytes();
+            asn1_cell.ie_exts.extended_available_plmn_list_present = true;
+            asn1_cell.ie_exts.extended_available_plmn_list.push_back(asn1_plmn);
+          }
         }
       }
 
@@ -205,8 +219,14 @@ static void fill_f1ap_gnb_cu_configuration_update_response(f1ap_gnb_cu_configura
   // Fill cells failed to be activated list.
   if (asn1_ack->cells_failed_to_be_activ_list_present) {
     for (const auto& asn1_cell_failed : asn1_ack->cells_failed_to_be_activ_list) {
+      auto cgi = cgi_from_asn1(asn1_cell_failed->cells_failed_to_be_activ_list_item().nr_cgi);
+      // Leave out a cell whose NR-CGI is invalid, e.g. with a PLMN that is not BCD.
+      if (not cgi.has_value()) {
+        continue;
+      }
+
       f1ap_cell_failed_to_activate cell_failed;
-      cell_failed.cgi   = cgi_from_asn1(asn1_cell_failed->cells_failed_to_be_activ_list_item().nr_cgi).value();
+      cell_failed.cgi   = cgi.value();
       cell_failed.cause = asn1_to_cause(asn1_cell_failed->cells_failed_to_be_activ_list_item().cause);
 
       response.cells_failed_to_be_activated_list.push_back(cell_failed);

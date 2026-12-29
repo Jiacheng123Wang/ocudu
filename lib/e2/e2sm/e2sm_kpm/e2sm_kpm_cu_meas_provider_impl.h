@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,7 +7,7 @@
 
 #include "e2sm_kpm_metric_defs.h"
 #include "e2sm_kpm_utils.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/e2sm/e2sm_kpm_ies.h"
 #include "ocudu/cu_cp/cu_cp_metrics_notifier.h"
 #include "ocudu/e2/e2_cu.h"
@@ -98,6 +99,7 @@ protected:
   metric_meas_getter_func_t get_rrc_reestab_succ_with_ue_context;
   metric_meas_getter_func_t get_rrc_conn_mean;
   metric_meas_getter_func_t get_rrc_conn_max;
+  metric_meas_getter_func_t get_mm_redirection_5gs_to_eps_fallback;
 
   ocudulog::basic_logger& logger;
 

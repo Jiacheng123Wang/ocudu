@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -16,8 +17,9 @@ namespace ocudu {
 /// Measurement Gap Repetition Period (MGRP) in msec, as per TS 38.331.
 enum class meas_gap_repetition_period : uint8_t { ms20 = 20, ms40 = 40, ms80 = 80, ms160 = 160 };
 
-/// Measurement Gap Length (MGL) in msec, as per TS 38.331.
-enum class meas_gap_length : uint8_t { ms1dot5, ms3, ms3dot5, ms4, ms5dot5, ms6 };
+/// Measurement Gap Length (MGL) in msec, as per TS 38.331. The values ms10 and ms20 are signalled with mgl-r16 and only
+/// apply to PRS measurements.
+enum class meas_gap_length : uint8_t { ms1dot5, ms3, ms3dot5, ms4, ms5dot5, ms6, ms10, ms20 };
 
 /// Configuration of a Measurement Gap as per TS 38.331, GapConfig.
 struct meas_gap_config {
@@ -38,7 +40,7 @@ struct meas_gap_config {
 /// Convert measurement gap length into a float in milliseconds.
 inline float meas_gap_length_to_msec(meas_gap_length len)
 {
-  static constexpr std::array<float, 6> vals{1.5, 3, 3.5, 4, 5.5, 6};
+  static constexpr std::array<float, 8> vals{1.5, 3, 3.5, 4, 5.5, 6, 10, 20};
   return vals[static_cast<unsigned>(len)];
 }
 
@@ -47,11 +49,12 @@ struct meas_gap_pattern {
   meas_gap_repetition_period mgrp;
 };
 
-static constexpr unsigned nof_meas_gap_patterns = 24;
+/// Number of gap patterns signalled in supportedGapPattern, Gap Pattern Ids 0 to 23.
+static constexpr unsigned nof_rel15_meas_gap_patterns = 24;
+static constexpr unsigned nof_meas_gap_patterns       = 26;
 
-/// Measurement gap pattern configurations as per TS 38.133, Table 9.1.2-1 - indexed by "Gap Pattern Id".
-/// The supportedGapPattern-r16 extension patterns 24 and 25 are ignored as those use MGL/MGRP values outside the
-/// current range of \ref meas_gap_length and \ref meas_gap_repetition_period enums.
+/// Measurement gap pattern configurations as per TS 38.133, Table 9.1.2-1 - indexed by "Gap Pattern Id". The patterns
+/// 24 and 25 only apply to PRS measurements.
 inline constexpr std::array<meas_gap_pattern, nof_meas_gap_patterns> meas_gap_pattern_list = {{
     {meas_gap_length::ms6, meas_gap_repetition_period::ms40},
     {meas_gap_length::ms6, meas_gap_repetition_period::ms80},
@@ -77,6 +80,8 @@ inline constexpr std::array<meas_gap_pattern, nof_meas_gap_patterns> meas_gap_pa
     {meas_gap_length::ms1dot5, meas_gap_repetition_period::ms40},
     {meas_gap_length::ms1dot5, meas_gap_repetition_period::ms80},
     {meas_gap_length::ms1dot5, meas_gap_repetition_period::ms160},
+    {meas_gap_length::ms10, meas_gap_repetition_period::ms80},
+    {meas_gap_length::ms20, meas_gap_repetition_period::ms160},
 }};
 
 /// \brief Set of measurement gap patterns supported by a UE, based on  \c supportedGapPattern UE capability
@@ -86,7 +91,7 @@ inline constexpr std::array<meas_gap_pattern, nof_meas_gap_patterns> meas_gap_pa
 class supported_meas_gap_patterns
 {
 public:
-  /// Bitset of gap pattern Ids (0..23), as per TS 38.133, Table 9.1.2-1.
+  /// Bitset of gap pattern Ids (0..25), as per TS 38.133, Table 9.1.2-1.
   using pattern_bitset = bounded_bitset<nof_meas_gap_patterns>;
 
   /// Creates a set with only the default always supported gap patterns 0 and 1 marked as supported.
@@ -95,7 +100,7 @@ public:
     // Add always supported gap pattern 0 and 1.
     supported.push_back(true);
     supported.push_back(true);
-    // Set remaining gap patterns 2..23 default to unsupported.
+    // Set remaining gap patterns 2..25 default to unsupported.
     supported.resize(nof_meas_gap_patterns);
   }
 
@@ -105,18 +110,34 @@ public:
   template <typename Asn1Bitstring>
   explicit supported_meas_gap_patterns(const Asn1Bitstring& supported_gap_pattern)
   {
-    ocudu_assert(supported_gap_pattern.length() == nof_meas_gap_patterns - 2,
+    ocudu_assert(supported_gap_pattern.length() == nof_rel15_meas_gap_patterns - 2,
                  "Unexpected supportedGapPattern size (got {} bits, expected {})",
                  supported_gap_pattern.length(),
-                 nof_meas_gap_patterns - 2);
+                 nof_rel15_meas_gap_patterns - 2);
     // Add always supported gap pattern 0 and 1.
     supported.push_back(true);
     supported.push_back(true);
-    // Set remaining gap patterns 2..23.
+    // Set gap patterns 2..23.
     supported.push_back(supported_gap_pattern.to_number(), supported_gap_pattern.length());
+    // Set gap patterns 24 and 25 default to unsupported.
+    supported.resize(nof_meas_gap_patterns);
   }
 
-  /// Returns a set where all gap patterns (0..23) are supported.
+  /// \brief Marks the gap patterns of the \c supportedGapPattern-r16 ASN.1 bitstring as supported, as per TS 38.306.
+  /// Leading / leftmost bit (bit 0) corresponds to the gap pattern 24, and the next bit to the gap pattern 25.
+  template <typename Asn1Bitstring>
+  void set_r16_patterns(const Asn1Bitstring& supported_gap_pattern_r16)
+  {
+    ocudu_assert(supported_gap_pattern_r16.length() == nof_meas_gap_patterns - nof_rel15_meas_gap_patterns,
+                 "Unexpected supportedGapPattern-r16 size (got {} bits, expected {})",
+                 supported_gap_pattern_r16.length(),
+                 nof_meas_gap_patterns - nof_rel15_meas_gap_patterns);
+    const uint64_t bits = supported_gap_pattern_r16.to_number();
+    supported.set(24, (bits & 0b10U) != 0);
+    supported.set(25, (bits & 0b01U) != 0);
+  }
+
+  /// Returns a set where all gap patterns (0..25) are supported.
   static supported_meas_gap_patterns all()
   {
     supported_meas_gap_patterns patterns;
@@ -124,10 +145,10 @@ public:
     return patterns;
   }
 
-  /// Marks the gap pattern with the given Gap Pattern Id (0..23) as supported.
+  /// Marks the gap pattern with the given Gap Pattern Id (0..25) as supported.
   void mark_supported(unsigned pattern_id) { supported.set(pattern_id); }
 
-  /// Returns true if the gap pattern with the given Gap Pattern Id (0..23) is supported.
+  /// Returns true if the gap pattern with the given Gap Pattern Id (0..25) is supported.
   bool is_supported(unsigned pattern_id) const { return supported.test(pattern_id); }
 
   /// Returns true if a gap pattern with the given (MGL, MGRP) is supported.
@@ -163,12 +184,13 @@ inline bool is_inside_meas_gap(const meas_gap_config& gap, slot_point sl)
   return slot_mod < length_slots;
 }
 
-/// \brief Determines whether an uplink transmission the gNB receives in \c ul_slot falls inside the UE measurement gap.
+/// \brief Determines whether an uplink transmission the UE sends in \c ul_slot falls inside its measurement gap.
 ///
 /// The gap is anchored to the UE downlink timing (see \ref is_inside_meas_gap), while its uplink runs T_TA ahead of it
 /// (TS 38.211, Section 4.3.1), so the position to test is <tt>ul_slot - T_TA</tt>. T_TA is negligible in a terrestrial
 /// cell but reaches tens of slots in an NTN one.
 ///
+/// \param ul_slot Slot in the UE uplink frame numbering, not the numbering the gNB receives the transmission in.
 /// \param ul_ta T_TA applied by the UE. Absent when not tracked, in which case the window is neither shifted nor
 /// guarded.
 inline bool

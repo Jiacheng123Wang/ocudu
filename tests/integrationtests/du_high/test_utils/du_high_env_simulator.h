@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,10 +11,13 @@
 #include "lib/gtpu/gtpu_teid_pool_impl.h"
 #include "tests/test_doubles/f1u/dummy_f1u_du_gateway.h"
 #include "tests/test_doubles/mac/dummy_mac_result_notifier.h"
+#include "tests/test_doubles/mac/dummy_phy_cell_operation_controller.h"
+#include "tests/test_doubles/mac/mac_test_messages.h"
 #include "ocudu/adt/unique_function.h"
 #include "ocudu/du/du_high/du_high.h"
 #include "ocudu/du/du_high/du_high_configuration.h"
 #include "ocudu/f1ap/f1ap_ue_id_types.h"
+#include "ocudu/mac/mac_cell_control_information_handler.h"
 #include "ocudu/ran/slot_point_extended.h"
 #include "ocudu/ran/srs/srs_properties.h"
 #include "ocudu/scheduler/config/cell_config_builder_params.h"
@@ -53,6 +57,12 @@ public:
                                  bool                         active_cells_on_start = true);
   virtual ~du_high_env_simulator();
 
+  /// Starts the DU-high and blocks until the start completes.
+  void start_du();
+
+  /// Stops the DU-high and blocks until the stop completes.
+  void stop_du();
+
   bool add_ue(rnti_t rnti, du_cell_index_t cell_index = to_du_cell_index(0));
 
   /// Run the RRC setup procedure for the given RNTI from the moment the CU-CP sends an RRC Setup (via DL RRC Message
@@ -72,6 +82,15 @@ public:
 
   bool run_ue_context_setup(rnti_t rnti);
 
+  /// \brief Run the UE Context Modification procedure that reports the UE capabilities to the DU.
+  ///
+  /// The CU-CP runs the UE capability enquiry after the UE Context Setup, so the capabilities of a UE that attaches
+  /// reach the DU in this procedure.
+  ///
+  /// \param[in] rnti            Identifier of the UE.
+  /// \param[in] ue_capabilities Capabilities that the CU reports for the UE.
+  bool run_ue_context_modification(rnti_t rnti, const byte_buffer& ue_capabilities);
+
   bool run_ue_context_release(rnti_t rnti, srb_id_t srb_id = srb_id_t::srb1);
 
   void run_slot();
@@ -79,6 +98,12 @@ public:
   bool run_until(unique_function<bool()> condition, std::optional<unsigned> max_slot_count = std::nullopt);
 
   virtual void handle_slot_results(du_cell_index_t cell_index);
+
+  /// \brief Builds the UCI that the simulated UEs report on the given PUSCH grants.
+  ///
+  /// By default every HARQ-ACK is an ACK and every CSI bit is set. Override it to report a specific CSI payload.
+  virtual std::optional<mac_uci_indication_message> create_pusch_uci_indication(slot_point                sl_rx,
+                                                                                span<const ul_sched_info> puschs);
 
   /// Schedule asynchronous task to be executed in the simulator context.
   void schedule_task(async_task<void> task);
@@ -127,14 +152,23 @@ public:
   cu_up_simulator     cu_up_sim;
   dummy_du_metrics_notifier du_metrics;
 
-  du_high_configuration    du_high_cfg;
-  du_high_dependencies     du_hi_dependencies;
-  std::unique_ptr<du_high> du_hi;
-  phy_test_dummy           phy;
-  null_mac_pcap            mac_pcap;
-  null_rlc_pcap            rlc_pcap;
+  du_high_configuration du_high_cfg;
+  /// One PHY cell operation controller per cell, declared before the dependencies that point at them.
+  std::vector<dummy_phy_cell_operation_controller> phy_cell_op_ctrls;
+  du_high_dependencies                             du_hi_dependencies;
+  std::unique_ptr<du_high>                         du_hi;
+  phy_test_dummy                                   phy;
+  null_mac_pcap                                    mac_pcap;
+  null_rlc_pcap                                    rlc_pcap;
 
   slot_point_extended next_slot;
+
+  /// Angle of Arrival reported in the SRS indications of positioning SRS.
+  test_helpers::srs_positioning_aoa srs_pos_aoa;
+
+  /// Optional hook applied to each auto-generated PUSCH CRC before it is forwarded to the DU-high. By default, all
+  /// CRCs are OK and carry no SINR.
+  unique_function<void(mac_crc_pdu&)> crc_modifier;
 
   ocudulog::basic_logger& test_logger = ocudulog::fetch_basic_logger("TEST");
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,7 +25,7 @@ static bool is_packable(const f1ap_message& msg)
 {
   byte_buffer   temp_pdu;
   asn1::bit_ref bref{temp_pdu};
-  return msg.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS;
+  return asn1::pack(bref, msg.pdu) == asn1::OCUDUASN_SUCCESS;
 }
 
 bool test_helpers::is_f1_setup_request_valid(const f1ap_message& msg)
@@ -228,9 +229,10 @@ bool ocudu::test_helpers::is_valid_ue_context_setup_request(const f1ap_message& 
   return true;
 }
 
-bool ocudu::test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(const f1ap_message& msg)
+bool ocudu::test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(const f1ap_message& msg,
+                                                                                 bool cell_group_config_present)
 {
-  TRUE_OR_RETURN(is_valid_ue_context_setup_request(msg));
+  TRUE_OR_RETURN(is_valid_ue_context_setup_request(msg, cell_group_config_present));
   TRUE_OR_RETURN(
       msg.pdu.init_msg().value.ue_context_setup_request()->cu_to_du_rrc_info.ue_cap_rat_container_list.size() > 0);
   return true;
@@ -439,6 +441,24 @@ bool test_helpers::is_valid_f1ap_positioning_measurement_response(const f1ap_mes
   TRUE_OR_RETURN(msg.pdu.type().value == f1ap_pdu_c::types_opts::successful_outcome);
   TRUE_OR_RETURN(msg.pdu.successful_outcome().value.type().value ==
                  f1ap_elem_procs_o::successful_outcome_c::types_opts::positioning_meas_resp);
+  TRUE_OR_RETURN(is_packable(msg));
+  return true;
+}
+
+bool test_helpers::is_valid_f1ap_e_cid_measurement_initiation_response(const f1ap_message& msg)
+{
+  TRUE_OR_RETURN(msg.pdu.type().value == f1ap_pdu_c::types_opts::successful_outcome);
+  TRUE_OR_RETURN(msg.pdu.successful_outcome().value.type().value ==
+                 f1ap_elem_procs_o::successful_outcome_c::types_opts::e_c_id_meas_initiation_resp);
+  TRUE_OR_RETURN(is_packable(msg));
+  return true;
+}
+
+bool test_helpers::is_valid_f1ap_e_cid_measurement_initiation_failure(const f1ap_message& msg)
+{
+  TRUE_OR_RETURN(msg.pdu.type().value == f1ap_pdu_c::types_opts::unsuccessful_outcome);
+  TRUE_OR_RETURN(msg.pdu.unsuccessful_outcome().value.type().value ==
+                 f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::e_c_id_meas_initiation_fail);
   TRUE_OR_RETURN(is_packable(msg));
   return true;
 }

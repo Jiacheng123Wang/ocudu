@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,7 +8,6 @@
 #include "dft_processor_vdsp.h"
 #endif
 #include "dft_processor_generic_impl.h"
-#include "ocudu/support/cpu_features.h"
 #include "ocudu/support/error_handling.h"
 
 #ifdef HAVE_FFTW
@@ -22,9 +22,9 @@
 #include "metal/dft_processor_metal.h"
 #endif // OCUDU_METAL_DFT
 
-#ifdef __x86_64__
-#include "dft_processor_ci16_avx2.h"
-#endif // __x86_64__
+#ifdef HAVE_HWY
+#include "dft_hwy/dft_processor_hwy_impl.h"
+#endif // HAVE_HWY
 
 // Check if any Clang sanitizer is enabled.
 #ifdef __has_feature
@@ -57,16 +57,22 @@ public:
   }
 };
 
-#ifdef __x86_64__
-class dft_processor_ci16_factory_avx2 : public dft_processor_ci16_factory
+#ifdef HAVE_HWY
+class dft_processor_factory_hwy : public dft_processor_factory
 {
 public:
-  std::unique_ptr<dft_processor_ci16> create(const dft_processor_ci16::configuration& config) override
+  explicit dft_processor_factory_hwy(int64_t target_) : target(target_) {}
+
+  std::unique_ptr<dft_processor> create(const dft_processor::configuration& config) override
   {
-    return create_dft_processor_ci16_avx2(config.size, config.dir);
+    return create_dft_processor_hwy(config, target);
   }
+
+private:
+  /// Highway target of the processors.
+  int64_t target;
 };
-#endif // __x86_64__
+#endif // HAVE_HWY
 
 #ifdef HAVE_FFTW
 class dft_processor_factory_fftw : public dft_processor_factory
@@ -203,12 +209,7 @@ bool vdsp_backend_requested()
 
 std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory()
 {
-  if (vdsp_backend_requested()) {
-    if (std::shared_ptr<dft_processor_factory> vdsp_factory = create_dft_processor_factory_vdsp()) {
-      return vdsp_factory;
-    }
-  }
-  return create_dft_processor_factory_cpu();
+  return create_dft_processor_factory("auto");
 }
 
 const char* ocudu::create_dft_processor_factory_backend_name()
@@ -216,7 +217,9 @@ const char* ocudu::create_dft_processor_factory_backend_name()
   if (vdsp_backend_requested() && (create_dft_processor_factory_vdsp() != nullptr)) {
     return "vdsp";
   }
-  // Same order as create_dft_processor_factory_cpu().
+  if (create_dft_processor_factory_hwy() != nullptr) {
+    return "hwy";
+  }
   if (create_dft_processor_factory_fftw() != nullptr) {
     return "fftw";
   }
@@ -286,15 +289,26 @@ std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory_metal
 #endif // OCUDU_METAL_DFT
 }
 
-std::shared_ptr<dft_processor_ci16_factory> ocudu::create_dft_processor_ci16_factory_avx2()
+std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory_hwy(const std::string& arch)
 {
-#ifdef __x86_64__
-  if (cpu_supports_feature(cpu_feature::avx2)) {
-    return std::make_shared<dft_processor_ci16_factory_avx2>();
+#ifdef HAVE_HWY
+  int64_t target = resolve_dft_processor_hwy_target(arch);
+  if (target == 0) {
+    return nullptr;
   }
-#endif // __x86_64__
-
+  return std::make_shared<dft_processor_factory_hwy>(target);
+#else  // HAVE_HWY
   return nullptr;
+#endif // HAVE_HWY
+}
+
+std::string ocudu::get_dft_processor_hwy_architectures()
+{
+#ifdef HAVE_HWY
+  return list_dft_processor_hwy_architectures();
+#else  // HAVE_HWY
+  return "";
+#endif // HAVE_HWY
 }
 
 std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory_fftw()
@@ -304,4 +318,60 @@ std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory_fftw(
 #else
   return create_dft_processor_factory_fftw_fast();
 #endif
+}
+
+std::shared_ptr<dft_processor_factory> ocudu::create_dft_processor_factory(const std::string& type)
+{
+  if (type == "hwy") {
+    return create_dft_processor_factory_hwy();
+  }
+  if (type.rfind("hwy:", 0) == 0) {
+    // The architecture follows the colon.
+    return create_dft_processor_factory_hwy(type.substr(4));
+  }
+  if (type == "fftw") {
+    return create_dft_processor_factory_fftw();
+  }
+  if (type == "fftw_fast") {
+    return create_dft_processor_factory_fftw_fast();
+  }
+  if (type == "fftw_slow") {
+    return create_dft_processor_factory_fftw_slow();
+  }
+  if (type == "fftz") {
+    return create_dft_processor_factory_fftz();
+  }
+  if (type == "generic") {
+    return create_dft_processor_factory_generic();
+  }
+  if (type == "cpu") {
+    return create_dft_processor_factory_cpu();
+  }
+  if (type == "vdsp") {
+    return create_dft_processor_factory_vdsp();
+  }
+  if ((type == "metal") || (type == "gpu")) {
+    return create_dft_processor_factory_metal();
+  }
+  if (type != "auto") {
+    return nullptr;
+  }
+
+  if (vdsp_backend_requested()) {
+    if (std::shared_ptr<dft_processor_factory> vdsp_factory = create_dft_processor_factory_vdsp()) {
+      return vdsp_factory;
+    }
+  }
+
+  std::shared_ptr<dft_processor_factory> dft_proc_factory = create_dft_processor_factory_hwy();
+  if (!dft_proc_factory) {
+    dft_proc_factory = create_dft_processor_factory_fftw();
+  }
+  if (!dft_proc_factory) {
+    dft_proc_factory = create_dft_processor_factory_fftz();
+  }
+  if (!dft_proc_factory) {
+    dft_proc_factory = create_dft_processor_factory_generic();
+  }
+  return dft_proc_factory;
 }

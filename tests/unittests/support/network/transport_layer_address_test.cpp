@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "tests/test_doubles/utils/test_rng.h"
@@ -104,6 +105,11 @@ TEST(transport_layer_address_test, ipv4_is_always_different_from_ipv6)
   auto        addr1    = transport_layer_address::create_from_string(ipv4_str);
   auto        addr2    = transport_layer_address::create_from_string(ipv6_str);
   ASSERT_NE(addr1, addr2);
+}
+
+TEST(transport_layer_address_test, unresolvable_hostname_returns_error)
+{
+  ASSERT_FALSE(transport_layer_address::try_create_from_string("amf.invalid").has_value());
 }
 
 TEST(transport_layer_address_test, ipv6_bytes_with_compressed_address)

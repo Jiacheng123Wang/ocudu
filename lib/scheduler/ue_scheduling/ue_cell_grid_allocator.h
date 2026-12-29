@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,6 +27,8 @@ struct ue_newtx_dl_grant_request {
   units::bytes pending_bytes;
   /// Whether interleaving VRB-to-PRB mapping is enabled.
   bool interleaving_enabled;
+  /// Restrictions the transport block carries, as selected for the pending bytes.
+  dl_transport_block_restrictions restrictions;
 };
 
 /// Request for a reTx DL grant allocation.
@@ -54,6 +57,8 @@ struct ue_newtx_ul_grant_request {
   units::bytes pending_bytes;
   /// Symbols that can be used for PUSCH allocation.
   ofdm_symbol_range allowed_symbols;
+  /// Restrictions the grant satisfies, as selected for the pending bytes.
+  ul_grant_restrictions restrictions;
 };
 
 /// Request for a reTx UL grant allocation.
@@ -148,7 +153,7 @@ public:
   /// Result of a successful reTx DL grant allocation.
   struct dl_retx_grant_result {
     /// Allocated VRBs for the (direct) reTx grant.
-    vrb_interval vrbs;
+    vrb_alloc vrbs;
     /// Slots of any PDSCH repetition occasions actually committed to the resource grid (see \ref
     /// dl_repetition_occasion_list).
     dl_repetition_occasion_list repetition_slots;
@@ -166,6 +171,14 @@ public:
     ul_repetition_occasion_list repetition_slots;
   };
 
+  /// DM-RS ports of a PDSCH or PUSCH, with its number of DM-RS CDM groups without data.
+  struct dmrs_port_selection {
+    /// DM-RS ports, one per layer.
+    dmrs_port_mask ports;
+    /// Number of DM-RS CDM groups without data.
+    unsigned nof_cdm_groups_without_data;
+  };
+
   /// \brief Interface for a DL grant, which allows deferred setting of PDSCH parameters.
   class dl_newtx_grant_builder
   {
@@ -176,15 +189,34 @@ public:
 
     /// \brief Sets the final VRBs for the PDSCH allocation. Returns the slots of any PDSCH repetition occasions that
     /// were actually committed to the resource grid (see \ref dl_repetition_occasion_list).
-    dl_repetition_occasion_list set_pdsch_params(vrb_interval                                 alloc_vrbs,
-                                                 const std::pair<crb_interval, crb_interval>& alloc_crbs,
-                                                 bool                                         enable_interleaving);
+    ///
+    /// \param alloc_vrbs          VRBs of the PDSCH.
+    /// \param enable_interleaving Set to \c true if the VRB-to-PRB mapping is interleaved.
+    /// \param dmrs                DM-RS ports of the PDSCH, which replace the default single-user DM-RS ports of the
+    ///                            grant. The number of layers of the PDSCH is the number of DM-RS ports. The
+    ///                            recommended MCS of the grant is not recomputed.
+    /// \remark An assertion is triggered if DCI f1_1 cannot signal the DM-RS ports.
+    dl_repetition_occasion_list set_pdsch_params(const vrb_alloc&                          alloc_vrbs,
+                                                 bool                                      enable_interleaving,
+                                                 const std::optional<dmrs_port_selection>& dmrs = std::nullopt);
 
-    /// For a given max number of RBs and a bitmap of used VRBs, returns the recommended parameters for the PDSCH grant.
-    vrb_interval recommended_vrbs(const vrb_bitmap& used_vrbs, unsigned max_nof_rbs = MAX_NOF_PRBS) const
+    /// \brief Returns the recommended VRBs of the PDSCH grant, of resource allocation type 0 or 1.
+    ///
+    /// \param[in] max_nof_rbs Maximum number of VRBs of the grant.
+    /// \param[in] nof_rbs_remaining Hard limit on the VRBs of a type 0 grant, which may exceed \c max_nof_rbs to fit
+    /// whole RBGs.
+    vrb_alloc recommended_vrbs(const vrb_bitmap& used_vrbs,
+                               unsigned          max_nof_rbs,
+                               unsigned          nof_rbs_remaining,
+                               bool              interleaving_enabled) const
     {
       const dl_grant_info& grant = grant_info();
-      return compute_newtx_dl_vrbs(grant.cfg, used_vrbs, max_nof_rbs);
+      return compute_newtx_dl_vrbs(grant.cfg,
+                                   grant.user->get_cc().cfg().search_space(grant.cfg.ss_id),
+                                   used_vrbs,
+                                   interleaving_enabled,
+                                   max_nof_rbs,
+                                   nof_rbs_remaining);
     }
 
     /// Getters for grant immutable parameters.
@@ -216,7 +248,14 @@ public:
 
     /// \brief Sets the final VRBs for the PUSCH allocation. Returns the slots of any PUSCH repetition occasions that
     /// were committed to the resource grid (see \ref ul_repetition_occasion_list).
-    ul_repetition_occasion_list set_pusch_params(const vrb_interval& alloc_vrbs);
+    ///
+    /// \param alloc_vrbs VRBs of the PUSCH.
+    /// \param dmrs       DM-RS ports of the PUSCH, which replace the default single-user DM-RS ports of the grant. The
+    ///                   number of layers of the PUSCH is the number of DM-RS ports. The recommended MCS of the grant
+    ///                   is not recomputed.
+    /// \remark An assertion is triggered if DCI f0_1 cannot signal the DM-RS ports.
+    ul_repetition_occasion_list set_pusch_params(const vrb_interval&                       alloc_vrbs,
+                                                 const std::optional<dmrs_port_selection>& dmrs = std::nullopt);
 
     /// For a given max number of RBs and a bitmap of used VRBs, returns the recommended parameters for the PUSCH grant.
     vrb_interval recommended_vrbs(const vrb_bitmap& used_vrbs, unsigned max_nof_rbs = MAX_NOF_PRBS) const
@@ -323,20 +362,17 @@ private:
 
   // Set final PDSCH parameters and allocate remaining DL grant resources. Returns the slots of any PDSCH repetition
   // occasions actually committed to the resource grid.
-  dl_repetition_occasion_list set_pdsch_params(dl_grant_info&                        grant,
-                                               vrb_interval                          vrbs,
-                                               std::pair<crb_interval, crb_interval> crbs,
-                                               bool                                  enable_interleaving) const;
+  dl_repetition_occasion_list
+  set_pdsch_params(dl_grant_info& grant, const vrb_alloc& vrbs, bool enable_interleaving) const;
 
   // Set final PUSCH parameters and allocate remaining UL grant resources. Returns the committed occasion slots.
   ul_repetition_occasion_list set_pusch_params(ul_grant_info& grant, const vrb_interval& vrbs) const;
 
-  std::optional<sch_mcs_tbs> calculate_dl_mcs_tbs(const cell_slot_resource_allocator&          pdsch_alloc,
-                                                  const search_space_info&                     ss_info,
-                                                  uint8_t                                      pdsch_td_res_index,
-                                                  const std::pair<crb_interval, crb_interval>& crbs,
-                                                  sch_mcs_index                                mcs,
-                                                  unsigned                                     nof_layers) const;
+  std::optional<sch_mcs_tbs> calculate_dl_mcs_tbs(const cell_slot_resource_allocator& pdsch_alloc,
+                                                  const search_space_info&            ss_info,
+                                                  const pdsch_config_params&          pdsch_cfg,
+                                                  const prb_bitmap&                   prbs,
+                                                  sch_mcs_index                       mcs) const;
 
   expected<pdcch_dl_information*, alloc_status> alloc_dl_pdcch(const ue_cell&           ue_cc,
                                                                const search_space_info& ss_info) const;
@@ -345,9 +381,6 @@ private:
                                           const search_space_info& ss_info,
                                           uint8_t                  pdsch_td_res_index,
                                           unsigned                 last_occasion_offset = 0) const;
-
-  // Save the PUCCH power control results for the given slot.
-  void post_process_pucch_pw_ctrl_results(slot_point slot) const;
 
   const scheduler_ue_expert_config& expert_cfg;
   ue_repository&                    ues;

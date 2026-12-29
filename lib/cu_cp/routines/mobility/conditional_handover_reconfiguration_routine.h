@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -90,9 +91,9 @@ private:
   f1ap_ue_context_modification_request ue_context_mod_request;
 
   // (sub-)routine results
-  f1ap_ue_context_modification_response gap_response;
-  f1ap_ue_context_modification_response ue_context_mod_response;
-  bool                                  reconfig_result = false;
+  f1ap_ue_context_modification_response    gap_response;
+  f1ap_ue_context_modification_response    ue_context_mod_response;
+  error_type<protocol_transaction_failure> reconfig_result;
 };
 
 } // namespace ocudu::ocucp

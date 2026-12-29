@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -123,6 +124,12 @@ public:
   {
     ocudu_assert(f1ap_handler != nullptr, "F1AP NRPPA handler must not be nullptr");
     return f1ap_handler->handle_e_cid_measurement_request(request);
+  }
+
+  void on_e_cid_measurement_termination_command(const e_cid_measurement_termination_command_t& command) override
+  {
+    ocudu_assert(f1ap_handler != nullptr, "F1AP NRPPA handler must not be nullptr");
+    f1ap_handler->handle_e_cid_measurement_termination_command(command);
   }
 
 private:

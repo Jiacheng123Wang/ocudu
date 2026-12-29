@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 include:
@@ -121,13 +122,19 @@ include:
     INPUT_PATH: .
   script:
     - cd $CPP_SRC_DIR
-    - python3 -u $CI_PROJECT_DIR/.gitlab/ci/static/check_dependencies.py --repo $CI_PROJECT_DIR
+    - python3 -u $CI_PROJECT_DIR/.gitlab/ci/static/check_dependencies/check_dependencies.py --repo $CI_PROJECT_DIR
 
 .high-resolution-clock:
   extends: .static
   script:
     - cd $CPP_SRC_DIR
     - $CI_PROJECT_DIR/.gitlab/ci/static/high-resolution-clock-check.sh
+
+.cuda-last-error:
+  extends: .static
+  script:
+    - cd $CPP_SRC_DIR
+    - $CI_PROJECT_DIR/.gitlab/ci/static/cuda-last-error-check.sh
 
 .dco:
   extends: .static
@@ -174,3 +181,29 @@ dco:
   extends: .dco
   rules:
     - if: $ON_MR_FORK
+
+codeowners-fast-track:
+  extends: .static
+  stage: ci
+  variables:
+    FAST_TRACK_GROUP: "@ocudu/teams/fast-track"
+  rules:
+    - if: $ON_MR && $CI_PROJECT_ROOT_NAMESPACE == "ocudu"
+      changes:
+        paths:
+          - .gitlab/CODEOWNERS
+  script:
+    - |
+      codeowners=.gitlab/CODEOWNERS
+      if [ ! -e "${codeowners}" ]; then
+        echo "No ${codeowners}, nothing to check."
+        exit 0
+      fi
+      # Any line naming owners (section header or path) must include the group.
+      missing=$(grep -nE '^[[:space:]]*[^#[:space:]].*@' "${codeowners}" |
+        grep -vE "[[:space:]]${FAST_TRACK_GROUP}([[:space:]]|$)" || true)
+      if [ -n "${missing}" ]; then
+        echo "${missing}"
+        printf '\033[31mERROR: %s\033[0m\n' "Every ${codeowners} line naming owners must list ${FAST_TRACK_GROUP}"
+        exit 1
+      fi

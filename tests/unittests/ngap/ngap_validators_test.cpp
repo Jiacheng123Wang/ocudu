@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -141,7 +142,7 @@ public:
 
     asn1::ngap::pdu_session_res_setup_request_transfer_s asn1_transfer;
     asn1::cbit_ref                                       bref(asn1_item.pdu_session_res_setup_request_transfer);
-    if (asn1_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(asn1_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       return false;
     }
 
@@ -271,7 +272,7 @@ public:
 
     asn1::ngap::pdu_session_res_modify_request_transfer_s asn1_transfer;
     asn1::cbit_ref                                        bref(asn1_item.pdu_session_res_modify_request_transfer);
-    if (asn1_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(asn1_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       return false;
     }
 
@@ -297,7 +298,7 @@ public:
 
     asn1::ngap::pdu_session_res_modify_request_transfer_s asn1_transfer;
     asn1::cbit_ref                                        bref(asn1_item.pdu_session_res_modify_request_transfer);
-    if (asn1_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(asn1_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       return false;
     }
 
@@ -464,8 +465,8 @@ TEST_F(ngap_validator_test,
   ASSERT_EQ(verification_outcome.response.pdu_session_res_failed_to_setup_items.size(), 1U);
 }
 
-// Test handling of an unsupported PDU session type.
-TEST_F(ngap_validator_test, when_pdu_session_type_is_ipv4v6_then_pdu_session_setup_fails)
+// Test handling of a dual-stack PDU session type.
+TEST_F(ngap_validator_test, when_pdu_session_type_is_ipv4v6_then_pdu_session_setup_succeeds)
 {
   pdu_session_id_t psi       = uint_to_pdu_session_id(1);
   cu_cp_ue_index_t ue_index  = uint_to_ue_index(0);
@@ -484,8 +485,9 @@ TEST_F(ngap_validator_test, when_pdu_session_type_is_ipv4v6_then_pdu_session_set
   // Verify PDU session resource setup request.
   auto verification_outcome = verify_pdu_session_resource_setup_request(request, asn1_request, ue_logger);
 
-  ASSERT_TRUE(verification_outcome.request.pdu_session_res_setup_items.empty());
-  ASSERT_EQ(verification_outcome.response.pdu_session_res_failed_to_setup_items.size(), 1U);
+  ASSERT_EQ(verification_outcome.request.pdu_session_res_setup_items.size(), 1U);
+  ASSERT_EQ(verification_outcome.response.pdu_session_res_setup_response_items.size(), 0U);
+  ASSERT_EQ(verification_outcome.response.pdu_session_res_failed_to_setup_items.size(), 0U);
 }
 
 // Test that the UE Aggregate Maximum Bit Rate doesn't substitute the PDU Session Aggregate Maximum Bit Rate.

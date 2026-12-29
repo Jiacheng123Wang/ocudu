@@ -1,10 +1,17 @@
 #!/bin/bash
 
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
 set -eo pipefail
+
+runtime_paths_helper="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/dependency_runtime_paths.sh"
+if [[ -f "$runtime_paths_helper" ]]; then
+    # shellcheck source=dependency_runtime_paths.sh
+    source "$runtime_paths_helper"
+fi
 
 # Print help and syntax
 print_help() {
@@ -184,6 +191,10 @@ if [[ "$ARCH" == "aarch64" ]]; then
     if ARMPL_DIR=$(ls -d /opt/arm/armpl_* 2>/dev/null); then
         export ARMPL_DIR
     fi
+fi
+
+if [[ -f "$runtime_paths_helper" ]]; then
+    setup_dependency_runtime_paths "$ROHC_DIR" "${UHD_DIR:-}" "${DPDK_DIR:-}" "${ARMPL_DIR:-}"
 fi
 
 # Setup cache dir

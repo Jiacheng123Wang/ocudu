@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_transmitter_factories.h"
@@ -107,7 +108,8 @@ create_data_flow_uplane_data(const transmitter_config&              tx_config,
 
   std::array<std::unique_ptr<iq_compressor>, NOF_COMPRESSION_TYPES_SUPPORTED> compressors;
   for (unsigned i = 0; i != NOF_COMPRESSION_TYPES_SUPPORTED; ++i) {
-    compressors[i] = create_iq_compressor(static_cast<compression_type>(i), logger, tx_config.iq_scaling);
+    compressors[i] =
+        create_iq_compressor(static_cast<compression_type>(i), logger, tx_config.iq_scaling, tx_config.dl_fs_offset);
   }
   dependencies.compressor_sel = create_iq_compressor_selector(std::move(compressors));
 

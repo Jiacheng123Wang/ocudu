@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,9 +20,13 @@ public:
   {
     return {};
   }
-  void
-  start_subscription(const asn1::e2ap::ric_request_id_s&, uint16_t, e2_event_manager&, e2_message_notifier&) override
+  bool start_subscription(const asn1::e2ap::ric_request_id_s&,
+                          uint16_t,
+                          e2_event_manager&,
+                          e2_message_notifier&,
+                          timer_factory) override
   {
+    return true;
   }
   void stop_subscription(const asn1::e2ap::ric_request_id_s&,
                          e2_event_manager&,

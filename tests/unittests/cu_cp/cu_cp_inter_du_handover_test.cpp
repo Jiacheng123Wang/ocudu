@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "cu_cp_test_environment.h"
+#include "test_helpers.h"
 #include "tests/ocudu_test_requirements.h"
 #include "tests/test_doubles/e1ap/e1ap_cu_cp_test_messages.h"
 #include "tests/test_doubles/e1ap/e1ap_test_message_validators.h"
@@ -10,6 +12,7 @@
 #include "tests/test_doubles/f1ap/f1ap_test_messages.h"
 #include "tests/test_doubles/ngap/ngap_test_message_validators.h"
 #include "tests/test_doubles/rrc/rrc_test_message_validators.h"
+#include "tests/test_doubles/rrc/rrc_test_messages.h"
 #include "tests/test_doubles/utils/test_rng.h"
 #include "tests/unittests/ngap/ngap_test_messages.h"
 #include "ocudu/adt/format.h"
@@ -18,11 +21,14 @@
 #include "ocudu/asn1/f1ap/f1ap_pdu_contents.h"
 #include "ocudu/asn1/f1ap/f1ap_pdu_contents_ue.h"
 #include "ocudu/asn1/ngap/ngap_pdu_contents.h"
+#include "ocudu/asn1/rrc_nr/dl_dcch_msg.h"
+#include "ocudu/asn1/rrc_nr/dl_dcch_msg_ies.h"
 #include "ocudu/cu_cp/cu_cp_cell_command_handler.h"
 #include "ocudu/e1ap/common/e1ap_types.h"
 #include "ocudu/f1ap/f1ap_message.h"
 #include "ocudu/f1ap/f1ap_ue_id_types.h"
 #include "ocudu/ngap/ngap_message.h"
+#include "ocudu/security/security.h"
 #include <gtest/gtest.h>
 
 using namespace ocudu;
@@ -32,7 +38,8 @@ class cu_cp_inter_du_handover_test : public cu_cp_test_environment, public ::tes
 {
 public:
   explicit cu_cp_inter_du_handover_test(
-      const std::optional<location_report_request>& location_reporting_request = std::nullopt) :
+      const std::optional<location_report_request>& location_reporting_request = std::nullopt,
+      bool                                          setup_pdu_session          = true) :
     cu_cp_test_environment(cu_cp_test_env_params{})
   {
     OCUDU_TEST_REQUIREMENTS("MVP-FUNC-MOB-1-c");
@@ -59,6 +66,16 @@ public:
     EXPECT_TRUE(this->run_e1_setup(cu_up_idx));
 
     // Connect UE 0x4601.
+    if (not setup_pdu_session) {
+      // Register the UE without setting up a PDU session, so that it has no CU-UP.
+      EXPECT_TRUE(connect_new_ue(source_du_idx, du_ue_id, crnti));
+      EXPECT_TRUE(authenticate_ue(source_du_idx, du_ue_id, amf_ue_id));
+      EXPECT_TRUE(setup_ue_security_and_ue_capabilities(source_du_idx, du_ue_id));
+      EXPECT_TRUE(finish_ue_registration(source_du_idx, cu_up_idx, du_ue_id));
+      ue_ctx = this->find_ue_context(source_du_idx, du_ue_id);
+      EXPECT_NE(ue_ctx, nullptr);
+      return;
+    }
     EXPECT_TRUE(
         cu_cp_test_environment::attach_ue(source_du_idx,
                                           cu_up_idx,
@@ -79,22 +96,32 @@ public:
     EXPECT_NE(ue_ctx, nullptr);
   }
 
-  [[nodiscard]] bool send_rrc_measurement_report_and_await_ue_context_setup_request()
+  void send_rrc_measurement_report()
   {
     report_fatal_error_if_not(not this->get_du(source_du_idx).try_pop_dl_pdu(source_f1ap_pdu),
                               "there are still F1AP DL messages to pop from source DU");
 
-    // Inject UL RRC Message (containing RRC Measurement Report) and wait for UE Context Setup Request.
+    // Inject UL RRC Message (containing RRC Measurement Report).
     get_du(source_du_idx)
         .push_ul_pdu(test_helpers::generate_ul_rrc_message_transfer(
             ue_ctx->du_ue_id.value(),
             ue_ctx->cu_ue_id.value(),
             srb_id_t::srb1,
             make_byte_buffer("000800410004015f741fe0804bf183fcaa6e9699").value()));
+  }
+
+  [[nodiscard]] bool send_rrc_measurement_report_and_await_ue_context_setup_request()
+  {
+    // Inject UL RRC Message (containing RRC Measurement Report) and wait for UE Context Setup Request.
+    send_rrc_measurement_report();
+    report_fatal_error_if_not(await_gnb_du_cfg_query_and_send_ue_context_modification_response(source_du_idx),
+                              "Failed to answer the gNB-DU Configuration Query");
     report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu),
                               "Failed to receive UE Context Setup Request");
-    report_fatal_error_if_not(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu),
-                              "Invalid UE Context Setup Request");
+    report_fatal_error_if_not(
+        test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, true),
+        "Invalid UE Context Setup Request");
+    store_target_cu_ue_id();
 
     report_fatal_error_if_not(target_f1ap_pdu.pdu.init_msg().value.ue_context_setup_request()->serving_cell_mo_present,
                               "ServingCellMO not present in UE Context Setup Request");
@@ -111,8 +138,7 @@ public:
 
     // Inject UE Context Setup Failure.
     get_du(target_du_idx)
-        .push_ul_pdu(
-            test_helpers::generate_ue_context_setup_failure(ue_ctx->cu_ue_id.value(), ue_ctx->du_ue_id.value()));
+        .push_ul_pdu(test_helpers::generate_ue_context_setup_failure(target_cu_ue_id, ue_ctx->du_ue_id.value()));
     return true;
   }
 
@@ -121,10 +147,14 @@ public:
     get_cu_cp().get_command_handler().get_mobility_command_handler().trigger_handover(
         source_cell_info.pci, ue_ctx->crnti, target_cell_info.pci, target_cell_info.plmn_id, target_cell_info.tac);
 
+    report_fatal_error_if_not(await_gnb_du_cfg_query_and_send_ue_context_modification_response(source_du_idx),
+                              "Failed to answer the gNB-DU Configuration Query");
     report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu),
                               "Failed to receive UE Context Setup Request");
-    report_fatal_error_if_not(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu),
-                              "Invalid UE Context Setup Request");
+    report_fatal_error_if_not(
+        test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, true),
+        "Invalid UE Context Setup Request");
+    store_target_cu_ue_id();
     return true;
   }
 
@@ -133,14 +163,20 @@ public:
     get_cu_cp().get_command_handler().get_mobility_command_handler().trigger_handover(
         source_cell_info.pci, ue_ctx->crnti, target_cell_info.pci, target_cell_info.plmn_id, target_cell_info.tac);
 
+    report_fatal_error_if_not(await_gnb_du_cfg_query_and_send_ue_context_modification_response(source_du_idx),
+                              "Failed to answer the gNB-DU Configuration Query");
     report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu),
                               "Failed to receive UE Context Setup Request");
-    report_fatal_error_if_not(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu),
-                              "Invalid UE Context Setup Request");
+    report_fatal_error_if_not(
+        test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, true),
+        "Invalid UE Context Setup Request");
+    store_target_cu_ue_id();
     return true;
   }
 
-  [[nodiscard]] bool send_ue_context_setup_response_and_await_ue_context_modification_request()
+  [[nodiscard]] bool
+  send_ue_context_setup_response_and_await_ue_context_modification_request(bool full_cfg = false,
+                                                                           const std::vector<drb_id_t>& drbs_setup = {})
   {
     report_fatal_error_if_not(not this->get_du(source_du_idx).try_pop_dl_pdu(source_f1ap_pdu),
                               "there are still F1AP DL messages to pop from source DU");
@@ -150,21 +186,27 @@ public:
                               "there are still E1AP messages to pop from CU UP");
 
     // Inject UE Context Setup Response and await UE Context Modification Request.
-    get_du(target_du_idx)
-        .push_ul_pdu(test_helpers::generate_ue_context_setup_response(
-            ue_ctx->cu_ue_id.value(),
-            ue_ctx->du_ue_id.value(),
-            crnti,
-            make_byte_buffer(
-                "5c04c00604b0701f00811a0f020001273b8c02692f30004d25e24040008c8040a26418d6d8d76006e08040000101000083446a"
-                "48d802692f1200000464e35b63224f80b0664abff0124e9106e28dc61b8e372c6fbf56c70eb00442c0680182c4602c02052100"
-                "4930b2a0003fe00000000060dc210800078059402830000002068c080a28500071c48000133557c841c001040c2050c1c9c48a"
-                "163068e1e408800044280004045a8000860428000c605a80010064280014065a800185e428001c5e5a80020084280024588240"
-                "a1620a02c5882c0c1620c034588340e1620e03c0e8201003a090440e829024b92a4a1814388e8acf1379343e9041e2efc0c10e"
-                "000000131ffacc46a9aae502c0000432ec0000000000000000002108ad5450047001004082000e21009c400e0208108001c420"
-                "138401c081041000388402708038182042000710804e18070404104000e21009c300080000008218081018201c1a0001c71000"
-                "000080100020180020240088029800008c40089c72018000")
-                .value()));
+    f1ap_message ue_ctxt_setup_resp = test_helpers::generate_ue_context_setup_response(
+        target_cu_ue_id,
+        ue_ctx->du_ue_id.value(),
+        crnti,
+        make_byte_buffer(
+            "5c04c00604b0701f00811a0f020001273b8c02692f30004d25e24040008c8040a26418d6d8d76006e08040000101000083446a"
+            "48d802692f1200000464e35b63224f80b0664abff0124e9106e28dc61b8e372c6fbf56c70eb00442c0680182c4602c02052100"
+            "4930b2a0003fe00000000060dc210800078059402830000002068c080a28500071c48000133557c841c001040c2050c1c9c48a"
+            "163068e1e408800044280004045a8000860428000c605a80010064280014065a800185e428001c5e5a80020084280024588240"
+            "a1620a02c5882c0c1620c034588340e1620e03c0e8201003a090440e829024b92a4a1814388e8acf1379343e9041e2efc0c10e"
+            "000000131ffacc46a9aae502c0000432ec0000000000000000002108ad5450047001004082000e21009c400e0208108001c420"
+            "138401c081041000388402708038182042000710804e18070404104000e21009c300080000008218081018201c1a0001c71000"
+            "000080100020180020240088029800008c40089c72018000")
+            .value(),
+        drbs_setup);
+    if (full_cfg) {
+      auto& resp             = ue_ctxt_setup_resp.pdu.successful_outcome().value.ue_context_setup_resp();
+      resp->full_cfg_present = true;
+      resp->full_cfg.value   = asn1::f1ap::full_cfg_opts::full;
+    }
+    get_du(target_du_idx).push_ul_pdu(ue_ctxt_setup_resp);
 
     report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(source_du_idx, source_f1ap_pdu),
                               "Failed to receive UE Context Modification Request");
@@ -238,8 +280,8 @@ public:
   [[nodiscard]] bool send_ue_context_modification_response(unsigned du_idx)
   {
     // Inject UE Context Modification Response.
-    get_du(du_idx).push_ul_pdu(test_helpers::generate_ue_context_modification_response(
-        ue_ctx->du_ue_id.value(), ue_ctx->cu_ue_id.value(), crnti));
+    get_du(du_idx).push_ul_pdu(
+        test_helpers::generate_ue_context_modification_response(ue_ctx->du_ue_id.value(), get_cu_ue_id(du_idx), crnti));
     return true;
   }
 
@@ -251,14 +293,54 @@ public:
                               "there are still E1AP messages to pop from CU-UP");
 
     get_du(target_du_idx)
-        .push_ul_pdu(test_helpers::generate_ul_rrc_message_transfer(ue_ctx->du_ue_id.value(),
-                                                                    ue_ctx->cu_ue_id.value(),
-                                                                    srb_id_t::srb1,
-                                                                    make_byte_buffer("80000800db659eb2").value()));
+        .push_ul_pdu(test_helpers::generate_ul_rrc_message_transfer(
+            ue_ctx->du_ue_id.value(), target_cu_ue_id, srb_id_t::srb1, make_byte_buffer("80000800db659eb2").value()));
     report_fatal_error_if_not(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu),
                               "Failed to receive Bearer Context Modification Request");
     report_fatal_error_if_not(test_helpers::is_valid_bearer_context_modification_request(e1ap_pdu),
                               "Invalid Bearer Context Modification Request");
+    return true;
+  }
+
+  [[nodiscard]] bool send_rrc_reconfiguration_complete_and_await_ue_context_modification_request()
+  {
+    report_fatal_error_if_not(not this->get_du(target_du_idx).try_pop_dl_pdu(target_f1ap_pdu),
+                              "there are still F1AP DL messages to pop from target DU");
+
+    // Answer the transaction of the RRC Reconfiguration of the handover, which the source DU received last.
+    asn1::rrc_nr::dl_dcch_msg_s rrc_reconfig;
+    byte_buffer    dl_dcch = test_helpers::extract_dl_dcch_msg(test_helpers::get_rrc_container(source_f1ap_pdu));
+    asn1::cbit_ref bref(dl_dcch);
+    report_fatal_error_if_not(asn1::unpack(rrc_reconfig, bref) == asn1::OCUDUASN_SUCCESS,
+                              "Invalid RRC Reconfiguration");
+    const unsigned transaction_id = rrc_reconfig.msg.c1().rrc_recfg().rrc_transaction_id;
+
+    // The UE protects the message with the integrity key it derives from the K_gNB of the Initial Context Setup
+    // Request for the target cell (TS 33.501 section 6.9.2.3.1).
+    security::security_context sec_ctxt;
+    const byte_buffer          k_gnb =
+        make_byte_buffer("fe0d9f168ecba3379d8d9a1830b8230a07f827ac3c35c8a2a8b2c80e1118dd66").value();
+    copy(k_gnb.begin(), k_gnb.end(), sec_ctxt.k.begin());
+    sec_ctxt.sel_algos = {true, security::integrity_algorithm::nia2, security::ciphering_algorithm::nea0};
+    sec_ctxt.horizontal_key_derivation(target_cell_info.pci, target_cell_info.meas_timing_cfg.carrier_freq);
+    const security::sec_128_key target_k_int = sec_ctxt.get_128_as_config(security::sec_domain::rrc).k_128_int.value();
+    get_du(target_du_idx)
+        .push_ul_pdu(test_helpers::generate_ul_rrc_message_transfer(
+            ue_ctx->du_ue_id.value(),
+            target_cu_ue_id,
+            srb_id_t::srb1,
+            generate_protected_ul_dcch_pdu(
+                test_helpers::create_rrc_reconfiguration_complete(transaction_id), 0, target_k_int)));
+    report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu),
+                              "Failed to receive UE Context Modification Request");
+    report_fatal_error_if_not(test_helpers::is_valid_ue_context_modification_request(target_f1ap_pdu),
+                              "Invalid UE Context Modification Request");
+    // The request tells the target DU that the UE completed the handover.
+    const auto& ue_ctxt_mod_req = target_f1ap_pdu.pdu.init_msg().value.ue_context_mod_request();
+    report_fatal_error_if_not(ue_ctxt_mod_req->rrc_recfg_complete_ind_present and
+                                  ue_ctxt_mod_req->rrc_recfg_complete_ind.value ==
+                                      asn1::f1ap::rrc_recfg_complete_ind_opts::true_value,
+                              "UE Context Modification Request without RRC Reconfiguration Complete Indicator");
     return true;
   }
 
@@ -271,8 +353,8 @@ public:
 
     // Inject UE Context Modification Response and wait for UE Context Release Command.
     get_du(target_du_idx)
-        .push_ul_pdu(test_helpers::generate_ue_context_modification_response(
-            ue_ctx->du_ue_id.value(), ue_ctx->cu_ue_id.value(), crnti));
+        .push_ul_pdu(
+            test_helpers::generate_ue_context_modification_response(ue_ctx->du_ue_id.value(), target_cu_ue_id, crnti));
     report_fatal_error_if_not(this->wait_for_f1ap_tx_pdu(source_du_idx, source_f1ap_pdu),
                               "Failed to receive UE Context Release Command");
     report_fatal_error_if_not(test_helpers::is_valid_ue_context_release_command(source_f1ap_pdu),
@@ -284,7 +366,7 @@ public:
   {
     // Inject F1AP UE Context Release Complete.
     get_du(du_idx).push_ul_pdu(
-        test_helpers::generate_ue_context_release_complete(ue_ctx->cu_ue_id.value(), ue_ctx->du_ue_id.value()));
+        test_helpers::generate_ue_context_release_complete(get_cu_ue_id(du_idx), ue_ctx->du_ue_id.value()));
     return true;
   }
 
@@ -302,6 +384,19 @@ public:
     report_fatal_error_if_not(test_helpers::is_valid_ue_context_release_request(ngap_pdu),
                               "Invalid UE Context Release Request");
     return true;
+  }
+
+  /// Stores the gNB-CU UE F1AP ID of the target UE from the UE Context Setup Request.
+  void store_target_cu_ue_id()
+  {
+    target_cu_ue_id =
+        int_to_gnb_cu_ue_f1ap_id(target_f1ap_pdu.pdu.init_msg().value.ue_context_setup_request()->gnb_cu_ue_f1ap_id);
+  }
+
+  /// Returns the gNB-CU UE F1AP ID of the UE connection with the given DU.
+  gnb_cu_ue_f1ap_id_t get_cu_ue_id(unsigned du_idx) const
+  {
+    return du_idx == target_du_idx ? target_cu_ue_id : ue_ctx->cu_ue_id.value();
   }
 
   void verify_ngap_location_report(const ngap_message& msg) const
@@ -331,10 +426,10 @@ public:
   test_helpers::served_cell_item_info target_cell_info = {.nci = nr_cell_identity::create(gnb_id_t{411, 22}, 1).value(),
                                                           .pci = 2};
 
-  gnb_du_ue_f1ap_id_t du_ue_id = gnb_du_ue_f1ap_id_t::min;
-  gnb_cu_ue_f1ap_id_t cu_ue_id;
-  rnti_t              crnti     = to_rnti(0x4601);
-  amf_ue_id_t         amf_ue_id = uint_to_amf_ue_id(
+  gnb_du_ue_f1ap_id_t du_ue_id        = gnb_du_ue_f1ap_id_t::min;
+  gnb_cu_ue_f1ap_id_t target_cu_ue_id = gnb_cu_ue_f1ap_id_t::invalid;
+  rnti_t              crnti           = to_rnti(0x4601);
+  amf_ue_id_t         amf_ue_id       = uint_to_amf_ue_id(
       test_rng::uniform_int<uint64_t>(to_underlying(amf_ue_id_t::min), to_underlying(amf_ue_id_t::max)));
   gnb_cu_up_ue_e1ap_id_t cu_up_e1ap_id = gnb_cu_up_ue_e1ap_id_t::min;
   gnb_cu_cp_ue_e1ap_id_t cu_cp_e1ap_id;
@@ -351,6 +446,108 @@ public:
   f1ap_message target_f1ap_pdu;
   e1ap_message e1ap_pdu;
 };
+
+TEST_F(cu_cp_inter_du_handover_test, when_ues_connect_to_different_dus_then_their_cu_ue_f1ap_ids_are_different)
+{
+  // Inject an Initial UL RRC Message Transfer from the target DU. It uses the same gNB-DU UE F1AP ID as the UE of the
+  // source DU.
+  f1ap_message init_ul_rrc_msg = test_helpers::generate_init_ul_rrc_message_transfer(du_ue_id, to_rnti(0x4602));
+  init_ul_rrc_msg.pdu.init_msg().value.init_ul_rrc_msg_transfer()->nr_cgi.nr_cell_id.from_number(
+      target_cell_info.nci.value());
+  get_du(target_du_idx).push_ul_pdu(init_ul_rrc_msg);
+
+  // Wait for the DL RRC Message Transfer with the RRC Setup.
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_dl_rrc_message_transfer_with_msg4(target_f1ap_pdu));
+  gnb_cu_ue_f1ap_id_t new_cu_ue_id =
+      int_to_gnb_cu_ue_f1ap_id(target_f1ap_pdu.pdu.init_msg().value.dl_rrc_msg_transfer()->gnb_cu_ue_f1ap_id);
+
+  // The gNB-CU UE F1AP ID is unique within the CU-CP (TS 38.401 section 6.2.1).
+  ASSERT_NE(new_cu_ue_id, ue_ctx->cu_ue_id.value());
+}
+
+TEST_F(cu_cp_inter_du_handover_test, when_unverified_reestablishment_request_arrives_during_ho_then_ho_is_not_cancelled)
+{
+  // Run the handover up to the RRC Reconfiguration sent to the UE via the source DU.
+  ASSERT_TRUE(send_rrc_measurement_report_and_await_ue_context_setup_request());
+  ASSERT_TRUE(send_ue_context_setup_response_and_await_ue_context_modification_request());
+  ASSERT_TRUE(send_ue_context_modification_response(source_du_idx));
+
+  // An RRC Reestablishment Request for the source UE whose shortMAC-I does not verify arrives at the source DU.
+  byte_buffer rrc_container = test_helpers::pack_ul_ccch_msg(
+      test_helpers::create_rrc_reestablishment_request(ue_ctx->crnti, source_cell_info.pci, "0000000000000000"));
+  get_du(source_du_idx)
+      .push_ul_pdu(test_helpers::generate_init_ul_rrc_message_transfer(
+          int_to_gnb_du_ue_f1ap_id(5), to_rnti(0x4605), plmn_identity::test_value(), {}, std::move(rrc_container)));
+
+  // The request falls back to RRC Setup.
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(source_du_idx, source_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_dl_rrc_message_transfer_with_msg4(source_f1ap_pdu));
+  ASSERT_EQ(source_f1ap_pdu.pdu.init_msg().value.dl_rrc_msg_transfer()->srb_id, 0);
+
+  // The handover of the source UE still completes at the target DU.
+  get_du(target_du_idx)
+      .push_ul_pdu(test_helpers::generate_ul_rrc_message_transfer(
+          ue_ctx->du_ue_id.value(), target_cu_ue_id, srb_id_t::srb1, make_byte_buffer("80000800db659eb2").value()));
+  ASSERT_TRUE(this->wait_for_e1ap_tx_pdu(cu_up_idx, e1ap_pdu))
+      << "The handover was cancelled by an unverified RRC Reestablishment Request";
+  ASSERT_TRUE(test_helpers::is_valid_bearer_context_modification_request(e1ap_pdu))
+      << "The handover was cancelled by an unverified RRC Reestablishment Request";
+}
+
+TEST_F(cu_cp_inter_du_handover_test, when_ho_starts_then_target_cu_ue_f1ap_id_is_different_from_source_cu_ue_f1ap_id)
+{
+  // Inject Measurement Report and await F1AP UE Context Setup Request.
+  ASSERT_TRUE(send_rrc_measurement_report_and_await_ue_context_setup_request());
+
+  // The source and the target UE connections exist at the same time. The gNB-CU UE F1AP ID is unique within the
+  // CU-CP (TS 38.401 section 6.2.1).
+  EXPECT_NE(target_cu_ue_id, ue_ctx->cu_ue_id.value());
+
+  // Inject UE Context Setup Failure to end the handover.
+  ASSERT_TRUE(send_ue_context_setup_failure());
+}
+
+TEST_F(cu_cp_inter_du_handover_test, when_ho_starts_then_target_du_receives_the_cell_group_config_of_the_source_du)
+{
+  send_rrc_measurement_report();
+
+  // The CU-CP queries the cell group configuration of the UE at the source DU.
+  const byte_buffer source_cell_group_cfg = test_helpers::create_cell_group_config();
+  ASSERT_TRUE(
+      await_gnb_du_cfg_query_and_send_ue_context_modification_response(source_du_idx, source_cell_group_cfg.copy()));
+
+  // The UE Context Setup Request at the target DU carries the cell group configuration of the source DU.
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, true));
+  ASSERT_EQ(target_f1ap_pdu.pdu.init_msg().value.ue_context_setup_request()->cu_to_du_rrc_info.ie_exts.cell_group_cfg,
+            source_cell_group_cfg);
+  store_target_cu_ue_id();
+
+  // Inject UE Context Setup Failure to end the handover.
+  ASSERT_TRUE(send_ue_context_setup_failure());
+}
+
+TEST_F(cu_cp_inter_du_handover_test, when_gnb_du_cfg_query_fails_then_ho_continues_without_source_cell_group_config)
+{
+  send_rrc_measurement_report();
+
+  // The source DU answers the gNB-DU Configuration Query with a UE Context Modification Failure.
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(source_du_idx, source_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_ue_context_modification_request(source_f1ap_pdu));
+  ASSERT_TRUE(source_f1ap_pdu.pdu.init_msg().value.ue_context_mod_request()->gnb_du_cfg_query_present);
+  get_du(source_du_idx)
+      .push_ul_pdu(
+          test_helpers::generate_ue_context_modification_failure(ue_ctx->cu_ue_id.value(), ue_ctx->du_ue_id.value()));
+
+  // The UE Context Setup Request at the target DU carries no source cell group configuration.
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, false));
+  store_target_cu_ue_id();
+
+  // Inject UE Context Setup Failure to end the handover.
+  ASSERT_TRUE(send_ue_context_setup_failure());
+}
 
 TEST_F(cu_cp_inter_du_handover_test, when_ue_context_setup_fails_then_ho_fails)
 {
@@ -431,6 +628,66 @@ TEST_F(cu_cp_inter_du_handover_test, when_ho_succeeds_then_source_ue_is_removed)
 
   // STATUS: UE should be removed from source DU.
   ASSERT_EQ(report.ues.size(), 1) << "UE should be removed";
+}
+
+TEST_F(cu_cp_inter_du_handover_test, when_target_du_uses_full_configuration_then_ue_and_cu_up_set_the_drbs_up_anew)
+{
+  // The source DU does not report its cell group configuration, so the target DU generates a full configuration.
+  send_rrc_measurement_report();
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(source_du_idx, source_f1ap_pdu));
+  get_du(source_du_idx)
+      .push_ul_pdu(
+          test_helpers::generate_ue_context_modification_failure(ue_ctx->cu_ue_id.value(), ue_ctx->du_ue_id.value()));
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(target_du_idx, target_f1ap_pdu));
+  ASSERT_TRUE(test_helpers::is_valid_ue_context_setup_request_with_ue_capabilities(target_f1ap_pdu, false));
+  store_target_cu_ue_id();
+
+  // Inject UE Context Setup Response with Full Configuration and await UE Context Modification Request.
+  ASSERT_TRUE(send_ue_context_setup_response_and_await_ue_context_modification_request(true, {drb_id_t::drb1}));
+
+  // The RRC Reconfiguration signals full configuration and sets the DRB up anew (TS 38.331 section 5.3.5.11).
+  {
+    asn1::rrc_nr::dl_dcch_msg_s dl_dcch;
+    byte_buffer    dl_dcch_pdu = test_helpers::extract_dl_dcch_msg(test_helpers::get_rrc_container(source_f1ap_pdu));
+    asn1::cbit_ref bref(dl_dcch_pdu);
+    ASSERT_EQ(asn1::unpack(dl_dcch, bref), asn1::OCUDUASN_SUCCESS);
+    const auto& recfg = dl_dcch.msg.c1().rrc_recfg().crit_exts.rrc_recfg();
+    ASSERT_TRUE(recfg.non_crit_ext_present);
+    ASSERT_TRUE(recfg.non_crit_ext.full_cfg_present);
+    ASSERT_TRUE(recfg.radio_bearer_cfg_present);
+    ASSERT_EQ(recfg.radio_bearer_cfg.drb_to_add_mod_list.size(), 1);
+    const auto& drb = recfg.radio_bearer_cfg.drb_to_add_mod_list[0];
+    ASSERT_FALSE(drb.reestablish_pdcp_present);
+    ASSERT_TRUE(drb.pdcp_cfg_present);
+    ASSERT_TRUE(drb.cn_assoc_present);
+    for (const auto& srb : recfg.radio_bearer_cfg.srb_to_add_mod_list) {
+      ASSERT_TRUE(srb.reestablish_pdcp_present);
+    }
+  }
+
+  // Inject UE Context Modification Response.
+  ASSERT_TRUE(send_ue_context_modification_response(source_du_idx));
+
+  // Inject RRC Reconfiguration Complete and await Bearer Context Modification Request.
+  ASSERT_TRUE(send_rrc_reconfiguration_complete_and_await_bearer_context_modification_request());
+
+  // The CU-UP resets the PDCP COUNT of the DRB (TS 37.483 section 8.3.2.2). The same message carries the new keys, so
+  // that no COUNT value is reused with the same key (TS 33.501 section 6.9.4.5).
+  {
+    const auto& mod_req = e1ap_pdu.pdu.init_msg().value.bearer_context_mod_request();
+    ASSERT_TRUE(mod_req->security_info_present);
+    ASSERT_TRUE(mod_req->sys_bearer_context_mod_request_present);
+    const auto& drb_to_mod = mod_req->sys_bearer_context_mod_request.ng_ran_bearer_context_mod_request()
+                                 .pdu_session_res_to_modify_list[0]
+                                 .drb_to_modify_list_ng_ran[0];
+    ASSERT_TRUE(drb_to_mod.ie_exts_present);
+    ASSERT_TRUE(drb_to_mod.ie_exts.pdcp_count_reset_present);
+  }
+
+  // Complete the handover.
+  ASSERT_TRUE(send_bearer_context_modification_response_and_await_ue_context_modification_request());
+  ASSERT_TRUE(send_ue_context_modification_response_and_await_ue_context_release_command());
+  ASSERT_TRUE(send_f1ap_ue_context_release_complete(source_du_idx));
 }
 
 TEST_F(cu_cp_inter_du_handover_test, when_manually_triggered_ho_succeeds_then_source_ue_is_removed)
@@ -577,6 +834,40 @@ TEST_F(cu_cp_inter_du_handover_test, when_target_cell_is_deactivated_then_ho_is_
   ASSERT_EQ(report.mobility.nof_successful_handover_executions, 1U);
 }
 
+/// Fixture that registers the UE without a PDU session, so that the UE has no CU-UP.
+class cu_cp_inter_du_handover_without_pdu_session_test : public cu_cp_inter_du_handover_test
+{
+public:
+  cu_cp_inter_du_handover_without_pdu_session_test() : cu_cp_inter_du_handover_test(std::nullopt, false) {}
+};
+
+TEST_F(cu_cp_inter_du_handover_without_pdu_session_test, when_ho_succeeds_then_source_ue_is_removed)
+{
+  // Trigger the handover and await F1AP UE Context Setup Request. The handover is triggered manually, as the PDCP SN
+  // of the prepared Measurement Report assumes the messages of a PDU session setup before it.
+  ASSERT_TRUE(trigger_handover_manually_and_await_ue_context_setup_request());
+
+  // Inject UE Context Setup Response and await UE Context Modification Request.
+  ASSERT_TRUE(send_ue_context_setup_response_and_await_ue_context_modification_request());
+
+  // Inject UE Context Modification Response.
+  ASSERT_TRUE(send_ue_context_modification_response(source_du_idx));
+
+  // Inject RRC Reconfiguration Complete and await UE Context Modification Request. There is no CU-UP to inform.
+  ASSERT_TRUE(send_rrc_reconfiguration_complete_and_await_ue_context_modification_request());
+  ASSERT_FALSE(this->get_cu_up(cu_up_idx).try_pop_rx_pdu(e1ap_pdu));
+
+  // Inject UE Context Modification Response and await UE Context Release Command.
+  ASSERT_TRUE(send_ue_context_modification_response_and_await_ue_context_release_command());
+
+  // Inject F1AP UE Context Release Complete.
+  ASSERT_TRUE(send_f1ap_ue_context_release_complete(source_du_idx));
+
+  auto report = this->get_cu_cp().get_metrics_handler().request_metrics_report();
+  ASSERT_EQ(report.mobility.nof_successful_handover_executions, 1U);
+  ASSERT_EQ(report.ues.size(), 1) << "UE should be removed";
+}
+
 /// Fixture that attaches the UE with cell-change location reporting configured via Initial Context Setup.
 class cu_cp_inter_du_handover_initial_context_setup_location_reporting_test : public cu_cp_inter_du_handover_test
 {
@@ -701,7 +992,7 @@ TEST_F(cu_cp_inter_du_handover_test, when_ho_succeeds_then_target_ue_is_connecte
   // Check that the UE is connected to the AMF by injecting a deregistration request and make sure its forwarded.
   f1ap_message ul_rrc_msg_transfer = test_helpers::generate_ul_rrc_message_transfer(
       du_ue_id,
-      ue_ctx->cu_ue_id.value(),
+      target_cu_ue_id,
       srb_id_t::srb1,
       make_byte_buffer("00013a0c3f016f19764701bf0022808005f900788801002060000306802bffe479").value());
   get_du(target_du_idx).push_ul_pdu(ul_rrc_msg_transfer);

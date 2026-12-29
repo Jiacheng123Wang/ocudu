@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "intra_cu_handover_routine.h"
+#include "../../mobility_manager/mobility_manager_helpers.h"
 #include "../pdu_session_routine_helpers.h"
 #include "handover_reconfiguration_routine.h"
 #include "mobility_helpers.h"
@@ -73,7 +75,15 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
     // Retrieve source UE context.
     source_ue          = ue_mng.find_du_ue(request.source_ue_index);
     source_rrc_context = source_ue->get_rrc_ue()->get_transfer_context();
-    next_config        = to_config_update(source_rrc_context.up_ctx);
+    if (not source_ue->get_up_resource_manager().validate_context(source_rrc_context.up_ctx,
+                                                                  source_ue->get_rrc_ue()->get_capabilities())) {
+      logger.warning(
+          "ue={}: \"{}\" failed. Cause: UP context is incompatible with UE capabilities or configured limits",
+          request.source_ue_index,
+          name());
+      CORO_EARLY_RETURN(response_msg);
+    }
+    next_config = to_config_update(source_rrc_context.up_ctx);
   }
 
   if (request.cho_preparation.has_value()) {
@@ -86,6 +96,20 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
                  request.cho_preparation->cond_recfg_id);
   } else {
     logger.debug("ue={}: \"{}\" started...", request.source_ue_index, name());
+  }
+
+  // [Implementation-defined] Get the cell group configuration of the UE at the source DU with the gNB-DU Configuration
+  // Query (TS 38.473 section 8.3.4.2). The target DU generates its configuration as a delta to it (TS 38.473 section
+  // 8.3.1.2).
+  if (is_cho_preparation) {
+    // The CHO coordinator queries the source DU once for all candidates.
+    source_cell_group_cfg = request.cho_preparation->source_cell_group_cfg.copy();
+  } else {
+    CORO_AWAIT(query_ue_cell_group_config(source_cell_group_cfg, source_du_f1ap_ue_ctxt_mng, request.source_ue_index));
+    if (source_cell_group_cfg.empty()) {
+      logger.warning(
+          "ue={}: \"{}\" failed to get the cell group configuration of the source DU", request.source_ue_index, name());
+    }
   }
 
   {
@@ -104,9 +128,10 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
       CORO_EARLY_RETURN(response_msg);
     }
     target_ue_context_setup_request.ue_index = target_ue_index;
-    if (!cu_cp_handler.handle_ue_plmn_selected(target_ue_context_setup_request.ue_index,
-                                               source_ue->get_ue_context().plmn)) {
-      logger.warning("ue={}: \"{}\" failed to set PLMN for target UE", request.source_ue_index, name());
+    if (!cu_cp_handler.handle_handover_target_ue_amf_binding(request.source_ue_index,
+                                                             target_ue_context_setup_request.ue_index)) {
+      logger.warning(
+          "ue={}: \"{}\" failed to bind target UE to the AMF of the source UE", request.source_ue_index, name());
       ue_mng.remove_ue(target_ue_context_setup_request.ue_index);
       CORO_EARLY_RETURN(response_msg);
     }
@@ -125,9 +150,19 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
     target_ue_context_setup_request.cu_to_du_rrc_info.meas_cfg = source_ue->get_rrc_ue()->get_packed_meas_config();
     target_ue_context_setup_request.serving_cell_mo            = source_ue->get_rrc_ue()->get_serving_cell_mo();
 
+    if (not is_cho_preparation) {
+      // Notify mobility manager about requested handover preparation.
+      mobility_mng.get_metrics_handler().aggregate_requested_intra_gnb_handover_preparation();
+    }
+
     CORO_AWAIT_VALUE(target_ue_context_setup_response,
                      target_du_f1ap_ue_ctxt_mng.handle_ue_context_setup_request(target_ue_context_setup_request,
                                                                                 source_rrc_context));
+
+    if (not is_cho_preparation and target_ue_context_setup_response.success) {
+      // Notify mobility manager about successful handover preparation.
+      mobility_mng.get_metrics_handler().aggregate_successful_intra_gnb_handover_preparation();
+    }
 
     // Handle UE Context Setup Response.
     if (!handle_context_setup_response(response_msg,
@@ -183,7 +218,7 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
                                   {} /* No NAS PDUs required */,
                                   target_ue->get_rrc_ue()->generate_meas_config(source_rrc_context.meas_cfg),
                                   true, /* Reestablish SRBs */
-                                  true /* Reestablish DRBs */,
+                                  not target_ue_context_setup_response.full_cfg.value_or(false) /* Reestablish DRBs */,
                                   target_ue->get_security_manager().get_ncc(), /* Update keys */
                                   target_cell_sib1.copy(),
                                   std::nullopt,
@@ -191,6 +226,11 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
         logger.warning("ue={}: \"{}\" Failed to fill RrcReconfiguration", request.source_ue_index, name());
         CORO_AWAIT(cu_cp_handler.handle_ue_removal_request(target_ue_context_setup_request.ue_index));
         CORO_EARLY_RETURN(response_msg);
+      }
+      // With full configuration, the UE releases its dedicated configuration before it applies the new one (TS 38.331
+      // section 5.3.5.11).
+      if (target_ue_context_setup_response.full_cfg.value_or(false)) {
+        rrc_reconfig_args.non_crit_ext.value().full_cfg_present = true;
       }
     }
 
@@ -206,13 +246,10 @@ void intra_cu_handover_routine::operator()(coro_context<async_task<cu_cp_intra_c
                                                                       logger));
       if (!rrc_reconfig_sent) {
         logger.warning(
-            "ue={}: \"{}\" failed to send RRC reconfiguration. Releasing target UE", request.source_ue_index, name());
+            "ue={}: \"{}\" failed to send RRC reconfiguration. Cancelling target UE", request.source_ue_index, name());
 
-        ue_context_release_command.ue_index             = target_ue->get_ue_index();
-        ue_context_release_command.cause                = ngap_cause_radio_network_t::unspecified;
-        ue_context_release_command.requires_rrc_message = false;
-        CORO_AWAIT(cu_cp_handler.handle_ue_context_release_command(ue_context_release_command));
-        logger.debug("ue={}: \"{}\" removed target UE context", ue_context_release_command.ue_index, name());
+        // The target routine awaits the RRC Reconfiguration Complete. Cancelling it makes the target release itself.
+        target_ue->get_rrc_ue()->cancel_all_transactions();
 
         logger.debug("ue={}: \"{}\" failed", request.source_ue_index, name());
         CORO_EARLY_RETURN(response_msg);
@@ -271,7 +308,15 @@ bool intra_cu_handover_routine::generate_ue_context_setup_request(f1ap_ue_contex
     return false;
   }
   setup_request.cu_to_du_rrc_info.ie_exts.value().ho_prep_info = std::move(buffer_copy.value());
-  setup_request.cu_to_du_rrc_info.ue_cap_rat_container_list    = transfer_context.ue_cap_rat_container_list.copy();
+  // Add the cell group configuration of the source DU, so that the target DU generates a delta configuration to it.
+  if (not source_cell_group_cfg.empty()) {
+    setup_request.cu_to_du_rrc_info.ie_exts.value().cell_group_cfg = source_cell_group_cfg.copy();
+  }
+  setup_request.cu_to_du_rrc_info.ue_cap_rat_container_list = transfer_context.ue_cap_rat_container_list.copy();
+  // Add the ongoing location measurements of the UE, so that the target DU configures their measurement gaps.
+  if (transfer_context.location_meas_info.has_value()) {
+    setup_request.cu_to_du_rrc_info.ie_exts.value().location_meas_info = transfer_context.location_meas_info->copy();
+  }
 
   if (is_cho) {
     setup_request.conditional_inter_du_mobility_info.emplace();

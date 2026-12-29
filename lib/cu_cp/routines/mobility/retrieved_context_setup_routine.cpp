@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -31,7 +32,7 @@ retrieved_context_setup_routine::retrieved_context_setup_routine(cu_cp_ue&      
 {
 }
 
-void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>& ctx)
+void retrieved_context_setup_routine::operator()(coro_context<async_task<rrc_procedure_outcome>>& ctx)
 {
   CORO_BEGIN(ctx);
 
@@ -44,8 +45,24 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
     up_old_drb_association old_drb_association;
     merge_old_drb_association_from_as_config(old_drb_association, retrieval_context.rrc_context, logger);
 
-    next_config = ue.get_up_resource_manager().calculate_update(retrieval_context.pdu_session_res_to_be_setup_list,
-                                                                old_drb_association);
+    auto capabilities = retrieval_context.rrc_context.empty()
+                            ? std::optional<rrc_ue_capabilities_t>{ue.get_rrc_ue()->get_capabilities()}
+                            : decode_handover_capabilities(retrieval_context.rrc_context);
+    if (not capabilities.has_value()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: Invalid forwarded UE capabilities", ue_index, name());
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
+    }
+    // The peer reported the PDU sessions, so they are checked like those of an AMF request.
+    if (not ue.get_up_resource_manager().validate_request(retrieval_context.pdu_session_res_to_be_setup_list)) {
+      logger.warning("ue={}: \"{}\" failed. Cause: Invalid retrieved PDU sessions", ue_index, name());
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
+    }
+    next_config = ue.get_up_resource_manager().calculate_update(
+        retrieval_context.pdu_session_res_to_be_setup_list, *capabilities, old_drb_association);
+    if (next_config.pdu_sessions_to_setup_list.empty()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: No PDU sessions admitted", ue_index, name());
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
+    }
   }
 
   // Establish the bearers at the CU-UP from the retrieved PDU session list.
@@ -53,7 +70,7 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
     if (!fill_retrieved_context_bearer_setup_request(
             bearer_context_setup_request, ue, next_config, ue_cfg, default_security_indication, logger)) {
       logger.warning("ue={}: \"{}\" failed. Cause: Could not fill context at CU-UP", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
 
     CORO_AWAIT_VALUE(bearer_context_setup_response,
@@ -61,7 +78,7 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
 
     if (!bearer_context_setup_response.success || !fill_ue_context_modification_request()) {
       logger.warning("ue={}: \"{}\" failed. Cause: Could not setup bearer at CU-UP", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
   }
 
@@ -72,7 +89,7 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
 
     if (!ue_context_mod_response.success || !ue_context_mod_response.drbs_failed_to_be_setup_list.empty()) {
       logger.warning("ue={}: \"{}\" failed. Cause: Could not modify UE context at DU", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
 
     ue.get_rrc_ue()->update_cell_group_config(ue_context_mod_response.du_to_cu_rrc_info.cell_group_cfg.copy());
@@ -84,7 +101,7 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
             bearer_context_mod_request, ue_context_mod_response.drbs_setup_list, next_config, logger)) {
       logger.warning(
           "ue={}: \"{}\" failed. Cause: Could not handle UE context modification response", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
     bearer_context_mod_request.ue_index = ue_index;
 
@@ -93,7 +110,7 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
 
     if (!bearer_context_mod_response.success) {
       logger.warning("ue={}: \"{}\" failed. Cause: Could not modify bearer at CU-UP", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
   }
 
@@ -101,13 +118,13 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
   {
     if (!fill_rrc_reconfiguration_args()) {
       logger.warning("ue={}: \"{}\" failed. Cause: Could not fill RRC Reconfiguration", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
 
     CORO_AWAIT_VALUE(rrc_reconfig_result, ue.get_rrc_ue()->handle_rrc_reconfiguration_request(rrc_reconfig_args));
-    if (!rrc_reconfig_result) {
+    if (rrc_reconfig_result != rrc_procedure_outcome::success) {
       logger.warning("ue={}: \"{}\" failed. Cause: RRC reconfiguration failed", ue_index, name());
-      CORO_EARLY_RETURN(false);
+      CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
     }
   }
 
@@ -125,12 +142,12 @@ void retrieved_context_setup_routine::operator()(coro_context<async_task<bool>>&
                        logger));
   if (!path_switch_success) {
     logger.warning("ue={}: \"{}\" failed. Cause: Could not switch the path to this node", ue_index, name());
-    CORO_EARLY_RETURN(false);
+    CORO_EARLY_RETURN(rrc_procedure_outcome::failure);
   }
 
   logger.info("ue={}: \"{}\" finished successfully", ue_index, name());
 
-  CORO_RETURN(true);
+  CORO_RETURN(rrc_procedure_outcome::success);
 }
 
 bool retrieved_context_setup_routine::fill_ue_context_modification_request()
@@ -142,6 +159,14 @@ bool retrieved_context_setup_routine::fill_ue_context_modification_request()
   // The UE holds the configuration of the peer that served it, which this node cannot signal a delta on top of, so
   // the DU is asked for a full configuration (TS 38.401 section 8.4.1.1).
   ue_context_mod_request.full_cfg = true;
+
+  {
+    byte_buffer packed_meas_cfg = ue.get_rrc_ue()->get_packed_meas_config();
+    if (!packed_meas_cfg.empty()) {
+      ue_context_mod_request.cu_to_du_rrc_info.emplace().meas_cfg = std::move(packed_meas_cfg);
+      ue_context_mod_request.serving_cell_mo                      = ue.get_rrc_ue()->get_serving_cell_mo();
+    }
+  }
 
   // SRB1 was re-established when the RRCReestablishment was sent, so SRB2 is added here.
   f1ap_srb_to_setup srb2;
@@ -167,7 +192,7 @@ bool retrieved_context_setup_routine::fill_rrc_reconfiguration_args()
                               {} /* No DRB to be removed */,
                               ue_context_mod_response.du_to_cu_rrc_info,
                               {} /* No NAS PDUs required */,
-                              ue.get_rrc_ue()->generate_meas_config(),
+                              ue.get_rrc_ue()->get_meas_config(),
                               false /* Set the SRBs up anew */,
                               false /* Set the DRBs up anew */,
                               // The keys were taken over as the peer derived them, so the UE must not derive again.

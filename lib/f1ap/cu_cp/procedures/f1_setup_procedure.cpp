@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -76,15 +77,13 @@ ocudu::ocucp::create_du_setup_request(const asn1::f1ap::f1_setup_request_s& asn1
     if (asn1_served_cell.served_cell_info.five_gs_tac_present) {
       served_cell.served_cell_info.five_gs_tac = asn1_served_cell.served_cell_info.five_gs_tac.to_number();
     }
-    for (const auto& asn1_plmn : asn1_served_cell.served_cell_info.served_plmns) {
-      auto result = plmn_identity::from_bytes(asn1_plmn.plmn_id.to_bytes());
-      // Note: If the ASN.1 PLMN ID is not valid, it is not considered in the response back to the DU.
-      if (result.has_value()) {
-        served_cell.served_cell_info.served_plmns.push_back(result.value());
-      }
-    }
-    served_cell.served_cell_info.nr_mode_info =
+    served_cell.served_cell_info.served_plmns = f1ap_asn1_to_served_plmns(asn1_served_cell.served_cell_info);
+    std::optional<cu_cp_nr_mode_info> nr_mode_info =
         f1ap_asn1_to_nr_mode_info(asn1_served_cell.served_cell_info.nr_mode_info);
+    if (not nr_mode_info.has_value()) {
+      return std::nullopt;
+    }
+    served_cell.served_cell_info.nr_mode_info    = nr_mode_info.value();
     served_cell.served_cell_info.meas_timing_cfg = asn1_served_cell.served_cell_info.meas_timing_cfg.copy();
 
     if (asn1_served_cell.served_cell_info.ie_exts_present) {

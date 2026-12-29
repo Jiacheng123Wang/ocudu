@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -61,6 +62,18 @@ bool validate(const cu_cp_unit_report_config& report_cfg)
   cu_cp_unit_config cfg;
   cfg.mobility_config.report_configs.push_back(report_cfg);
   return validate_cu_cp_unit_config(cfg);
+}
+
+/// Builds a configuration with EPS fallback enabled and one E-UTRA neighbor cell for the first cell of the CU-CP.
+cu_cp_unit_config make_eps_fallback_config()
+{
+  cu_cp_unit_config cfg;
+  cfg.eps_fallback_config.enabled = true;
+  cfg.mobility_config.eutra_cells.push_back({0x19b01, 3350, 7});
+  cu_cp_unit_cell_config_item& cell = cfg.mobility_config.cells.emplace_back();
+  cell.nr_cell_id                   = 0x66c000;
+  cell.eutra_ncells.push_back({0x19b01});
+  return cfg;
 }
 
 } // namespace
@@ -154,4 +167,50 @@ TEST(cu_cp_unit_config_validator_test, location_hysteresis_respects_its_upper_bo
 
   cfg.hysteresis_location_km = 327.69;
   EXPECT_FALSE(validate(cfg));
+}
+
+TEST(cu_cp_unit_config_validator_test, eps_fallback_with_an_eutra_neighbor_cell_is_accepted)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  ASSERT_TRUE(validate_cu_cp_unit_config(make_eps_fallback_config()));
+}
+
+TEST(cu_cp_unit_config_validator_test, eps_fallback_without_eutra_neighbor_cells_is_rejected)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  cu_cp_unit_config cfg = make_eps_fallback_config();
+  cfg.mobility_config.cells.front().eutra_ncells.clear();
+
+  ASSERT_FALSE(validate_cu_cp_unit_config(cfg));
+}
+
+TEST(cu_cp_unit_config_validator_test, eutra_neighbor_cell_without_eutra_cell_is_rejected)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  cu_cp_unit_config cfg = make_eps_fallback_config();
+  cfg.mobility_config.cells.front().eutra_ncells.push_back({0x19b02});
+
+  ASSERT_FALSE(validate_cu_cp_unit_config(cfg));
+}
+
+TEST(cu_cp_unit_config_validator_test, duplicate_eutra_cell_ids_are_rejected)
+{
+  OCUDU_TEST_REQUIREMENTS("MVP-FUNC-SVCS-16-7");
+
+  cu_cp_unit_config cfg = make_eps_fallback_config();
+  cfg.mobility_config.eutra_cells.push_back({0x19b01, 1300, 3});
+
+  ASSERT_FALSE(validate_cu_cp_unit_config(cfg));
+}
+
+TEST(cu_cp_unit_config_validator_test, several_amfs_may_serve_the_same_plmn)
+{
+  cu_cp_unit_config cfg;
+  cfg.extra_amfs.push_back(cfg.amf_config.amf);
+  cfg.extra_amfs.back().ip_addrs = {"127.0.1.101"};
+
+  ASSERT_TRUE(validate_cu_cp_unit_config(cfg));
 }

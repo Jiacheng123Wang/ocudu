@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -53,23 +54,13 @@ public:
     return requests[request.slot.system_slot()].exchange(std::move(request));
   }
 
-  /// \brief Releases every stored request, destroying the resources they hold.
+  /// \brief Clears all the requests in the pool.
   ///
-  /// WHY IT EXISTS. A stored request KEEPS its resource alive: `puxch_processor_impl` stores a copy of the slot's
-  /// shared_resource_grid, and that copy holds the grid's reference count above zero -- which is what keeps the
-  /// upper PHY's stop token on the grid. Stop only set a flag, so every shutdown after uplink traffic left the last
-  /// requests (a full ring of them) holding their grids until the processor was DESTROYED, i.e. after the upper PHY
-  /// had already waited for those very tokens: measured 2026-10-16, "o_du stop: lower_phy" never returned, the
-  /// 30-second termination alarm fired and the gNB was SIGKILLed (the operator's report was, translated, "kill is the only way out"). Releasing
-  /// them at stop breaks that cycle.
-  ///
-  /// \note Best effort by construction: a slot whose wrapper is held by a concurrent producer is left alone rather
-  /// than waited for. A caller that must be certain can call this again; the producer refuses new requests once the
-  /// processor has stopped.
+  /// All contained requests are exchanged by an empty request.
   void clear()
   {
-    for (request_wrapper& request : requests) {
-      request.exchange(request_type{});
+    for (unsigned i_request = 0, i_request_end = requestArraySize; i_request != i_request_end; ++i_request) {
+      requests[i_request].exchange({});
     }
   }
 

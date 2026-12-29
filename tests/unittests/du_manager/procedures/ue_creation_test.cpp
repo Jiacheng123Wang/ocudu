@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,7 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/rrc_nr/cell_group_config.h"
 #include "ocudu/du/du_cell_config_helpers.h"
-#include "ocudu/ntn/ntn_cell_params.h"
+#include "ocudu/ran/ntn_cell_params.h"
 #include <chrono>
 #include <gtest/gtest.h>
 
@@ -21,7 +22,7 @@ cell_group_cfg_s unpack_cell_group_config(const byte_buffer& container)
 {
   cell_group_cfg_s cell_group;
   asn1::cbit_ref   bref(container);
-  auto             err = cell_group.unpack(bref);
+  auto             err = asn1::unpack(cell_group, bref);
   ocudu_assert(err == asn1::OCUDUASN_SUCCESS, "Failed to unpack container");
   return cell_group;
 }
@@ -38,7 +39,8 @@ protected:
                        rnti_t                    rnti         = to_rnti(0x4601),
                        bool                      success      = true,
                        msg3_mac_ce_list          msg3_mac_ces = {},
-                       std::optional<slot_point> slot_rx      = std::nullopt)
+                       std::optional<slot_point> slot_rx      = std::nullopt,
+                       bool                      is_redcap    = false)
   {
     f1ap.f1ap_ues.emplace(ue_index);
     f1ap.f1ap_ues[ue_index].f1c_bearers.emplace(srb_id_t::srb0);
@@ -51,14 +53,18 @@ protected:
     ul_ccch_indication_message ul_ccch_msg = create_test_ul_ccch_message(rnti);
     const slot_point           msg3_slot   = slot_rx.value_or(ul_ccch_msg.slot_rx);
 
-    proc = launch_async<ue_creation_procedure>(
-        du_ue_creation_request{
-            ue_index, ul_ccch_msg.cell_index, rnti, std::move(ul_ccch_msg.subpdu), std::move(msg3_mac_ces), msg3_slot},
-        ue_mng,
-        params,
-        mem_resources,
-        cell_res_alloc,
-        proc_metrics);
+    proc = launch_async<ue_creation_procedure>(du_ue_creation_request{ue_index,
+                                                                      ul_ccch_msg.cell_index,
+                                                                      rnti,
+                                                                      std::move(ul_ccch_msg.subpdu),
+                                                                      std::move(msg3_mac_ces),
+                                                                      msg3_slot,
+                                                                      is_redcap},
+                                               ue_mng,
+                                               params,
+                                               mem_resources,
+                                               cell_res_alloc,
+                                               proc_metrics);
     proc_launcher.emplace(proc);
   }
 
@@ -70,7 +76,7 @@ protected:
     cell_group_cfg_s cell_group = unpack_cell_group_config(container);
     if (verbose) {
       asn1::json_writer js;
-      cell_group.to_json(js);
+      asn1::to_json(js, cell_group);
       fmt::print("UE Creation produced CellGroup: {}\n", js.to_string());
     }
 
@@ -85,9 +91,8 @@ protected:
 
   void set_sr_offset(du_ue_index_t ue_index, du_cell_index_t cell_idx, unsigned sr_offset)
   {
-    this->cell_res_alloc.next_context_update_result.cell_group.cells.at(SERVING_PCELL_IDX)
-        .serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg->sr_res_list[0]
-        .offset = sr_offset;
+    this->cell_res_alloc.next_context_update_result.cell_group.cells.at(SERVING_PCELL_IDX).rrm.pucch.sr_offset =
+        sr_offset;
   }
 
   async_task<void>                        proc;
@@ -161,9 +166,7 @@ TEST_F(du_manager_ue_creation_tester,
   // > Generate SR offsets for two UEs.
   du_ue_index_t ue_idx1 = to_du_ue_index(0), ue_idx2 = to_du_ue_index(1);
   unsigned      sr_period =
-      sr_periodicity_to_slot(this->cell_res_alloc.next_context_update_result.cell_group.cells.at(SERVING_PCELL_IDX)
-                                 .serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg->sr_res_list[0]
-                                 .period);
+      sr_periodicity_to_slot(this->cell_res_alloc.get_cell_rrm_config(to_du_cell_index(0)).pucch.sr_period);
   unsigned sr_offset1 = test_rng::uniform_int<unsigned>(0, sr_period - 1);
   unsigned sr_offset2 = test_rng::uniform_int<unsigned>(0, sr_period - 1);
   // > Create first UE.
@@ -186,12 +189,8 @@ TEST_F(du_manager_ue_creation_tester,
   // > UE SR Offsets passed to scheduler match the ones generated.
   ASSERT_FALSE(req1.mac_cell_group_cfg.scheduling_request_config.empty());
   ASSERT_FALSE(req2.mac_cell_group_cfg.scheduling_request_config.empty());
-  const auto& sr_res_list1 = (*req1.sched_cfg.cells)[0].serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg->sr_res_list;
-  const auto& sr_res_list2 = (*req2.sched_cfg.cells)[0].serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg->sr_res_list;
-  ASSERT_FALSE(sr_res_list1.empty());
-  ASSERT_FALSE(sr_res_list2.empty());
-  ASSERT_EQ(sr_res_list1[0].offset, sr_offset1);
-  ASSERT_EQ(sr_res_list2[0].offset, sr_offset2);
+  ASSERT_EQ((*req1.sched_cfg.cells)[0].ded->rrm.pucch.sr_offset, sr_offset1);
+  ASSERT_EQ((*req2.sched_cfg.cells)[0].ded->rrm.pucch.sr_offset, sr_offset2);
 }
 
 TEST_F(du_manager_ue_creation_tester, when_ul_ccch_flush_fails_then_ue_is_destroyed)
@@ -289,4 +288,57 @@ TEST_F(du_manager_ntn_ue_creation_tester,
 
   ASSERT_TRUE(this->mac.last_ue_create_msg.has_value());
   EXPECT_EQ(this->mac.last_ue_create_msg->pdsch_harqs_per_cell, 32U);
+}
+
+TEST_F(du_manager_ue_creation_tester, redcap_initial_access_indication_reaches_f1ap)
+{
+  params.ran.cells[0].redcap.enabled = true;
+  start_procedure(to_du_ue_index(0), to_rnti(0x4601), true, {}, std::nullopt, true);
+  ASSERT_TRUE(cell_res_alloc.last_ue_index.has_value());
+  auto* ue = ue_mng.find_ue(to_du_ue_index(0));
+  ASSERT_NE(ue, nullptr);
+  ASSERT_TRUE(f1ap.last_ue_create.has_value());
+  EXPECT_TRUE(f1ap.last_ue_create->is_redcap);
+}
+
+TEST_F(du_manager_ue_creation_tester, ordinary_initial_access_has_no_redcap_indication)
+{
+  start_procedure();
+  ASSERT_TRUE(f1ap.last_ue_create.has_value());
+  EXPECT_FALSE(f1ap.last_ue_create->is_redcap);
+}
+
+TEST_F(du_manager_ue_creation_tester, when_redcap_accesses_two_antenna_cell_then_srb1_is_created)
+{
+  params.ran.cells[0].redcap.enabled         = true;
+  params.ran.cells[0].ran.dl_carrier.nof_ant = 2;
+  params.ran.cells[0].ran.ul_carrier.nof_ant = 2;
+  start_procedure(to_du_ue_index(0), to_rnti(0x4601), true, {}, std::nullopt, true);
+  ASSERT_TRUE(f1ap.last_ue_create.has_value());
+  EXPECT_TRUE(f1ap.last_ue_create->is_redcap);
+  check_du_to_cu_rrc_container_validity(false);
+}
+
+TEST_F(du_manager_ue_creation_tester, when_redcap_is_disabled_then_srb0_only_reject_path_is_used)
+{
+  params.ran.cells[0].redcap.enabled = false;
+  start_procedure(to_du_ue_index(0), to_rnti(0x4601), true, {}, std::nullopt, true);
+  ASSERT_TRUE(f1ap.last_ue_create.has_value());
+  EXPECT_TRUE(f1ap.last_ue_create->du_cu_rrc_container.empty());
+  ASSERT_EQ(f1ap.last_ue_create->f1c_bearers_to_add.size(), 1U);
+  EXPECT_EQ(f1ap.last_ue_create->f1c_bearers_to_add[0].srb_id, srb_id_t::srb0);
+  ASSERT_TRUE(mac.last_ue_create_msg.has_value());
+  ASSERT_EQ(mac.last_ue_create_msg->bearers.size(), 1U);
+}
+
+TEST_F(du_manager_ue_creation_tester, when_redcap_is_barred_then_srb0_only_reject_path_is_used)
+{
+  params.ran.cells[0].redcap.enabled     = true;
+  params.ran.cells[0].redcap.cell_barred = true;
+  start_procedure(to_du_ue_index(0), to_rnti(0x4601), true, {}, std::nullopt, true);
+  ASSERT_TRUE(f1ap.last_ue_create.has_value());
+  EXPECT_TRUE(f1ap.last_ue_create->du_cu_rrc_container.empty());
+  ASSERT_EQ(f1ap.last_ue_create->f1c_bearers_to_add.size(), 1U);
+  EXPECT_EQ(f1ap.last_ue_create->f1c_bearers_to_add[0].srb_id, srb_id_t::srb0);
+  ASSERT_TRUE(mac.last_ue_create_msg.has_value());
 }

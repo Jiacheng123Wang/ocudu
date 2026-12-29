@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,6 +61,10 @@ struct test_bench_params {
   std::optional<ue_capability_summary> ue_caps;
   // If set, configures a measurement gap for every UE added, which disables the UE uplink inside the gap.
   std::optional<meas_gap_config> meas_gap;
+  // Cell-specific Koffset of an NTN cell. Zero for a TN cell.
+  std::chrono::milliseconds ntn_cs_koffset{0};
+  // k_mac of an NTN cell. Zero when the Common TA covers the whole feeder link.
+  std::chrono::milliseconds ntn_k_mac{0};
 };
 
 class test_bench
@@ -92,6 +97,7 @@ public:
   ue_repository                           ues;
 
   // Other dependencies.
+  cell_rrm_config         cell_rrm;
   pucch_resource_manager  pucch_builder;
   cell_resource_allocator res_grid;
   ocudulog::basic_logger& mac_logger  = ocudulog::fetch_basic_logger("SCHED", true);

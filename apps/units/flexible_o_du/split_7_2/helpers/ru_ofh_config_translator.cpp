@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 #include "apps/services/worker_manager/worker_manager_config.h"
 #include "ru_ofh_config.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/ran/prach/prach_preamble_information.h"
 
 using namespace ocudu;
 
@@ -35,6 +37,31 @@ rx_timing_window_params_us_to_symbols(std::chrono::microseconds                T
   rx_window_timing_params.sym_end   = std::ceil(Ta4_max / symbol_duration);
 
   return rx_window_timing_params;
+}
+
+/// \brief Returns the PRACH reception window timing parameters in number of symbols.
+///
+/// Long format PRACH User-Plane messages are sent after the whole PRACH sequence. Their window uses the PRACH Ta4
+/// parameters or, when not configured, Ta4 with the maximum extended by the PRACH sequence duration. Short formats use
+/// the uplink window.
+static ofh::rx_window_timing_parameters
+prach_rx_timing_window_params_us_to_symbols(const ru_ofh_unit_base_cell_config&      cell_cfg,
+                                            prach_format_type                        prach_format,
+                                            std::chrono::duration<double, std::nano> symbol_duration)
+{
+  if (!is_long_preamble(prach_format)) {
+    return rx_timing_window_params_us_to_symbols(cell_cfg.Ta4_max, cell_cfg.Ta4_min, symbol_duration);
+  }
+
+  if (cell_cfg.prach_Ta4.has_value()) {
+    return rx_timing_window_params_us_to_symbols(
+        cell_cfg.prach_Ta4->Ta4_max, cell_cfg.prach_Ta4->Ta4_min, symbol_duration);
+  }
+
+  auto sequence_duration = std::chrono::microseconds(
+      static_cast<int64_t>(std::round(get_prach_preamble_long_info(prach_format).symbol_length().to_seconds() * 1e6)));
+
+  return rx_timing_window_params_us_to_symbols(cell_cfg.Ta4_max + sequence_duration, cell_cfg.Ta4_min, symbol_duration);
 }
 
 /// Converts transmission window timing parameters from microseconds to number of symbols given the symbol duration.
@@ -77,8 +104,6 @@ static void generate_config(ru_ofh_configuration&                            out
 
     sector_cfg.sector_id                    = i;
     sector_cfg.max_processing_delay_slots   = max_processing_delay_slots;
-    sector_cfg.dl_processing_time           = std::chrono::microseconds(ru_cfg.dl_processing_time);
-    sector_cfg.ul_processing_time           = std::chrono::microseconds(ru_cfg.ul_processing_time);
     sector_cfg.uses_dpdk                    = uses_dpdk;
     sector_cfg.interface                    = ofh_cell_cfg.network_interface;
     sector_cfg.is_promiscuous_mode_enabled  = ofh_cell_cfg.enable_promiscuous_mode;
@@ -113,18 +138,23 @@ static void generate_config(ru_ofh_configuration&                            out
                                                                                symbol_duration);
     sector_cfg.rx_window_timing_params =
         rx_timing_window_params_us_to_symbols(ofh_cell_cfg.cell.Ta4_max, ofh_cell_cfg.cell.Ta4_min, symbol_duration);
-    sector_cfg.is_prach_control_plane_enabled  = ofh_cell_cfg.cell.is_prach_control_plane_enabled;
-    sector_cfg.ignore_prach_start_symbol       = ofh_cell_cfg.cell.ignore_prach_start_symbol;
-    sector_cfg.ignore_ecpri_payload_size_field = ofh_cell_cfg.cell.ignore_ecpri_payload_size_field;
-    sector_cfg.ignore_ecpri_seq_id_field       = ofh_cell_cfg.cell.ignore_ecpri_seq_id_field;
-    sector_cfg.enable_log_warnings_for_lates   = ofh_cell_cfg.cell.enable_log_warnings_for_lates;
-    sector_cfg.log_unreceived_ru_frames        = ofh_cell_cfg.cell.log_unreceived_ru_frames;
-    sector_cfg.ul_compression_params           = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_ul),
-                                                  ofh_cell_cfg.cell.compression_bitwidth_ul};
-    sector_cfg.dl_compression_params           = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_dl),
-                                                  ofh_cell_cfg.cell.compression_bitwidth_dl};
-    sector_cfg.prach_compression_params        = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_prach),
-                                                  ofh_cell_cfg.cell.compression_bitwidth_prach};
+    sector_cfg.prach_rx_window_timing_params =
+        prach_rx_timing_window_params_us_to_symbols(ofh_cell_cfg.cell, cell.prach_format, symbol_duration);
+    sector_cfg.is_prach_control_plane_enabled         = ofh_cell_cfg.cell.is_prach_control_plane_enabled;
+    sector_cfg.is_prach_multiple_td_occasions_enabled = ofh_cell_cfg.cell.is_prach_multiple_td_occasions_enabled;
+    sector_cfg.ignore_prach_start_symbol              = ofh_cell_cfg.cell.ignore_prach_start_symbol;
+    sector_cfg.ignore_ecpri_payload_size_field        = ofh_cell_cfg.cell.ignore_ecpri_payload_size_field;
+    sector_cfg.ignore_ecpri_seq_id_field              = ofh_cell_cfg.cell.ignore_ecpri_seq_id_field;
+    sector_cfg.enable_log_warnings_for_lates          = ofh_cell_cfg.cell.enable_log_warnings_for_lates;
+    sector_cfg.log_unreceived_ru_frames               = ofh_cell_cfg.cell.log_unreceived_ru_frames;
+    sector_cfg.ul_compression_params    = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_ul),
+                                           ofh_cell_cfg.cell.compression_bitwidth_ul};
+    sector_cfg.dl_compression_params    = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_dl),
+                                           ofh_cell_cfg.cell.compression_bitwidth_dl};
+    sector_cfg.prach_compression_params = {ofh::to_compression_type(ofh_cell_cfg.cell.compression_method_prach),
+                                           ofh_cell_cfg.cell.compression_bitwidth_prach};
+    sector_cfg.dl_fs_offset             = ofh_cell_cfg.cell.fs_offset_dl;
+    sector_cfg.ul_fs_offset             = ofh_cell_cfg.cell.fs_offset_ul;
 
     if (ofh_cell_cfg.vlan_tag_cp.has_value()) {
       sector_cfg.vlan_cfg_cp =
@@ -169,7 +199,7 @@ static void generate_config(ru_ofh_configuration&                            out
           convert_dB_to_amplitude(scaling_config->ru_reference_level_dBFS - subcarrier_rms_backoff_dB);
     } else {
       report_fatal_error(
-          "Either the iq_scaling or the RU reference level and subarrier RMS backoff must be configured.");
+          "Either the iq_scaling or the RU reference level and subcarrier RMS backoff must be configured.");
     }
 
     // C-Plane PRACH FFT config.

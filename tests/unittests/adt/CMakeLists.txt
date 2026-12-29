@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 set_directory_properties(PROPERTIES LABELS "adt")
@@ -8,6 +9,10 @@ include_directories(../../..)
 add_executable(bounded_bitset_test bounded_bitset_test.cpp)
 target_link_libraries(bounded_bitset_test ocudulog GTest::gtest ocudu_gtest_main)
 add_test(bounded_bitset_test bounded_bitset_test)
+
+add_executable(bit_buffer_test bit_buffer_test.cpp)
+target_link_libraries(bit_buffer_test ocudulog GTest::gtest GTest::gtest_main)
+gtest_discover_tests(bit_buffer_test)
 
 add_executable(fixed_bitset_test fixed_bitset_test.cpp)
 target_link_libraries(fixed_bitset_test ocudulog GTest::gtest ocudu_gtest_main)
@@ -84,6 +89,11 @@ gtest_discover_tests(spmc_slot_ring_test PROPERTIES LABELS "tsan")
 add_executable(batched_dispatch_queue_test batched_dispatch_queue_test.cpp)
 target_link_libraries(batched_dispatch_queue_test ocudulog ocudu_support GTest::gtest GTest::gtest_main)
 add_test(batched_dispatch_queue_test batched_dispatch_queue_test)
+
+add_executable(byte_buffer_recycler_test byte_buffer_recycler_test.cpp)
+target_include_directories(byte_buffer_recycler_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
+target_link_libraries(byte_buffer_recycler_test ocudulog ocudu_support GTest::gtest ocudu_gtest_main)
+gtest_discover_tests(byte_buffer_recycler_test PROPERTIES LABELS "tsan")
 
 add_executable(flat_map_test flat_map_test.cpp)
 target_link_libraries(flat_map_test ocudulog ocudulog GTest::gtest  GTest::gtest_main)

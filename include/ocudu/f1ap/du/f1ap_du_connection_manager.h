@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -44,7 +45,10 @@ struct gnb_du_sys_info {
 
 /// Information of served cell being added/modified.
 struct du_served_cell_info {
-  nr_cell_global_id_t                  nr_cgi;
+  nr_cell_global_id_t nr_cgi;
+  /// PLMNs broadcast by the cell in addition to the NR CGI PLMN (e.g. MOCN), at most 11. Reported in the Served PLMNs
+  /// list, and from the 7th PLMN on in the Extended Served PLMNs List (TS 38.473 section 9.3.1.10).
+  std::vector<plmn_identity>           additional_plmns;
   pci_t                                pci;
   tac_t                                tac;
   duplex_mode                          duplx_mode;
@@ -70,7 +74,8 @@ struct f1_setup_request_message {
   std::string                       gnb_du_name;
   uint8_t                           rrc_version;
   std::vector<f1_cell_setup_params> served_cells;
-  unsigned                          max_setup_retries = 5;
+  /// Time to wait for the CU-CP response before the procedure fails.
+  std::chrono::milliseconds response_timeout{3000};
 };
 
 /// Outcome of the F1 Setup procedure.
@@ -88,6 +93,8 @@ struct f1_setup_failure {
   result_code result;
   /// Cause provided by CU-CP in case of F1 Setup Failure.
   std::string f1_setup_failure_cause;
+  /// Time to wait before the F1 Setup is retried, if the CU-CP commanded one.
+  std::optional<std::chrono::seconds> time_to_wait;
 };
 using f1_setup_result = expected<f1_setup_success, f1_setup_failure>;
 

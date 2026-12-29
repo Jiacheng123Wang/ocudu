@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -41,6 +42,12 @@ void cu_configuration_procedure::operator()(coro_context<async_task<gnbcu_config
 
   // Activate cells.
   for (list_index = 0; list_index != request.cells_to_activate.size(); ++list_index) {
+    // A cell that is already active keeps running. The CU-CP lists an active cell to make more of its PLMNs
+    // available again (e.g. after an AMF of a MOCN cell reconnects), and the DU broadcasts all the PLMNs of an
+    // active cell anyway.
+    if (is_cell_active(request.cells_to_activate[list_index].cgi)) {
+      continue;
+    }
     CORO_AWAIT_VALUE(bool success, start_cell(request.cells_to_activate[list_index].cgi));
     if (not success) {
       // Failed to start cell.
@@ -52,6 +59,12 @@ void cu_configuration_procedure::operator()(coro_context<async_task<gnbcu_config
   }
 
   CORO_RETURN(resp);
+}
+
+bool cu_configuration_procedure::is_cell_active(const nr_cell_global_id_t& cgi) const
+{
+  const du_cell_index_t cell_index = cell_mng.get_cell_index(cgi);
+  return cell_index != INVALID_DU_CELL_INDEX and cell_mng.has_cell(cell_index) and cell_mng.is_cell_active(cell_index);
 }
 
 async_task<bool> cu_configuration_procedure::start_cell(const nr_cell_global_id_t& cgi)
@@ -66,6 +79,9 @@ async_task<bool> cu_configuration_procedure::start_cell(const nr_cell_global_id_
 async_task<void> cu_configuration_procedure::stop_cell(const nr_cell_global_id_t& cgi)
 {
   const du_cell_index_t cell_index = cell_mng.get_cell_index(cgi);
+  if (cell_index == INVALID_DU_CELL_INDEX) {
+    return launch_no_op_task();
+  }
 
   return launch_async<du_cell_stop_procedure>(
       ue_mng, cell_mng, du_params, cell_index, du_cell_stop_procedure::ue_removal_mode::trigger_f1_ue_release_request);

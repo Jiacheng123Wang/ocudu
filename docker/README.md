@@ -98,11 +98,16 @@ metrics:
   autostart_stdout_metrics: true
   enable_json: true
 remote_control:
-  bind_addr: 0.0.0.0
+  bind_addr: 172.19.1.3 # the address Telegraf connects to
   enabled: true
 ```
 
 `gnb` and `du` services already have those options configured in their respective docker-compose.yml files.
+
+The remote control server has no authentication or TLS, and it can stop the gNB and change its configuration. Bind it to
+the one address Telegraf connects to, not `0.0.0.0`. The `gnb` and `du` services bind it to their address on the
+`metrics` network, `172.19.1.3`, which only the monitoring containers share, and the port is not published. A gNB that
+runs on the host binds it to the address in `WS_URL`, for example the Docker bridge gateway `172.17.0.1`.
 
 ### Base image: `OS` and `OS_VERSION`
 
@@ -118,7 +123,7 @@ can run the same commands with `podman compose` instead of `docker compose`.
 OS=debian OS_VERSION=bookworm docker compose -f docker/docker-compose.yml build gnb
 
 # Another Ubuntu LTS tag
-OS=ubuntu OS_VERSION=22.04 docker compose -f docker/docker-compose.yml up --build
+OS=ubuntu OS_VERSION=24.04 docker compose -f docker/docker-compose.yml up --build
 
 # Fedora 43 (matches Docker Hub tag fedora:43; install scripts use dnf and /etc/os-release ID=fedora)
 OS=fedora OS_VERSION=43 docker compose -f docker/docker-compose.yml build gnb
@@ -190,11 +195,48 @@ OS=fedora OS_VERSION=43 docker compose -f docker/docker-compose.yml build --no-c
 The ROHC tarball’s **`autogen.sh`** locates **`aclocal`** and friends with the **`which`** command; minimal Fedora
 images do not ship **`which`** by default, so the Fedora package lists in the install scripts include it.
 
+### Fedora CI builder dependencies
+
+The `builder-fedora-44` CI image installs Fedora's `uhd-devel` and `dpdk-devel` RPMs for ordinary builds. The existing
+`fedora 44 avx2` Alternative OS lane requires CMake to find both packages; its `UHD_VERSION` and `DPDK_VERSION` remain
+empty, so it uses those repository versions. The image also includes Fedora-built UHD 4.8.0.0, DPDK 25.11.3 (AVX512),
+and ROHC 2.3.1 artifacts. Fedora 44 has no ROHC RPM. Because `builder.sh` always sets `ROHC_DIR=/opt/rohc`, all Fedora
+jobs using it, including nightly `smoke dtls`, use prebuilt ROHC. Both Alternative OS lanes require ROHC. The
+`fedora 44 avx512` scheduled lane selects the explicit UHD and AVX512 DPDK versions, so DPDK's compiler flags and OCUDU
+both target `x86-64-v4`.
+
+The Fedora dependency jobs in `.gitlab/ci/builders/.gitlab-ci.yml` publish or reuse tarballs under
+`packages/generic/{uhd,dpdk,rohc}/fedora-44-amd64-<version>[_avx512]/` (the ISA suffix applies only to DPDK). The image
+publication job waits for these artifacts and copies them to `/opt/uhd`, `/opt/dpdk`, and `/opt/rohc`. An empty
+`UHD_VERSION` or `DPDK_VERSION` selects the Fedora RPM. For an explicit DPDK version, `builder.sh` selects the artifact
+directory. An explicit UHD version must match the installed RPM or a versioned artifact.
+
+On all OSes, CMake fails when a non-empty `DPDK_DIR` points to a missing DPDK installation or pkg-config resolves a
+different prefix, even when DPDK is optional. To use automatic discovery, unset `DPDK_DIR` and omit `-d` from
+`builder.sh`; in CI, clear `DPDK_VERSION` too.
+
+CMake also fails if a non-empty `UHD_DIR` is missing UHD headers or libraries, even when UHD is optional. To use
+automatic discovery, unset `UHD_DIR` and omit `-u` from `builder.sh`; in CI, clear `UHD_VERSION` too.
+
+Bump `DOCKER_BUILDER_VERSION` in `.gitlab/ci/builders/version.yml` when changing the builder image or its dependency
+set.
+
+Registry keys include the OS, architecture, dependency version and DPDK ISA suffix, but do not include build flags or
+script contents. A builder image version bump does not invalidate these tarballs. To rebuild a dependency after a script
+or flag change, open **Deploy > Package registry** in the project running the producer pipeline and delete the matching
+package version (for example `rohc` version `fedora-44-amd64-2.3.1`). Rerun its producer job, then rebuild and publish
+the builder image. The producer rebuilds only when the registry returns HTTP 404. Ubuntu producer jobs also reuse
+existing packages; inspect their URLs in `.gitlab/ci/builders/.gitlab-ci.yml` for the matching keys.
+
+`build_rohc.sh` applies the requested architecture to `CFLAGS`. The Fedora ROHC producer targets `x86-64-v3` for both
+Fedora lanes. Invalidate `rohc/fedora-44-amd64-2.3.1` when adopting this flag handling so an older tarball is not
+reused.
+
 ### Building on UBI 10
 
 Use a UBI 10 base such as **`registry.access.redhat.com/ubi10:latest`** (or **`registry.redhat.io/ubi10:latest`** after
 a Red Hat Registry login). The image reports **`ID=rhel`** with **`PLATFORM_ID=platform:el10`**; the install scripts
-detect that via **`is_ubi10`** and enable el10 CRB/EPEL instead of the UBI 9 / RHEL 9 paths.
+detect that via **`is_ubi10`** and enable el10 CRB/EPEL. UBI 9 / RHEL 9 bases are not supported.
 
 **UBI minimal** (`registry.access.redhat.com/ubi10-minimal:latest`) is also supported. That image ships **`microdnf`**
 instead of **`dnf`** (see
@@ -234,7 +276,7 @@ OS=registry.access.redhat.com/ubi10 OS_VERSION=latest \
 
 The install scripts under `docker/scripts/` dispatch on `/etc/os-release` (for example `ID=debian`, `ID=ubuntu`,
 `ID=fedora`, `ID=rhel`, `ID=centos`, `ID=arch`). Choosing `OS`/`OS_VERSION` only selects the base image; the same script
-logic applies as long as the distribution is one of the supported families.
+logic applies as long as the distribution is one of the supported families. UBI 9 / RHEL 9 bases are not supported.
 
 ### Customizations
 
@@ -282,7 +324,7 @@ The following parameters can be set:
 - MONGODB_IP (default: 127.0.0.1): This is the IP of the mongodb to use. 127.0.0.1 is the mongodb that runs inside this
   container.
 - SUBSCRIBER_DB (default:
-  "001010123456780,00112233445566778899aabbccddeeff,opc,63bfa50ee6523365ff14c1f45f88737d,8000,10.45.1.2"): This adds
+  "001010123456780,00112233445566778899aabbccddeeff,opc,63bfa50ee6523365ff14c1f45f88737d,8000,9,10.45.1.2"): This adds
   subscriber data for a single or multiple users to the Open5GS mongodb. It contains either:
   - Comma separated string with information to define a subscriber
   - `subscriber_db.csv`. This is a csv file that contains entries to add to open5gs mongodb. Each entry will represent a
@@ -347,6 +389,9 @@ No changes needed. The default `.env` already uses Docker DNS (`gnb:8001`):
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.ui.yml up
 ```
 
+The split setup (`docker-compose.split.yml`) works with the same `WS_URL`: its `gnb` service only builds the image and
+exits, and the `du` service, which serves the metrics, answers to `gnb` on the `metrics` network.
+
 ##### Scenario B: gNB on Host Machine
 
 When the gNB runs directly on the host (not in Docker), Telegraf inside the container needs to reach the host network
@@ -410,7 +455,7 @@ docker compose -f docker/docker-compose.ui.yml up -d
 | --------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------- |
 | Grafana shows "No data"                 | `WS_URL` points to wrong address              | Verify with `docker exec telegraf printenv WS_URL` and check connectivity        |
 | `host.docker.internal` does not resolve | Missing `extra_hosts` or old Docker version   | Ensure `docker-compose.ui.yml` has `extra_hosts` entry; upgrade Docker to 20.10+ |
-| Connection refused on port 8001         | gNB metrics not enabled or wrong bind address | Add `remote_control: { enabled: true, bind_addr: 0.0.0.0 }` to gNB config        |
+| Connection refused on port 8001         | gNB metrics not enabled or wrong bind address | Enable `remote_control` with `bind_addr` set to the address in `WS_URL`          |
 | Telegraf logs show WebSocket errors     | Network/firewall blocking the connection      | Check `docker logs telegraf`; ensure port 8001 is open between hosts             |
 | Metrics stop after gNB restart          | Telegraf doesn't auto-reconnect immediately   | Restart Telegraf: `docker compose restart telegraf`                              |
 

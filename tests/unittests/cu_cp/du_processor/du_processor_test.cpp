@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -82,6 +83,23 @@ TEST_F(du_processor_test, when_max_nof_du_cells_exeeded_then_f1setup_rejected)
             f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::f1_setup_fail);
 }
 
+/// Test that an F1 Setup rejected after the DU configuration was added leaves no DU configuration behind.
+TEST_F(du_processor_test, when_f1setup_rejected_by_cell_meas_config_then_du_can_setup_again)
+{
+  cu_cp_notifier.accept_cell_config_update = false;
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_f1_setup_request());
+  ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.unsuccessful_outcome().value.type(),
+            f1ap_elem_procs_o::unsuccessful_outcome_c::types_opts::f1_setup_fail);
+
+  cu_cp_notifier.accept_cell_config_update = true;
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_f1_setup_request());
+  ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.type(), f1ap_pdu_c::types_opts::options::successful_outcome);
+  ASSERT_EQ(f1ap_pdu_notifier.last_f1ap_msg.pdu.successful_outcome().value.type(),
+            f1ap_elem_procs_o::successful_outcome_c::types_opts::options::f1_setup_resp);
+}
+
 //////////////////////////////////////////////////////////////////////////////////////
 /* UE creation                                                                      */
 //////////////////////////////////////////////////////////////////////////////////////
@@ -100,6 +118,14 @@ protected:
     return test_helpers::generate_init_ul_rrc_message_transfer(gnb_du_ue_f1ap_id_t{0}, rnti_t::MIN_CRNTI);
   }
 };
+
+/// Reads the RRC connection establishment metrics of \c du_proc.
+static rrc_du_metrics collect_rrc_metrics(du_processor& du_proc)
+{
+  rrc_du_metrics metrics;
+  du_proc.get_rrc_du_handler().get_rrc_du_metrics_collector().collect_metrics(metrics);
+  return metrics;
+}
 
 TEST_F(du_processor_ue_creation_test, when_init_ul_rrc_message_is_valid_then_ue_added)
 {
@@ -122,6 +148,110 @@ TEST_F(du_processor_ue_creation_test, when_init_ul_rrc_message_is_invalid_then_u
   du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(release_cmplt);
 
   ASSERT_EQ(ue_mng.get_nof_ues(), 0);
+
+  // the RRC connection establishment attempt and its failure cause counted.
+  rrc_du_metrics metrics = collect_rrc_metrics(*du_processor_obj);
+  ASSERT_EQ(metrics.attempted_rrc_connection_establishments.get_count(establishment_cause_t::mo_sig), 1);
+  ASSERT_EQ(metrics.failed_rrc_connection_establishments.get_count(establishment_fail_cause_t::network_reject), 1);
+}
+
+/// Test that a UE of a DU whose F1 Setup was rejected after the DU configuration was added is not created.
+TEST_F(du_processor_test, when_f1setup_rejected_by_cell_meas_config_then_ue_is_not_added)
+{
+  cu_cp_notifier.accept_cell_config_update = false;
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_f1_setup_request());
+
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_init_ul_rrc_message_transfer(gnb_du_ue_f1ap_id_t{0}, rnti_t::MIN_CRNTI));
+
+  // The UE is released.
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_ue_context_release_complete(gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0}));
+  ASSERT_EQ(ue_mng.get_nof_ues(), 0);
+}
+
+/// Test that a DU that did not send an F1 Setup, e.g. an idle F1-C association, serves no cell.
+TEST_F(du_processor_test, when_no_f1setup_was_received_then_du_serves_no_cell)
+{
+  const nr_cell_global_id_t cgi{plmn_identity::test_value(), nr_cell_identity::create(gnb_id_t{411, 22}, 0).value()};
+
+  ASSERT_FALSE(du_processor_obj->has_cell(pci_t{0}));
+  ASSERT_FALSE(du_processor_obj->has_cell(cgi));
+  ASSERT_FALSE(du_processor_obj->has_cell_any_state(pci_t{0}));
+  ASSERT_FALSE(du_processor_obj->has_cell_any_state(cgi));
+  ASSERT_FALSE(du_processor_obj->get_mobility_handler().get_cgi(pci_t{0}).has_value());
+  ASSERT_TRUE(du_processor_obj->get_mobility_handler().get_packed_sib1(cgi).empty());
+}
+
+/// Test that a UE of a DU that did not send an F1 Setup is not created.
+TEST_F(du_processor_test, when_init_ul_rrc_message_is_received_before_f1setup_then_ue_is_not_added)
+{
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_init_ul_rrc_message_transfer(gnb_du_ue_f1ap_id_t{0}, rnti_t::MIN_CRNTI));
+
+  // The UE is released.
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_ue_context_release_complete(gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0}));
+  ASSERT_EQ(ue_mng.get_nof_ues(), 0);
+}
+
+TEST_F(du_processor_ue_creation_test, redcap_identity_is_retained_in_cu_context)
+{
+  auto  msg                          = create_valid_ue_creation_message();
+  auto& initial                      = msg.pdu.init_msg().value.init_ul_rrc_msg_transfer();
+  initial->nr_red_cap_ue_ind_present = true;
+  initial->nr_red_cap_ue_ind         = nr_red_cap_ue_ind_opts::true_value;
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(msg);
+  ASSERT_EQ(ue_mng.get_nof_ues(), 1);
+  auto* ue = ue_mng.find_ue(cu_cp_ue_index_t::min);
+  ASSERT_NE(ue, nullptr);
+  EXPECT_TRUE(ue->get_ue_context().is_redcap);
+}
+
+//////////////////////////////////////////////////////////////////////////////////////
+/* RRC connection establishment metrics                                             */
+//////////////////////////////////////////////////////////////////////////////////////
+
+TEST_F(du_processor_ue_creation_test,
+       when_du_to_cu_rrc_container_is_malformed_then_attempt_and_failure_are_counted_once)
+{
+  f1ap_message msg = this->create_valid_ue_creation_message();
+  msg.pdu.init_msg().value.init_ul_rrc_msg_transfer()->du_to_cu_rrc_container_present = true;
+  msg.pdu.init_msg().value.init_ul_rrc_msg_transfer()->du_to_cu_rrc_container = byte_buffer::create({0x00}).value();
+
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(msg);
+
+  // Inject UE Context Release Complete.
+  f1ap_message release_cmplt =
+      test_helpers::generate_ue_context_release_complete(gnb_cu_ue_f1ap_id_t{0}, gnb_du_ue_f1ap_id_t{0});
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(release_cmplt);
+
+  // the RRC connection establishment attempt and its failure cause counted.
+  rrc_du_metrics metrics = collect_rrc_metrics(*du_processor_obj);
+  ASSERT_EQ(metrics.attempted_rrc_connection_establishments.get_count(establishment_cause_t::mo_sig), 1);
+  ASSERT_EQ(metrics.failed_rrc_connection_establishments.get_count(establishment_fail_cause_t::network_reject), 1);
+}
+
+TEST_F(du_processor_ue_creation_test, when_pci_and_rnti_already_taken_then_attempt_and_failure_are_counted_once)
+{
+  // First UE takes the (pci, rnti) pair.
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      this->create_valid_ue_creation_message());
+
+  // Second UE, different DU UE F1AP ID, collides on the same C-RNTI and cell (hence same PCI).
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(
+      test_helpers::generate_init_ul_rrc_message_transfer(gnb_du_ue_f1ap_id_t{1}, rnti_t::MIN_CRNTI));
+
+  // Inject UE Context Release Complete.
+  f1ap_message release_cmplt =
+      test_helpers::generate_ue_context_release_complete(gnb_cu_ue_f1ap_id_t{1}, gnb_du_ue_f1ap_id_t{1});
+  du_processor_obj->get_f1ap_handler().get_f1ap_message_handler().handle_message(release_cmplt);
+
+  // the RRC connection establishment attempt and its failure cause counted.
+  rrc_du_metrics metrics = collect_rrc_metrics(*du_processor_obj);
+  ASSERT_EQ(metrics.attempted_rrc_connection_establishments.get_count(establishment_cause_t::mo_sig), 2);
+  ASSERT_EQ(metrics.failed_rrc_connection_establishments.get_count(establishment_fail_cause_t::network_reject), 1);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////

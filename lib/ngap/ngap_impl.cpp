@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -38,10 +39,11 @@ using namespace ocucp;
 ngap_impl::ngap_impl(const ngap_configuration& ngap_cfg_,
                      ngap_cu_cp_notifier&      cu_cp_notifier_,
                      n2_connection_client&     n2_gateway,
+                     ngap_ran_ue_id_allocator& ran_ue_ids,
                      timer_manager&            timers_,
                      task_executor&            ctrl_exec_) :
   logger(ocudulog::fetch_basic_logger("NGAP")),
-  ue_ctxt_list(timer_factory{timers_, ctrl_exec_}, logger),
+  ue_ctxt_list(timer_factory{timers_, ctrl_exec_}, ran_ue_ids, logger),
   cu_cp_notifier(cu_cp_notifier_),
   timers(timers_),
   ctrl_exec(ctrl_exec_),
@@ -95,6 +97,90 @@ ngap_impl::get_cn_assist_info_for_inactive(cu_cp_ue_index_t ue_index)
   }
   ngap_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
   return ue_ctxt.core_network_assist_info_for_inactive;
+}
+
+cu_cp_ue_index_t ngap_impl::remove_ue_association(ran_ue_id_t ran_ue_id)
+{
+  ngap_ue_context* ue_ctxt = ue_ctxt_list.find(ran_ue_id);
+  if (ue_ctxt == nullptr) {
+    return cu_cp_ue_index_t::invalid;
+  }
+
+  if (not ue_ctxt->take_over_allowed or ue_ctxt->release_requested or ue_ctxt->release_scheduled) {
+    ue_ctxt->logger.log_warning("Keeping UE association. Cause: A new AMF cannot take over the UE in this state");
+    return cu_cp_ue_index_t::invalid;
+  }
+
+  auto detached = schedule_ue_context_destruction(*ue_ctxt);
+  if (detached == nullptr) {
+    ue_ctxt->logger.log_warning("Keeping UE association. Cause: UE task queue is full");
+    return cu_cp_ue_index_t::invalid;
+  }
+
+  cu_cp_ue_index_t ue_index = ue_ctxt->ue_ids.ue_index;
+  ue_ctxt->logger.log_info("Removing UE association. Cause: A new AMF serves the UE");
+  *detached = ue_ctxt_list.detach_ue_context(ran_ue_id);
+  return ue_index;
+}
+
+std::shared_ptr<ngap_ue_context_list::detached_ue_context>
+ngap_impl::schedule_ue_context_destruction(ngap_ue_context& ue_ctxt)
+{
+  // Procedures of the UE can still refer to the UE context. They run on the UE task loop, so the UE context is
+  // destroyed there after them.
+  auto                    detached = std::make_shared<ngap_ue_context_list::detached_ue_context>();
+  ngap_cu_cp_ue_notifier* ue       = ue_ctxt.get_cu_cp_ue();
+  if (ue != nullptr and
+      not ue->schedule_async_task(launch_async([detached](coro_context<async_task<void>>& ctx) mutable {
+        CORO_BEGIN(ctx);
+        detached.reset();
+        CORO_RETURN();
+      }))) {
+    return nullptr;
+  }
+  return detached;
+}
+
+bool ngap_impl::take_over_ue_association(ran_ue_id_t ran_ue_id)
+{
+  cu_cp_ue_index_t ue_index = cu_cp_notifier.on_ue_association_transfer_required(ran_ue_id);
+  if (ue_index == cu_cp_ue_index_t::invalid) {
+    return false;
+  }
+
+  ngap_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_ngap_ue(ue_index);
+  if (ue_notifier == nullptr) {
+    return false;
+  }
+  ue_ctxt_list.add_ue(ue_index, ran_ue_id, *ue_notifier);
+  ngap_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
+  ue_ctxt.logger.log_info("Took over the UE association from the old AMF");
+  start_request_pdu_session_timer(ue_ctxt);
+  return true;
+}
+
+std::optional<guami_t> ngap_impl::get_serving_guami(cu_cp_ue_index_t ue_index)
+{
+  if (!ue_ctxt_list.contains(ue_index)) {
+    return std::nullopt;
+  }
+  return ue_ctxt_list[ue_index].serving_guami;
+}
+
+std::vector<s_nssai_t> ngap_impl::get_allowed_nssai(cu_cp_ue_index_t ue_index)
+{
+  if (!ue_ctxt_list.contains(ue_index)) {
+    return {};
+  }
+  return ue_ctxt_list[ue_index].allowed_nssai;
+}
+
+std::optional<cu_cp_redirection_voice_fallback> ngap_impl::get_redirection_voice_fallback(cu_cp_ue_index_t ue_index)
+{
+  if (!ue_ctxt_list.contains(ue_index)) {
+    return std::nullopt;
+  }
+  return ue_ctxt_list[ue_index].redirection_voice_fallback;
 }
 
 bool ngap_impl::handle_amf_tnl_connection_request()
@@ -151,44 +237,349 @@ void ngap_impl::handle_initial_ue_message(const cu_cp_initial_ue_message& msg)
     return;
   }
 
+  ngap_message ngap_msg = {};
+  ngap_msg.pdu.set_init_msg();
+  ngap_msg.pdu.init_msg().load_info_obj(ASN1_NGAP_ID_INIT_UE_MSG);
+  fill_asn1_initial_ue_message(ngap_msg.pdu.init_msg().value.init_ue_msg(), msg, context);
+
+  send_initial_ue_message(msg.ue_index, ngap_msg);
+}
+
+void ngap_impl::start_request_pdu_session_timer(ngap_ue_context& ue_ctxt)
+{
+  const cu_cp_ue_index_t ue_index = ue_ctxt.ue_ids.ue_index;
+  ue_ctxt.request_pdu_session_timer.set(context.request_pdu_session_timeout,
+                                        [this, ue_index]() { on_request_pdu_session_timer_expired(ue_index); });
+  ue_ctxt.request_pdu_session_timer.run();
+  ue_ctxt.logger.log_debug("Starting PDU session creation timer (timeout={}ms)...",
+                           ue_ctxt.request_pdu_session_timer.duration().count());
+}
+
+void ngap_impl::start_release_request_timer(ngap_ue_context& ue_ctxt)
+{
+  // A reestablishment can move the UE context to a new UE index while the timer runs, but not to a new RAN UE ID.
+  const ran_ue_id_t ran_ue_id = ue_ctxt.ue_ids.ran_ue_id;
+  ue_ctxt.release_request_timer.set(context.procedure_timeout,
+                                    [this, ran_ue_id]() { on_release_request_timer_expired(ran_ue_id); });
+  ue_ctxt.release_request_timer.run();
+}
+
+void ngap_impl::handle_release_request_answered(ngap_ue_context& ue_ctxt, const char* msg_name)
+{
+  if (not ue_ctxt.release_requested or not ue_ctxt.release_request_due_to_user_inactivity) {
+    return;
+  }
+  // For user inactivity, the AMF keeps the UE instead of releasing it if it is aware of pending MT traffic or
+  // signalling (TS 23.502 section 4.2.6). The UE can request its release again later. For other causes, the AMF
+  // releases the UE, and a DL message can only have crossed the request.
+  ue_ctxt.logger.log_info("Cancelling UEContextReleaseRequest. Cause: The AMF answered with {}", msg_name);
+  ue_ctxt.release_requested = false;
+  ue_ctxt.release_request_timer.stop();
+}
+
+bool ngap_impl::send_initial_ue_message(cu_cp_ue_index_t ue_index, ngap_message& ngap_msg)
+{
   // Create NGAP UE.
   // Allocate RAN-UE-ID.
   ran_ue_id_t ran_ue_id = ue_ctxt_list.allocate_ran_ue_id();
   if (ran_ue_id == ran_ue_id_t::invalid) {
-    logger.error("ue={}: No RAN-UE-ID available", msg.ue_index);
-    return;
+    logger.error("ue={}: No RAN-UE-ID available", ue_index);
+    return false;
   }
 
   // Create UE context and store it.
-  ngap_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_ngap_ue(msg.ue_index);
-  ue_ctxt_list.add_ue(msg.ue_index, ran_ue_id, *ue_notifier);
+  ngap_cu_cp_ue_notifier* ue_notifier = cu_cp_notifier.on_new_ngap_ue(ue_index);
+  ue_ctxt_list.add_ue(ue_index, ran_ue_id, *ue_notifier);
 
-  ngap_ue_context& ue_ctxt = ue_ctxt_list[msg.ue_index];
+  ngap_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
 
-  ngap_message ngap_msg = {};
-  ngap_msg.pdu.set_init_msg();
-  ngap_msg.pdu.init_msg().load_info_obj(ASN1_NGAP_ID_INIT_UE_MSG);
+  ngap_msg.pdu.init_msg().value.init_ue_msg()->ran_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.ran_ue_id);
+  ue_ctxt.take_over_allowed                                   = true;
 
-  auto& init_ue_msg           = ngap_msg.pdu.init_msg().value.init_ue_msg();
-  init_ue_msg->ran_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.ran_ue_id);
+  start_request_pdu_session_timer(ue_ctxt);
 
-  fill_asn1_initial_ue_message(init_ue_msg, msg, context);
-
-  // Start PDU session setup timer.
-  ue_ctxt.request_pdu_session_timer.set(context.request_pdu_session_timeout,
-                                        [this, msg]() { on_request_pdu_session_timer_expired(msg.ue_index); });
-  ue_ctxt.request_pdu_session_timer.run();
-
-  ue_ctxt.logger.log_debug("Starting PDU session creation timer (timeout={}ms)...",
-                           ue_ctxt.request_pdu_session_timer.duration().count());
   // Forward message to AMF.
   if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
     ue_ctxt.logger.log_warning("Cannot send InitialUEMessage");
-    return;
+    return false;
   }
 
   // InitialUEMessage reached AMF path, so count a connection establishment attempt.
   metrics_handler.aggregate_ue_associated_logical_ng_connection_establishment_attempt();
+  return true;
+}
+
+bool ngap_impl::handle_rerouted_initial_ue_message(const ngap_reroute_nas_request& request)
+{
+  if (ue_ctxt_list.contains(request.ue_index)) {
+    logger.warning("ue={}: Dropping rerouted InitialUEMessage. UE context already exists", request.ue_index);
+    return false;
+  }
+
+  ngap_message reroute_msg;
+  {
+    asn1::cbit_ref bref(request.packed_reroute_nas_request);
+    if (asn1::unpack(reroute_msg.pdu, bref) != asn1::OCUDUASN_SUCCESS or
+        reroute_msg.pdu.type().value != ngap_pdu_c::types_opts::init_msg or
+        reroute_msg.pdu.init_msg().value.type().value !=
+            ngap_elem_procs_o::init_msg_c::types_opts::reroute_nas_request) {
+      logger.warning("ue={}: Dropping rerouted InitialUEMessage. Invalid RerouteNASRequest", request.ue_index);
+      return false;
+    }
+  }
+  const auto& reroute = reroute_msg.pdu.init_msg().value.reroute_nas_request();
+
+  // The NGAP Message IE contains the INITIAL UE MESSAGE (TS 38.413 section 9.2.5.5).
+  ngap_message ngap_msg;
+  {
+    asn1::cbit_ref bref(reroute->ngap_msg);
+    if (asn1::unpack(ngap_msg.pdu, bref) != asn1::OCUDUASN_SUCCESS or
+        ngap_msg.pdu.type().value != ngap_pdu_c::types_opts::init_msg or
+        ngap_msg.pdu.init_msg().value.type().value != ngap_elem_procs_o::init_msg_c::types_opts::init_ue_msg) {
+      logger.warning("ue={}: Dropping rerouted InitialUEMessage. The NGAP Message IE holds no InitialUEMessage",
+                     request.ue_index);
+      return false;
+    }
+  }
+
+  // The AMF Set ID IE marks the message as rerouted. The NG-RAN node propagates the NSSAI information and the Source
+  // to Target AMF Information Reroute (TS 38.413 sections 8.6.1.2 and 8.6.5.2).
+  auto& init_ue_msg               = ngap_msg.pdu.init_msg().value.init_ue_msg();
+  init_ue_msg->amf_set_id_present = true;
+  init_ue_msg->amf_set_id         = reroute->amf_set_id;
+  if (reroute->allowed_nssai_present) {
+    init_ue_msg->allowed_nssai_present = true;
+    init_ue_msg->allowed_nssai         = reroute->allowed_nssai;
+  }
+  if (reroute->partially_allowed_nssai_present) {
+    init_ue_msg->partially_allowed_nssai_present = true;
+    init_ue_msg->partially_allowed_nssai         = reroute->partially_allowed_nssai;
+  }
+  if (reroute->source_to_target_amf_info_reroute_present) {
+    init_ue_msg->source_to_target_amf_info_reroute_present = true;
+    init_ue_msg->source_to_target_amf_info_reroute         = reroute->source_to_target_amf_info_reroute;
+  }
+
+  if (not send_initial_ue_message(request.ue_index, ngap_msg)) {
+    if (ue_ctxt_list.contains(request.ue_index)) {
+      ue_ctxt_list.remove_ue_context(request.ue_index);
+    }
+    return false;
+  }
+  return true;
+}
+
+void ngap_impl::release_ue_after_failed_reroute(ngap_ue_context& ue_ctxt)
+{
+  // The AMF gave up the UE, so the CU-CP releases the UE without NGAP signalling.
+  const cu_cp_ue_index_t ue_index = ue_ctxt.ue_ids.ue_index;
+  ue_ctxt.release_scheduled       = true;
+  ue_ctxt.get_cu_cp_ue()->schedule_async_task(launch_async([this, ue_index](coro_context<async_task<void>>& ctx) {
+    CORO_BEGIN(ctx);
+    CORO_AWAIT(cu_cp_notifier.on_new_ue_context_release_command({ue_index, ngap_cause_radio_network_t::unspecified}));
+    CORO_RETURN();
+  }));
+}
+
+void ngap_impl::handle_amf_configuration_update(const asn1::ngap::amf_cfg_upd_s& msg)
+{
+  error_type<std::string> result = {};
+  if (msg->served_guami_list_present) {
+    result = validate_served_guami_list(msg->served_guami_list);
+  }
+  if (result.has_value() and msg->plmn_support_list_present) {
+    result = validate_plmn_support_list(msg->plmn_support_list);
+  }
+  if (not result.has_value()) {
+    logger.warning("Rejecting AMFConfigurationUpdate. Cause: {}", result.error());
+    ngap_message ngap_msg;
+    ngap_msg.pdu.set_unsuccessful_outcome().load_info_obj(ASN1_NGAP_ID_AMF_CFG_UPD);
+    ngap_msg.pdu.unsuccessful_outcome().value.amf_cfg_upd_fail()->cause =
+        cause_to_asn1(cause_protocol_t::semantic_error);
+    if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
+      logger.warning("Cannot send AMFConfigurationUpdateFailure");
+    }
+    return;
+  }
+
+  // The received information replaces the stored information. The NG-RAN node uses it for further AMF selection (TS
+  // 38.413 section 8.7.3.2).
+  if (msg->amf_name_present) {
+    context.amf_name = msg->amf_name.to_string();
+  }
+  if (msg->served_guami_list_present) {
+    context.served_guami_list = asn1_to_served_guami_list(msg->served_guami_list);
+    context.unavailable_guami_list.clear();
+  }
+  if (msg->relative_amf_capacity_present) {
+    context.relative_amf_capacity = msg->relative_amf_capacity;
+  }
+  if (msg->plmn_support_list_present) {
+    context.plmn_support_list = asn1_to_plmn_support_list(msg->plmn_support_list);
+  }
+
+  ngap_message ngap_msg;
+  ngap_msg.pdu.set_successful_outcome().load_info_obj(ASN1_NGAP_ID_AMF_CFG_UPD);
+  auto& ack = ngap_msg.pdu.successful_outcome().value.amf_cfg_upd_ack();
+
+  // The CU-CP uses one TNL association per AMF, so it sets up none of the TNL associations that the AMF adds.
+  if (msg->amf_tnl_assoc_to_add_list_present) {
+    logger.warning("Rejecting {} AMF TNL associations to add. Cause: The CU-CP uses one TNL association per AMF",
+                   msg->amf_tnl_assoc_to_add_list.size());
+    ack->amf_tnl_assoc_failed_to_setup_list_present = true;
+    for (const auto& item : msg->amf_tnl_assoc_to_add_list) {
+      asn1::ngap::tnl_assoc_item_s failed_item;
+      failed_item.tnl_assoc_address = item.amf_tnl_assoc_address;
+      failed_item.cause             = cause_to_asn1(ngap_cause_transport_t::unspecified);
+      ack->amf_tnl_assoc_failed_to_setup_list.push_back(failed_item);
+    }
+  }
+
+  if (msg->amf_tnl_assoc_to_rem_list_present or msg->amf_tnl_assoc_to_upd_list_present) {
+    logger.warning(
+        "Ignoring the AMF TNL associations to remove or update. Cause: The CU-CP uses one TNL association per AMF");
+  }
+
+  if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
+    logger.warning("Cannot send AMFConfigurationUpdateAcknowledge");
+  }
+}
+
+void ngap_impl::handle_amf_status_indication(const asn1::ngap::amf_status_ind_s& msg)
+{
+  // The NG-RAN node considers the indicated GUAMIs unavailable for further AMF selection (TS 38.413 section 8.7.6.2).
+  for (const auto& asn1_item : msg->unavailable_guami_list) {
+    expected<guami_t, std::string> guami = asn1_to_guami(asn1_item.guami);
+    if (not guami.has_value()) {
+      logger.warning("Ignoring unavailable GUAMI. Cause: {}", guami.error());
+      continue;
+    }
+
+    ngap_unavailable_guami_item item;
+    item.guami = guami.value();
+    if (asn1_item.backup_amf_name_present) {
+      item.backup_amf_name = asn1_item.backup_amf_name.to_string();
+    }
+    logger.info("GUAMI with AMF Set ID {} and AMF Pointer {} is unavailable. Backup AMF: {}",
+                item.guami.amf_set_id,
+                item.guami.amf_pointer,
+                item.backup_amf_name.value_or("none"));
+
+    // A new indication for a GUAMI replaces the stored one.
+    auto it = std::find_if(context.unavailable_guami_list.begin(),
+                           context.unavailable_guami_list.end(),
+                           [&item](const ngap_unavailable_guami_item& stored) { return stored.guami == item.guami; });
+    if (it != context.unavailable_guami_list.end()) {
+      *it = std::move(item);
+    } else {
+      context.unavailable_guami_list.push_back(std::move(item));
+    }
+  }
+}
+
+void ngap_impl::handle_overload_start(const asn1::ngap::overload_start_s& msg)
+{
+  // A new Overload Start replaces the stored overload state (TS 38.413 section 8.7.7.2).
+  ngap_amf_overload overload;
+  if (msg->amf_overload_resp_present and
+      msg->amf_overload_resp.type().value == asn1::ngap::overload_resp_c::types_opts::overload_action) {
+    overload.action = asn1_to_overload_action(msg->amf_overload_resp.overload_action());
+  }
+  if (msg->amf_traffic_load_reduction_ind_present) {
+    overload.traffic_load_reduction = msg->amf_traffic_load_reduction_ind;
+  }
+  for (const auto& asn1_item : msg->overload_start_nssai_list) {
+    ngap_overload_start_nssai_item item;
+    for (const auto& asn1_slice : asn1_item.slice_overload_list) {
+      item.slice_overload_list.push_back(ngap_asn1_to_s_nssai(asn1_slice.s_nssai));
+    }
+    if (asn1_item.slice_overload_resp_present and
+        asn1_item.slice_overload_resp.type().value == asn1::ngap::overload_resp_c::types_opts::overload_action) {
+      item.slice_overload_action = asn1_to_overload_action(asn1_item.slice_overload_resp.overload_action());
+    }
+    if (asn1_item.slice_traffic_load_reduction_ind_present) {
+      item.slice_traffic_load_reduction = asn1_item.slice_traffic_load_reduction_ind;
+    }
+    overload.overload_start_nssai_list.push_back(std::move(item));
+  }
+  context.overload = overload;
+
+  logger.debug("AMF is overloaded. Overload action: {}. Traffic load reduction: {}. Slice overload items: {}",
+               overload.action.has_value() ? msg->amf_overload_resp.overload_action().to_string() : "none",
+               overload.traffic_load_reduction.has_value() ? fmt::format("{}%", *overload.traffic_load_reduction)
+                                                           : std::string("none"),
+               overload.overload_start_nssai_list.size());
+}
+
+void ngap_impl::handle_overload_stop()
+{
+  context.overload.reset();
+  logger.debug("AMF is no longer overloaded");
+}
+
+void ngap_impl::handle_reroute_nas_request(const asn1::ngap::reroute_nas_request_s& msg)
+{
+  const ran_ue_id_t                ran_ue_id = uint_to_ran_ue_id(msg->ran_ue_ngap_id);
+  const std::optional<amf_ue_id_t> amf_ue_id =
+      msg->amf_ue_ngap_id_present ? std::optional<amf_ue_id_t>{uint_to_amf_ue_id(msg->amf_ue_ngap_id)} : std::nullopt;
+  ngap_ue_context* ue_ctxt = ue_ctxt_list.find(ran_ue_id);
+  if (ue_ctxt == nullptr) {
+    logger.warning("ran_ue={}: Dropping RerouteNASRequest. UE context does not exist", msg->ran_ue_ngap_id);
+    send_error_indication(
+        tx_pdu_notifier, logger, ran_ue_id, amf_ue_id, ngap_cause_radio_network_t::unknown_local_ue_ngap_id);
+    return;
+  }
+  if (amf_ue_id.has_value() and not validate_consistent_ue_id_pair(ran_ue_id, amf_ue_id.value())) {
+    handle_inconsistent_ue_id_pair(ran_ue_id, amf_ue_id.value());
+    return;
+  }
+
+  // The Allowed NSSAI and the Partially Allowed NSSAI hold at most 8 S-NSSAIs together, and no S-NSSAI is in both
+  // (TS 38.413 section 8.6.5.3).
+  if (msg->partially_allowed_nssai_present) {
+    bool overlap = std::any_of(
+        msg->partially_allowed_nssai.begin(), msg->partially_allowed_nssai.end(), [&msg](const auto& partial) {
+          return std::any_of(msg->allowed_nssai.begin(), msg->allowed_nssai.end(), [&partial](const auto& allowed) {
+            return ngap_asn1_to_s_nssai(allowed.s_nssai) == ngap_asn1_to_s_nssai(partial.s_nssai);
+          });
+        });
+    if (msg->allowed_nssai.size() + msg->partially_allowed_nssai.size() > 8 or overlap) {
+      ue_ctxt->logger.log_warning("Releasing UE. Cause: The RerouteNASRequest has an invalid NSSAI");
+      release_ue_after_failed_reroute(*ue_ctxt);
+      return;
+    }
+  }
+
+  ngap_reroute_nas_request request;
+  request.ue_index   = ue_ctxt->ue_ids.ue_index;
+  request.amf_set_id = msg->amf_set_id.to_number();
+  {
+    ngap_message reroute_msg;
+    reroute_msg.pdu.set_init_msg().load_info_obj(ASN1_NGAP_ID_REROUTE_NAS_REQUEST);
+    reroute_msg.pdu.init_msg().value.reroute_nas_request() = msg;
+    request.packed_reroute_nas_request                     = byte_buffer{byte_buffer::fallback_allocation_tag{}};
+    asn1::bit_ref bref(request.packed_reroute_nas_request);
+    if (asn1::pack(bref, reroute_msg.pdu) != asn1::OCUDUASN_SUCCESS) {
+      ue_ctxt->logger.log_warning("Dropping RerouteNASRequest. Cannot pack it");
+      return;
+    }
+  }
+
+  // The UE association of the target AMF replaces the UE association of the source AMF.
+  auto detached = schedule_ue_context_destruction(*ue_ctxt);
+  if (detached == nullptr) {
+    ue_ctxt->logger.log_warning("Dropping RerouteNASRequest. Cause: UE task queue is full");
+    return;
+  }
+
+  ue_ctxt->logger.log_info("Rerouting InitialUEMessage to AMF Set {}", request.amf_set_id);
+  if (not cu_cp_notifier.on_reroute_nas_request(request)) {
+    ue_ctxt->logger.log_warning("Releasing UE. Cause: Cannot reroute InitialUEMessage to AMF Set {}",
+                                request.amf_set_id);
+    release_ue_after_failed_reroute(*ue_ctxt);
+    return;
+  }
+  *detached = ue_ctxt_list.detach_ue_context(ran_ue_id);
 }
 
 void ngap_impl::handle_ul_nas_transport_message(const cu_cp_ul_nas_transport& msg)
@@ -212,6 +603,24 @@ void ngap_impl::handle_ul_nas_transport_message(const cu_cp_ul_nas_transport& ms
     return;
   }
 
+  // The UE can send a NAS message before the AMF sends the AMF UE NGAP ID. Store the NAS message until the
+  // UE-associated logical NG-connection exists (TS 38.413 sections 8.6.2.2 and 8.6.3.1).
+  if (ue_ctxt.ue_ids.amf_ue_id == amf_ue_id_t::invalid) {
+    if (ue_ctxt.pending_ul_nas_msgs.size() >= ngap_ue_context::max_nof_pending_ul_nas_msgs) {
+      ue_ctxt.logger.log_warning("Dropping ULNASTransport. Cause: {} NAS messages already wait for the AMF UE NGAP ID",
+                                 ue_ctxt.pending_ul_nas_msgs.size());
+      return;
+    }
+    ue_ctxt.logger.log_info("Storing ULNASTransport until the AMF sends the AMF UE NGAP ID");
+    ue_ctxt.pending_ul_nas_msgs.push_back(msg);
+    return;
+  }
+
+  send_ul_nas_transport(ue_ctxt, msg);
+}
+
+void ngap_impl::send_ul_nas_transport(ngap_ue_context& ue_ctxt, const cu_cp_ul_nas_transport& msg)
+{
   ngap_message ngap_msg = {};
   ngap_msg.pdu.set_init_msg();
   ngap_msg.pdu.init_msg().load_info_obj(ASN1_NGAP_ID_UL_NAS_TRANSPORT);
@@ -219,28 +628,31 @@ void ngap_impl::handle_ul_nas_transport_message(const cu_cp_ul_nas_transport& ms
   auto& ul_nas_transport_msg = ngap_msg.pdu.init_msg().value.ul_nas_transport();
 
   ul_nas_transport_msg->ran_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.ran_ue_id);
-
-  amf_ue_id_t amf_ue_id = ue_ctxt.ue_ids.amf_ue_id;
-  if (amf_ue_id == amf_ue_id_t::invalid) {
-    logger.warning("ue={}: Dropping ULNAStransport. UE AMF ID not found", msg.ue_index);
-    return;
-  }
-  ul_nas_transport_msg->amf_ue_ngap_id = to_underlying(amf_ue_id);
+  ul_nas_transport_msg->amf_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.amf_ue_id);
 
   fill_asn1_ul_nas_transport(ul_nas_transport_msg, msg);
 
   // Schedule transmission of UL NAS transport message to AMF.
-  ue->schedule_async_task(launch_async([this, msg, ngap_msg](coro_context<async_task<void>>& ctx) {
-    CORO_BEGIN(ctx);
-    if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
-      logger.error("ue={} ran_ue={} amf_ue={}: Cannot send ULNASTransportMessage",
-                   msg.ue_index,
-                   ngap_msg.pdu.init_msg().value.ul_nas_transport()->ran_ue_ngap_id,
-                   ngap_msg.pdu.init_msg().value.ul_nas_transport()->amf_ue_ngap_id);
-      CORO_EARLY_RETURN();
-    }
-    CORO_RETURN();
-  }));
+  ue_ctxt.get_cu_cp_ue()->schedule_async_task(
+      launch_async([this, ue_index = ue_ctxt.ue_ids.ue_index, ngap_msg](coro_context<async_task<void>>& ctx) {
+        CORO_BEGIN(ctx);
+        if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
+          logger.error("ue={} ran_ue={} amf_ue={}: Cannot send ULNASTransportMessage",
+                       ue_index,
+                       ngap_msg.pdu.init_msg().value.ul_nas_transport()->ran_ue_ngap_id,
+                       ngap_msg.pdu.init_msg().value.ul_nas_transport()->amf_ue_ngap_id);
+          CORO_EARLY_RETURN();
+        }
+        CORO_RETURN();
+      }));
+}
+
+void ngap_impl::send_pending_ul_nas_transports(ngap_ue_context& ue_ctxt)
+{
+  for (const cu_cp_ul_nas_transport& msg : ue_ctxt.pending_ul_nas_msgs) {
+    send_ul_nas_transport(ue_ctxt, msg);
+  }
+  ue_ctxt.pending_ul_nas_msgs.clear();
 }
 
 void ngap_impl::handle_location_report_transmission(const location_report& msg)
@@ -407,6 +819,21 @@ void ngap_impl::handle_initiating_message(const init_msg_s& msg)
     case ngap_elem_procs_o::init_msg_c::types_opts::init_context_setup_request:
       handle_initial_context_setup_request(msg.value.init_context_setup_request());
       break;
+    case ngap_elem_procs_o::init_msg_c::types_opts::reroute_nas_request:
+      handle_reroute_nas_request(msg.value.reroute_nas_request());
+      break;
+    case ngap_elem_procs_o::init_msg_c::types_opts::amf_cfg_upd:
+      handle_amf_configuration_update(msg.value.amf_cfg_upd());
+      break;
+    case ngap_elem_procs_o::init_msg_c::types_opts::amf_status_ind:
+      handle_amf_status_indication(msg.value.amf_status_ind());
+      break;
+    case ngap_elem_procs_o::init_msg_c::types_opts::overload_start:
+      handle_overload_start(msg.value.overload_start());
+      break;
+    case ngap_elem_procs_o::init_msg_c::types_opts::overload_stop:
+      handle_overload_stop();
+      break;
     case ngap_elem_procs_o::init_msg_c::types_opts::ue_context_mod_request:
       handle_ue_context_modification_request(msg.value.ue_context_mod_request());
       break;
@@ -453,13 +880,16 @@ void ngap_impl::handle_initiating_message(const init_msg_s& msg)
 
 void ngap_impl::handle_dl_nas_transport_message(const asn1::ngap::dl_nas_transport_s& msg)
 {
-  if (!ue_ctxt_list.contains(uint_to_ran_ue_id(msg->ran_ue_ngap_id))) {
+  // The AMF can use a RAN UE NGAP ID that the CU-CP allocated over another NG interface instance (TS 38.413 section
+  // 8.6.2.2).
+  if (!ue_ctxt_list.contains(uint_to_ran_ue_id(msg->ran_ue_ngap_id)) and
+      !take_over_ue_association(uint_to_ran_ue_id(msg->ran_ue_ngap_id))) {
     logger.warning("ran_ue={} amf_ue={}: Dropping DlNasTransportMessage. UE context does not exist",
                    msg->ran_ue_ngap_id,
                    msg->amf_ue_ngap_id);
     send_error_indication(tx_pdu_notifier,
                           logger,
-                          {},
+                          uint_to_ran_ue_id(msg->ran_ue_ngap_id),
                           uint_to_amf_ue_id(msg->amf_ue_ngap_id),
                           ngap_cause_radio_network_t::unknown_local_ue_ngap_id);
     return;
@@ -484,6 +914,8 @@ void ngap_impl::handle_dl_nas_transport_message(const asn1::ngap::dl_nas_transpo
     return;
   }
 
+  handle_release_request_answered(ue_ctxt, "DLNASTransport");
+
   auto* ue = ue_ctxt.get_cu_cp_ue();
   ocudu_assert(ue != nullptr,
                "ue={} ran_ue={} amf_ue={}: UE for UE context doesn't exist",
@@ -497,12 +929,21 @@ void ngap_impl::handle_dl_nas_transport_message(const asn1::ngap::dl_nas_transpo
                                                  msg->ue_aggr_max_bit_rate.ue_aggr_max_bit_rate_ul});
   }
 
+  // Store the Allowed NSSAI, for example after a UE Configuration Update (TS 23.502 section 4.2.4.2).
+  if (msg->allowed_nssai_present) {
+    ue_ctxt.allowed_nssai.clear();
+    for (const auto& asn1_item : msg->allowed_nssai) {
+      ue_ctxt.allowed_nssai.push_back(ngap_asn1_to_s_nssai(asn1_item.s_nssai));
+    }
+  }
+
   // Add AMF UE ID to ue ngap context if it is not set (this is the first DL NAS Transport message).
   if (ue_ctxt.ue_ids.amf_ue_id == amf_ue_id_t::invalid) {
     // Set AMF UE ID in the UE context and also in the lookup.
     ue_ctxt_list.update_amf_ue_id(ue_ctxt.ue_ids.ran_ue_id, uint_to_amf_ue_id(msg->amf_ue_ngap_id));
     // AMF UE ID is now associated, so count one establishment success.
     metrics_handler.aggregate_ue_associated_logical_ng_connection_establishment_success();
+    send_pending_ul_nas_transports(ue_ctxt);
   }
 
   ngap_dl_nas_transport_message dl_nas_msg;
@@ -522,11 +963,18 @@ void ngap_impl::handle_initial_context_setup_request(const asn1::ngap::init_cont
     }
   }
 
-  if (!ue_ctxt_list.contains(uint_to_ran_ue_id(request->ran_ue_ngap_id))) {
+  // The AMF can use a RAN UE NGAP ID that the CU-CP allocated over another NG interface instance (TS 38.413 section
+  // 8.3.1.2).
+  if (!ue_ctxt_list.contains(uint_to_ran_ue_id(request->ran_ue_ngap_id)) and
+      !take_over_ue_association(uint_to_ran_ue_id(request->ran_ue_ngap_id))) {
     logger.warning("ran_ue={} amf_ue={}: Dropping InitialContextSetupRequest. UE context does not exist",
                    request->ran_ue_ngap_id,
                    request->amf_ue_ngap_id);
-    send_error_indication(tx_pdu_notifier, logger, {}, {}, ngap_cause_radio_network_t::unknown_local_ue_ngap_id);
+    send_error_indication(tx_pdu_notifier,
+                          logger,
+                          uint_to_ran_ue_id(request->ran_ue_ngap_id),
+                          uint_to_amf_ue_id(request->amf_ue_ngap_id),
+                          ngap_cause_radio_network_t::unknown_local_ue_ngap_id);
     return;
   }
 
@@ -550,6 +998,8 @@ void ngap_impl::handle_initial_context_setup_request(const asn1::ngap::init_cont
     return;
   }
 
+  handle_release_request_answered(ue_ctxt, "InitialContextSetupRequest");
+
   auto* ue = ue_ctxt.get_cu_cp_ue();
   ocudu_assert(ue != nullptr,
                "ue={} ran_ue={} amf_ue={}: UE for UE context doesn't exist",
@@ -570,13 +1020,32 @@ void ngap_impl::handle_initial_context_setup_request(const asn1::ngap::init_cont
   if (ue_ctxt.ue_ids.amf_ue_id != uint_to_amf_ue_id(request->amf_ue_ngap_id)) {
     ue_ctxt_list.update_amf_ue_id(ue_ctxt.ue_ids.ran_ue_id, uint_to_amf_ue_id(request->amf_ue_ngap_id));
   }
+  send_pending_ul_nas_transports(ue_ctxt);
 
   // Convert to common type.
   ngap_init_context_setup_request init_ctxt_setup_req;
   init_ctxt_setup_req.ue_index = ue_ctxt.ue_ids.ue_index;
   if (!fill_ngap_initial_context_setup_request(init_ctxt_setup_req, request)) {
-    ue_ctxt.logger.log_warning("Conversion of PDUSessionResourceSetupRequest failed");
-    send_error_indication(tx_pdu_notifier, logger, ue_ctxt.ue_ids.ran_ue_id, ue_ctxt.ue_ids.amf_ue_id);
+    // A logical error in a class 1 procedure is answered with its failure message (TS 38.413 section 10.4).
+    ue_ctxt.logger.log_warning("Rejecting invalid InitialContextSetupRequest");
+    ngap_message ngap_msg;
+    ngap_msg.pdu.set_unsuccessful_outcome().load_info_obj(ASN1_NGAP_ID_INIT_CONTEXT_SETUP);
+    auto& init_ctxt_setup_fail           = ngap_msg.pdu.unsuccessful_outcome().value.init_context_setup_fail();
+    init_ctxt_setup_fail->amf_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.amf_ue_id);
+    init_ctxt_setup_fail->ran_ue_ngap_id = to_underlying(ue_ctxt.ue_ids.ran_ue_id);
+    init_ctxt_setup_fail->cause          = cause_to_asn1(cause_protocol_t::semantic_error);
+
+    // Notify metrics handler about failed PDU sessions.
+    if (request->pdu_session_res_setup_list_cxt_req_present) {
+      for (const auto& pdu_session : request->pdu_session_res_setup_list_cxt_req) {
+        metrics_handler.aggregate_failed_pdu_session_setup(ngap_asn1_to_s_nssai(pdu_session.s_nssai),
+                                                           cause_protocol_t::semantic_error);
+      }
+    }
+
+    if (!tx_pdu_notifier.on_new_message(ngap_msg)) {
+      ue_ctxt.logger.log_warning("Cannot send InitialContextSetupFailure");
+    }
     return;
   }
 
@@ -585,8 +1054,16 @@ void ngap_impl::handle_initial_context_setup_request(const asn1::ngap::init_cont
     ue_ctxt.core_network_assist_info_for_inactive = init_ctxt_setup_req.core_network_assist_info_for_inactive.value();
   }
 
-  // Store serving PLMN.
-  ue_ctxt.serving_guami = init_ctxt_setup_req.guami;
+  // Store Redirection for Voice EPS Fallback if present.
+  if (init_ctxt_setup_req.redirection_voice_fallback.has_value()) {
+    ue_ctxt.redirection_voice_fallback = init_ctxt_setup_req.redirection_voice_fallback;
+  }
+
+  // Store the GUAMI of the AMF that serves the UE, and the Allowed NSSAI of the UE. A new AMF cannot take over the UE
+  // any more.
+  ue_ctxt.serving_guami     = init_ctxt_setup_req.guami;
+  ue_ctxt.allowed_nssai     = init_ctxt_setup_req.allowed_nssai;
+  ue_ctxt.take_over_allowed = false;
 
   // Store RRC inactive transition report request if present.
   if (init_ctxt_setup_req.rrc_inactive_transition_report_request.has_value()) {
@@ -645,6 +1122,8 @@ void ngap_impl::handle_ue_context_modification_request(const asn1::ngap::ue_cont
                                                                 uint_to_amf_ue_id(request->amf_ue_ngap_id)});
     return;
   }
+
+  handle_release_request_answered(ue_ctxt, "UEContextModificationRequest");
 
   auto* ue = ue_ctxt.get_cu_cp_ue();
   ocudu_assert(ue != nullptr,
@@ -709,6 +1188,8 @@ void ngap_impl::handle_pdu_session_resource_setup_request(const asn1::ngap::pdu_
     return;
   }
 
+  handle_release_request_answered(ue_ctxt, "PDUSessionResourceSetupRequest");
+
   auto* ue = ue_ctxt.get_cu_cp_ue();
   ocudu_assert(ue != nullptr,
                "ue={} ran_ue={} amf_ue={}: UE for UE context doesn't exist",
@@ -733,8 +1214,10 @@ void ngap_impl::handle_pdu_session_resource_setup_request(const asn1::ngap::pdu_
 
   // Convert to common type.
   ngap_pdu_session_resource_setup_request msg;
-  msg.ue_index     = ue_ctxt.ue_ids.ue_index;
-  msg.serving_plmn = ue_ctxt.serving_guami.plmn;
+  msg.ue_index = ue_ctxt.ue_ids.ue_index;
+  if (ue_ctxt.serving_guami.has_value()) {
+    msg.serving_plmn = ue_ctxt.serving_guami->plmn;
+  }
   if (!fill_ngap_pdu_session_resource_setup_request(msg, request->pdu_session_res_setup_list_su_req)) {
     ue_ctxt.logger.log_warning("Conversion of PDUSessionResourceSetupRequest failed");
     send_error_indication(tx_pdu_notifier, logger, ue_ctxt.ue_ids.ran_ue_id, ue_ctxt.ue_ids.amf_ue_id, {});
@@ -766,6 +1249,8 @@ void ngap_impl::handle_pdu_session_resource_modify_request(const asn1::ngap::pdu
                                                                 uint_to_amf_ue_id(request->amf_ue_ngap_id)});
     return;
   }
+
+  handle_release_request_answered(ue_ctxt, "PDUSessionResourceModifyRequest");
 
   // Check for duplicate messages.
   byte_buffer asn1_request_pdu = pack_into_pdu(request);
@@ -828,6 +1313,8 @@ void ngap_impl::handle_pdu_session_resource_release_command(const asn1::ngap::pd
                                                                 uint_to_amf_ue_id(command->amf_ue_ngap_id)});
     return;
   }
+
+  handle_release_request_answered(ue_ctxt, "PDUSessionResourceReleaseCommand");
 
   auto* ue = ue_ctxt.get_cu_cp_ue();
   ocudu_assert(ue != nullptr,
@@ -918,6 +1405,7 @@ void ngap_impl::handle_ue_context_release_command(const asn1::ngap::ue_context_r
   }
 
   ue_ctxt.release_scheduled = true;
+  ue_ctxt.release_request_timer.stop();
 
   if (ran_ue_id == ran_ue_id_t::invalid) {
     ran_ue_id = ue_ctxt.ue_ids.ran_ue_id;
@@ -954,21 +1442,34 @@ void ngap_impl::handle_paging(const asn1::ngap::paging_s& msg)
   auto msgerr = validate_paging(msg);
   if (not msgerr.has_value()) {
     logger.warning("Dropping invalid Paging message. Cause: {}", msgerr.error());
+    metrics_handler.aggregate_discarded_cn_initiated_paging_request();
     send_error_indication(tx_pdu_notifier, logger);
     return;
   }
 
   // Convert to common type.
   cu_cp_paging_message cu_cp_paging_msg;
-  fill_cu_cp_paging_message(cu_cp_paging_msg, msg);
+  if (!fill_cu_cp_paging_message(cu_cp_paging_msg, msg)) {
+    logger.warning("Dropping invalid Paging message");
+    metrics_handler.aggregate_discarded_cn_initiated_paging_request();
+    send_error_indication(tx_pdu_notifier, logger);
+    return;
+  }
 
-  cu_cp_notifier.on_paging_message(cu_cp_paging_msg);
+  if (not cu_cp_notifier.on_paging_message(cu_cp_paging_msg)) {
+    // Notify metrics handler about the paging request that no DU received.
+    metrics_handler.aggregate_discarded_cn_initiated_paging_request();
+  }
 }
 
 void ngap_impl::handle_write_replace_warning(const asn1::ngap::write_replace_warning_request_s& msg)
 {
   ngap_write_replace_warning_request req = {};
-  fill_ngap_write_replace_warning_request(req, msg);
+  if (!fill_ngap_write_replace_warning_request(req, msg)) {
+    logger.warning("Dropping invalid Write-Replace Warning Request");
+    send_error_indication(tx_pdu_notifier, logger);
+    return;
+  }
 
   if (!cu_cp_notifier.schedule_async_task(launch_async(
           [this, req, resp = ngap_write_replace_warning_response{}](coro_context<async_task<void>>& ctx) mutable {
@@ -1025,6 +1526,14 @@ void ngap_impl::handle_handover_request(const asn1::ngap::ho_request_s& msg)
     return;
   }
 
+  // Check whether another context doesn't exist already for the same AMF UE ID.
+  if (ue_ctxt_list.contains(uint_to_amf_ue_id(msg->amf_ue_ngap_id))) {
+    logger.warning("amf_ue={}: Rejecting HandoverRequest. AMF-UE-ID is already in use by another UE context",
+                   msg->amf_ue_ngap_id);
+    send_handover_failure(msg->amf_ue_ngap_id);
+    return;
+  }
+
   logger.info("HandoverRequest - extracted target cell. plmn={}, target cell_id={}",
               ho_request.source_to_target_transparent_container.target_cell_id.plmn_id,
               ho_request.source_to_target_transparent_container.target_cell_id.nci);
@@ -1039,8 +1548,7 @@ void ngap_impl::handle_handover_request(const asn1::ngap::ho_request_s& msg)
   }
 
   // Inititialize security context of target UE.
-  if (!cu_cp_notifier.on_handover_request_received(
-          ho_request.ue_index, ho_request.guami.plmn, ho_request.security_context)) {
+  if (!cu_cp_notifier.on_handover_request_received(ho_request.ue_index, ho_request.security_context)) {
     send_handover_failure(msg->amf_ue_ngap_id);
     return;
   }
@@ -1188,7 +1696,13 @@ void ngap_impl::handle_location_reporting_control_message(const asn1::ngap::loca
   cu_cp_ue_index_t        ue_index = ue_ctxt_list[uint_to_ran_ue_id(msg->ran_ue_ngap_id)].ue_ids.ue_index;
   location_report_request location_reporting_ctrl;
 
-  fill_ngap_location_report_request(location_reporting_ctrl, msg);
+  if (!fill_ngap_location_report_request(location_reporting_ctrl, msg)) {
+    logger.warning(
+        "ran_ue={} amf_ue={}: Dropping invalid LocationReportingControl", msg->ran_ue_ngap_id, msg->amf_ue_ngap_id);
+    send_error_indication(
+        tx_pdu_notifier, logger, uint_to_ran_ue_id(msg->ran_ue_ngap_id), uint_to_amf_ue_id(msg->amf_ue_ngap_id));
+    return;
+  }
   cu_cp_notifier.on_location_reporting_control_message(ue_index, location_reporting_ctrl);
 }
 
@@ -1375,6 +1889,11 @@ async_task<bool> ngap_impl::handle_ue_context_release_request(const cu_cp_ue_con
   }
 
   if (ue_ctxt.release_requested or ue_ctxt.release_scheduled) {
+    // The caller relies on the pending request. It keeps its timeout across crossing DL messages unless all requests
+    // are for user inactivity.
+    ue_ctxt.release_request_due_to_user_inactivity =
+        ue_ctxt.release_request_due_to_user_inactivity and
+        msg.cause == ngap_cause_t{ngap_cause_radio_network_t::user_inactivity};
     ue_ctxt.logger.log_debug("Ignoring UeContextReleaseRequest. Cause: Release {} already pending",
                              ue_ctxt.release_scheduled ? "command" : "request");
     return launch_async([](coro_context<async_task<bool>>& ctx) {
@@ -1397,6 +1916,8 @@ async_task<bool> ngap_impl::handle_ue_context_release_request(const cu_cp_ue_con
   // Forward message to AMF.
   // Mark UE so retx of request are avoided.
   ue_ctxt.release_requested = true;
+  ue_ctxt.release_request_due_to_user_inactivity =
+      msg.cause == ngap_cause_t{ngap_cause_radio_network_t::user_inactivity};
 
   // Schedule transmission of UE Context Release Request.
   return launch_async([this, msg, ngap_msg](coro_context<async_task<bool>>& ctx) {
@@ -1414,8 +1935,11 @@ async_task<bool> ngap_impl::handle_ue_context_release_request(const cu_cp_ue_con
                      msg.ue_index,
                      ngap_msg.pdu.init_msg().value.ue_context_release_request()->ran_ue_ngap_id,
                      ngap_msg.pdu.init_msg().value.ue_context_release_request()->amf_ue_ngap_id);
+        // Allow a later request to be sent.
+        ue_ctxt_list[msg.ue_index].release_requested = false;
         CORO_EARLY_RETURN(false);
       }
+      start_release_request_timer(ue_ctxt_list[msg.ue_index]);
     }
     CORO_RETURN(true);
   });
@@ -1623,7 +2147,7 @@ ngap_impl::handle_rrc_inactive_transition_report_required(const ngap_rrc_inactiv
 }
 
 async_task<cu_cp_path_switch_response>
-ngap_impl::handle_path_switch_request_required(const cu_cp_path_switch_request& request)
+ngap_impl::handle_path_switch_request_required(const cu_cp_path_switch_request& request, const guami_t& serving_guami)
 {
   cu_cp_path_switch_response        failure_response;
   cu_cp_path_switch_request_failure failure;
@@ -1632,6 +2156,14 @@ ngap_impl::handle_path_switch_request_required(const cu_cp_path_switch_request& 
 
   if (ue_ctxt_list.contains(request.ue_index)) {
     logger.warning("ue={}: Dropping Path Switch Request. UE context already exists", request.ue_index);
+    return launch_no_op_task(failure_response);
+  }
+
+  // The source AMF-UE-ID was reported by the source NG-RAN node, so check that no other UE context holds it already.
+  if (ue_ctxt_list.contains(uint_to_amf_ue_id(request.source_amf_ue_ngap_id))) {
+    logger.warning("ue={} amf_ue={}: Dropping Path Switch Request. AMF-UE-ID is already in use by another UE context",
+                   request.ue_index,
+                   request.source_amf_ue_ngap_id);
     return launch_no_op_task(failure_response);
   }
 
@@ -1648,7 +2180,9 @@ ngap_impl::handle_path_switch_request_required(const cu_cp_path_switch_request& 
   ue_ctxt_list.add_ue(request.ue_index, ran_ue_id, *ue_notifier);
   ue_ctxt_list.update_amf_ue_id(ran_ue_id, uint_to_amf_ue_id(request.source_amf_ue_ngap_id));
 
+  // Store the GUAMI that the source NG-RAN node reported for the UE.
   ngap_ue_context& ue_ctxt = ue_ctxt_list[request.ue_index];
+  ue_ctxt.serving_guami    = serving_guami;
 
   return launch_async<ngap_path_switch_procedure>(request, ue_ctxt, ue_ctxt_list, tx_pdu_notifier);
 }
@@ -1700,9 +2234,11 @@ void ngap_impl::schedule_error_indication(cu_cp_ue_index_t           ue_index,
 
   ocudu_assert(ue != nullptr, "ue={} amf_ue={}: UE for UE context doesn't exist", ue_index, amf_ue_id);
 
-  ue->schedule_async_task(launch_async([this, ue_index, cause, amf_ue_id](coro_context<async_task<void>>& ctx) {
+  // The UE context can leave this NGAP before the task runs, so the task keeps the RAN UE NGAP ID.
+  const ran_ue_id_t ran_ue_id = ue_ctxt.ue_ids.ran_ue_id;
+  ue->schedule_async_task(launch_async([this, ran_ue_id, cause, amf_ue_id](coro_context<async_task<void>>& ctx) {
     CORO_BEGIN(ctx);
-    send_error_indication(tx_pdu_notifier, logger, ue_ctxt_list[ue_index].ue_ids.ran_ue_id, amf_ue_id, cause);
+    send_error_indication(tx_pdu_notifier, logger, ran_ue_id, amf_ue_id, cause);
     CORO_RETURN();
   }));
 }
@@ -1745,6 +2281,66 @@ void ngap_impl::on_request_pdu_session_timer_expired(cu_cp_ue_index_t ue_index)
   } else {
     logger.debug("ue={}: Ignoring expired PDU session setup timer. UE context not found", ue_index);
     return;
+  }
+}
+
+void ngap_impl::on_release_request_timer_expired(ran_ue_id_t ran_ue_id)
+{
+  if (!ue_ctxt_list.contains(ran_ue_id)) {
+    logger.debug("ran_ue={}: Ignoring expired release request timer. UE context not found", fmt::underlying(ran_ue_id));
+    return;
+  }
+  ngap_ue_context& ue_ctxt = ue_ctxt_list[ran_ue_id];
+  if (not ue_ctxt.release_requested or ue_ctxt.release_scheduled) {
+    // The AMF answered, or the UE is released for another reason.
+    return;
+  }
+
+  // Without a release, the UE would hold its resources until the AMF connection is lost.
+  ue_ctxt.logger.log_warning("No UEContextReleaseCommand received after {}ms. Releasing UE locally",
+                             ue_ctxt.release_request_timer.duration().count());
+  ue_ctxt.release_requested = false;
+  ue_ctxt.release_scheduled = true;
+  schedule_local_release(ue_ctxt);
+}
+
+void ngap_impl::schedule_local_release(ngap_ue_context& ue_ctxt)
+{
+  auto* ue = ue_ctxt.get_cu_cp_ue();
+  ocudu_assert(ue != nullptr,
+               "ue={} ran_ue={} amf_ue={}: UE for UE context doesn't exist",
+               ue_ctxt.ue_ids.ue_index,
+               fmt::underlying(ue_ctxt.ue_ids.ran_ue_id),
+               ue_ctxt.ue_ids.amf_ue_id);
+
+  const ran_ue_id_t      ran_ue_id = ue_ctxt.ue_ids.ran_ue_id;
+  const cu_cp_ue_index_t ue_index  = ue_ctxt.ue_ids.ue_index;
+  if (not ue->schedule_async_task(launch_async([this, ran_ue_id, ue_index](coro_context<async_task<void>>& ctx) {
+        CORO_BEGIN(ctx);
+        {
+          ngap_ue_context* current_ue_ctxt = ue_ctxt_list.find(ran_ue_id);
+          if (current_ue_ctxt == nullptr) {
+            logger.debug("ran_ue={}: Dropping local release. UE context not found", fmt::underlying(ran_ue_id));
+            CORO_EARLY_RETURN();
+          }
+          // A reestablishment or handover queued before this task can have moved the UE context to a new UE index. The
+          // release then runs in the task scheduler of the new UE, so that it doesn't interleave with its procedures.
+          if (current_ue_ctxt->ue_ids.ue_index != ue_index) {
+            current_ue_ctxt->logger.log_debug("Moving local release from ue={} to the new UE index", ue_index);
+            schedule_local_release(*current_ue_ctxt);
+            CORO_EARLY_RETURN();
+          }
+        }
+        CORO_AWAIT(cu_cp_notifier.on_new_ue_context_release_command(
+            {ue_index, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason, true}));
+        CORO_RETURN();
+      }))) {
+    // Keep waiting for the AMF, and retry the local release when the timer expires again.
+    ue_ctxt.logger.log_warning("Cannot schedule the local release. Retrying in {}ms",
+                               ue_ctxt.release_request_timer.duration().count());
+    ue_ctxt.release_requested = true;
+    ue_ctxt.release_scheduled = false;
+    ue_ctxt.release_request_timer.run();
   }
 }
 

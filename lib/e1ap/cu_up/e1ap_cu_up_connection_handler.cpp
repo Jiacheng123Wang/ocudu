@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -27,19 +28,38 @@ private:
   std::function<void()> on_connection_loss;
 };
 
+/// Adapter to forward E1AP PDUs to the E1 GW that drops them once the TNL association is down.
+class e1_tx_channel final : public e1ap_message_notifier
+{
+public:
+  e1_tx_channel(std::unique_ptr<e1ap_message_notifier>& e1_notifier_, e1ap_logger& logger_) :
+    e1_notifier(e1_notifier_), logger(logger_)
+  {
+  }
+
+  void on_new_message(const e1ap_message& msg) override
+  {
+    if (e1_notifier == nullptr) {
+      logger.log_warning("Dropping E1AP Tx PDU. Cause: The E1 TNL association is down");
+      return;
+    }
+    e1_notifier->on_new_message(msg);
+  }
+
+private:
+  std::unique_ptr<e1ap_message_notifier>& e1_notifier;
+  e1ap_logger&                            logger;
+};
+
 } // namespace
 
-e1ap_cu_up_connection_handler::e1ap_cu_up_connection_handler(cu_up_e1_index_t                        e1_index_,
-                                                             e1_connection_client&                   e1_client_handler_,
-                                                             e1ap_message_handler&                   e1ap_pdu_handler_,
-                                                             e1ap_cu_up_manager_connection_notifier& cu_up_manager_,
-                                                             task_executor&                          cu_up_executor_) :
-  e1_index(e1_index_),
-  e1_client_handler(e1_client_handler_),
-  e1ap_pdu_handler(e1ap_pdu_handler_),
-  cu_up_manager(cu_up_manager_),
-  cu_up_executor(cu_up_executor_),
-  logger(ocudulog::fetch_basic_logger("CU-UP-E1"))
+e1ap_cu_up_connection_handler::e1ap_cu_up_connection_handler(
+    const e1ap_cu_up_connection_handler_dependencies& dependencies) :
+  e1_client_handler(dependencies.e1ap_client_handler),
+  e1ap_pdu_handler(dependencies.e1ap_pdu_handler),
+  e1ap_ev_handler(dependencies.e1ap_ev_handler),
+  cu_up_executor(dependencies.cu_up_executor),
+  logger(dependencies.logger)
 {
 }
 
@@ -47,14 +67,14 @@ e1ap_cu_up_connection_handler::~e1ap_cu_up_connection_handler()
 {
   // Check whether the N2 TNL association was previously shutdown as part of the E1 Removal procedure.
   if (is_connected()) {
-    logger.warning("E1 TNL association was not properly shutdown before E1AP shutdown. Forcing it...");
+    logger.log_warning("E1 TNL association was not properly shutdown before E1AP shutdown. Forcing it...");
   }
 
   // Tear down Tx PDU notifier, which will trigger the shutdown of the Rx path as well.
   handle_connection_loss_impl();
 }
 
-e1ap_message_notifier* e1ap_cu_up_connection_handler::connect_to_cu_cp()
+std::unique_ptr<e1ap_message_notifier> e1ap_cu_up_connection_handler::connect_to_cu_cp()
 {
   rx_path_disconnected.reset();
 
@@ -72,7 +92,7 @@ e1ap_message_notifier* e1ap_cu_up_connection_handler::connect_to_cu_cp()
   // Connection successful.
   connected_flag = true;
 
-  return e1ap_notifier.get();
+  return std::make_unique<e1_tx_channel>(e1ap_notifier, logger);
 }
 
 void e1ap_cu_up_connection_handler::handle_connection_loss(unsigned session)
@@ -90,9 +110,10 @@ void e1ap_cu_up_connection_handler::handle_connection_loss(unsigned session)
   // executor.
   // Note: We use defer, because we want to handle all the already enqueued E1AP events before the association
   // shutdown. This way no pending task is left pointing to an inexistent E1AP context.
-  while (not cu_up_executor.defer(handle_loss_of_session)) {
+  while (!cu_up_executor.defer(handle_loss_of_session)) {
     // Note: This defer cannot fail. Keep trying.
-    logger.warning("Failed to dispatch handling of E1 Rx path disconnection. Cause: Task queue is full. Retrying...");
+    logger.log_warning(
+        "Failed to dispatch handling of E1 Rx path disconnection. Cause: Task queue is full. Retrying...");
     std::this_thread::sleep_for(std::chrono::microseconds{10});
   }
 }
@@ -106,8 +127,8 @@ void e1ap_cu_up_connection_handler::handle_connection_loss_impl()
     // Disconnect Tx path.
     e1ap_notifier.reset();
 
-    // Signal to DU that the E1 connection is lost.
-    cu_up_manager.on_connection_loss(e1_index);
+    // Signal to the E1AP that the E1 connection is lost.
+    e1ap_ev_handler.handle_connection_loss();
   }
 
   // Signal back that the E1 Rx path has been successfully shutdown to any awaiting coroutine.

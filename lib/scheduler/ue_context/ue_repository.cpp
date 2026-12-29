@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -127,8 +128,6 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
   // Create UE components.
   const du_ue_index_t ue_index = ue_cfg.ue_index;
 
-  const bool starts_in_fallback = creation_ctx.creation_mode != ue_creation_mode::skip_fallback;
-
   ue_pcell_state st;
   st.msg3_rx_slot  = creation_ctx.ul_ccch_slot_rx.value_or(slot_point{});
   st.prach_slot_rx = creation_ctx.prach_slot_rx.value_or(slot_point{});
@@ -142,7 +141,7 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
       st.conres_st = ue_conres_state::pending_conres_ce;
       break;
     case ue_creation_mode::two_step_success_rar:
-      // 2-step RACH successRAR: contention already resolved (TS38.321, 6.2.3a); RRC Setup still pending.
+      // 2-step RACH successRAR: contention already resolved (TS 38.321, 6.2.3a); RRC Setup still pending.
       st.config_st = ue_config_state::pending_initial_conf;
       st.conres_st = ue_conres_state::conres_completed;
       break;
@@ -160,7 +159,7 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
   const rnti_t             rnti      = ue_cfg.crnti;
   const auto&              pcell_cmn = ue_cfg.pcell_common_cfg();
   const subcarrier_spacing scs       = pcell_cmn.params.dl_cfg_common.init_dl_bwp.generic_params.scs;
-  auto ue_lc_mng = lc_ch_sys.create_ue(ue_index, scs, starts_in_fallback, ue_cfg.logical_channels());
+  auto                     ue_lc_mng = lc_ch_sys.create_ue(ue_index, scs, ue_cfg.logical_channels());
   ue_drx_controllers.emplace(ue_index,
                              pcell_cmn.params.ul_cfg_common.init_ul_bwp.generic_params.scs,
                              pcell_cmn.params.ul_cfg_common.init_ul_bwp.rach_cfg_common->ra_con_res_timer,
@@ -169,8 +168,12 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
                              creation_ctx.ul_ccch_slot_rx,
                              logger);
   ue_ta_report_trackers.emplace(ue_index);
-  auto ue_ta_mgr = ta_mgr_sys.add_ue(
-      ue_cfg.pcell_cfg().tag_id(), pcell_cmn.params.ul_cfg_common.init_ul_bwp.generic_params.scs, ue_lc_mng.view());
+  ue_koffset_trackers.emplace(ue_index);
+  // TA delays are counted in scheduler slots, which the UL slots must match.
+  const subcarrier_spacing ul_scs = pcell_cmn.params.ul_cfg_common.init_ul_bwp.generic_params.scs;
+  ocudu_sanity_check(ul_scs == pcell_cmn.scs_common(), "The UL SCS must match the common SCS");
+  auto ue_ta_mgr =
+      ta_mgr_sys.add_ue(DEFAULT_TAG_ID, ul_scs, scs, ue_lc_mng.view(), pcell_cmn.ntn_ul_alloc_delay_slots());
 
   // Setup UE cells.
   ue_cell_lookups.emplace(ue_index);
@@ -178,11 +181,12 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
   for (unsigned i = 0, sz = ue_cfg.nof_cells(); i != sz; ++i) {
     const auto&           cell_cfg   = ue_cfg.ue_cell_cfg(static_cast<serv_cell_index_t>(i));
     const du_cell_index_t cell_index = cell_cfg.cell_cfg_common.cell_index;
-    auto&                 ue_cc =
-        cell_ues[cell_index]->add_ue(ue_cfg,
-                                     static_cast<serv_cell_index_t>(i),
-                                     &ue_fsms[ue_index],
-                                     ue_shared_context{ue_drx_controllers[ue_index], ue_ta_report_trackers[ue_index]});
+    auto&                 ue_cc      = cell_ues[cell_index]->add_ue(ue_cfg,
+                                               static_cast<serv_cell_index_t>(i),
+                                               &ue_fsms[ue_index],
+                                               ue_shared_context{ue_drx_controllers[ue_index],
+                                                                 ue_ta_report_trackers[ue_index],
+                                                                 ue_koffset_trackers[ue_index]});
     cell_lookup.du_cells.emplace(cell_index, &ue_cc);
     cell_lookup.ue_cells.push_back(&ue_cc);
   }
@@ -193,12 +197,31 @@ void ue_repository::add_ue(const ue_configuration& ue_cfg, const ue_creation_con
               std::move(ue_lc_mng),
               ue_drx_controllers[ue_index],
               ue_ta_report_trackers[ue_index],
+              ue_koffset_trackers[ue_index],
               std::move(ue_ta_mgr),
               cell_lookup);
 
   // Update RNTI -> UE index lookup.
   auto res = rnti_to_ue_index_lookup.insert(std::make_pair(rnti, ue_index));
   ocudu_assert(res.second, "UE with duplicate RNTI being added to the repository");
+
+  update_cell_ue_state(ues[ue_index]);
+}
+
+void ue_repository::deactivate_ue(du_ue_index_t ue_index)
+{
+  ue& u = ues[ue_index];
+  u.deactivate();
+  update_cell_ue_state(u);
+}
+
+void ue_repository::update_cell_ue_state(const ue& u)
+{
+  const bool in_fallback = u.get_pcell().is_in_fallback_mode();
+  for (unsigned i = 0, e = u.nof_cells(); i != e; ++i) {
+    const ue_cell& ue_cc = u.get_cell(to_serv_cell_index(i));
+    cell_ues[ue_cc.cell_index]->update_ue_state(u.ue_index, in_fallback);
+  }
 }
 
 void ue_repository::reconfigure_ue(const ue_configuration& new_cfg, sched_ue_config_request::causes cause)
@@ -228,6 +251,7 @@ void ue_repository::reconfigure_ue(const ue_configuration& new_cfg, sched_ue_con
   // before it no longer describes the UE. Discarding it falls back to the cell estimate until the UE reports again.
   if (cause == sched_ue_config_request::causes::rrc_reconf_after_reest) {
     ue_ta_report_trackers[new_cfg.ue_index].reset();
+    ue_koffset_trackers[new_cfg.ue_index].reset();
   }
 
   // Update UE cells.
@@ -248,11 +272,12 @@ void ue_repository::reconfigure_ue(const ue_configuration& new_cfg, sched_ue_con
     const du_cell_index_t cell_index = ue_cc_cfg.cell_cfg_common.cell_index;
     if (not prev_cell_lookup.du_cells.contains(cell_index)) {
       // New cell being instantiated.
-      auto& ue_cc = cell_ues[cell_index]->add_ue(
-          new_cfg,
-          static_cast<serv_cell_index_t>(i),
-          i == 0 ? &ue_fsms[new_cfg.ue_index] : nullptr,
-          ue_shared_context{ue_drx_controllers[new_cfg.ue_index], ue_ta_report_trackers[new_cfg.ue_index]});
+      auto& ue_cc = cell_ues[cell_index]->add_ue(new_cfg,
+                                                 static_cast<serv_cell_index_t>(i),
+                                                 i == 0 ? &ue_fsms[new_cfg.ue_index] : nullptr,
+                                                 ue_shared_context{ue_drx_controllers[new_cfg.ue_index],
+                                                                   ue_ta_report_trackers[new_cfg.ue_index],
+                                                                   ue_koffset_trackers[new_cfg.ue_index]});
       new_lookup.du_cells.emplace(cell_index, &ue_cc);
       new_lookup.ue_cells.push_back(&ue_cc);
     } else {
@@ -267,6 +292,7 @@ void ue_repository::reconfigure_ue(const ue_configuration& new_cfg, sched_ue_con
 
   // Handle UE reconfiguration.
   u.handle_reconfiguration_request(new_cfg);
+  update_cell_ue_state(u);
 }
 
 bool ue_repository::ue_config_applied(du_ue_index_t ue_index)
@@ -284,6 +310,16 @@ bool ue_repository::cfra_msg3_acked(du_ue_index_t ue_index)
   return update_ue_fsm(ue_index, ue_fsm_config_event::cfra_msg3_acked);
 }
 
+bool ue_repository::rach_less_ho_started(du_ue_index_t ue_index)
+{
+  return update_ue_fsm(ue_index, ue_fsm_config_event::rach_less_ho_started);
+}
+
+bool ue_repository::rach_less_ho_first_pusch_received(du_ue_index_t ue_index)
+{
+  return update_ue_fsm(ue_index, ue_fsm_config_event::rach_less_ho_first_pusch_received);
+}
+
 bool ue_repository::handle_conres_ce_outcome(du_ue_index_t ue_index, bool success)
 {
   return update_ue_fsm(ue_index,
@@ -294,15 +330,15 @@ void ue_repository::schedule_ue_rem(ue_config_delete_event ev)
 {
   if (contains(ev.ue_index())) {
     // Start deactivation of UE bearers.
-    auto& u = ues[ev.ue_index()];
-    u.deactivate();
+    const ue& u = ues[ev.ue_index()];
+    deactivate_ue(u.ue_index);
 
     // Register UE for later removal.
     // We define a time window when the UE removal is not allowed, as there are pending CSI/SR PDUs in the resource
     // grid ready to be sent to the PHY. Removing the UE earlier would mean that its PUCCH resources would become
     // available to a newly created UE and there could be a PUCCH collision.
     slot_point rem_slot =
-        last_sl_tx + get_max_slot_ul_alloc_delay(u.get_pcell().cfg().cell_cfg_common.ntn_cs_koffset) + 1;
+        last_sl_tx + get_max_slot_ul_alloc_delay(u.get_pcell().cfg().cell_cfg_common.ntn_ul_alloc_delay_slots()) + 1;
     ues_to_rem.push(std::make_pair(rem_slot, std::move(ev)));
   }
 }
@@ -313,6 +349,38 @@ bounded_bitset<MAX_NOF_DU_UES> ue_repository::get_ues_with_pending_newtx_data(ra
     return lc_ch_sys.get_ues_with_dl_pending_data(slice_id);
   }
   return lc_ch_sys.get_ues_with_ul_pending_data(slice_id);
+}
+
+bounded_bitset<MAX_NOF_DU_UES>
+ue_repository::get_ues_with_pending_newtx_data(ran_slice_id_t slice_id, du_cell_index_t cell_index, bool is_dl) const
+{
+  bounded_bitset<MAX_NOF_DU_UES>        result        = get_ues_with_pending_newtx_data(slice_id, is_dl);
+  const bounded_bitset<MAX_NOF_DU_UES>& cell_ues_mask = cell_ues[cell_index]->get_slice_ue_mask();
+  // Note: UE indexes above the highest UE of the mask are not in the mask, so the bitset can be truncated.
+  result.resize(cell_ues_mask.size());
+  result &= cell_ues_mask;
+  return result;
+}
+
+bool ue_repository::has_fallback_ues(du_cell_index_t pcell_index) const
+{
+  return cell_ues[pcell_index]->get_fallback_ue_mask().any();
+}
+
+cell_harq_manager& ue_repository::get_cell_harqs(du_cell_index_t cell_index)
+{
+  return cell_ues[cell_index]->get_cell_harqs();
+}
+
+bounded_bitset<MAX_NOF_DU_UES> ue_repository::get_fallback_ues_with_pending_newtx_data(du_cell_index_t pcell_index,
+                                                                                       bool            is_dl) const
+{
+  bounded_bitset<MAX_NOF_DU_UES> result =
+      is_dl ? lc_ch_sys.get_fallback_ues_with_dl_pending_data() : lc_ch_sys.get_fallback_ues_with_ul_pending_data();
+  const bounded_bitset<MAX_NOF_DU_UES>& fallback_mask = cell_ues[pcell_index]->get_fallback_ue_mask();
+  result.resize(fallback_mask.size());
+  result &= fallback_mask;
+  return result;
 }
 
 ue* ue_repository::find_by_rnti(rnti_t rnti)
@@ -349,6 +417,7 @@ void ue_repository::rem_ue(const ue& u)
   // Remove UE components.
   ue_drx_controllers.erase(ue_idx);
   ue_ta_report_trackers.erase(ue_idx);
+  ue_koffset_trackers.erase(ue_idx);
   ue_fsms.erase(ue_idx);
 
   // Remove UE from RNTI->UE lookup.
@@ -393,6 +462,16 @@ void ue_repository::handle_cell_deactivation(du_cell_index_t cell_index)
   cell_ues[cell_index]->deactivate();
 }
 
+void ue_repository::enter_fallback(ue& u)
+{
+  // In fallback, only the PCell schedules the UE, so the retxs of all its cells are cancelled.
+  for (unsigned i = 0, e = u.nof_cells(); i != e; ++i) {
+    u.get_cell(to_serv_cell_index(i)).harqs.cancel_retxs();
+  }
+  update_cell_ue_state(u);
+  logger.debug("ue={} rnti={}: Entering fallback mode", u.ue_index, u.crnti);
+}
+
 bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev)
 {
   using events = ue_fsm_config_event;
@@ -429,9 +508,28 @@ bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev
       }
       // Timeout before ConRes CE could be ACKed: deactivate UE.
       con_st = ue_conres_state::conres_completed;
-      u.deactivate();
+      deactivate_ue(ue_index);
       return true;
     case events::crnti_ce_received:
+      if (con_st == ue_conres_state::pending_rach_less) {
+        // The UE accessed the cell through a random access instead of its first RACH-less grant.
+        con_st = ue_conres_state::conres_completed;
+        ue_cc.harqs.cancel_retxs();
+        ue_cc.harqs.unblock_ul_harq_reuse();
+        logger.debug(
+            "ue={} rnti={}: C-RNTI CE received while RACH-less handover pending, contention resolution completed",
+            ue_index,
+            ue_cc.rnti());
+        break;
+      }
+      if (con_st == ue_conres_state::pending_cfra) {
+        // The Msg3 of the CFRA failed and the UE fell back to contention-based RA with a C-RNTI CE (TS 38.321, 5.1.5).
+        con_st = ue_conres_state::conres_completed;
+        logger.debug("ue={} rnti={}: C-RNTI CE received while CFRA pending, contention resolution completed",
+                     ue_index,
+                     ue_cc.rnti());
+        break;
+      }
       if (con_st != ue_conres_state::pending_conres_crnti_ce) {
         // C-RNTI CE not relevant for contention resolution in this context.
         return false;
@@ -445,6 +543,31 @@ bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev
       }
       con_st = ue_conres_state::conres_completed;
       logger.debug("ue={} rnti={}: CFRA Msg3 ACKed, UCI/SRS scheduling activated", ue_index, ue_cc.rnti());
+      break;
+    case events::rach_less_ho_started:
+      // Only a UE that has not accessed its PCell yet can skip the random access of the handover.
+      if (con_st != ue_conres_state::pending_conres_crnti_ce and con_st != ue_conres_state::pending_cfra) {
+        logger.warning("ue={} rnti={}: Invalid event={} in conres_state={}",
+                       ue_index,
+                       ue_cc.rnti(),
+                       to_string(ev),
+                       to_string(con_st));
+        return false;
+      }
+      con_st = ue_conres_state::pending_rach_less;
+      logger.info("ue={} rnti={}: RACH-less handover started, granting the first PUSCH", ue_index, ue_cc.rnti());
+      break;
+    case events::rach_less_ho_first_pusch_received:
+      if (con_st != ue_conres_state::pending_rach_less) {
+        return false;
+      }
+      con_st = ue_conres_state::conres_completed;
+      // The remaining first-PUSCH grants are not retransmitted anymore.
+      ue_cc.harqs.cancel_retxs();
+      ue_cc.harqs.unblock_ul_harq_reuse();
+      logger.info("ue={} rnti={}: RACH-less handover first PUSCH received, UCI/SRS scheduling activated",
+                  ue_index,
+                  ue_cc.rnti());
       break;
     case events::ue_ctx_setup_received:
       if (cfg_st == ue_config_state::pending_reconf) {
@@ -465,9 +588,7 @@ bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev
       }
       cfg_st = ue_config_state::pending_reconf;
       if (not was_in_fallback) {
-        u.logical_channels().set_fallback_state(true);
-        ue_cc.harqs.cancel_retxs();
-        logger.debug("ue={} rnti={}: Entering fallback mode", ue_index, ue_cc.rnti());
+        enter_fallback(u);
       }
       return true;
     case events::reest_reconf_initiated:
@@ -481,9 +602,7 @@ bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev
       }
       cfg_st = ue_config_state::pending_reest_reconf;
       if (not was_in_fallback) {
-        u.logical_channels().set_fallback_state(true);
-        ue_cc.harqs.cancel_retxs();
-        logger.debug("ue={} rnti={}: Entering fallback mode", ue_index, ue_cc.rnti());
+        enter_fallback(u);
       }
       return true;
     case events::config_applied:
@@ -499,7 +618,7 @@ bool ue_repository::update_ue_fsm(du_ue_index_t ue_index, ue_fsm_config_event ev
   // Check whether the UE just exited fallback mode (both states at their terminal values).
   if (was_in_fallback and not is_in_fallback(cfg_st, con_st)) {
     ue_cc.harqs.cancel_retxs();
-    u.logical_channels().set_fallback_state(false);
+    update_cell_ue_state(u);
     logger.debug("ue={} rnti={}: Leaving fallback mode", ue_index, ue_cc.rnti());
   }
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "ocudu/du/du_high/du_metrics_notifier.h"
 #include "ocudu/f1ap/gateways/f1c_connection_client.h"
 #include "ocudu/support/executors/task_executor.h"
+#include <atomic>
 #include <map>
 #include <mutex>
 
@@ -23,6 +25,12 @@ public:
   /// List of (message number, F1AP message) sent by the DU to the CU.
   std::map<message_number, f1ap_message> f1ap_ul_msgs;
 
+  /// Number of F1 Setup Requests still to be answered with an F1 Setup Failure.
+  std::atomic<unsigned> nof_f1_setups_to_reject{0};
+
+  /// Whether the answer to the next F1 Setup Request is held until \c release_f1_setup_answer() is called.
+  std::atomic<bool> hold_f1_setup_answer{false};
+
   dummy_f1c_test_client(task_executor& test_exec_, bool cell_start_on_f1_setup_ = true);
 
   std::unique_ptr<f1ap_message_notifier>
@@ -33,6 +41,12 @@ public:
 
   /// Whether the DU signalled to the connection client its disconnection.
   bool du_released_connection() const;
+
+  /// \brief Sends the held answer to an F1 Setup Request to the DU.
+  ///
+  /// It must be called while the F1-C connection on which the request was received is up.
+  /// \return true if an answer was held, false otherwise.
+  bool release_f1_setup_answer();
 
   /// \brief Sets the state of the F1 channel (up or down).
   /// If the channel is set down, any on-going connection is lost, and no new connection attempts are accepted.
@@ -46,6 +60,8 @@ private:
   mutable std::mutex mutex;
   /// Callable to trigger F1 connection losses.
   unique_function<void()> on_connection_loss;
+  /// Callable that sends the held answer to an F1 Setup Request.
+  unique_function<void()> held_f1_setup_answer;
   /// Current F1 channel state.
   bool f1c_is_up = true;
   /// Whether the DU has released the connection handler (e.g. due to connection loss).

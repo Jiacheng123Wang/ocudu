@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -117,6 +118,9 @@ private:
                          rnti_t                    rnti,
                          slot_point                slot_rx,
                          std::chrono::microseconds ul_ta);
+
+  /// Forward an already decoded CG confirmation to the scheduler.
+  void forward_cg_confirmation(du_ue_index_t ue_index, du_cell_index_t cell_index, rnti_t rnti, slot_point slot_rx);
 
   /// Handle UL CCCH Message
   /// \param pdu MAC UL PDU being processed.

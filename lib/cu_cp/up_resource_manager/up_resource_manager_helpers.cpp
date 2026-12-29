@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -52,6 +53,13 @@ static bool is_drb_id_free(const up_context&                    context,
          !contains_drb(new_session_context, drb_id) && !context.used_drb_ids[get_used_drb_index(drb_id)];
 }
 
+uint8_t ocudu::ocucp::get_max_nof_drbs(const up_resource_manager_cfg& cfg, const rrc_ue_capabilities_t& capabilities)
+{
+  return capabilities.redcap.has_value()
+             ? std::min<uint8_t>(cfg.max_nof_drbs_per_ue, capabilities.redcap->support_of_16_drb ? 16 : 8)
+             : cfg.max_nof_drbs_per_ue;
+}
+
 drb_id_t ocudu::ocucp::allocate_drb_id(const up_pdu_session_context_update& new_session_context,
                                        const up_context&                    context,
                                        const up_config_update&              config_update,
@@ -59,9 +67,16 @@ drb_id_t ocudu::ocucp::allocate_drb_id(const up_pdu_session_context_update& new_
                                        const ocudulog::basic_logger&        logger,
                                        std::optional<drb_id_t>              preferred_drb_id)
 {
-  if (context.drb_map.size() >= max_nof_drbs_per_ue) {
-    logger.warning("DRB creation failed. Cause: Maximum number of DRBs per UE already created ({}). To increase the "
-                   "number of allowed DRBs per UE change the \"--max_nof_drbs_per_ue\" in the CU-CP configuration\n",
+  size_t nof_drbs = context.drb_map.size() + new_session_context.drb_to_add.size();
+  for (const auto& session : config_update.pdu_sessions_to_setup_list) {
+    nof_drbs += session.second.drb_to_add.size();
+  }
+  // Modified sessions consume additional capacity only for newly added DRBs.
+  for (const auto& session : config_update.pdu_sessions_to_modify_list) {
+    nof_drbs += session.second.drb_to_add.size();
+  }
+  if (nof_drbs >= max_nof_drbs_per_ue) {
+    logger.warning("DRB creation failed: effective DRB limit ({}) reached, including pending allocations",
                    max_nof_drbs_per_ue);
     return drb_id_t::invalid;
   }
@@ -159,19 +174,30 @@ bool ocudu::ocucp::is_valid(const ngap_pdu_session_resource_modify_request& pdu,
       }
     }
 
-    // Reject request if QoS flow to remove doesn't exist.
-    for (const auto& qos_flow : pdu_session.transfer.qos_flow_to_release_list) {
-      if (context.qos_flow_map.find(qos_flow.qos_flow_id) == context.qos_flow_map.end()) {
-        logger.warning("{} doesn't exist", qos_flow.qos_flow_id);
+    // Reject request if a QoS flow to remove is not mapped on a DRB of this PDU session.
+    const up_pdu_session_context& session_ctxt    = context.pdu_sessions.at(pdu_session.pdu_session_id);
+    const auto&                   flows_to_remove = pdu_session.transfer.qos_flow_to_release_list;
+    for (const auto& qos_flow : flows_to_remove) {
+      auto flow_it = context.qos_flow_map.find(qos_flow.qos_flow_id);
+      auto drb_it =
+          flow_it != context.qos_flow_map.end() ? session_ctxt.drbs.find(flow_it->second) : session_ctxt.drbs.end();
+      if (drb_it == session_ctxt.drbs.end() or
+          drb_it->second.qos_flows.find(qos_flow.qos_flow_id) == drb_it->second.qos_flows.end()) {
+        logger.warning("{} doesn't exist in {}", qos_flow.qos_flow_id, pdu_session.pdu_session_id);
         return false;
       }
     }
 
-    // Reject request if it removes all exisiting QoS flows.
-    if (pdu_session.transfer.qos_flow_to_release_list.size() >= context.qos_flow_map.size()) {
-      logger.warning("Modification request tries to remove {} from {} existing QoS flows",
-                     pdu_session.transfer.qos_flow_to_release_list.size(),
-                     context.qos_flow_map.size());
+    // Reject request if it removes all existing QoS flows of the PDU session.
+    size_t nof_session_flows = 0;
+    for (const auto& [drb_id, drb] : session_ctxt.drbs) {
+      nof_session_flows += drb.qos_flows.size();
+    }
+    if (flows_to_remove.size() >= nof_session_flows) {
+      logger.warning("Modification request tries to remove {} from {} existing QoS flows of {}",
+                     flows_to_remove.size(),
+                     nof_session_flows,
+                     pdu_session.pdu_session_id);
       return false;
     }
   }
@@ -208,23 +234,18 @@ static drb_id_t allocate_qos_flow(up_pdu_session_context_update&     new_session
                                   const up_config_update&            config_update,
                                   const up_context&                  full_context,
                                   const up_resource_manager_cfg&     cfg,
+                                  const rrc_ue_capabilities_t&       capabilities,
                                   const ocudulog::basic_logger&      logger,
-                                  std::optional<drb_id_t>            preferred_drb_id = std::nullopt)
+                                  const up_old_drb_context*          source_drb = nullptr)
 {
   five_qi_t five_qi = get_five_qi(qos_flow, cfg, logger);
   ocudu_assert(five_qi != five_qi_t::invalid, "5QI cannot be invalid.");
 
-  // Note: We map QoS flows to DRBs in a 1:1 manner meaning that each flow gets it's own DRB.
-  // potential optimization to support more QoS flows is to map non-GPB flows onto existing DRBs.
-  if (full_context.drb_map.size() >= cfg.max_nof_drbs_per_ue) {
-    logger.warning("DRB creation failed. Cause: Maximum number of DRBs per UE already created ({}). To increase the "
-                   "number of allowed DRBs per UE change the \"--max_nof_drbs_per_ue\" in the CU-CP configuration",
-                   cfg.max_nof_drbs_per_ue);
-    return drb_id_t::invalid;
-  }
+  const uint8_t max_nof_drbs     = get_max_nof_drbs(cfg, capabilities);
+  const auto    preferred_drb_id = source_drb != nullptr ? std::optional<drb_id_t>{source_drb->drb_id} : std::nullopt;
 
-  drb_id_t drb_id = allocate_drb_id(
-      new_session_context, full_context, config_update, cfg.max_nof_drbs_per_ue, logger, preferred_drb_id);
+  drb_id_t drb_id =
+      allocate_drb_id(new_session_context, full_context, config_update, max_nof_drbs, logger, preferred_drb_id);
   if (drb_id == drb_id_t::invalid) {
     logger.warning("No more DRBs available");
     return drb_id;
@@ -251,6 +272,21 @@ static drb_id_t allocate_qos_flow(up_pdu_session_context_update&     new_session
                                          cfg,
                                          new_session_context.integrity_protection_result,
                                          new_session_context.confidentiality_protection_result);
+  if (capabilities.redcap.has_value() and not capabilities.redcap->pdcp_long_sn_supported) {
+    drb_ctx.pdcp_cfg.tx.sn_size = pdcp_sn_size::size12bits;
+    drb_ctx.pdcp_cfg.rx.sn_size = pdcp_sn_size::size12bits;
+  }
+  if (drb_ctx.source_drb_id_confirmed) {
+    // An existing source bearer retains its SN lengths even when the target has different QoS defaults.
+    drb_ctx.pdcp_cfg.tx.sn_size = source_drb->pdcp_sn_size_dl.value_or(drb_ctx.pdcp_cfg.tx.sn_size);
+    drb_ctx.pdcp_cfg.rx.sn_size = source_drb->pdcp_sn_size_ul.value_or(drb_ctx.pdcp_cfg.rx.sn_size);
+    if (capabilities.redcap.has_value() and not capabilities.redcap->pdcp_long_sn_supported and
+        (drb_ctx.pdcp_cfg.tx.sn_size != pdcp_sn_size::size12bits or
+         drb_ctx.pdcp_cfg.rx.sn_size != pdcp_sn_size::size12bits)) {
+      logger.warning("Cannot allocate {}: source PDCP SN lengths exceed the UE capabilities", qos_flow.qos_flow_id);
+      return drb_id_t::invalid;
+    }
+  }
   drb_ctx.sdap_cfg = set_rrc_sdap_config(drb_ctx);
   drb_ctx.rlc_mod  = (drb_ctx.pdcp_cfg.rlc_mode == pdcp_rlc_mode::am) ? rlc_mode::am : rlc_mode::um_bidir;
 
@@ -270,12 +306,20 @@ static drb_id_t modify_qos_flow(up_pdu_session_context_update&     new_session_c
 {
   // Note: We map QoS flows to DRBs in a 1:1 manner meaning that each flow gets it's own DRB.
   // potential optimization to support more QoS flows is to map non-GPB flows onto existing DRBs.
-  if (full_context.qos_flow_map.find(qos_flow.qos_flow_id) == full_context.qos_flow_map.end()) {
-    logger.warning("{} does not exist", qos_flow.qos_flow_id);
+  const auto session = full_context.pdu_sessions.find(new_session_context.id);
+  if (session == full_context.pdu_sessions.end()) {
+    logger.warning("Can't modify QoS flow: PDU session does not exist");
     return drb_id_t::invalid;
   }
-
-  drb_id_t drb_id = full_context.qos_flow_map.at(qos_flow.qos_flow_id);
+  const auto previous_drb =
+      std::find_if(session->second.drbs.begin(), session->second.drbs.end(), [&qos_flow](const auto& drb) {
+        return drb.second.qos_flows.find(qos_flow.qos_flow_id) != drb.second.qos_flows.end();
+      });
+  if (previous_drb == session->second.drbs.end()) {
+    logger.warning("Can't modify {}: no matching bearer in the PDU session", qos_flow.qos_flow_id);
+    return drb_id_t::invalid;
+  }
+  drb_id_t drb_id = previous_drb->first;
 
   up_drb_context drb_ctx;
   drb_ctx.drb_id         = drb_id;
@@ -296,6 +340,11 @@ static drb_id_t modify_qos_flow(up_pdu_session_context_update&     new_session_c
   drb_ctx.sdap_cfg = set_rrc_sdap_config(drb_ctx);
   drb_ctx.rlc_mod  = (drb_ctx.pdcp_cfg.rlc_mode == pdcp_rlc_mode::am) ? rlc_mode::am : rlc_mode::um_bidir;
 
+  // An existing bearer keeps its sequence-number lengths across QoS changes.
+  const auto& previous_pdcp   = previous_drb->second.pdcp_cfg;
+  drb_ctx.pdcp_cfg.tx.sn_size = previous_pdcp.tx.sn_size;
+  drb_ctx.pdcp_cfg.rx.sn_size = previous_pdcp.rx.sn_size;
+
   // Add modified DRB to list.
   new_session_context.drb_to_modify.emplace(drb_id, drb_ctx);
 
@@ -306,7 +355,8 @@ up_config_update
 ocudu::ocucp::calculate_update(const slotted_id_vector<pdu_session_id_t, cu_cp_pdu_session_res_setup_item>& setup_items,
                                const up_context&                                                            context,
                                const up_resource_manager_cfg&                                               cfg,
-                               const ocudulog::basic_logger&                                                logger,
+                               const rrc_ue_capabilities_t&  capabilities,
+                               const ocudulog::basic_logger& logger,
                                const up_old_drb_association& old_drb_association)
 {
   up_config_update config;
@@ -322,19 +372,19 @@ ocudu::ocucp::calculate_update(const slotted_id_vector<pdu_session_id_t, cu_cp_p
         pdu_session.pdu_session_id, pdu_session.pdu_session_type, pdu_session.ul_ngu_up_tnl_info);
 
     auto old_drb_association_it = old_drb_association.find(pdu_session.pdu_session_id);
-    const std::map<qos_flow_id_t, drb_id_t>* old_flow_to_drb_id =
+    const std::map<qos_flow_id_t, up_old_drb_context>* old_flow_to_drb_id =
         old_drb_association_it != old_drb_association.end() ? &old_drb_association_it->second : nullptr;
 
     for (const auto& flow_item : pdu_session.qos_flow_setup_request_items) {
-      std::optional<drb_id_t> preferred_drb_id;
+      const up_old_drb_context* source_drb = nullptr;
       if (old_flow_to_drb_id != nullptr) {
         auto old_drb_id_it = old_flow_to_drb_id->find(flow_item.qos_flow_id);
         if (old_drb_id_it != old_flow_to_drb_id->end()) {
-          preferred_drb_id = old_drb_id_it->second;
+          source_drb = &old_drb_id_it->second;
         }
       }
 
-      auto drb_id = allocate_qos_flow(new_ctxt, flow_item, config, context, cfg, logger, preferred_drb_id);
+      auto drb_id = allocate_qos_flow(new_ctxt, flow_item, config, context, cfg, capabilities, logger, source_drb);
       if (drb_id == drb_id_t::invalid) {
         logger.warning("Couldn't allocate {}", flow_item.qos_flow_id);
         continue;
@@ -380,6 +430,7 @@ five_qi_t ocudu::ocucp::get_five_qi(const ngap_qos_flow_add_or_mod_item& qos_flo
 up_config_update ocudu::ocucp::calculate_update(const ngap_pdu_session_resource_modify_request& pdu,
                                                 const up_context&                               context,
                                                 const up_resource_manager_cfg&                  cfg,
+                                                const rrc_ue_capabilities_t&                    capabilities,
                                                 const ocudulog::basic_logger&                   logger)
 {
   up_config_update update;
@@ -412,7 +463,7 @@ up_config_update ocudu::ocucp::calculate_update(const ngap_pdu_session_resource_
           logger.debug("Modified {} on {}", flow_item.qos_flow_id, drb_id);
         }
       } else {
-        auto drb_id = allocate_qos_flow(ctxt_update, flow_item, update, context, cfg, logger);
+        auto drb_id = allocate_qos_flow(ctxt_update, flow_item, update, context, cfg, capabilities, logger);
         if (drb_id == drb_id_t::invalid) {
           logger.warning("Couldn't allocate {}", flow_item.qos_flow_id);
           update.pdu_sessions_failed_to_modify_list.push_back(modify_item.pdu_session_id);

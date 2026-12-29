@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -15,6 +16,7 @@ set(SOURCES
         ue/rrc_ue_message_handlers.cpp
         ue/rrc_ue_message_senders.cpp
         ue/rrc_ue_helpers.cpp
+        ue/rrc_ue_rlf_report.cpp
         ue/rrc_ue_security_helpers.cpp
         ue/procedures/rrc_setup_procedure.cpp
         ue/procedures/rrc_reconfiguration_procedure.cpp

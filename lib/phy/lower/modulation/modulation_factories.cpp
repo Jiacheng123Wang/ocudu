@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -96,8 +97,8 @@ public:
     std::shared_ptr<ofdm_symbol_demodulator_pool::demodulator_pool> demodulators =
         std::make_shared<ofdm_symbol_demodulator_pool::demodulator_pool>(instances);
 
-    return std::make_unique<ofdm_symbol_demodulator_pool>(base->create_ofdm_symbol_demodulator(config),
-                                                          std::move(demodulators));
+    return std::make_unique<ofdm_symbol_demodulator_pool>(
+        base->create_ofdm_symbol_demodulator(config), std::move(demodulators), config.cp);
   }
 
   std::unique_ptr<ofdm_slot_demodulator>

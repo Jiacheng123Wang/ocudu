@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,7 +25,8 @@ e2sm_kpm_asn1_packer::handle_packed_e2sm_action_definition(const ocudu::byte_buf
   e2sm_action_definition action_def;
   asn1::cbit_ref         bref(action_definition);
   action_def.service_model = e2sm_service_model_t::KPM;
-  if (std::get<e2sm_kpm_action_definition_s>(action_def.action_definition).unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::unpack(std::get<e2sm_kpm_action_definition_s>(action_def.action_definition), bref) !=
+      asn1::OCUDUASN_SUCCESS) {
     fmt::println("Failed to unpack E2SM KPM Action Definition");
     action_def.service_model = e2sm_service_model_t::UNKNOWN_SM;
   }
@@ -52,8 +54,17 @@ e2sm_kpm_asn1_packer::handle_packed_event_trigger_definition(const ocudu::byte_b
   e2sm_event_trigger_definition       e2sm_event_trigger_def;
   e2sm_kpm_event_trigger_definition_s e2sm_kpm_event_trigger_def;
   asn1::cbit_ref                      bref(event_trigger_definition);
-  if (e2sm_kpm_event_trigger_def.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+  e2sm_event_trigger_def.ric_service_type = e2sm_event_trigger_definition::e2sm_ric_service_type_t::UNKNOWN;
+  e2sm_event_trigger_def.report_period    = 0;
+  if (asn1::unpack(e2sm_kpm_event_trigger_def, bref) != asn1::OCUDUASN_SUCCESS) {
     fmt::println("Failed to unpack E2SM KPM Event Trigger Definition");
+    return e2sm_event_trigger_def;
+  }
+  // Only event_definition_format1 carries a report period.
+  if (e2sm_kpm_event_trigger_def.event_definition_formats.type() !=
+      e2sm_kpm_event_trigger_definition_s::event_definition_formats_c_::types::event_definition_format1) {
+    fmt::println("Unsupported E2SM KPM Event Trigger Definition format");
+    return e2sm_event_trigger_def;
   }
 
   e2sm_event_trigger_def.ric_service_type = e2sm_event_trigger_definition::e2sm_ric_service_type_t::REPORT;
@@ -65,7 +76,7 @@ e2sm_kpm_asn1_packer::handle_packed_event_trigger_definition(const ocudu::byte_b
 
 asn1::unbounded_octstring<true> e2sm_kpm_asn1_packer::pack_ran_function_description()
 {
-  e2sm_kpm_ran_function_description_s ran_function_desc;
+  e2sm_kpm_ra_nfunction_description_s ran_function_desc;
   // Add ran_function_name item.
   ran_function_desc.ran_function_name.ran_function_short_name.resize(short_name.size());
   ran_function_desc.ran_function_name.ran_function_e2sm_o_id.resize(oid.size());
@@ -74,7 +85,6 @@ asn1::unbounded_octstring<true> e2sm_kpm_asn1_packer::pack_ran_function_descript
   ran_function_desc.ran_function_name.ran_function_short_name.from_string(short_name);
   ran_function_desc.ran_function_name.ran_function_e2sm_o_id.from_string(oid);
   ran_function_desc.ran_function_name.ran_function_description.from_string(func_description);
-  ran_function_desc.ext = false;
   // Add ric_event_trigger_style item.
   ric_event_trigger_style_item_s ric_event_trigger_style_item;
   ric_event_trigger_style_item.ric_event_trigger_style_type = 1;
@@ -169,7 +179,7 @@ asn1::unbounded_octstring<true> e2sm_kpm_asn1_packer::pack_ran_function_descript
 
   ocudu::byte_buffer buf;
   asn1::bit_ref      bref(buf);
-  if (ran_function_desc.pack(bref) != asn1::OCUDUASN_SUCCESS) {
+  if (asn1::pack(bref, ran_function_desc) != asn1::OCUDUASN_SUCCESS) {
     fmt::println("Failed to pack E2SM KPM RAN Function Description");
     asn1::unbounded_octstring<true> err_buf;
     return err_buf;

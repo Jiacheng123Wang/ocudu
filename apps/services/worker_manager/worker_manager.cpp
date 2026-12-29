@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -105,6 +106,9 @@ public:
     if (config.is_f1u_enabled) {
       f1u_exec = make_task_strand_ptr<concurrent_queue_policy::lockfree_mpmc>(pool_task_exec, task_worker_queue_size);
     }
+    if (config.is_xnu_enabled) {
+      xnu_exec = make_task_strand_ptr<concurrent_queue_policy::lockfree_mpmc>(pool_task_exec, task_worker_queue_size);
+    }
     if (config.is_mac_enabled) {
       mac_exec = make_task_strand_ptr<concurrent_queue_policy::lockfree_mpmc>(pool_task_exec, task_worker_queue_size);
     }
@@ -120,6 +124,7 @@ public:
   task_executor& get_e2ap_executor() override { return *common_exec; }
   task_executor& get_ngu_executor() override { return *ngu_exec; }
   task_executor& get_f1u_executor() override { return *f1u_exec; }
+  task_executor& get_xnu_executor() override { return *xnu_exec; }
   task_executor& get_mac_executor() override { return *mac_exec; }
   task_executor& get_rlc_executor() override { return *rlc_exec; }
 
@@ -127,6 +132,7 @@ private:
   std::unique_ptr<task_executor> common_exec;
   std::unique_ptr<task_executor> ngu_exec;
   std::unique_ptr<task_executor> f1u_exec;
+  std::unique_ptr<task_executor> xnu_exec;
   std::unique_ptr<task_executor> mac_exec;
   std::unique_ptr<task_executor> rlc_exec;
 };
@@ -149,6 +155,10 @@ worker_manager::worker_manager(const worker_manager_config& worker_cfg) :
       ++ru_config_count;
     }
     if (worker_cfg.ru_dummy_cfg) {
+      ++ru_config_count;
+    }
+    // The FAPI dummy replaces the Radio Unit.
+    if (worker_cfg.fapi_dummy_cfg) {
       ++ru_config_count;
     }
 
@@ -197,6 +207,10 @@ worker_manager::worker_manager(const worker_manager_config& worker_cfg) :
 
   if (worker_cfg.ru_dummy_cfg) {
     create_ru_dummy_executors();
+  }
+
+  if (worker_cfg.fapi_dummy_cfg) {
+    create_fapi_dummy_executors(*worker_cfg.fapi_dummy_cfg);
   }
 }
 
@@ -302,47 +316,161 @@ void worker_manager::create_du_high_executors(const worker_manager_config::du_hi
   cfg.ue_executors.pdu_queue_size      = du_hi.ue_data_tasks_queue_size;
   cfg.ue_executors.pool_executor       = non_rt_medium_prio_exec;
   cfg.ue_executors.f1u_reader_executor = non_rt_low_prio_exec;
-  cfg.ctrl_executors.task_queue_size   = task_worker_queue_size;
-  cfg.ctrl_executors.pool_executor     = non_rt_hi_prio_exec;
-  cfg.is_rt_mode_enabled               = du_hi.is_rt_mode_enabled;
-  cfg.trace_exec_tasks                 = du_hi.executor_tracing_enable;
-  cfg.exec_metrics_channel_registry    = exec_metrics_channel_registry;
+  cfg.ue_executors.rlc_shared_low_prio_executor = non_rt_low_prio_exec;
+  cfg.ctrl_executors.task_queue_size            = task_worker_queue_size;
+  cfg.ctrl_executors.pool_executor              = non_rt_hi_prio_exec;
+  cfg.is_rt_mode_enabled                        = du_hi.is_rt_mode_enabled;
+  cfg.trace_exec_tasks                          = du_hi.executor_tracing_enable;
+  cfg.exec_metrics_channel_registry             = exec_metrics_channel_registry;
 
   du_high_exec_mapper = create_du_high_executor_mapper(cfg);
+
+  // FAPI control strand configuration and instantiation.
+  auto fapi_ctrl_strand =
+      make_task_strand_ptr<concurrent_queue_policy::lockfree_mpmc>(non_rt_medium_prio_exec, task_worker_queue_size);
+  fapi_ctrl_exec = fapi_ctrl_strand.get();
+  executor_decorators_exec.push_back(std::move(fapi_ctrl_strand));
 }
 
-/// Makes an estimation of the needed number of threads for the application.
-static unsigned get_default_nof_workers(const worker_manager_config& worker_cfg)
+/// Makes an estimation of the needed number of workers for the application's main thread pool.
+static unsigned get_nof_main_pool_workers(const worker_manager_config& worker_cfg)
 {
-  // Derive the maximum number of CPUs available for the main pool.
-  unsigned avail_cpus = worker_cfg.main_pool_affinity_cfg.mask.count();
-  if (avail_cpus == 0) {
-    avail_cpus = cpu_architecture_info::get().get_host_nof_available_cpus();
-  }
-  report_fatal_error_if_not(avail_cpus > 0, "Unable to derive the number of available CPUs");
-  // Allow some spare CPUs for, e.g. processing of packets by the kernel, RU timing, etc.
-  const unsigned spare_cpus = std::min(avail_cpus, 3U);
+  unsigned nof_available_cpus = cpu_architecture_info::get().get_host_nof_available_cpus();
+  report_fatal_error_if_not(nof_available_cpus > 0, "Unable to derive the number of available CPUs");
+  // Number of CPUs left for the main pool workers after reserving up to 3 spare CPUs for other tasks, e.g. processing
+  // of packets by the kernel, RU timing, etc. At least one CPU is always left for the main pool workers.
+  unsigned nof_unreserved_cpus = std::max(nof_available_cpus - std::min(nof_available_cpus, 3U), 1U);
+  // Spare CPUs actually reserved for other tasks.
+  unsigned nof_spare_cpus = nof_available_cpus - nof_unreserved_cpus;
 
-  unsigned nof_workers = 0;
+  const os_sched_affinity_bitmask& main_pool_mask = worker_cfg.main_pool_affinity_cfg.mask;
+
+  // A non-real-time DU blocks main pool tasks on other main pool tasks through its synchronous cell executors, which
+  // deadlocks a single worker.
+  bool     is_non_rt_du    = worker_cfg.du_hi_cfg.has_value() and not worker_cfg.du_hi_cfg->is_rt_mode_enabled;
+  unsigned min_nof_workers = is_non_rt_du ? 2U : 1U;
+
+  // Respect the configured number of main pool threads, if it was explicitly requested.
   if (worker_cfg.nof_main_pool_threads.has_value()) {
-    nof_workers = worker_cfg.nof_main_pool_threads.value();
-  } else {
-    // Estimation of minimum number of workers needed for the application using the formula:
-    // nof_workers = nof_cells * (nof_dl_antennas + nof_ul_antennas + 1) + 2
-    if (worker_cfg.du_low_cfg.has_value()) {
-      for (unsigned i = 0, e = worker_cfg.du_low_cfg->cell_nof_dl_antennas.size(); i != e; ++i) {
-        nof_workers += worker_cfg.du_low_cfg->cell_nof_dl_antennas[i] + worker_cfg.du_low_cfg->cell_nof_ul_antennas[i];
+    unsigned nof_requested_workers = *worker_cfg.nof_main_pool_threads;
+
+    if (nof_requested_workers < min_nof_workers) {
+      report_error("The number of main pool threads (i.e., {}) must be at least {} when the DU runs in non-real-time "
+                   "mode",
+                   nof_requested_workers,
+                   min_nof_workers);
+    }
+    // No manual thread pool configuration that over-provisions workers should reach the worker manager.
+    ocudu_assert(
+        nof_requested_workers <= nof_available_cpus,
+        "The number of requested main pool threads (i.e., {}) exceeds the number of available CPUs (i.e., {}).",
+        nof_requested_workers,
+        nof_available_cpus);
+    ocudu_assert(!main_pool_mask.any() || (main_pool_mask.count() >= nof_requested_workers),
+                 "The number of requested main pool threads (i.e., {}) exceeds the number of CPUs in the main thread"
+                 " pool affinity mask (i.e., {}).",
+                 nof_requested_workers,
+                 main_pool_mask.count());
+
+    if (nof_requested_workers > nof_unreserved_cpus) {
+      if (nof_requested_workers == nof_available_cpus) {
+        ocudulog::fetch_basic_logger("CONFIG").warning(
+            "The configured number of main pool threads (i.e., {}) uses all available CPUs, leaving none for other "
+            "tasks.",
+            nof_requested_workers);
+      } else {
+        ocudulog::fetch_basic_logger("CONFIG").warning(
+            "The configured number of main pool threads (i.e., {}) only leaves {} of the {} available CPUs for other "
+            "tasks.",
+            nof_requested_workers,
+            nof_available_cpus - nof_requested_workers,
+            nof_available_cpus);
       }
     }
-    if (worker_cfg.du_hi_cfg.has_value()) {
-      nof_workers += worker_cfg.du_hi_cfg->nof_cells * 1;
-    }
-    nof_workers += 2;
+
+    return nof_requested_workers;
   }
 
-  // The number of workers of the pool needs to be at least 1.
-  const unsigned min_pool_workers = 1;
-  return std::max(std::min(nof_workers, avail_cpus - spare_cpus), min_pool_workers);
+  // Estimation of the minimum number of workers needed for the application using the formula:
+  // nof_workers = nof_cells * (nof_dl_antennas + nof_ul_antennas + 1) + 2
+  unsigned nof_workers = 0;
+  if (worker_cfg.du_low_cfg.has_value()) {
+    for (unsigned i = 0, e = worker_cfg.du_low_cfg->cell_nof_dl_antennas.size(); i != e; ++i) {
+      nof_workers += worker_cfg.du_low_cfg->cell_nof_dl_antennas[i] + worker_cfg.du_low_cfg->cell_nof_ul_antennas[i];
+    }
+  }
+  if (worker_cfg.du_hi_cfg.has_value()) {
+    nof_workers += worker_cfg.du_hi_cfg->nof_cells * 1;
+  }
+  nof_workers += 2;
+
+  // If the main thread pool affinity mask is set, the user chose the CPUs of the main pool, so only cap the number of
+  // workers to the number of CPUs in the mask. Otherwise, reserve the spare CPUs for other tasks.
+  unsigned nof_cap_cpus = main_pool_mask.any() ? static_cast<unsigned>(main_pool_mask.count()) : nof_unreserved_cpus;
+  if (nof_workers <= nof_cap_cpus) {
+    return nof_workers;
+  }
+
+  if (nof_cap_cpus >= min_nof_workers) {
+    std::string reduction_message;
+    if (main_pool_mask.any()) {
+      reduction_message = fmt::format("Reducing the automatic number of main pool threads (i.e., {}) to the number of "
+                                      "CPUs in the main thread pool affinity mask (i.e., {}).",
+                                      nof_workers,
+                                      nof_cap_cpus);
+    } else if (nof_spare_cpus == 0) {
+      reduction_message =
+          fmt::format("Reducing the automatic number of main pool threads from {} to {}, the number of available CPUs.",
+                      nof_workers,
+                      nof_cap_cpus);
+    } else {
+      reduction_message = fmt::format("Reducing the automatic number of main pool threads from {} to {}, as {} of the "
+                                      "{} available CPUs are reserved for other tasks.",
+                                      nof_workers,
+                                      nof_cap_cpus,
+                                      nof_spare_cpus,
+                                      nof_available_cpus);
+    }
+    ocudulog::fetch_basic_logger("CONFIG").info("{}", reduction_message);
+    fmt::print("{}\n", reduction_message);
+    return nof_cap_cpus;
+  }
+
+  // Too few CPUs for the minimum number of workers of a non-real-time DU, which is kept at the cost of oversubscribing
+  // the CPUs.
+  std::string oversubscription_message;
+  if (main_pool_mask.any()) {
+    oversubscription_message =
+        fmt::format("Reducing the automatic number of main pool threads from {} to {}, the minimum supported, which "
+                    "exceeds the {} CPU(s) in the main thread pool affinity mask.",
+                    nof_workers,
+                    min_nof_workers,
+                    nof_cap_cpus);
+  } else if (min_nof_workers < nof_available_cpus) {
+    oversubscription_message =
+        fmt::format("Reducing the automatic number of main pool threads from {} to {}, the minimum supported, which "
+                    "only leaves {} of the {} available CPUs for other tasks.",
+                    nof_workers,
+                    min_nof_workers,
+                    nof_available_cpus - min_nof_workers,
+                    nof_available_cpus);
+  } else if (min_nof_workers == nof_available_cpus) {
+    oversubscription_message =
+        fmt::format("Reducing the automatic number of main pool threads from {} to {}, the minimum supported, which "
+                    "uses all available CPUs, leaving none for other tasks.",
+                    nof_workers,
+                    min_nof_workers);
+  } else {
+    oversubscription_message =
+        fmt::format("Reducing the automatic number of main pool threads from {} to {}, the minimum supported, which "
+                    "exceeds the {} available CPU(s).",
+                    nof_workers,
+                    min_nof_workers,
+                    nof_available_cpus);
+  }
+  ocudulog::fetch_basic_logger("CONFIG").info("{}", oversubscription_message);
+  fmt::print("{}\n", oversubscription_message);
+  return min_nof_workers;
 }
 
 /// Helper to calculate an upper bound on the number of preallocated producers for the main worker pool.
@@ -360,6 +488,10 @@ static unsigned get_nof_prealloc_producers(const worker_manager_config& worker_c
     // Include RU dummy thread.
     nof_producers += 1;
   }
+  if (worker_cfg.fapi_dummy_cfg.has_value()) {
+    // Include FAPI dummy clock thread.
+    nof_producers += 1;
+  }
   if (worker_cfg.ru_sdr_cfg.has_value()) {
     // Include threads for each SDR cell and layer.
     nof_producers += 4 * worker_cfg.ru_sdr_cfg->nof_cells;
@@ -373,11 +505,18 @@ void worker_manager::create_main_worker_pool(const worker_manager_config& worker
   using namespace execution_config_helper;
 
   // Configure main worker pool.
-  nof_workers_general_pool        = get_default_nof_workers(worker_cfg);
+  nof_workers_general_pool        = get_nof_main_pool_workers(worker_cfg);
   const auto     worker_pool_prio = os_thread_realtime_priority::max() - 2;
   const unsigned qsize            = worker_cfg.main_pool_task_queue_size;
   // Estimation of an upper bound on the number of implicit producers that are required.
   const unsigned nof_producers = get_nof_prealloc_producers(worker_cfg, nof_workers_general_pool);
+
+  // Derive the CPU affinity mask of each worker according to the main pool pinning policy.
+  std::vector<os_sched_affinity_bitmask> worker_masks;
+  worker_masks.reserve(nof_workers_general_pool);
+  for (unsigned i_worker = 0; i_worker != nof_workers_general_pool; ++i_worker) {
+    worker_masks.push_back(main_pool_affinity_mng.calcute_affinity_mask(sched_affinity_mask_types::main));
+  }
 
   worker_pool main_pool{
       "main_pool",
@@ -392,7 +531,7 @@ void worker_manager::create_main_worker_pool(const worker_manager_config& worker
        {"low_prio_exec", concurrent_queue_policy::moodycamel_lockfree_bounded_mpmc, qsize, nof_producers}},
       worker_cfg.main_pool_backoff_period,
       worker_pool_prio,
-      std::vector<os_sched_affinity_bitmask>{worker_cfg.main_pool_affinity_cfg.mask}};
+      std::move(worker_masks)};
 
   // Create main worker pool.
   if (not exec_mng.add_execution_context(create_execution_context(main_pool))) {
@@ -444,12 +583,13 @@ void worker_manager::create_du_low_executors(const worker_manager_config::du_low
 
   // Instantiate workers for the DU-low.
   if (not rt_mode) {
+    // The PHY worker is not pinned, as it only runs in non realtime mode.
     create_prio_worker("phy_worker",
                        "phy_exec",
                        task_worker_queue_size,
                        concurrent_queue_policy::locking_mpsc,
                        std::nullopt,
-                       main_pool_affinity_mng.calcute_affinity_mask(sched_affinity_mask_types::main),
+                       {},
                        os_thread_realtime_priority::no_realtime());
 
     // Get common physical layer executor.
@@ -752,4 +892,38 @@ void worker_manager::create_ru_dummy_executors()
                      affinity_mng.front().calcute_affinity_mask(sched_affinity_mask_types::ru),
                      os_thread_realtime_priority::max());
   dummy_exec_mapper = create_ru_dummy_executor_mapper(*exec_mng.executors().at("ru_dummy_exec"));
+}
+
+void worker_manager::create_fapi_dummy_executors(const worker_manager_config::fapi_dummy_config& config)
+{
+  using namespace execution_config_helper;
+
+  // The clock uses the Radio Unit affinity of the first cell.
+  const os_sched_affinity_bitmask clock_mask =
+      affinity_mng.front().calcute_affinity_mask(sched_affinity_mask_types::ru);
+
+  // The clock loop occupies its worker until the FAPI dummy is destroyed.
+  create_prio_worker("fapi_dummy",
+                     "fapi_dummy_exec",
+                     4,
+                     concurrent_queue_policy::locking_mpsc,
+                     std::nullopt,
+                     clock_mask,
+                     os_thread_realtime_priority::max());
+  fapi_dummy_clock_exec = exec_mng.executors().at("fapi_dummy_exec");
+
+  for (unsigned i_cell = 0; i_cell != config.nof_cells; ++i_cell) {
+    auto sector_strand =
+        make_task_strand_ptr<concurrent_queue_policy::lockfree_mpmc>(rt_hi_prio_exec, task_worker_queue_size);
+    if (exec_metrics_channel_registry) {
+      execution_decoration_config cfg;
+      cfg.metrics.emplace(fmt::format("fapi_dummy_sector_exec#{}", i_cell), *exec_metrics_channel_registry, false);
+      auto sector_decorator = decorate_executor(std::move(sector_strand), cfg);
+      fapi_dummy_sector_execs.push_back(sector_decorator.get());
+      executor_decorators_exec.push_back(std::move(sector_decorator));
+    } else {
+      fapi_dummy_sector_execs.push_back(sector_strand.get());
+      executor_decorators_exec.push_back(std::move(sector_strand));
+    }
+  }
 }

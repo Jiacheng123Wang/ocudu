@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,7 +11,7 @@
 #include "ocudu/ran/pdcch/coreset.h"
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/ran/subcarrier_spacing.h"
-#include "ocudu/scheduler/sched_consts.h"
+#include "fmt/format.h"
 #include <variant>
 
 namespace ocudu {
@@ -36,7 +37,7 @@ constexpr search_space_id to_search_space_id(unsigned ss_id)
 /// SearchSpace#0 index of Table 13-{11, ..., 15}, TS 38.213.
 using search_space0_index = bounded_integer<uint8_t, 0, 15>;
 
-/// Search Space Set Type as per TS38.213, Section 10.1.
+/// Search Space Set Type as per TS 38.213, Section 10.1.
 enum class search_space_set_type : uint8_t { type0, type0A, type1, type2, type3, ue_specific };
 
 /// Checks whether the SearchSpace set is common or dedicated.
@@ -48,7 +49,7 @@ inline bool is_common_search_space(search_space_set_type ss_set)
 /// SearchSpace Type.
 enum class search_space_type : uint8_t { common, ue_dedicated };
 
-/// SearchSpace configuration as per TS38.331, "SearchSpace".
+/// SearchSpace configuration as per TS 38.331, "SearchSpace".
 struct search_space_configuration {
   /// SearchSpace monitoring symbols within a slot.
   /// The first symbol(s) for PDCCH monitoring occasion(s) in the slots for PDCCH monitoring. The most

@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ocudu/ran/carrier_configuration.h"
-#include "ocudu/ran/configured_grant/cg_configuration.h"
+#include "ocudu/ran/configured_grant/cg_parameters.h"
 #include "ocudu/ran/pdcch/aggregation_level.h"
 #include "ocudu/ran/pdcch/coreset.h"
+#include "ocudu/ran/uci/uci_configuration.h"
 #include "ocudu/scheduler/config/cell_config_builder_params.h"
 #include "ocudu/scheduler/config/ran_cell_config.h"
+#include "ocudu/scheduler/rrm/cell_rrm_config.h"
 
 namespace ocudu::config_helpers {
 
@@ -38,6 +41,9 @@ ssb_configuration make_default_ssb_config(const cell_config_builder_params_exten
 /// Generates default RAN cell configuration used by gNB DU. The default configuration should be valid.
 ran_cell_config make_default_ran_cell_config(const cell_config_builder_params_extended& params = {});
 
+/// Default beta offsets of the UCI on PUSCH.
+beta_offsets make_default_uci_on_pusch_beta_offsets();
+
 /// Builds CSI meas config builder parameters from the RAN cell configuration.
 csi_helper::csi_meas_config_builder_params make_csi_meas_config_builder_params(const ran_cell_config& cell_cfg);
 
@@ -52,13 +58,48 @@ make_default_common_search_space_config(const config_helpers::cell_config_builde
 /// Compute the maximum number of candidates that can be accommodated in a CORESET for a given aggregation level.
 uint8_t compute_max_nof_candidates(aggregation_level aggr_lvl, const coreset_configuration& cs_cfg);
 
-/// \brief Builds the cell-default Configured Grant configuration from the cell-level CG parameters.
+/// \brief Returns the first symbol of the slot that the cell's SRS resources can never occupy.
+///
+/// \return The number of symbols in the slot, if SRS is disabled or no SRS resource fits.
+unsigned compute_last_non_srs_symbol(const ran_cell_config& cell_cfg);
+
+/// \brief Returns whether a Configured Grant PUSCH can use the PUSCH time-domain resource \c td, i.e. it ends at or
+/// before \c last_non_srs_symbol and asks for no slot repetitions.
+/// \param last_non_srs_symbol Symbol where the SRS region starts, as given by \ref compute_last_non_srs_symbol().
+bool is_cg_pusch_td_res_usable(const pusch_time_domain_resource_allocation& td, unsigned last_non_srs_symbol);
+
+/// \brief Finds the index, into the cell's common PUSCH time-domain resource list, of the resource a Configured Grant
+/// PUSCH should use, i.e. the first one that \ref is_cg_pusch_td_res_usable() accepts.
+///
+/// \return The index of that resource, or \c std::nullopt if every resource in the list overlaps the SRS region, in
+/// which case no CG PUSCH can be placed in the cell at all.
 /// \remark This function must only be called if the cell has CG enabled (i.e. \c cell_cfg.init_bwp.cg_cfg is set).
-cg_configuration make_default_cell_cg_config(const ran_cell_config& cell_cfg);
+std::optional<unsigned> find_cg_pusch_td_res_idx(const ran_cell_config& cell_cfg);
 
 /// \brief Computes the number of PRBs required per UE by a Configured Grant, derived from the CG grant size or
 /// bitrate and the configured MCS.
 /// \remark This function must only be called if the cell has CG enabled (i.e. \c cell_cfg.init_bwp.cg_cfg is set).
-unsigned compute_nof_cg_prbs_per_ue(const ran_cell_config& cell_cfg, const cg_configuration& cg_cfg);
+unsigned compute_nof_cg_prbs_per_ue(const ran_cell_config& cell_cfg, const cell_cg_rrm_config& cg_cfg);
+
+/// \brief Computes the CRB blocks usable by the Type-2 Configured Grant resources of a cell.
+///
+/// The band available for CG is the part of the UL BWP left free by the PUCCH guardbands, capped by \c
+/// max_nof_cell_cg_rbs; it is split into contiguous blocks of the number of PRBs a UE requires, one block per CG
+/// resource. Two UEs activated on the same slot offset are handed two different resources, so the blocks returned by
+/// this function never overlap.
+/// \param[in] nof_cg_rbs_per_ue Number of PRBs of the grant of each UE, see \ref cell_cg_rrm_config::nof_rbs_per_ue.
+/// \return The CRB block of each CG resource, indexed by resource id. Empty if no CG resource fits in the cell.
+/// \remark This function must only be called if the cell has CG enabled (i.e. \c cell_cfg.init_bwp.cg_cfg is set).
+std::vector<crb_interval> compute_cg_type2_freq_resources(const ran_cell_config& cell_cfg, unsigned nof_cg_rbs_per_ue);
+
+/// \brief Computes the slot offsets, within the CG period, that the Configured Grant resources of a cell can be
+/// placed at. Applies to both CG types.
+///
+/// A CG offset recurs every CG period, and each of its occurrences falls at a different point of the TDD and PRACH
+/// patterns; the offset is usable only if every one of them is a full-UL slot (in TDD) carrying no PRACH occasion. The
+/// occurrences within the LCM of the CG, PRACH and TDD periods are all the distinct slots the offset can land on.
+/// \return The usable slot offsets, in increasing order. Empty if the cell has no slot available for CG.
+/// \remark This function must only be called if the cell has CG enabled (i.e. \c cell_cfg.init_bwp.cg_cfg is set).
+std::vector<unsigned> compute_cg_usable_slot_offsets(const ran_cell_config& cell_cfg);
 
 } // namespace ocudu::config_helpers

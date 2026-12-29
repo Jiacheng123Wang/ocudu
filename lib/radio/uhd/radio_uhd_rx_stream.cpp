@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_uhd_rx_stream.h"
@@ -93,6 +94,7 @@ bool radio_uhd_rx_stream::start(const uhd::time_spec_t& time_spec)
         stream->issue_stream_cmd(stream_cmd);
       })) {
     fmt::println("Error: failed to start receive stream {}. {}.", id, get_error_message().c_str());
+    return false;
   }
 
   return true;

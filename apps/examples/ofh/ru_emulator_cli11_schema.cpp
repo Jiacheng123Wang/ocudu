@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -105,7 +106,7 @@ static void configure_cli11_ru_emu_args(CLI::App& app, ru_emulator_ofh_appconfig
   add_option(app, "--ru_mac_addr", config.ru_mac_address, "Radio Unit MAC address")->capture_default_str();
   add_option(app, "--du_mac_addr", config.du_mac_address, "Distributed Unit MAC address")->capture_default_str();
   add_option(app, "--vlan_tag", config.vlan_tag, "V-LAN identifier")->capture_default_str()->range(1, 65536);
-  add_option(app, "--enable_promiscuous", config.enable_promiscuous, "Promiscuous mode flag")->capture_default_str();
+  add_option(app, "--enable_promiscuous", config.enable_promiscuous, "Enable promiscuous mode")->capture_default_str();
   add_option(app, "--ul_port_id", config.ru_ul_port_id, "RU uplink port identifier")->capture_default_str();
   add_option(app, "--dl_port_id", config.ru_dl_port_id, "RU downlink port identifier")->capture_default_str();
   add_option(app, "--prach_port_id", config.ru_prach_port_id, "RU PRACH port identifier")->capture_default_str();
@@ -178,7 +179,7 @@ void ocudu::configure_cli11_with_ru_emulator_appconfig_schema(CLI::App& app, ru_
           subapp.parse_from_stream(ss);
         }
       },
-      "Sets the RU emulator configuration");
+      "RU emulator configuration");
 
   CLI::App* dpdk_subcmd = add_subcommand(app, "dpdk", "DPDK configuration");
   configure_cli11_ru_emu_dpdk_args(*dpdk_subcmd, ru_emu_parsed_cfg.dpdk_config);

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -165,19 +166,24 @@ public:
     });
   }
 
-  void on_schedule_ue_async_task(cu_up_ue_index_t ue_index_, async_task<void> task) override
+  bool on_schedule_ue_async_task(cu_up_ue_index_t ue_index_, async_task<void> task) override
   {
-    task_loop.schedule(std::move(task)); // schedule ue task in dummy task loop
+    if (ue_task_scheduling_fails) {
+      return false;
+    }
+    return task_loop.schedule(std::move(task)); // schedule ue task in dummy task loop
   }
 
-  void on_schedule_cu_up_async_task(async_task<void> task) override
+  bool on_schedule_cu_up_async_task(async_task<void> task) override
   {
-    task_loop.schedule(std::move(task)); // schedule ue task in dummy task loop
+    return task_loop.schedule(std::move(task)); // schedule ue task in dummy task loop
   }
 
   void on_connection_loss(cu_up_e1_index_t e1_index) override {}
 
   void set_ue_index(uint16_t ue_index_) { ue_index = int_to_ue_index(ue_index_); }
+
+  bool ue_task_scheduling_fails = false;
 
   ocuup::e1ap_bearer_context_release_command      last_bearer_context_release_command;
   ocuup::e1ap_bearer_context_modification_request last_bearer_context_modification_request;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -86,7 +87,8 @@ protected:
     }
 
     // Limit UE to AMBR.
-    if (not config.ignore_ue_ambr && not config.ue_ambr_limiter->consume(pdu.buf.length())) {
+    if (not config.ignore_ue_ambr && pdu.hdr.message_type == GTPU_MSG_DATA_PDU &&
+        not config.ue_ambr_limiter->consume(pdu.buf.length())) {
       if (not config.warn_on_drop) {
         logger.log_info("Dropped GTP-U PDU. UE went over UE-AMBR");
       } else {
@@ -114,6 +116,7 @@ protected:
             have_pdu_session_info = psup_packer.unpack(pdu_session_info, ext_hdr.container);
             if (!have_pdu_session_info) {
               logger.log_error("Failed to unpack PDU session container. pdu_len={}", pdu_len);
+              return;
             }
           } else {
             logger.log_warning("Ignoring multiple PDU session container. pdu_len={}", pdu_len);
@@ -125,11 +128,30 @@ protected:
                              pdu_len);
       }
     }
+
+    if (pdu.hdr.message_type == GTPU_MSG_END_MARKER) {
+      std::optional<qos_flow_id_t> qfi;
+      if (have_pdu_session_info) {
+        if (pdu_session_info.qos_flow_id == qos_flow_id_t::invalid) {
+          logger.log_warning("Ignoring GTP-U end marker. Cause: invalid QoS flow id");
+          return;
+        }
+        qfi = pdu_session_info.qos_flow_id;
+        logger.log_info("Received GTP-U end marker. qos={}", *qfi);
+      } else {
+        logger.log_info("Received GTP-U end marker without QFI. teid={}", teid);
+      }
+
+      if (reordering_timer.is_running()) {
+        deliver_all_sdus(qfi);
+      }
+      lower_dn.on_end_marker_received(qfi);
+      return;
+    }
+
     if (!have_pdu_session_info) {
       logger.log_warning(
-          "Incomplete PDU at NG-U interface: missing or invalid PDU session container. pdu_len={} teid={}",
-          pdu_len,
-          teid);
+          "Incomplete PDU at NG-U interface: missing PDU session container. pdu_len={} teid={}", pdu_len, teid);
       // As per TS 29.281 Sec. 5.2.2.7 the (...) PDU Session Container (...) shall be transmitted in a G-PDU over the
       // N3 and N9 user plane interfaces (...).
       return;
@@ -253,6 +275,26 @@ protected:
 
       // Update RX_DELIV
       st.rx_deliv = st.rx_deliv + 1;
+    }
+  }
+
+  void deliver_all_sdus(std::optional<qos_flow_id_t> qfi)
+  {
+    if (!rx_state.has_value()) {
+      logger.log_error("Invalid state to deliver all SDUs. rx_state=[{}]", rx_state);
+      return;
+    }
+    auto& st = *rx_state;
+
+    // The end-marker does not advance the reordering window or stop the timer.
+    for (uint16_t sn = st.rx_deliv; sn != st.rx_next; ++sn) {
+      if (rx_window.has_sn(sn)) {
+        gtpu_rx_sdu_info& sdu_info = rx_window[sn];
+        if (!qfi.has_value() || sdu_info.qos_flow_id == *qfi) {
+          deliver_sdu(sdu_info);
+          rx_window.remove_sn(sn);
+        }
+      }
     }
   }
 

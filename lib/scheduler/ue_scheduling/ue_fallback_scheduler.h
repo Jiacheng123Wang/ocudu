@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "../support/sch_pdu_builder.h"
 #include "../ue_context/ue_repository.h"
 #include "ocudu/ran/resource_allocation/rb_bitmap.h"
+#include <limits>
 
 namespace ocudu {
 
@@ -35,23 +37,14 @@ public:
                                  ra_ue_repository&     ra_ue_repo_,
                                  cell_metrics_handler& metrics_);
 
-  /// Handles DL buffer state reported by upper layers.
-  /// \param[in] ue_index UE's DU Index for which SRB0 message needs to be scheduled.
-  /// \param[in] is_srb0 Defines whether the DL Buffer State Indication is for SRB0/SRB1.
-  void handle_dl_buffer_state_indication(du_ue_index_t ue_index);
-
   /// Handle Contention Resolution indication sent by the MAC.
   /// \param[in] ue_index UE's DU Index for which Contention Resolution CE needs to be scheduled.
   void handle_conres_indication(du_ue_index_t ue_index);
 
-  /// Handles UL Buffer State Report indication reported by UE.
-  /// \param[in] ue_index UE's DU Index for which UL SRB1 message needs to be scheduled.
-  /// \param[in] bsr_ind Buffer State Report indication message.
-  void handle_ul_bsr_indication(du_ue_index_t ue_index, const ul_bsr_indication_message& bsr_ind);
-
-  /// Handles SR indication reported by UE.
-  /// \param[in] ue_index UE's DU Index for which UL SRB1 message needs to be scheduled.
-  void handle_sr_indication(du_ue_index_t ue_index);
+  /// \brief Starts granting the first PUSCH of a UE handed over without random access (TS 38.321, Section 5.33).
+  ///
+  /// The grants stop once the UE leaves the \c pending_rach_less state or is removed.
+  void handle_rach_less_ho_indication(du_ue_index_t ue_index);
 
   /// Schedule UE's SRB0 DL grants for a given slot and one or more cells.
   /// \param[in] res_alloc Resource Grid of the cell where the DL grant is going to be allocated.
@@ -63,14 +56,15 @@ public:
 private:
   enum class dl_new_tx_alloc_type { conres_only, srb0, srb1, skip, error };
 
+  /// [Implementation-defined] Slots between a PUSCH and its CRC indication, assumed when spreading RACH-less grants.
+  static constexpr unsigned RACH_LESS_HO_CRC_DELAY_SLOTS = 4;
+
+  /// Maximum number of retransmissions of the HARQ process of a first-PUSCH grant of a RACH-less handover.
+  static constexpr unsigned max_rach_less_ho_harq_retxs = std::numeric_limits<uint8_t>::max();
+
   /// Size of the ring buffer used to store the slots where the scheduler has found no PDCCH/PDSCH resources.
   static constexpr size_t FALLBACK_SCHED_RING_BUFFER_SIZE =
       get_allocator_ring_size_gt_min(SCHEDULER_MAX_K0 + SCHEDULER_MAX_K1 + NTN_CELL_SPECIFIC_KOFFSET_MAX);
-
-  /// Defines the information that is needed to track the DL UEs that are pending for new SRB0/SRB1/ConRes CE TX.
-  struct fallback_ue {
-    du_ue_index_t ue_index;
-  };
 
   /// Helper that schedules DL SRB0 and SRB1 retx. Returns false if the DL fallback schedule should stop the DL
   /// allocation, true otherwise.
@@ -82,10 +76,29 @@ private:
   /// Determine which type of DL allocation is required for a given UE candidate.
   static dl_new_tx_alloc_type get_dl_new_tx_alloc_type(const ue& u);
 
+  /// UE with a pending event to serve.
+  struct ue_candidate {
+    du_ue_index_t ue_index;
+    /// Rank of the pending event. Lower ranks are served first.
+    uint8_t event_rank;
+    /// Slot of the pending event. Invalid if unknown.
+    slot_point event_slot;
+    /// Number of arrivals since the pending data arrived.
+    uint16_t arrival_age;
+  };
+
+  /// \brief Sorts candidates by event rank, then by slot of the event, with unknown slots last, then by decreasing
+  /// arrival age.
+  static void sort_candidates(std::vector<ue_candidate>& candidates);
+
+  /// Fills the DL new tx candidates, sorted by ConRes CE, SRB0 and SRB1 events and by age of the event.
+  void fill_dl_new_tx_candidates();
+
   /// Helper that schedules pending DL new txs for ConRes CE, SRB0 or SRB1.
-  /// \param[in] selected_alloc_type Type of allocation to make. Options: ConRes CE only, SRB0 and SRB1.
+  /// \param[in] candidates UEs to schedule, in order of priority.
+  /// \param[in] conres_pass Whether to schedule only new txs carrying a ConRes CE or only new txs without it.
   /// \return false if the fallback scheduler should stop its operation for the given slot.
-  bool schedule_dl_new_tx(cell_resource_allocator& res_alloc, dl_new_tx_alloc_type selected_alloc_type);
+  bool schedule_dl_new_tx(cell_resource_allocator& res_alloc, span<const ue_candidate> candidates, bool conres_pass);
 
   /// Erase the UEs' HARQ processes that have been acked from the SRB scheduler cache.
   void slot_indication(slot_point sl);
@@ -124,15 +137,22 @@ private:
                                                     std::optional<dl_harq_process_handle> h_dl_retx);
 
   /// \brief Tries to schedule SRB1 message for a specific PUSCH time domain resource.
+  /// \param[in] newtx_bytes Bytes to grant to a new transmission. Ignored for a retransmission.
   ul_srb_sched_outcome schedule_ul_srb(ue&                                          u,
                                        cell_resource_allocator&                     res_alloc,
                                        unsigned                                     pusch_time_res,
                                        const pusch_time_domain_resource_allocation& pusch_td,
                                        std::optional<ul_harq_process_handle>        h_ul_retx,
-                                       bool                                         remove_pucch);
+                                       bool                                         remove_pucch,
+                                       unsigned                                     newtx_bytes);
+
+  /// Checks whether a UE in RACH-less handover is due another grant for its first PUSCH, with a PDCCH in the given
+  /// slot.
+  bool is_rach_less_ho_grant_due(const ue& u, slot_point pdcch_slot) const;
 
   /// \return A pair with the number of SRB bytes allocated and which DL HARQ process was used.
   dl_harq_process_handle fill_dl_srb_grant(ue&                                   u,
+                                           slot_point                            pdcch_slot,
                                            slot_point                            pdsch_slot,
                                            std::optional<dl_harq_process_handle> h_dl,
                                            pdcch_dl_information&                 pdcch,
@@ -235,11 +255,23 @@ private:
 
   ocudulog::basic_logger& logger;
 
-  /// List of UE's DU Indexes for which SRB0 and SRB1 messages needs to be scheduled.
-  std::vector<fallback_ue> pending_dl_ues_new_tx;
+  /// UEs with UL SRB HARQ processes that are not empty.
+  bounded_bitset<MAX_NOF_DU_UES> ues_with_ul_harqs;
 
-  /// List of UE's DU Indexes that are pending for new TX or RE-TX.
-  std::vector<du_ue_index_t> pending_ul_ues;
+  /// UEs in RACH-less handover that are granted their first PUSCH unprompted.
+  bounded_bitset<MAX_NOF_DU_UES> rach_less_ho_ues;
+
+  /// Largest k2 of the common PUSCH time domain resources.
+  unsigned max_common_k2 = 0;
+
+  /// PDCCH slot of the last first-PUSCH grant of each UE in \c rach_less_ho_ues. Invalid before the first grant.
+  std::vector<slot_point> last_rach_less_ho_grant_slots;
+
+  /// DL new tx candidates of the current slot, in order of priority.
+  std::vector<ue_candidate> dl_candidates;
+
+  /// UL candidates of the current slot, in order of priority.
+  std::vector<ue_candidate> ul_candidates;
 };
 
 } // namespace ocudu

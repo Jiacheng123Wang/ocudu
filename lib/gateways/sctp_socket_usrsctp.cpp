@@ -844,7 +844,7 @@ std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
 
 int sctp_backend::receive_available(int fd, message_sink sink, void* user)
 {
-  std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
+  alignas(alignof(union sctp_notification)) std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
   struct sctp_sndrcvinfo sri       = {};
   socklen_t              sri_len   = sizeof(sri);
   int                    msg_flags = 0;
@@ -912,9 +912,10 @@ int sctp_backend::send_eof(int                    fd,
                            const struct sockaddr* dest_addr,
                            socklen_t              dest_addrlen,
                            uint32_t               ppid /* network byte order */,
-                           unsigned               stream_no)
+                           unsigned               stream_no,
+                           uint16_t               snd_flags)
 {
-  // The shim's sctp_sendmsg() carries the SCTP_EOF flag in the sctp_sndinfo, mirroring the kernel's sendmsg +
+  // The shim's sctp_sendmsg() carries the EOF/ABORT flag in the sctp_sndinfo, mirroring the kernel's sendmsg +
   // SCTP_SNDINFO control-message path on Linux.
   return ::sctp_sendmsg(fd,
                         nullptr,
@@ -922,7 +923,7 @@ int sctp_backend::send_eof(int                    fd,
                         const_cast<struct sockaddr*>(dest_addr),
                         dest_addrlen,
                         ppid,
-                        SCTP_EOF,
+                        snd_flags,
                         stream_no,
                         0,
                         0);

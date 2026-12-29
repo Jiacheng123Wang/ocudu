@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "cu_up_bearer_context_modification_routine.h"
 #include "../cu_up_manager_helpers.h"
+#include <algorithm>
 
 using namespace ocudu;
 using namespace ocuup;
 
-cu_up_bearer_context_modification_routine ::cu_up_bearer_context_modification_routine(
+cu_up_bearer_context_modification_routine::cu_up_bearer_context_modification_routine(
     ue_context&                                     ue_ctxt_,
     const e1ap_bearer_context_modification_request& msg_) :
   ue_ctxt(ue_ctxt_), msg(msg_), logger(ocudulog::fetch_basic_logger("CU-UP"))
@@ -25,6 +27,14 @@ void cu_up_bearer_context_modification_routine::operator()(
   response.ue_index = ue_ctxt.get_index();
   response.success  = false;
 
+  // A PDCP COUNT reset needs new keys, so that the PDCP does not reuse a COUNT value with the same key (TS 33.501
+  // section 6.9.4.5).
+  if (requests_pdcp_count_reset() and not msg.security_info.has_value()) {
+    ue_ctxt.get_logger().log_warning("Rejecting PDCP COUNT Reset. Cause: The request contains no security information");
+    response.cause = cause_protocol_t::semantic_error;
+    CORO_EARLY_RETURN(response);
+  }
+
   if (msg.bearer_context_status_change.has_value()) {
     // Handle bearer context suspension request.
     if (*msg.bearer_context_status_change == e1ap_bearer_context_status_change::suspend) {
@@ -33,7 +43,7 @@ void cu_up_bearer_context_modification_routine::operator()(
         response.cause = cause_protocol_t::msg_not_compatible_with_receiver_state;
         CORO_EARLY_RETURN(response);
       }
-      ue_ctxt.get_logger().log_debug("Processing bearer conetxt status suspend indication");
+      ue_ctxt.get_logger().log_debug("Processing bearer context status suspend indication");
       ue_ctxt.begin_pdcp_buffering();
       ue_ctxt.notify_pdcp_pdu_processing_stopped();
       CORO_AWAIT(ue_ctxt.await_rx_crypto_tasks());
@@ -85,12 +95,20 @@ void cu_up_bearer_context_modification_routine::operator()(
     CORO_EARLY_RETURN(response);
   }
 
-  // Traverse list of PDU sessions to be setup/modified
+  // Stop the bearers to be removed and wait for the tasks still pending for them in the crypto executors, so that they
+  // can be safely destroyed below.
+  make_drb_id_to_rem_map(msg.ng_ran_bearer_context_mod_request->pdu_session_res_to_modify_list);
+  CORO_AWAIT(
+      ue_ctxt.stop_bearers_to_remove(msg.ng_ran_bearer_context_mod_request->pdu_session_res_to_rem_list, drbs_to_rem));
+
+  // Traverse list of PDU sessions to be setup/modified.
   for (const auto& pdu_session_item : msg.ng_ran_bearer_context_mod_request.value().pdu_session_res_to_setup_mod_list) {
     ue_ctxt.get_logger().log_debug("Setup/Modification of {}", pdu_session_item.pdu_session_id);
-    pdu_session_setup_result session_result = ue_ctxt.setup_pdu_session(pdu_session_item);
+    // The BEARER CONTEXT MODIFICATION REQUEST carries no Direct Forwarding Path Availability IE.
+    pdu_session_setup_result session_result = ue_ctxt.setup_pdu_session(pdu_session_item, false);
     process_successful_pdu_resource_setup_mod_outcome(response.pdu_session_resource_setup_list, session_result);
-    response.success &= session_result.success; // Update final result.
+    // Update final result.
+    response.success &= session_result.success;
   }
 
   // Traverse list of PDU sessions to be modified.
@@ -104,7 +122,8 @@ void cu_up_bearer_context_modification_routine::operator()(
                                                          logger);
     ue_ctxt.get_logger().log_debug("Modification {}", session_result.success ? "successful" : "failed");
 
-    response.success &= session_result.success; // Update final result.
+    // Update final result.
+    response.success &= session_result.success;
   }
 
   // Traverse list of PDU sessions to be removed.
@@ -119,7 +138,29 @@ void cu_up_bearer_context_modification_routine::operator()(
     ue_ctxt.end_pdcp_buffering();
   }
 
-  // 3. Create response
+  // Create response.
   response.success = true;
   CORO_RETURN(response);
+}
+
+bool cu_up_bearer_context_modification_routine::requests_pdcp_count_reset() const
+{
+  if (not msg.ng_ran_bearer_context_mod_request.has_value()) {
+    return false;
+  }
+  const auto& session_list = msg.ng_ran_bearer_context_mod_request->pdu_session_res_to_modify_list;
+  return std::any_of(session_list.begin(), session_list.end(), [](const auto& session) {
+    return std::any_of(session.drb_to_modify_list_ng_ran.begin(),
+                       session.drb_to_modify_list_ng_ran.end(),
+                       [](const auto& drb) { return drb.pdcp_count_reset; });
+  });
+}
+
+void cu_up_bearer_context_modification_routine::make_drb_id_to_rem_map(
+    const slotted_id_vector<pdu_session_id_t, e1ap_pdu_session_res_to_modify_item>& pdu_sessions_to_mod)
+{
+  for (const ocudu::e1ap_pdu_session_res_to_modify_item& item : pdu_sessions_to_mod) {
+    std::vector<drb_id_t> drbs;
+    drbs_to_rem.insert({item.pdu_session_id, item.drb_to_rem_list_ng_ran});
+  }
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_message_receiver_impl.h"
@@ -20,7 +21,8 @@ message_receiver_impl::message_receiver_impl(const message_receiver_config&  con
   ul_eaxc(config.ul_eaxc),
   warn_unreceived_frames_on_first_rx_message(config.warn_unreceived_frames ==
                                              warn_unreceived_ru_frames::after_traffic_detection),
-  window_checker(*dependencies.window_checker),
+  ul_data_window_checker(*dependencies.ul_data_window_checker),
+  ul_prach_window_checker(*dependencies.ul_prach_window_checker),
   window_handler(*dependencies.window_handler),
   seq_id_checker(std::move(dependencies.seq_id_checker)),
   vlan_decoder(std::move(dependencies.eth_frame_decoder)),
@@ -100,9 +102,6 @@ void message_receiver_impl::process_new_frame(ether::unique_rx_buffer buffer)
     return;
   }
 
-  // Fill the reception window statistics.
-  window_checker.update_rx_window_statistics(*slot_point);
-
   // Peek the filter index and check that it is valid.
   std::optional<filter_index_type> filter_type = uplane_peeker::peek_filter_index(ofh_pdu);
   if (OCUDU_UNLIKELY(!filter_type)) {
@@ -113,12 +112,14 @@ void message_receiver_impl::process_new_frame(ether::unique_rx_buffer buffer)
 
   trace_point decode_tp = ofh_tracer.now();
   if (is_a_prach_message(*filter_type)) {
+    ul_prach_window_checker.update_rx_window_statistics(*slot_point);
     data_flow_prach->decode_type1_message(eaxc, ofh_pdu, nof_skipped_seq_id == 0);
     metrics_collector.update_prach_stats(meas.stop());
     ofh_tracer << trace_event("ofh_receiver_decode_prach", decode_tp);
     return;
   }
 
+  ul_data_window_checker.update_rx_window_statistics(*slot_point);
   data_flow_uplink->decode_type1_message(eaxc, ofh_pdu, nof_skipped_seq_id == 0);
   metrics_collector.update_uplink_stats(meas.stop());
   ofh_tracer << trace_event("ofh_receiver_decode_data", decode_tp);

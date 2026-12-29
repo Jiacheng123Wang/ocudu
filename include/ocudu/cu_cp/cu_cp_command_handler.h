@@ -1,20 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "ocudu/adt/span.h"
 #include "ocudu/cu_cp/cell_meas_manager_config.h"
 #include "ocudu/cu_cp/cu_cp_cell_command_handler.h"
 #include "ocudu/ran/cu_cp_ue_context_release.h"
 #include "ocudu/ran/meas_types.h"
-#include "ocudu/ran/pci.h"
-#include "ocudu/ran/plmn_identity.h"
 #include "ocudu/ran/rnti.h"
-#include <chrono>
-#include <optional>
-#include <vector>
+#include "ocudu/ran/tac.h"
 
 namespace ocudu::ocucp {
 
@@ -58,17 +54,17 @@ class cu_cp_ue_release_command_handler
 public:
   virtual ~cu_cp_ue_release_command_handler() = default;
 
-  /// \brief Trigger RRC Release for a UE, with optional NR redirection.
+  /// \brief Trigger RRC Release for a UE, with optional NR or E-UTRA redirection.
   ///
   /// The UE is released to RRC_IDLE. If redirect_info is set, the RRCRelease message will
-  /// include redirectedCarrierInfo pointing to the given NR carrier (TS 38.331 Sec. 5.3.8.3).
+  /// include redirectedCarrierInfo pointing to the given carrier (TS 38.331 section 5.3.8.3).
   ///
   /// \param[in] source_pci    Serving cell PCI.
   /// \param[in] rnti          UE RNTI on the serving cell.
-  /// \param[in] redirect_info Optional NR carrier to redirect the UE to on entry to RRC_IDLE.
-  virtual void trigger_release(pci_t                                         source_pci,
-                               rnti_t                                        rnti,
-                               std::optional<cu_cp_release_redirect_nr_info> redirect_info = std::nullopt) = 0;
+  /// \param[in] redirect_info Optional carrier to redirect the UE to on entry to RRC_IDLE.
+  virtual void trigger_release(pci_t                                      source_pci,
+                               rnti_t                                     rnti,
+                               std::optional<cu_cp_release_redirect_info> redirect_info = std::nullopt) = 0;
 };
 
 /// Handler for external NTN neighbour cell measurement info updates to the CU-CP.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -44,12 +45,8 @@ struct ru_sdr_unit_expert_config {
 
 /// Amplitude control application configuration.
 struct amplitude_control_unit_config {
-  /// Baseband gain back-off. This accounts for the signal PAPR and is applied regardless of clipping settings.
+  /// Baseband gain back-off. This accounts for the signal PAPR.
   float gain_backoff_dB = 12.0F;
-  /// Power ceiling in dB, relative to the full scale amplitude of the radio.
-  float power_ceiling_dBFS = -0.1F;
-  /// Clipping of the baseband samples. If enabled, the samples that exceed the power ceiling are clipped.
-  bool enable_clipping = false;
 };
 
 /// Configuration of logging functionalities.
@@ -169,10 +166,26 @@ struct ru_sdr_unit_config {
   ru_sdr_unit_expert_execution_config expert_execution_cfg;
   /// Metrics configuration.
   ru_sdr_unit_metrics_config metrics_cfg;
-  /// DL Frequency in Hz. If present, it overrides the one derived by DL ARFCN and NR Band.
+  /// \brief DL center frequency in Hz.
+  ///
+  /// If present, it overrides the one derived from the DL ARFCN, both for tuning the radio and for the OFDM phase
+  /// compensation.
   std::optional<double> dl_freq_override_Hz;
-  /// UL Frequency in Hz. If present, it overrides the one derived by UL ARFCN and NR Band.
+  /// \brief UL center frequency in Hz.
+  ///
+  /// If present, it overrides the one derived from the UL ARFCN, both for tuning the radio and for the OFDM phase
+  /// compensation.
   std::optional<double> ul_freq_override_Hz;
+  /// \brief DL intermediate frequency in Hz.
+  ///
+  /// If present, the radio transmits at this frequency, while the OFDM phase compensation keeps using the DL center
+  /// frequency. Use it when an external converter shifts the radio output to the carrier frequency, for example in FR2.
+  std::optional<double> dl_if_freq_Hz;
+  /// \brief UL intermediate frequency in Hz.
+  ///
+  /// If present, the radio receives at this frequency, while the OFDM phase compensation keeps using the UL center
+  /// frequency. Use it when an external converter shifts the carrier frequency to the radio input, for example in FR2.
+  std::optional<double> ul_if_freq_Hz;
 };
 
 } // namespace ocudu

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,12 +8,12 @@
 #include "../cu_cp_controller/cu_cp_ue_admission_controller.h"
 #include "../cu_cp_impl_interface.h"
 #include "../ue_manager/cu_cp_ue_impl_interface.h"
+#include "../ue_security_manager/ue_security_manager_impl.h"
 #include "../up_resource_manager/up_resource_manager_impl.h"
 #include "ocudu/adt/byte_buffer.h"
 #include "ocudu/cu_cp/ue_task_scheduler.h"
 #include "ocudu/f1ap/cu_cp/f1ap_rrc_msg_transfer_handling.h"
 #include "ocudu/ngap/ngap.h"
-#include "ocudu/ran/plmn_identity.h"
 #include "ocudu/rrc/rrc_ue.h"
 
 namespace ocudu::ocucp {
@@ -92,6 +93,12 @@ public:
     return ue->get_task_sched().get_executor();
   }
 
+  plmn_identity get_plmn() const override
+  {
+    ocudu_assert(ue != nullptr, "CU-CP UE must not be nullptr");
+    return ue->get_plmn();
+  }
+
   /// \brief Get the AS configuration for the RRC domain.
   security::sec_as_config get_rrc_as_config() override
   {
@@ -167,22 +174,25 @@ public:
     location_handler     = &location_handler_;
   }
 
-  bool on_ue_setup_request() override
+  bool on_ue_setup_request(establishment_cause_t establishment_cause) override
   {
     ocudu_assert(controller != nullptr, "CU-CP controller must not be nullptr");
-    return controller->request_ue_setup();
+    ocudu_assert(cu_cp_rrc_ue_handler != nullptr, "CU-CP handler must not be nullptr");
+    return controller->request_ue_setup() and
+           cu_cp_rrc_ue_handler->handle_ue_setup_request(ue_index, establishment_cause);
   }
 
-  bool on_ue_setup_complete_received(const plmn_identity& plmn) override
-  {
-    ocudu_assert(controller != nullptr, "CU-CP controller must not be nullptr");
-    return cu_cp_rrc_ue_handler->handle_ue_plmn_selected(ue_index, plmn);
-  }
-
-  rrc_ue_reestablishment_context_response on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti) override
+  bool on_ue_setup_complete_received(const amf_selection_request& request) override
   {
     ocudu_assert(cu_cp_rrc_ue_handler != nullptr, "CU-CP handler must not be nullptr");
-    return cu_cp_rrc_ue_handler->handle_rrc_reestablishment_request(old_pci, old_c_rnti, ue_index);
+    return cu_cp_rrc_ue_handler->handle_ue_setup_complete_received(ue_index, request);
+  }
+
+  rrc_ue_reestablishment_context_response
+  on_rrc_reestablishment_request(pci_t old_pci, rnti_t old_c_rnti, reest_cause_t reest_cause) override
+  {
+    ocudu_assert(cu_cp_rrc_ue_handler != nullptr, "CU-CP handler must not be nullptr");
+    return cu_cp_rrc_ue_handler->handle_rrc_reestablishment_request(old_pci, old_c_rnti, reest_cause, ue_index);
   }
 
   async_task<rrc_ue_context_retrieval_response>
@@ -192,7 +202,7 @@ public:
     return cu_cp_rrc_ue_handler->handle_ue_context_retrieval_required(ue_index, request);
   }
 
-  async_task<bool> on_rrc_reestablishment_context_modification_required() override
+  async_task<rrc_procedure_outcome> on_rrc_reestablishment_context_modification_required() override
   {
     ocudu_assert(cu_cp_rrc_ue_handler != nullptr, "CU-CP handler must not be nullptr");
     return cu_cp_rrc_ue_handler->handle_rrc_reestablishment_context_modification_required(ue_index);
@@ -228,16 +238,28 @@ public:
     return cu_cp_rrc_ue_handler->handle_ue_context_release(request);
   }
 
-  void on_up_context_setup_required(const up_context& ctxt) override
+  bool on_up_context_validation_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) override
   {
     ocudu_assert(up_mng != nullptr, "UP resource manager must not be nullptr");
-    up_mng->set_up_context(ctxt);
+    return up_mng->validate_context(ctxt, capabilities);
+  }
+
+  bool on_up_context_setup_required(const up_context& ctxt, const rrc_ue_capabilities_t& capabilities) override
+  {
+    ocudu_assert(up_mng != nullptr, "UP resource manager must not be nullptr");
+    return up_mng->set_up_context(ctxt, capabilities);
   }
 
   void on_ue_location_update() override
   {
     ocudu_assert(location_handler != nullptr, "Location manager handler must not be nullptr");
     location_handler->handle_location_update(ue_index);
+  }
+
+  void on_location_measurement_indication() override
+  {
+    ocudu_assert(cu_cp_rrc_ue_handler != nullptr, "CU-CP handler must not be nullptr");
+    cu_cp_rrc_ue_handler->handle_location_measurement_indication(ue_index);
   }
 
   up_context on_up_context_required() override

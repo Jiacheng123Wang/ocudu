@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_data_flow_cplane_scheduling_commands_impl.h"
@@ -23,9 +24,10 @@ static void init_radio_app_header_parameters(cplane_radio_application_header& ra
 /// \brief Initializes common fields for Open Fronthaul Control-Plane sections of types 0, 1, 3 and 5.
 static void init_common_section_0_1_3_5_fields(cplane_common_section_0_1_3_5_fields& section,
                                                unsigned                              nof_prb,
-                                               unsigned                              nof_symbols)
+                                               unsigned                              nof_symbols,
+                                               unsigned                              section_id = 0)
 {
-  section.section_id = 0;
+  section.section_id = section_id;
   // Use all the resource elements.
   section.re_mask = 0xfff;
   // Use all the symbols.
@@ -107,7 +109,7 @@ generate_prach_control_parameters(const data_flow_cplane_scheduling_prach_contex
 
   // Initialize common fields (numSymbol parameter is number of PRACH repetitions in the case of PRACH).
   init_common_section_0_1_3_5_fields(
-      msg_params.section_fields.common_fields, context.prach_nof_rb, context.nof_repetitions);
+      msg_params.section_fields.common_fields, context.prach_nof_rb, context.nof_repetitions, context.section_id);
 
   double offset_to_prach_Hz = context.prach_start_re * ra_scs_to_Hz(context.prach_scs);
   double total_bw_Hz        = 1000 * scs_to_khz(context.scs) * ru_nof_prb * NOF_SUBCARRIERS_PER_RB;
@@ -284,13 +286,14 @@ void data_flow_cplane_scheduling_commands_impl::enqueue_section_type_3_prach_mes
   unsigned bytes_written = cp_builder->build_prach_mixed_numerology_message(ofh_buffer, ofh_ctrl_params);
   unsigned eaxc          = context.eaxc;
 
+  // The entry spans the PRACH symbols of every occasion of the slot, as the messages of all occasions share it.
   prach_cplane_context_repo->add(slot,
                                  eaxc,
                                  {ofh_ctrl_params.radio_hdr.filter_index,
-                                  ofh_ctrl_params.radio_hdr.start_symbol,
+                                  context.uplane_symbols.start(),
                                   ofh_ctrl_params.section_fields.common_fields.prb_start,
                                   ofh_ctrl_params.section_fields.common_fields.nof_prb,
-                                  ofh_ctrl_params.section_fields.common_fields.nof_symbols});
+                                  static_cast<uint8_t>(context.uplane_symbols.length())});
 
   // Add eCPRI header.
   span<uint8_t> ecpri_buffer = buffer.subspan(ether_hdr_size.value(), ecpri_hdr_size.value() + bytes_written);

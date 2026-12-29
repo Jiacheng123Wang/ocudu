@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,8 @@
 #include "ocudu/gateways/sctp_network_client_factory.h"
 #include "ocudu/ngap/ngap_message.h"
 #include "ocudu/pcap/dlt_pcap.h"
+#include <algorithm>
+#include <vector>
 
 using namespace ocudu;
 using namespace ocucp;
@@ -31,7 +34,7 @@ public:
     // Unpack NGAP PDU.
     asn1::cbit_ref bref(sdu);
     ngap_message   msg;
-    if (msg.pdu.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(msg.pdu, bref) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Couldn't unpack NGAP PDU");
       return false;
     }
@@ -69,7 +72,7 @@ public:
     // pack NGAP PDU into SCTP SDU.
     byte_buffer   tx_sdu{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(tx_sdu);
-    if (msg.pdu.pack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, msg.pdu) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Failed to pack NGAP PDU");
       return false;
     }
@@ -134,7 +137,7 @@ private:
     if (pcap_writer.is_write_enabled()) {
       byte_buffer   packed_pdu;
       asn1::bit_ref bref{packed_pdu};
-      if (msg.pdu.pack(bref) == asn1::OCUDUASN_SUCCESS) {
+      if (asn1::pack(bref, msg.pdu) == asn1::OCUDUASN_SUCCESS) {
         pcap_writer.push_pdu(std::move(packed_pdu));
       } else {
         logger.warning("Failed to encode NGAP Tx PDU.");
@@ -147,7 +150,18 @@ private:
 
       const auto& req = msg.pdu.init_msg().value.ng_setup_request();
       ocudu_assert(req->supported_ta_list.size() > 0, "NG Setup Request has no supported TA list");
-      const auto& broadcast_plmns = req->supported_ta_list[0].broadcast_plmn_list;
+
+      // Take each PLMN of the supported TA list once.
+      std::vector<asn1::ngap::broadcast_plmn_item_s> broadcast_plmns;
+      for (const auto& ta : req->supported_ta_list) {
+        for (const auto& plmn_item : ta.broadcast_plmn_list) {
+          if (std::none_of(broadcast_plmns.begin(), broadcast_plmns.end(), [&plmn_item](const auto& item) {
+                return item.plmn_id.to_number() == plmn_item.plmn_id.to_number();
+              })) {
+            broadcast_plmns.push_back(plmn_item);
+          }
+        }
+      }
 
       // Generate fake NG Setup Response.
       ngap_message resp;
@@ -156,7 +170,7 @@ private:
       ng_resp->amf_name.from_string("localamf");
       ng_resp->served_guami_list.resize(broadcast_plmns.size());
       for (unsigned i = 0; i != ng_resp->served_guami_list.size(); ++i) {
-        ng_resp->served_guami_list[i].guami.plmn_id = req->supported_ta_list[0].broadcast_plmn_list[i].plmn_id;
+        ng_resp->served_guami_list[i].guami.plmn_id = broadcast_plmns[i].plmn_id;
         ng_resp->served_guami_list[i].guami.amf_region_id.from_number(0x2);
         ng_resp->served_guami_list[i].guami.amf_set_id.from_number(0x40);
         ng_resp->served_guami_list[i].guami.amf_pointer.from_number(0x0);
@@ -185,7 +199,7 @@ private:
       // PCAP writer is enabled. Encode ASN.1 message and send to PCAP.
       byte_buffer         bytes;
       asn1::bit_ref       bref{bytes};
-      asn1::OCUDUASN_CODE code = msg.pdu.pack(bref);
+      asn1::OCUDUASN_CODE code = asn1::pack(bref, msg.pdu);
       if (code != asn1::OCUDUASN_SUCCESS) {
         logger.warning("Failed to encode NGAP Rx PDU. NGAP PCAP will miss some messages.");
       } else {
@@ -242,11 +256,6 @@ public:
                 sctp_cfg.dest_name,
                 sctp_cfg.connect_addresses[0],
                 sctp_cfg.connect_port);
-    fmt::print("{}: Connection to {} on {}:{} completed\n",
-               sctp_cfg.if_name,
-               sctp_cfg.dest_name,
-               sctp_cfg.connect_addresses[0],
-               sctp_cfg.connect_port);
 
     // Return the Tx PDU notifier to the CU-CP.
     return std::make_unique<n2_to_sctp_pdu_notifier>(std::move(sctp_sender), pcap_writer, logger);

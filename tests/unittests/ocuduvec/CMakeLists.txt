@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -10,6 +11,10 @@ add_executable(ocuduvec_bit_test ocuduvec_bit_test.cpp)
 target_link_libraries(ocuduvec_bit_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_bit_test ocuduvec_bit_test)
 
+add_executable(ocuduvec_byte_swap_test ocuduvec_byte_swap_test.cpp)
+target_link_libraries(ocuduvec_byte_swap_test ocuduvec ocudulog gtest gtest_main)
+add_test(ocuduvec_byte_swap_test ocuduvec_byte_swap_test)
+
 add_executable(ocuduvec_compare_test ocuduvec_compare_test.cpp)
 target_link_libraries(ocuduvec_compare_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_compare_test ocuduvec_compare_test)
@@ -19,6 +24,7 @@ target_link_libraries(ocuduvec_binary_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_binary_test ocuduvec_binary_test)
 
 add_executable(ocuduvec_convert_test ocuduvec_convert_test.cpp)
+target_include_directories(ocuduvec_convert_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
 target_link_libraries(ocuduvec_convert_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_convert_test ocuduvec_convert_test)
 
@@ -35,11 +41,12 @@ target_link_libraries(ocuduvec_modulus_square_test ocuduvec ocudulog gtest gtest
 add_test(ocuduvec_modulus_square_test ocuduvec_modulus_square_test)
 
 add_executable(ocuduvec_prod_test ocuduvec_prod_test.cpp)
-target_include_directories(ocuduvec_prod_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/unittests)
+target_include_directories(ocuduvec_prod_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
 target_link_libraries(ocuduvec_prod_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_prod_test ocuduvec_prod_test)
 
 add_executable(ocuduvec_sc_prod_test ocuduvec_sc_prod_test.cpp)
+target_include_directories(ocuduvec_sc_prod_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
 target_link_libraries(ocuduvec_sc_prod_test ocuduvec ocudulog gtest gtest_main)
 add_test(ocuduvec_sc_prod_test ocuduvec_sc_prod_test)
 

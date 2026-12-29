@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -187,7 +188,7 @@ public:
     }
   }
 
-  ocudulog::basic_logger& get_basic_logger() { return logger; }
+  ocudulog::basic_logger& get_basic_logger() const { return logger; }
 
 private:
   template <typename... Args>

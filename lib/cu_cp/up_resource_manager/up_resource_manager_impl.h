@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,7 +8,9 @@
 #include "ocudu/cu_cp/up_context.h"
 #include "ocudu/ngap/ngap_pdu_session.h"
 #include "ocudu/ran/cu_cp_pdu_session.h"
+#include "ocudu/rrc/rrc_ue_capabilities.h"
 #include <map>
+#include <optional>
 
 namespace ocudu::ocucp {
 
@@ -52,11 +55,15 @@ struct up_config_update {
   std::vector<drb_id_t>         drb_to_remove_list;                 // List of DRBs to be removed.
 };
 
-/// \brief Maps a QoS flow, scoped to its PDU session, to the DRB ID the source RAN node used for it. Derived from
-/// the (optional) DRBs to QoS Flows Mapping List conveyed in the source's Handover Preparation Information
-/// (TS 38.413 Section 9.3.1.29), and used to prefer the same DRB ID at the target during handover admission, since
-/// DRB IDs are otherwise allocated independently by each RAN node (TS 38.300 Section 9.2.3.2.3).
-using up_old_drb_association = std::map<pdu_session_id_t, std::map<qos_flow_id_t, drb_id_t>>;
+/// Source DRB identity and optional PDCP SN lengths forwarded during handover.
+struct up_old_drb_context {
+  drb_id_t                    drb_id          = drb_id_t::invalid;
+  std::optional<pdcp_sn_size> pdcp_sn_size_dl = std::nullopt;
+  std::optional<pdcp_sn_size> pdcp_sn_size_ul = std::nullopt;
+};
+
+/// Maps each QoS flow, scoped to its PDU session, to its source DRB configuration.
+using up_old_drb_association = std::map<pdu_session_id_t, std::map<qos_flow_id_t, up_old_drb_context>>;
 
 // Response given back to the UP resource manager containing the full context
 // that could be setup.
@@ -82,18 +89,24 @@ public:
 
   up_config_update
   calculate_update(const slotted_id_vector<pdu_session_id_t, cu_cp_pdu_session_res_setup_item>& setup_items,
+                   const rrc_ue_capabilities_t&                                                 capabilities,
                    const up_old_drb_association& old_drb_association = {});
-  up_config_update calculate_update(const ngap_pdu_session_resource_modify_request& pdu);
+  up_config_update calculate_update(const ngap_pdu_session_resource_modify_request& pdu,
+                                    const rrc_ue_capabilities_t&                    capabilities);
   up_config_update calculate_update(const ngap_pdu_session_resource_release_command& pdu);
 
-  void                          apply_config_update(const up_config_update_result& result);
-  void                          refresh_drb_id_after_key_change();
-  bool                          key_refresh_required();
-  bool                          key_refresh_useful();
+  void apply_config_update(const up_config_update_result& result);
+  void refresh_drb_id_after_key_change();
+  /// \brief Replaces the UL F1-U tunnels of an existing DRB, e.g. after the CU-UP allocated new ones at an RRC
+  /// reestablishment.
+  void update_drb_ul_tnl_info(drb_id_t drb_id, const std::vector<up_transport_layer_info>& ul_tnl_info);
+  bool key_refresh_required();
+  bool key_refresh_useful();
   const up_pdu_session_context& get_pdu_session_context(pdu_session_id_t psi) const;
   const up_drb_context&         get_drb_context(drb_id_t drb_id) const;
   bool                          has_drb(drb_id_t drb_id) const;
   bool                          has_pdu_session(pdu_session_id_t pdu_session_id) const;
+  bool                          has_qos_flow(pdu_session_id_t psi, qos_flow_id_t qfi) const;
   size_t                        get_nof_drbs() const;
   size_t                        get_nof_pdu_sessions() const;
   size_t                        get_nof_qos_flows(pdu_session_id_t psi) const;
@@ -103,7 +116,11 @@ public:
   std::vector<drb_id_t>         get_drbs() const;
 
   up_context get_up_context() const;
-  void       set_up_context(const up_context& ctx);
+  bool       set_up_context(const up_context& ctx, const rrc_ue_capabilities_t& capabilities);
+
+  /// Checks imported resources against UE capabilities and configured limits without changing the current context.
+  /// Returns false if a RedCap DRB count or PDCP SN length is unsupported.
+  bool validate_context(const up_context& ctx, const rrc_ue_capabilities_t& capabilities) const;
 
   const std::map<pdu_session_id_t, up_pdu_session_context>& get_pdu_sessions_map() const;
 

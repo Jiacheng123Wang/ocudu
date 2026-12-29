@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "ocudu/ntn/ntn_cell_params.h"
 #include "ocudu/ran/carrier_configuration.h"
 #include "ocudu/ran/dmrs/dmrs.h"
 #include "ocudu/ran/n_ta_offset.h"
+#include "ocudu/ran/ntn_cell_params.h"
 #include "ocudu/ran/pci.h"
 #include "ocudu/ran/prs/prs.h"
 #include "ocudu/ran/ssb/ssb_configuration.h"
@@ -42,7 +43,7 @@ struct ran_cell_config {
   bwp_builder_params init_bwp;
   /// NTN configuration for this cell. When empty, the cell operates in terrestrial mode.
   std::optional<ntn_cell_params> ntn_params;
-  /// Cell time advance offset - parameter \f$N_{TA,offset}\f$ in TS38.211 Section 4.3.3.
+  /// Cell time advance offset - parameter \f$N_{TA,offset}\f$ in TS 38.211 Section 4.3.3.
   n_ta_offset ta_offset = n_ta_offset::n0;
 };
 

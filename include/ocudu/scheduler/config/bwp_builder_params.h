@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,15 +7,19 @@
 
 #include "ocudu/ran/dmrs/dmrs.h"
 #include "ocudu/ran/harq_id.h"
+#include "ocudu/ran/pdcch/dci_packing.h"
 #include "ocudu/ran/pdsch/pdsch_mcs.h"
+#include "ocudu/ran/pusch/pusch_mcs.h"
 #include "ocudu/ran/radio_link_monitoring.h"
 #include "ocudu/ran/resource_allocation/vrb_to_prb.h"
+#include "ocudu/ran/sch/tbs_calculator.h"
 #include "ocudu/ran/sr_configuration.h"
 #include "ocudu/scheduler/config/cg_builder_params.h"
 #include "ocudu/scheduler/config/csi_helper.h"
 #include "ocudu/scheduler/config/pucch_resource_builder_params.h"
 #include "ocudu/scheduler/config/serving_cell_config.h"
 #include "ocudu/scheduler/config/srs_builder_params.h"
+#include "ocudu/scheduler/result/resource_block_group.h"
 #include <optional>
 
 namespace ocudu {
@@ -34,6 +39,13 @@ struct pdsch_builder_params {
   dmrs_additional_positions additional_positions{dmrs_additional_positions::pos2};
   /// VRB-to-PRB mapping type for PDSCH. The field vrb-ToPRB-Interleaver applies to DCI format 1_1.
   vrb_to_prb::mapping_type interleaving_bundle_size{vrb_to_prb::mapping_type::non_interleaved};
+  /// Preferred PDSCH frequency domain resource allocation type. The field resourceAllocation applies to DCI format 1_1.
+  resource_allocation res_alloc = resource_allocation::type_1;
+  /// RBG size configuration for PDSCH resource allocation type 0.
+  rbg_size rbg_sz = rbg_size::config1;
+  /// \c xOverhead of the \c PDSCH-ServingCellConfig. Assumed by the PDSCH scheduling, as per TS 38.214,
+  /// Section 5.1.3.2.
+  x_overhead x_ov_head{x_overhead::not_set};
   /// See TS 38.331, \c downlinkHARQ-FeedbackDisabled.
   /// A bit set to 1 indicates HARQ processes with disabled DL HARQ feedback; a bit set to 0 indicate feedback enabled.
   harq_dl_feedback_disabled_mask dl_harq_feedback_disabled = harq_dl_feedback_disabled_mask(MAX_NOF_HARQS);
@@ -75,7 +87,7 @@ struct pusch_builder_params {
   /// value pos2.
   dmrs_additional_positions additional_positions{dmrs_additional_positions::pos2};
   /// UCI beta offsets (semi-static) for PUSCH.
-  std::optional<uci_on_pusch::beta_offsets_semi_static> uci_beta_offsets;
+  std::optional<beta_offsets> uci_beta_offsets;
   /// P0-PUSCH-AlphaSet alpha for PUSCH power control.
   std::optional<alpha> p0_pusch_alpha;
   /// \c p0-NominalWithoutGrant for PUSCH power control.
@@ -83,9 +95,8 @@ struct pusch_builder_params {
   /// A bit set to one identifies a HARQ process in modeA and a bit set to zero identifies a HARQ process in modeB.
   /// \remark See TS 38.331, \c uplinkHARQ-mode.
   harq_ul_mode_mask ul_harq_mode = ~harq_ul_mode_mask(MAX_NOF_HARQS);
-  /// Maximum number of code-block-groups (CBGs) per TB. See TS 38.213, clause 9.1. Values: {2, 4, 6, 8}.
-  std::optional<uint8_t> cbg_tx;
-  /// \c xOverhead.
+  /// \c xOverhead of the \c PUSCH-ServingCellConfig. Assumed by the PUSCH scheduling, as per TS 38.214,
+  /// Section 6.1.4.2.
   x_overhead x_ov_head{x_overhead::not_set};
   /// \brief Maximum number of PUSCH repetitions offered in the dedicated Rel-16 TDRA list of supporting UEs.
   /// Value 1 disables dynamic PUSCH repetitions.

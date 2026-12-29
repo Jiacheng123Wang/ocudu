@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -48,6 +49,9 @@ struct transmitter_config {
   static_vector<unsigned, MAX_NOF_SUPPORTED_EAXC> prach_eaxc;
   /// PRACH Contol-Plane enabled flag.
   bool is_prach_cp_enabled;
+  /// Requests every PRACH time-domain occasion of a slot, one Control-Plane message per occasion and PRACH eAxC.
+  /// Requires the PRACH Control-Plane, otherwise only the first occasion is processed.
+  bool is_prach_multiple_td_occasions_enabled = false;
   /// Destination MAC address.
   ether::mac_address mac_dst_address;
   /// Source MAC address.
@@ -76,12 +80,10 @@ struct transmitter_config {
   bool is_uplink_static_compr_hdr_enabled;
   /// IQ samples scaling factor.
   float iq_scaling;
+  /// O-RAN FS_Offset of the downlink IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  std::optional<unsigned> dl_fs_offset;
   /// C-Plane PRACH FFT size (to be used in Type 3 messages).
   cplane_fft_size c_plane_prach_fft_len;
-  /// Downlink processing time in microseconds.
-  std::chrono::microseconds dl_processing_time;
-  /// Uplink request processing time in microseconds.
-  std::chrono::microseconds ul_processing_time;
   /// Optional TDD configuration.
   std::optional<tdd_ul_dl_config_common> tdd_config;
   /// Indicates if DPDK should be used by the underlying implementation.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/radio/radio_factory.h"
@@ -77,8 +78,10 @@ const radio_configuration::radio radio_base_config = {base_clock_sources,
                                                       ocudulog::basic_levels::none};
 
 struct test_case_t {
+  /// Returns the configuration under test.
   std::function<radio_configuration::radio()> get_config;
-  std::string                                 message;
+  /// Expected validator output, empty if the configuration is valid.
+  std::string message;
 };
 
 std::ostream& operator<<(std::ostream& os, const test_case_t& test_case)
@@ -88,6 +91,7 @@ std::ostream& operator<<(std::ostream& os, const test_case_t& test_case)
 }
 
 const std::vector<test_case_t> realtime_loopback_radio_validator_test_data = {
+    // Valid: one stream with one channel.
     {[] {
        radio_configuration::radio config = radio_base_config;
        return config;
@@ -118,13 +122,43 @@ const std::vector<test_case_t> realtime_loopback_radio_validator_test_data = {
        return config;
      },
      "At least one transmit and one receive stream must be configured.\n"},
+    // Valid: two streams with one channel each.
     {[] {
        radio_configuration::radio config = radio_base_config;
        config.tx_streams.push_back(base_tx_stream);
        config.rx_streams.push_back(base_rx_stream);
        return config;
      },
-     "Only a single transmit and receive stream is currently supported.\n"},
+     ""},
+    // Valid: four streams with four channels each.
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       // A low sampling rate keeps the buffers of the sixteen channels small.
+       config.sampling_rate_Hz = 1e6;
+       config.tx_streams.assign(4, {{base_tx_channel, base_tx_channel, base_tx_channel, base_tx_channel}, ""});
+       config.rx_streams.assign(4, {{base_rx_channel, base_rx_channel, base_rx_channel, base_rx_channel}, ""});
+       return config;
+     },
+     ""},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.tx_streams.push_back(base_tx_stream);
+       return config;
+     },
+     "Transmit and receive number of streams must be equal.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.tx_streams.front().channels.push_back(base_tx_channel);
+       return config;
+     },
+     "Transmit and receive number of channels must be equal for each stream.\n"},
+    {[] {
+       radio_configuration::radio config = radio_base_config;
+       config.tx_streams.push_back({{base_tx_channel, base_tx_channel}, ""});
+       config.rx_streams.push_back(base_rx_stream);
+       return config;
+     },
+     "Transmit and receive number of channels must be equal for each stream.\n"},
     {[] {
        radio_configuration::radio config = radio_base_config;
        config.tx_streams.front().channels.clear();
@@ -161,6 +195,12 @@ const std::vector<test_case_t> realtime_loopback_radio_validator_test_data = {
        return config;
      },
      "Stream arguments are not currently supported.\n"},
+    {[] {
+       radio_configuration::radio config               = radio_base_config;
+       config.tx_streams.front().channels.front().args = "some args";
+       return config;
+     },
+     "Channel arguments are not supported by the loopback realtime radio.\n"},
     {[] {
        radio_configuration::radio config = radio_base_config;
        config.rx_streams.front().channels.clear();
@@ -262,6 +302,9 @@ TEST_P(RealtimeLoopbackRadioValidatorFixture, RealtimeLoopbackRadioValidatorTest
 
   // Create configuration.
   radio_configuration::radio config = param.get_config();
+
+  // Flush pending log entries, as the logger backend also writes to the standard output.
+  ocudulog::flush();
 
   // Redirect stdout to buffer.
   ::testing::internal::CaptureStdout();

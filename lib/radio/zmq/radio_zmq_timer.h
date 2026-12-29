@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -12,6 +13,7 @@ class radio_zmq_timer
 {
 public:
   /// \brief Creates a timer.
+  ///
   /// \param[in] start_now Set to true for starting immediately.
   radio_zmq_timer(bool start_now = false)
   {

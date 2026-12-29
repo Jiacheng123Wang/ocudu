@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -54,9 +55,10 @@ public:
   {
     return pucch->is_valid(config);
   }
-  error_type<std::string> is_valid(const pusch_processor::pdu_t& config) const override
+  error_type<std::string> is_valid(const pusch_processor::common_parameters&           common,
+                                   span<const pusch_processor::ue_specific_parameters> ues) const override
   {
-    return pusch->is_valid(config);
+    return pusch->is_valid(common, ues);
   }
   error_type<std::string> is_valid(const srs_estimator_configuration& config) const override
   {
@@ -90,12 +92,15 @@ public:
   }
 
   // See interface for documentation.
-  error_type<std::string> is_valid(const ssb_processor::pdu_t& pdu, unsigned cell_bandwith_prbs) const override
+  error_type<std::string> is_valid(const ssb_processor::pdu_t& pdu, unsigned cell_bandwidth_prbs) const override
   {
-    return ssb->is_valid(pdu, cell_bandwith_prbs);
+    return ssb->is_valid(pdu, cell_bandwidth_prbs);
   }
   error_type<std::string> is_valid(const pdcch_processor::pdu_t& pdu) const override { return pdcch->is_valid(pdu); }
-  error_type<std::string> is_valid(const pdsch_processor::pdu_t& pdu) const override { return pdsch->is_valid(pdu); }
+  error_type<std::string> is_valid(const pdsch_processor::pdu_t& pdu, unsigned cell_bandwidth_prbs) const override
+  {
+    return pdsch->is_valid(pdu, cell_bandwidth_prbs);
+  }
   error_type<std::string> is_valid(const nzp_csi_rs_generator::config_t& config) const override
   {
     return csi->is_valid(config);

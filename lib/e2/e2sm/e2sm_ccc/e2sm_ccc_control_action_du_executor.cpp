@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -37,6 +38,9 @@ ran_function_definition_ctrl_action_item_s e2sm_ccc_control_action_du_executor_b
   return {};
 }
 
+/// Highest value of an RRM policy ratio, which the schema carries as a percentage of the resources of the cell.
+static constexpr int64_t max_rrm_policy_ratio = 100;
+
 static async_task<e2sm_ric_control_response> return_ctrl_failure(const e2sm_ric_control_request& req)
 {
   return launch_async([](coro_context<async_task<e2sm_ric_control_response>>& ctx) {
@@ -74,7 +78,7 @@ static odu::du_param_config_request convert_to_du_config_request(const e2sm_ric_
       rrm_policy_ratio_group rrm_policy;
       // Note: Here we use only new values.
       auto const& ran_cfg_structure = e2_cfg_struct.new_values_of_attributes.ran_cfg_structure;
-      if (ran_cfg_structure.type() == e2_sm_ccc_ran_cfg_structure_c::types::o_rrm_policy_ratio) {
+      if (ran_cfg_structure.type() == e2sm_ccc_ran_cfg_structure_c::types::o_rrm_policy_ratio) {
         // Translate resource type.
         if (ran_cfg_structure.o_rrm_policy_ratio().res_type_present) {
           if (ran_cfg_structure.o_rrm_policy_ratio().res_type.value == res_type_e::prb_dl) {
@@ -104,17 +108,23 @@ static odu::du_param_config_request convert_to_du_config_request(const e2sm_ric_
             }
           }
         }
-        // Convert Min Ratio.
-        if (ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_min_ratio_present) {
-          rrm_policy.minimum_ratio = ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_min_ratio;
+        // Convert Min Ratio. The destination holds a ratio unsigned, so one that the schema leaves unbounded and the
+        // RIC sends outside its percentage is left absent, which fails the request rather than wrapping into a quota
+        // the RIC never asked for.
+        const auto& rrm_ratio = ran_cfg_structure.o_rrm_policy_ratio();
+        if (rrm_ratio.rrm_policy_min_ratio_present and rrm_ratio.rrm_policy_min_ratio >= 0 and
+            rrm_ratio.rrm_policy_min_ratio <= max_rrm_policy_ratio) {
+          rrm_policy.minimum_ratio = rrm_ratio.rrm_policy_min_ratio;
         }
         // Convert Max Ratio.
-        if (ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_max_ratio_present) {
-          rrm_policy.maximum_ratio = ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_max_ratio;
+        if (rrm_ratio.rrm_policy_max_ratio_present and rrm_ratio.rrm_policy_max_ratio >= 0 and
+            rrm_ratio.rrm_policy_max_ratio <= max_rrm_policy_ratio) {
+          rrm_policy.maximum_ratio = rrm_ratio.rrm_policy_max_ratio;
         }
         // Convert Dedicated Ratio.
-        if (ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_ded_ratio) {
-          rrm_policy.dedicated_ratio = ran_cfg_structure.o_rrm_policy_ratio().rrm_policy_ded_ratio;
+        if (rrm_ratio.rrm_policy_ded_ratio_present and rrm_ratio.rrm_policy_ded_ratio >= 0 and
+            rrm_ratio.rrm_policy_ded_ratio <= max_rrm_policy_ratio) {
+          rrm_policy.dedicated_ratio = rrm_ratio.rrm_policy_ded_ratio;
         }
       }
       cell_cfg.rrm_policy_ratio_list.emplace_back(rrm_policy);
@@ -237,31 +247,70 @@ e2sm_ccc_control_o_rrm_policy_ratio_executor::e2sm_ccc_control_o_rrm_policy_rati
 
 bool e2sm_ccc_control_o_rrm_policy_ratio_executor::ric_control_action_supported(const e2sm_ric_control_request& req)
 {
-  const auto& ctrl_hdr = std::get<ric_ctrl_hdr_s>(req.request_ctrl_hdr);
-  const auto& ctrl_msg = std::get<ric_ctrl_msg_s>(req.request_ctrl_msg);
+  // The request carries the header and the message of whichever service model unpacked it, so one that another model
+  // filled in is not one this executor reads.
+  const auto* ctrl_hdr = std::get_if<ric_ctrl_hdr_s>(&req.request_ctrl_hdr);
+  const auto* ctrl_msg = std::get_if<ric_ctrl_msg_s>(&req.request_ctrl_msg);
+  if (ctrl_hdr == nullptr or ctrl_msg == nullptr) {
+    return false;
+  }
 
-  int64_t ric_style_type = ctrl_hdr.ctrl_hdr_format.ctrl_hdr_format1().ric_style_type;
+  int64_t ric_style_type = ctrl_hdr->ctrl_hdr_format.ctrl_hdr_format1().ric_style_type;
   if (ric_style_type != 2) {
     return false;
   }
 
-  if (ctrl_msg.ctrl_msg_format.type() != ctrl_msg_format_c::types::ctrl_msg_format2) {
+  if (ctrl_msg->ctrl_msg_format.type() != ctrl_msg_format_c::types::ctrl_msg_format2) {
     return false;
   }
 
-  const auto& cell_ctrl      = ctrl_msg.ctrl_msg_format.ctrl_msg_format2().list_of_cells_ctrl[0];
-  const auto& ran_cfg_struct = cell_ctrl.list_of_cfg_structures[0];
-
-  if (ran_cfg_struct.ran_cfg_structure_name.to_string() != ran_cfg_structure_name) {
+  const auto& cell_ctrl_list = ctrl_msg->ctrl_msg_format.ctrl_msg_format2().list_of_cells_ctrl;
+  if (cell_ctrl_list.size() == 0) {
     return false;
   }
-  const auto& rrm_cfg = ran_cfg_struct.new_values_of_attributes.ran_cfg_structure.o_rrm_policy_ratio();
-  return !(rrm_cfg.res_type.value != res_type_opts::prb_dl and rrm_cfg.res_type.value != res_type_opts::prb_ul);
+  // execute_ric_control_action applies every structure of every cell, so every one of them that carries the name of
+  // this executor is checked here: one that the request holds further along is as able to configure the DU as the
+  // first, and a request is acted on whole or not at all.
+  bool names_this_executor = false;
+  for (const auto& cell_ctrl : cell_ctrl_list) {
+    // The conversion reads the cell as an NR CGI.
+    if (cell_ctrl.cell_global_id.type() != cell_global_id_c::types::nr_cgi) {
+      return false;
+    }
+    if (cell_ctrl.list_of_cfg_structures.size() == 0) {
+      return false;
+    }
+    for (const auto& ran_cfg_struct : cell_ctrl.list_of_cfg_structures) {
+      if (ran_cfg_struct.ran_cfg_structure_name.to_string() != ran_cfg_structure_name) {
+        continue;
+      }
+      names_this_executor = true;
+      // The name of a structure and the alternative that its values hold are two things the RIC sends, and they do
+      // not have to agree, so the alternative is what says whether this executor can act on it.
+      const auto& ran_cfg = ran_cfg_struct.new_values_of_attributes.ran_cfg_structure;
+      if (ran_cfg.type() != e2sm_ccc_ran_cfg_structure_c::types::o_rrm_policy_ratio) {
+        return false;
+      }
+      const auto& rrm_cfg = ran_cfg.o_rrm_policy_ratio();
+      if (not rrm_cfg.res_type_present) {
+        return false;
+      }
+      if (rrm_cfg.res_type.value != res_type_opts::prb_dl and rrm_cfg.res_type.value != res_type_opts::prb_ul) {
+        return false;
+      }
+    }
+  }
+  return names_this_executor;
 }
 
 async_task<e2sm_ric_control_response>
 e2sm_ccc_control_o_rrm_policy_ratio_executor::execute_ric_control_action(const e2sm_ric_control_request& req)
 {
+  // The conversion below reads the message without checks, so a request that bypassed the service is checked here.
+  if (not ric_control_action_supported(req)) {
+    return return_ctrl_failure(req);
+  }
+
   odu::du_param_config_request du_ctrl_config_req = convert_to_du_config_request(req);
 
   for (const auto& cell_cfg : du_ctrl_config_req.cells) {

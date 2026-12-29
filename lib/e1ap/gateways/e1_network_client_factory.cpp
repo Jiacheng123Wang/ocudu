@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,7 +31,7 @@ public:
     // Unpack E1AP PDU.
     asn1::cbit_ref bref(sdu);
     e1ap_message   msg;
-    if (msg.pdu.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(msg.pdu, bref) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Couldn't unpack E1AP PDU");
       return false;
     }
@@ -69,7 +70,7 @@ public:
     // pack E1AP PDU into SCTP SDU.
     byte_buffer   tx_sdu{byte_buffer::fallback_allocation_tag{}};
     asn1::bit_ref bref(tx_sdu);
-    if (msg.pdu.pack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::pack(bref, msg.pdu) != asn1::OCUDUASN_SUCCESS) {
       logger.error("Failed to pack E1AP PDU");
       return;
     }
@@ -123,11 +124,6 @@ public:
                 sctp_params.dest_name,
                 fmt::join(sctp_params.connect_addresses, ","),
                 sctp_params.connect_port);
-    fmt::print("{}: Connection to {} completed (configured addrs {}, port {})\n",
-               sctp_params.if_name,
-               sctp_params.dest_name,
-               fmt::join(sctp_params.connect_addresses, ","),
-               sctp_params.connect_port);
 
     // Return the Tx PDU notifier to the CU-UP.
     return std::make_unique<e1_to_sctp_pdu_notifier>(std::move(sctp_sender), pcap_writer, logger);

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,7 +10,9 @@
 #include "ocudu/asn1/asn1_diff_utils.h"
 #include "ocudu/ran/band_helper.h"
 #include "ocudu/ran/frequency_range.h"
+#include "ocudu/ran/pusch/pusch_antenna_ports_mapping.h"
 #include "ocudu/ran/resource_allocation/resource_allocation_frequency.h"
+#include "ocudu/scheduler/config/serving_cell_config_builder.h"
 #include "ocudu/support/enum_utils.h"
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/math/math_utils.h"
@@ -208,6 +211,16 @@ static rlc_bearer_cfg_s make_asn1_rrc_rlc_bearer(const rlc_bearer_config& cfg)
   out.mac_lc_ch_cfg.ul_specific_params.lc_ch_sr_delay_timer_applied    = cfg.mac_cfg->lc_sr_delay_applied;
   out.mac_lc_ch_cfg.ul_specific_params.cfg_grant_type1_allowed_present = cfg.mac_cfg->cg_type1_allowed;
 
+  // Fill allowedHARQ-mode. An absent mode leaves the mapping unrestricted.
+  if (cfg.mac_cfg->allowed_harq_mode.has_value()) {
+    auto& ul_params                         = out.mac_lc_ch_cfg.ul_specific_params;
+    ul_params.allowed_harq_mode_r17_present = true;
+    ul_params.allowed_harq_mode_r17.value =
+        *cfg.mac_cfg->allowed_harq_mode == ul_harq_mode::mode_a
+            ? lc_ch_cfg_s::ul_specific_params_s_::allowed_harq_mode_r17_opts::harq_mode_a
+            : lc_ch_cfg_s::ul_specific_params_s_::allowed_harq_mode_r17_opts::harq_mode_b;
+  }
+
   return out;
 }
 
@@ -339,7 +352,6 @@ ocudu::odu::make_asn1_rrc_scs_specific_carrier_list(span<const scs_specific_carr
     list[i].subcarrier_spacing.value           = get_asn1_scs(scs_carrier_list[i].scs);
     list[i].carrier_bw                         = scs_carrier_list[i].carrier_bandwidth;
     list[i].tx_direct_current_location_present = scs_carrier_list[i].tx_direct_current_location.has_value();
-    list[i].ext                                = list[i].tx_direct_current_location_present;
     if (list[i].tx_direct_current_location_present) {
       list[i].tx_direct_current_location = scs_carrier_list[i].tx_direct_current_location.value();
     }
@@ -787,7 +799,6 @@ static rach_cfg_common_s make_asn1_rach_cfg_common(const rach_config_common& cfg
   }
 
   if (not cfg.ra_prio_slice_info_list.empty()) {
-    out.ext = true;
     out.ra_prioritization_for_slicing_r17.set_present();
     auto& out_list = out.ra_prioritization_for_slicing_r17->ra_prioritization_slice_info_list_r17;
     out_list.reserve(cfg.ra_prio_slice_info_list.size());
@@ -852,7 +863,6 @@ asn1::rrc_nr::bwp_ul_common_s ocudu::odu::make_asn1_rrc_initial_up_bwp(const ul_
   // > msgA-ConfigCommon-r16 OPTIONAL (extension, 2-step RACH)
   if (rach_cfg.two_step_rach_cfg.has_value()) {
     const rach_config_common_two_step& two_step = *rach_cfg.two_step_rach_cfg;
-    init_ul_bwp.ext                             = true;
     init_ul_bwp.msg_a_cfg_common_r16.set_present();
     msg_a_cfg_common_r16_s& msg_a_cfg = init_ul_bwp.msg_a_cfg_common_r16->set_setup();
 
@@ -961,7 +971,6 @@ static asn1::rrc_nr::tdd_ul_dl_pattern_s make_asn1_rrc_tdd_ul_dl_pattern(subcarr
     if (it != ext_periods.end()) {
       // The non-ext period will be ignored as per TS 38.331, if the extension is enabled.
       out.dl_ul_tx_periodicity.value         = asn1::rrc_nr::tdd_ul_dl_pattern_s::dl_ul_tx_periodicity_opts::ms0p5;
-      out.ext                                = true;
       out.dl_ul_tx_periodicity_v1530_present = true;
       out.dl_ul_tx_periodicity_v1530.value = static_cast<tdd_ul_dl_pattern_s::dl_ul_tx_periodicity_v1530_opts::options>(
           std::distance(ext_periods.begin(), it));
@@ -1012,15 +1021,13 @@ calculate_pdcch_config_diff(asn1::rrc_nr::pdcch_cfg_s& out, const pdcch_config& 
   // TODO: Remaining.
 }
 
-static void make_asn1_rrc_dmrs_dl_for_pdsch(asn1::rrc_nr::dmrs_dl_cfg_s& out, const dmrs_downlink_config& cfg)
+static void make_asn1_rrc_dmrs_dl_for_pdsch(asn1::rrc_nr::dmrs_dl_cfg_s& out,
+                                            dmrs_additional_positions    add_pos,
+                                            dmrs_max_length              max_len)
 {
-  if (cfg.is_dmrs_type2) {
-    out.dmrs_type_present = true;
-  }
-
-  if (cfg.additional_positions != ocudu::dmrs_additional_positions::pos2) {
+  if (add_pos != ocudu::dmrs_additional_positions::pos2) {
     out.dmrs_add_position_present = true;
-    switch (cfg.additional_positions) {
+    switch (add_pos) {
       case dmrs_additional_positions::pos0:
         out.dmrs_add_position = dmrs_dl_cfg_s::dmrs_add_position_opts::pos0;
         break;
@@ -1031,22 +1038,12 @@ static void make_asn1_rrc_dmrs_dl_for_pdsch(asn1::rrc_nr::dmrs_dl_cfg_s& out, co
         out.dmrs_add_position = dmrs_dl_cfg_s::dmrs_add_position_opts::pos3;
         break;
       default:
-        ocudu_assertion_failure("Invalid DMRS DL Add. Position={}", fmt::underlying(cfg.additional_positions));
+        ocudu_assertion_failure("Invalid DMRS DL Add. Position={}", fmt::underlying(add_pos));
     }
   }
 
-  if (cfg.is_max_length_len2) {
+  if (max_len == dmrs_max_length::len2) {
     out.max_len_present = true;
-  }
-
-  if (cfg.scrambling_id0.has_value()) {
-    out.scrambling_id0_present = true;
-    out.scrambling_id0         = cfg.scrambling_id0.value();
-  }
-
-  if (cfg.scrambling_id1.has_value()) {
-    out.scrambling_id1_present = true;
-    out.scrambling_id1         = cfg.scrambling_id1.value();
   }
 }
 
@@ -1149,51 +1146,54 @@ asn1::rrc_nr::tci_state_s ocudu::odu::make_asn1_rrc_tci_state(const tci_state& c
   return tci_st;
 }
 
-static void
-calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& src, const pdsch_config& dest)
+/// Checks if the PDSCH-Config of a UE changes. The cell values are the same for all the UEs of the cell, thus only the
+/// UE values can change it. The number of repetitions matters only through the TDRA list that it produces.
+static bool
+pdsch_cfg_changed(const ue_rrm_config* src_rrm, const ue_rrm_config& dest_rrm, const cell_pdsch_rrm_config& cell)
 {
-  out.data_scrambling_id_pdsch_present = dest.data_scrambling_id_pdsch.has_value();
-  if (out.data_scrambling_id_pdsch_present) {
-    out.data_scrambling_id_pdsch = dest.data_scrambling_id_pdsch.value();
-  }
+  return src_rrm == nullptr or src_rrm->pdsch.mcs_table != dest_rrm.pdsch.mcs_table or
+         src_rrm->pdsch.interleaving != dest_rrm.pdsch.interleaving or
+         src_rrm->pdsch.res_alloc != dest_rrm.pdsch.res_alloc or
+         src_rrm->pdsch.dci_harq_field_size != dest_rrm.pdsch.dci_harq_field_size or
+         make_ue_pdsch_td_alloc_list(cell.rep_td_alloc_list, src_rrm->pdsch.max_nof_repetitions) !=
+             make_ue_pdsch_td_alloc_list(cell.rep_td_alloc_list, dest_rrm.pdsch.max_nof_repetitions);
+}
 
-  // DMRS Type A.
-  if ((dest.pdsch_mapping_type_a_dmrs.has_value() && not src.pdsch_mapping_type_a_dmrs.has_value()) ||
-      (dest.pdsch_mapping_type_a_dmrs.has_value() && src.pdsch_mapping_type_a_dmrs.has_value() &&
-       dest.pdsch_mapping_type_a_dmrs != src.pdsch_mapping_type_a_dmrs)) {
+/// TCI state that the DU configures to the UEs. The UE assumes that the PDSCH is quasi co-located with the SSB 0.
+static tci_state make_default_tci_state()
+{
+  return tci_state{.state_id  = static_cast<tci_state_id_t>(0),
+                   .qcl_type1 = {.ref_sig  = {.type = qcl_info::reference_signal::reference_signal_type::ssb, .ssb = 0},
+                                 .qcl_type = qcl_info::qcl_type::type_d}};
+}
+
+/// \param[in] src_ue PDSCH parameters of the UE before the change. Null if the UE has no PDSCH configuration.
+static void calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s&   out,
+                                        const ue_pdsch_rrm_config*   src_ue,
+                                        const ue_pdsch_rrm_config&   dest_ue,
+                                        const cell_pdsch_rrm_config& cell,
+                                        const cell_csi_rrm_config&   cell_csi)
+{
+  // The cell parameters are the same for all the UEs. The UE gets them with its first PDSCH configuration.
+  if (src_ue == nullptr) {
     out.dmrs_dl_for_pdsch_map_type_a_present = true;
-    make_asn1_rrc_dmrs_dl_for_pdsch(out.dmrs_dl_for_pdsch_map_type_a.set_setup(),
-                                    dest.pdsch_mapping_type_a_dmrs.value());
-  } else if (src.pdsch_mapping_type_a_dmrs.has_value() && not dest.pdsch_mapping_type_a_dmrs.has_value()) {
-    out.dmrs_dl_for_pdsch_map_type_a_present = true;
-    out.dmrs_dl_for_pdsch_map_type_a.set_release();
-  }
+    make_asn1_rrc_dmrs_dl_for_pdsch(out.dmrs_dl_for_pdsch_map_type_a.set_setup(), cell.dmrs_add_pos, cell.dmrs_max_len);
 
-  // DMRS Type B.
-  if ((dest.pdsch_mapping_type_b_dmrs.has_value() && not src.pdsch_mapping_type_b_dmrs.has_value()) ||
-      (dest.pdsch_mapping_type_b_dmrs.has_value() && src.pdsch_mapping_type_b_dmrs.has_value() &&
-       dest.pdsch_mapping_type_b_dmrs != src.pdsch_mapping_type_b_dmrs)) {
-    out.dmrs_dl_for_pdsch_map_type_b_present = true;
-    make_asn1_rrc_dmrs_dl_for_pdsch(out.dmrs_dl_for_pdsch_map_type_b.set_setup(),
-                                    dest.pdsch_mapping_type_b_dmrs.value());
-  } else if (src.pdsch_mapping_type_b_dmrs.has_value() && not dest.pdsch_mapping_type_b_dmrs.has_value()) {
-    out.dmrs_dl_for_pdsch_map_type_b_present = true;
-    out.dmrs_dl_for_pdsch_map_type_b.set_release();
-  }
+    out.tci_states_to_add_mod_list.push_back(make_asn1_rrc_tci_state(make_default_tci_state()));
 
-  // TCI states.
-  calculate_addmodremlist_diff(
-      out.tci_states_to_add_mod_list,
-      out.tci_states_to_release_list,
-      src.tci_states,
-      dest.tci_states,
-      [](const tci_state& st) { return make_asn1_rrc_tci_state(st); },
-      [](const tci_state& st) { return st.state_id; });
+    for (const zp_csi_rs_resource& res : cell_csi.zp_csi_rs_res_list) {
+      out.zp_csi_rs_res_to_add_mod_list.push_back(make_asn1_zp_csi_rs_resource(res));
+    }
+    if (cell_csi.p_zp_csi_rs_res.has_value()) {
+      out.p_zp_csi_rs_res_set_present     = true;
+      out.p_zp_csi_rs_res_set.set_setup() = make_asn1_zp_csi_rs_resource_set(*cell_csi.p_zp_csi_rs_res);
+    }
+  }
 
   // VRB-to-PRB Interleaver.
-  if (dest.vrb_to_prb_interleaving != ocudu::vrb_to_prb::mapping_type::non_interleaved) {
+  if (dest_ue.interleaving != ocudu::vrb_to_prb::mapping_type::non_interleaved) {
     out.vrb_to_prb_interleaver_present = true;
-    switch (dest.vrb_to_prb_interleaving) {
+    switch (dest_ue.interleaving) {
       case ocudu::vrb_to_prb::mapping_type::interleaved_n2:
         out.vrb_to_prb_interleaver = pdsch_cfg_s::vrb_to_prb_interleaver_opts::n2;
         break;
@@ -1201,23 +1201,23 @@ calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& 
         out.vrb_to_prb_interleaver = pdsch_cfg_s::vrb_to_prb_interleaver_opts::n4;
         break;
       default:
-        ocudu_assertion_failure("Invalid VRB-to-PRB Interleaver={}", fmt::underlying(dest.vrb_to_prb_interleaving));
+        ocudu_assertion_failure("Invalid VRB-to-PRB Interleaver={}", fmt::underlying(dest_ue.interleaving));
     }
   }
 
   // Resource Allocation type.
-  switch (dest.res_alloc) {
-    case pdsch_config::resource_allocation::resource_allocation_type_0:
+  switch (dest_ue.res_alloc) {
+    case resource_allocation::type_0:
       out.res_alloc = pdsch_cfg_s::res_alloc_opts::res_alloc_type0;
       break;
-    case pdsch_config::resource_allocation::resource_allocation_type_1:
+    case resource_allocation::type_1:
       out.res_alloc = pdsch_cfg_s::res_alloc_opts::res_alloc_type1;
       break;
-    case pdsch_config::resource_allocation::dynamic_switch:
+    case resource_allocation::dynamic_switch:
       out.res_alloc = pdsch_cfg_s::res_alloc_opts::dyn_switch;
       break;
     default:
-      ocudu_assertion_failure("Invalid resource allocation type={}", fmt::underlying(dest.res_alloc));
+      ocudu_assertion_failure("Invalid resource allocation type={}", fmt::underlying(dest_ue.res_alloc));
   }
 
   // PDSCH Time Domain Allocation: encoded via the legacy IE (pdsch-TimeDomainAllocationList), or, when an entry
@@ -1227,41 +1227,43 @@ calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& 
   auto has_repetitions = [](const std::vector<pdsch_time_domain_resource_allocation>& list) {
     return std::any_of(list.begin(), list.end(), [](const auto& alloc) { return alloc.rep_number.has_value(); });
   };
-  const bool dest_is_r16 = has_repetitions(dest.pdsch_td_alloc_list);
-  const bool src_is_r16  = has_repetitions(src.pdsch_td_alloc_list);
+  const std::vector<pdsch_time_domain_resource_allocation> src_td_list =
+      src_ue != nullptr ? make_ue_pdsch_td_alloc_list(cell.rep_td_alloc_list, src_ue->max_nof_repetitions)
+                        : std::vector<pdsch_time_domain_resource_allocation>{};
+  const std::vector<pdsch_time_domain_resource_allocation> dest_td_list =
+      make_ue_pdsch_td_alloc_list(cell.rep_td_alloc_list, dest_ue.max_nof_repetitions);
+  const bool dest_is_r16 = has_repetitions(dest_td_list);
+  const bool src_is_r16  = has_repetitions(src_td_list);
 
-  if (not dest.pdsch_td_alloc_list.empty() && dest_is_r16) {
-    if (not src_is_r16 && not src.pdsch_td_alloc_list.empty()) {
+  if (not dest_td_list.empty() && dest_is_r16) {
+    if (not src_is_r16 && not src_td_list.empty()) {
       out.pdsch_time_domain_alloc_list_present = true;
       out.pdsch_time_domain_alloc_list.set_release();
     }
-    if (not src_is_r16 || dest.pdsch_td_alloc_list != src.pdsch_td_alloc_list) {
-      out.ext = true;
+    if (not src_is_r16 || dest_td_list != src_td_list) {
       out.pdsch_time_domain_alloc_list_r16.set_present();
       auto& alloc_list = out.pdsch_time_domain_alloc_list_r16->set_setup();
-      for (const auto& td_alloc : dest.pdsch_td_alloc_list) {
+      for (const auto& td_alloc : dest_td_list) {
         alloc_list.push_back(make_asn1_rrc_pdsch_time_domain_alloc_r16(td_alloc));
       }
     }
-  } else if (not dest.pdsch_td_alloc_list.empty()) {
+  } else if (not dest_td_list.empty()) {
     // dest is a legacy (non-repetition) list.
     if (src_is_r16) {
-      out.ext = true;
       out.pdsch_time_domain_alloc_list_r16.set_present();
       out.pdsch_time_domain_alloc_list_r16->set_release();
     }
-    if (src_is_r16 || src.pdsch_td_alloc_list.empty() || dest.pdsch_td_alloc_list != src.pdsch_td_alloc_list) {
+    if (src_is_r16 || src_td_list.empty() || dest_td_list != src_td_list) {
       out.pdsch_time_domain_alloc_list_present = true;
       auto& alloc_list                         = out.pdsch_time_domain_alloc_list.set_setup();
-      for (const auto& td_alloc : dest.pdsch_td_alloc_list) {
+      for (const auto& td_alloc : dest_td_list) {
         alloc_list.push_back(make_asn1_rrc_pdsch_time_domain_alloc_list(td_alloc));
       }
     }
   } else if (src_is_r16) {
-    out.ext = true;
     out.pdsch_time_domain_alloc_list_r16.set_present();
     out.pdsch_time_domain_alloc_list_r16->set_release();
-  } else if (not src.pdsch_td_alloc_list.empty()) {
+  } else if (not src_td_list.empty()) {
     out.pdsch_time_domain_alloc_list_present = true;
     out.pdsch_time_domain_alloc_list.set_release();
   }
@@ -1269,20 +1271,18 @@ calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& 
   // Slot-based repetition scheme (repetitionSchemeConfig-r16 with slotBased-r16), required by the UE to apply
   // repetitionNumber-r16 of the Rel-16 TDRA list. With a single TCI state indicated in the DCI, the TCI mapping and
   // the RV sequence offset are not used; nominal values are signalled.
-  if (dest.slot_based_repetition_enabled and not src.slot_based_repetition_enabled) {
-    out.ext = true;
+  if (dest_is_r16 and not src_is_r16) {
     out.repeat_scheme_cfg_r16.set_present();
     auto& slot_based                 = out.repeat_scheme_cfg_r16->set_setup().set_slot_based_r16().set_setup();
     slot_based.tci_map_r16.value     = slot_based_r16_s::tci_map_r16_opts::cyclic_map;
     slot_based.seq_offset_for_rv_r16 = 1;
-  } else if (src.slot_based_repetition_enabled and not dest.slot_based_repetition_enabled) {
-    out.ext = true;
+  } else if (src_is_r16 and not dest_is_r16) {
     out.repeat_scheme_cfg_r16.set_present();
     out.repeat_scheme_cfg_r16->set_release();
   }
 
   // RBG Size.
-  switch (dest.rbg_sz) {
+  switch (cell.rbg_sz) {
     case rbg_size::config1:
       out.rbg_size = pdsch_cfg_s::rbg_size_opts::cfg1;
       break;
@@ -1290,66 +1290,28 @@ calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& 
       out.rbg_size = pdsch_cfg_s::rbg_size_opts::cfg2;
       break;
     default:
-      ocudu_assertion_failure("Invalid RBG size={}", fmt::underlying(dest.rbg_sz));
+      ocudu_assertion_failure("Invalid RBG size={}", fmt::underlying(cell.rbg_sz));
   }
 
   // PRB Bundling.
-  if (const auto* result = std::get_if<prb_bundling::static_bundling>(&dest.prb_bndlg.bundling)) {
-    auto& st_bundling = out.prb_bundling_type.set_static_bundling();
-    if (result->sz.has_value()) {
-      st_bundling.bundle_size_present = true;
-      switch (result->sz.value()) {
-        case prb_bundling::static_bundling::bundling_size::n4:
-          st_bundling.bundle_size = pdsch_cfg_s::prb_bundling_type_c_::static_bundling_s_::bundle_size_opts::n4;
-          break;
-        case prb_bundling::static_bundling::bundling_size::wideband:
-          st_bundling.bundle_size = pdsch_cfg_s::prb_bundling_type_c_::static_bundling_s_::bundle_size_opts::wideband;
-          break;
-        default:
-          ocudu_assertion_failure("Invalid static PRB bundling size={}", fmt::underlying(result->sz.value()));
-      }
-    }
-  } else {
-    // Dynamic bundling.
-    auto& dy_bundling                    = out.prb_bundling_type.set_dyn_bundling();
-    dy_bundling.bundle_size_set1_present = true;
-    const auto& bdlng                    = std::get<prb_bundling::dynamic_bundling>(dest.prb_bndlg.bundling);
-    switch (bdlng.sz_set1.value()) {
-      case prb_bundling::dynamic_bundling::bundling_size_set1::n4:
-        dy_bundling.bundle_size_set1 = pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set1_opts::n4;
+  auto& st_bundling = out.prb_bundling_type.set_static_bundling();
+  if (cell.prb_bundle_size.has_value()) {
+    st_bundling.bundle_size_present = true;
+    switch (*cell.prb_bundle_size) {
+      case pdsch_prb_bundle_size::n4:
+        st_bundling.bundle_size = pdsch_cfg_s::prb_bundling_type_c_::static_bundling_s_::bundle_size_opts::n4;
         break;
-      case prb_bundling::dynamic_bundling::bundling_size_set1::wideband:
-        dy_bundling.bundle_size_set1 =
-            pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set1_opts::wideband;
-        break;
-      case prb_bundling::dynamic_bundling::bundling_size_set1::n2_wideband:
-        dy_bundling.bundle_size_set1 =
-            pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set1_opts::n2_wideband;
-        break;
-      case prb_bundling::dynamic_bundling::bundling_size_set1::n4_wideband:
-        dy_bundling.bundle_size_set1 =
-            pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set1_opts::n4_wideband;
+      case pdsch_prb_bundle_size::wideband:
+        st_bundling.bundle_size = pdsch_cfg_s::prb_bundling_type_c_::static_bundling_s_::bundle_size_opts::wideband;
         break;
       default:
-        ocudu_assertion_failure("Invalid dynamic PRB bundling set 1 size={}", fmt::underlying(bdlng.sz_set1.value()));
-    }
-    dy_bundling.bundle_size_set2_present = true;
-    switch (bdlng.sz_set2.value()) {
-      case prb_bundling::dynamic_bundling::bundling_size_set2::n4:
-        dy_bundling.bundle_size_set2 = pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set2_opts::n4;
-        break;
-      case prb_bundling::dynamic_bundling::bundling_size_set2::wideband:
-        dy_bundling.bundle_size_set2 =
-            pdsch_cfg_s::prb_bundling_type_c_::dyn_bundling_s_::bundle_size_set2_opts::wideband;
-        break;
-      default:
-        ocudu_assertion_failure("Invalid dynamic PRB bundling set 2 size={}", fmt::underlying(bdlng.sz_set2.value()));
+        ocudu_assertion_failure("Invalid static PRB bundling size={}", fmt::underlying(*cell.prb_bundle_size));
     }
   }
 
-  if (dest.mcs_table != pdsch_mcs_table::qam64) {
+  if (dest_ue.mcs_table != pdsch_mcs_table::qam64) {
     out.mcs_table_present = true;
-    switch (dest.mcs_table) {
+    switch (dest_ue.mcs_table) {
       case pdsch_mcs_table::qam64LowSe:
         out.mcs_table.value = pdsch_cfg_s::mcs_table_opts::qam64_low_se;
         break;
@@ -1357,35 +1319,18 @@ calculate_pdsch_config_diff(asn1::rrc_nr::pdsch_cfg_s& out, const pdsch_config& 
         out.mcs_table.value = pdsch_cfg_s::mcs_table_opts::qam256;
         break;
       default:
-        report_fatal_error("Invalid PDSCH MCS Table={}", fmt::underlying(dest.mcs_table));
+        report_fatal_error("Invalid PDSCH MCS Table={}", fmt::underlying(dest_ue.mcs_table));
     }
   }
 
-  // Compute zp CSI-RS resources and resource sets.
-  calculate_addmodremlist_diff(
-      out.zp_csi_rs_res_to_add_mod_list,
-      out.zp_csi_rs_res_to_release_list,
-      src.zp_csi_rs_res_list,
-      dest.zp_csi_rs_res_list,
-      [](const zp_csi_rs_resource& r) { return make_asn1_zp_csi_rs_resource(r); },
-      [](const zp_csi_rs_resource& r) { return r.id; });
-  out.p_zp_csi_rs_res_set_present = calculate_setup_release(
-      out.p_zp_csi_rs_res_set, src.p_zp_csi_rs_res, dest.p_zp_csi_rs_res, [](const zp_csi_rs_resource_set& s) {
-        return make_asn1_zp_csi_rs_resource_set(s);
-      });
-
   // DCI Format 1_1 size.
-  if (dest.harq_process_num_size_dci_1_1.has_value() and
-      dest.harq_process_num_size_dci_1_1 == pdsch_config::harq_process_num_dci_1_1_size::n5) {
-    out.ext                                       = true;
+  if (dest_ue.dci_harq_field_size == harq_process_num_field_size::n5) {
     out.harq_process_num_size_dci_1_1_r17_present = true;
     out.harq_process_num_size_dci_1_1_r17         = 5;
   }
 
   // DCI Format 1_2 size.
-  if (dest.harq_process_num_size_dci_1_2.has_value() and
-      dest.harq_process_num_size_dci_1_2 == pdsch_config::harq_process_num_dci_1_2_size::n5) {
-    out.ext                                         = true;
+  if (dest_ue.dci_harq_field_size == harq_process_num_field_size::n5) {
     out.harq_process_num_size_dci_1_2_v1700_present = true;
     out.harq_process_num_size_dci_1_2_v1700         = 5;
   }
@@ -1436,9 +1381,13 @@ static void calculate_rlmonitoring_config_diff(asn1::rrc_nr::radio_link_monitori
       });
 }
 
+/// \param[in] src_rrm RRM configuration of the UE before the change. Null if the UE has no configuration in the cell.
 static bool calculate_bwp_dl_dedicated_diff(asn1::rrc_nr::bwp_dl_ded_s&   out,
                                             const bwp_downlink_dedicated& src,
-                                            const bwp_downlink_dedicated& dest)
+                                            const bwp_downlink_dedicated& dest,
+                                            const ue_rrm_config*          src_rrm,
+                                            const ue_rrm_config&          dest_rrm,
+                                            const cell_rrm_config&        cell_rrm)
 {
   if ((dest.pdcch_cfg.has_value() && not src.pdcch_cfg.has_value()) ||
       (dest.pdcch_cfg.has_value() && src.pdcch_cfg.has_value() && dest.pdcch_cfg != src.pdcch_cfg)) {
@@ -1451,15 +1400,13 @@ static bool calculate_bwp_dl_dedicated_diff(asn1::rrc_nr::bwp_dl_ded_s&   out,
     out.pdcch_cfg.set_release();
   }
 
-  if ((dest.pdsch_cfg.has_value() && not src.pdsch_cfg.has_value()) ||
-      (dest.pdsch_cfg.has_value() && src.pdsch_cfg.has_value() && dest.pdsch_cfg != src.pdsch_cfg)) {
+  if (pdsch_cfg_changed(src_rrm, dest_rrm, cell_rrm.pdsch)) {
     out.pdsch_cfg_present = true;
     calculate_pdsch_config_diff(out.pdsch_cfg.set_setup(),
-                                src.pdsch_cfg.has_value() ? src.pdsch_cfg.value() : pdsch_config{},
-                                dest.pdsch_cfg.value());
-  } else if (src.pdsch_cfg.has_value() && not dest.pdsch_cfg.has_value()) {
-    out.pdsch_cfg_present = true;
-    out.pdsch_cfg.set_release();
+                                src_rrm != nullptr ? &src_rrm->pdsch : nullptr,
+                                dest_rrm.pdsch,
+                                cell_rrm.pdsch,
+                                cell_rrm.csi);
   }
 
   if ((dest.rlm_cfg.has_value() && not src.rlm_cfg.has_value()) ||
@@ -1478,28 +1425,19 @@ static bool calculate_bwp_dl_dedicated_diff(asn1::rrc_nr::bwp_dl_ded_s&   out,
   return out.pdcch_cfg_present || out.pdsch_cfg_present || out.radio_link_monitoring_cfg_present;
 }
 
-asn1::rrc_nr::pucch_res_set_s ocudu::odu::make_asn1_rrc_pucch_resource_set(const pucch_resource_set& cfg)
+/// Fills the \c PUCCH-FormatConfig of the Format 2, 3 or 4 of a UE.
+static void make_asn1_rrc_pucch_format_cfg(asn1::rrc_nr::pucch_format_cfg_s& out,
+                                           max_pucch_code_rate               max_c_rate,
+                                           bool                              additional_dmrs,
+                                           bool                              pi_2_bpsk)
 {
-  pucch_res_set_s pucch_res_set;
-  pucch_res_set.pucch_res_set_id = static_cast<uint8_t>(cfg.id);
-  for (const auto& it : cfg.resources) {
-    pucch_res_set.res_list.push_back(it.ded().ue_res_id);
-  }
-  return pucch_res_set;
-}
-
-static void make_asn1_rrc_pucch_formats_common_param(asn1::rrc_nr::pucch_format_cfg_s& out,
-                                                     const pucch_common_all_formats&   cfg)
-{
-  out.interslot_freq_hop_present = cfg.interslot_freq_hop;
-  out.add_dmrs_present           = cfg.additional_dmrs;
-  out.pi2_bpsk_present           = cfg.pi_2_bpsk;
-  out.simul_harq_ack_csi_present = cfg.simultaneous_harq_ack_csi;
-  if (cfg.max_c_rate == max_pucch_code_rate::not_set) {
-    out.max_code_rate_present = false;
-  } else {
+  // The scheduler multiplexes HARQ-ACK and CSI on one PUCCH.
+  out.simul_harq_ack_csi_present = true;
+  out.add_dmrs_present           = additional_dmrs;
+  out.pi2_bpsk_present           = pi_2_bpsk;
+  if (max_c_rate != max_pucch_code_rate::not_set) {
     out.max_code_rate_present = true;
-    switch (cfg.max_c_rate) {
+    switch (max_c_rate) {
       case max_pucch_code_rate::dot_08:
         out.max_code_rate = pucch_max_code_rate_opts::zero_dot08;
         break;
@@ -1522,33 +1460,15 @@ static void make_asn1_rrc_pucch_formats_common_param(asn1::rrc_nr::pucch_format_
         out.max_code_rate = pucch_max_code_rate_opts::zero_dot80;
         break;
       default:
-        ocudu_assertion_failure("Invalid PUCCH Common Format 1 Max. Code Rate={}", fmt::underlying(cfg.max_c_rate));
-    }
-  }
-  if (cfg.nof_slots == pucch_common_all_formats::num_of_slots::not_set) {
-    out.nrof_slots_present = false;
-  } else {
-    out.nrof_slots_present = true;
-    switch (cfg.nof_slots) {
-      case pucch_common_all_formats::num_of_slots::n2:
-        out.nrof_slots = pucch_format_cfg_s::nrof_slots_opts::n2;
-        break;
-      case pucch_common_all_formats::num_of_slots::n4:
-        out.nrof_slots = pucch_format_cfg_s::nrof_slots_opts::n4;
-        break;
-      case pucch_common_all_formats::num_of_slots::n8:
-        out.nrof_slots = pucch_format_cfg_s::nrof_slots_opts::n8;
-        break;
-      default:
-        ocudu_assertion_failure("Invalid PUCCH Common Format 1 No. of slots={}", fmt::underlying(cfg.nof_slots));
+        ocudu_assertion_failure("Invalid PUCCH max code rate={}", fmt::underlying(max_c_rate));
     }
   }
 }
 
-asn1::rrc_nr::pucch_res_s ocudu::odu::make_asn1_rrc_pucch_resource(const pucch_resource& cfg)
+asn1::rrc_nr::pucch_res_s ocudu::odu::make_asn1_rrc_pucch_resource(const pucch_resource& cfg, unsigned ue_res_id)
 {
   pucch_res_s pucch_res;
-  pucch_res.pucch_res_id                = cfg.res_id.ded().ue_res_id;
+  pucch_res.pucch_res_id                = ue_res_id;
   pucch_res.start_prb                   = cfg.starting_prb;
   pucch_res.intra_slot_freq_hop_present = cfg.second_hop_prb.has_value();
   pucch_res.second_hop_prb_present      = cfg.second_hop_prb.has_value();
@@ -1621,16 +1541,21 @@ asn1::rrc_nr::pucch_res_s ocudu::odu::make_asn1_rrc_pucch_resource(const pucch_r
   return pucch_res;
 }
 
-asn1::rrc_nr::sched_request_res_cfg_s
-ocudu::odu::make_asn1_rrc_sr_resource(const scheduling_request_resource_config& cfg)
+/// \brief Makes the \c SchedulingRequestResourceConfig of a UE.
+/// \param[in] ue_pucch_res_id \c PUCCH-ResourceId of the SR resource, i.e. its position in the UE PUCCH resource list.
+static sched_request_res_cfg_s make_asn1_rrc_sr_resource(unsigned              sr_res_id,
+                                                         scheduling_request_id sr_id,
+                                                         sr_periodicity        period,
+                                                         unsigned              offset,
+                                                         unsigned              ue_pucch_res_id)
 {
   sched_request_res_cfg_s sr_res_cfg;
-  sr_res_cfg.sched_request_res_id           = cfg.sr_res_id;
-  sr_res_cfg.sched_request_id               = cfg.sr_id;
+  sr_res_cfg.sched_request_res_id           = sr_res_id;
+  sr_res_cfg.sched_request_id               = sr_id;
   sr_res_cfg.res_present                    = true;
-  sr_res_cfg.res                            = cfg.pucch_res_id.ded().ue_res_id;
+  sr_res_cfg.res                            = ue_pucch_res_id;
   sr_res_cfg.periodicity_and_offset_present = true;
-  switch (cfg.period) {
+  switch (period) {
     case sr_periodicity::sym_2:
       sr_res_cfg.periodicity_and_offset.set_sym2();
       break;
@@ -1642,247 +1567,220 @@ ocudu::odu::make_asn1_rrc_sr_resource(const scheduling_request_resource_config& 
       break;
     case sr_periodicity::sl_2: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl2();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_4: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl4();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_5: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl5();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_8: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl8();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_10: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl10();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_16: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl16();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_20: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl20();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_40: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl40();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_80: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl80();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_160: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl160();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_320: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl320();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     case sr_periodicity::sl_640: {
       auto& period_and_offset = sr_res_cfg.periodicity_and_offset.set_sl640();
-      period_and_offset       = cfg.offset;
+      period_and_offset       = offset;
     } break;
     default:
-      ocudu_assertion_failure("Invalid SR periodicity={}", fmt::underlying(cfg.period));
+      ocudu_assertion_failure("Invalid SR periodicity={}", fmt::underlying(period));
   }
   return sr_res_cfg;
 }
 
-static void
-calculate_pucch_config_diff(asn1::rrc_nr::pucch_cfg_s& out, const pucch_config& src, const pucch_config& dest)
+/// Gets the repetition factor that a UE uses for a PUCCH resource. The UE uses the PUCCH repetition of the resource
+/// only if the repetition is enabled for the format of the resource.
+static pucch_repetition_factor effective_rep_factor(const pucch_resource& cell_res, const ue_pucch_rrm_config& ue_pucch)
 {
-  // PUCCH Resource Set.
-  calculate_addmodremlist_diff(
-      out.res_set_to_add_mod_list,
-      out.res_set_to_release_list,
-      src.pucch_res_set,
-      dest.pucch_res_set,
-      [](const pucch_resource_set& res_set) { return make_asn1_rrc_pucch_resource_set(res_set); },
-      [](const pucch_resource_set& res_set) { return static_cast<uint8_t>(res_set.id); });
+  const bool is_f0_or_f2 = cell_res.format() == pucch_format::FORMAT_0 or cell_res.format() == pucch_format::FORMAT_2;
+  return (is_f0_or_f2 ? ue_pucch.rep_f0_2_enabled : ue_pucch.rep_f1_3_4_enabled) ? cell_res.rep_factor
+                                                                                 : pucch_repetition_factor::n1;
+}
 
-  // PUCCH Resource.
-  calculate_addmodremlist_diff(
-      out.res_to_add_mod_list,
-      out.res_to_release_list,
-      src.pucch_res_list,
-      dest.pucch_res_list,
-      [](const pucch_resource& res) { return make_asn1_rrc_pucch_resource(res); },
-      [](const pucch_resource& res) { return res.res_id.ded().ue_res_id; });
+/// \brief Fills the PUCCH-Config of the UL BWP of a UE, if it changes.
+///
+/// The cell fixes the formats, the PUCCH resource sets and the k1 values. Thus, only the PUCCH resources and the SR
+/// configuration of a UE change.
+/// \param[in] src Resources that the RRM allocated to the UE before the change. Null if the UE has no PUCCH-Config.
+/// \return Whether the PUCCH-Config changes.
+static bool calculate_pucch_config_diff(asn1::rrc_nr::bwp_ul_ded_s&  out,
+                                        const cell_pucch_rrm_config& cell_res,
+                                        const ue_rrm_config*         src,
+                                        const ue_rrm_config&         dest)
+{
+  using config_helpers::ue_pucch_res_layout;
+
+  const ue_pucch_res_layout dest_layout = config_helpers::make_ue_pucch_res_layout(cell_res.res, dest);
+  const ue_pucch_res_layout src_layout =
+      src != nullptr ? config_helpers::make_ue_pucch_res_layout(cell_res.res, *src) : ue_pucch_res_layout{};
+  const unsigned nof_src_res  = src != nullptr ? src_layout.res_list.size() : 0;
+  const unsigned nof_dest_res = dest_layout.res_list.size();
+
+  // Whether the resource with the given UE resource ID is new or different from the one of the UE before the change.
+  const auto res_changed = [&](unsigned ue_res_id) {
+    return ue_res_id >= nof_src_res or src_layout.res_list[ue_res_id] != dest_layout.res_list[ue_res_id] or
+           effective_rep_factor(cell_res.res.get(src_layout.res_list[ue_res_id]), src->pucch) !=
+               effective_rep_factor(cell_res.res.get(dest_layout.res_list[ue_res_id]), dest.pucch);
+  };
+  const bool set_0_changed = src == nullptr or src_layout.res_set_0 != dest_layout.res_set_0;
+  const bool set_1_changed = src == nullptr or src_layout.res_set_1 != dest_layout.res_set_1;
+  const bool sr_changed =
+      src == nullptr or src->pucch.sr_offset != dest.pucch.sr_offset or src_layout.sr_res_id != dest_layout.sr_res_id;
+  bool any_res_changed = nof_src_res > nof_dest_res;
+  for (unsigned ue_res_id = 0; not any_res_changed and ue_res_id != nof_dest_res; ++ue_res_id) {
+    any_res_changed = res_changed(ue_res_id);
+  }
+  if (not(any_res_changed or set_0_changed or set_1_changed or sr_changed)) {
+    return false;
+  }
+
+  out.pucch_cfg_present  = true;
+  pucch_cfg_s& out_pucch = out.pucch_cfg.set_setup();
+
+  // PUCCH Resource Sets. The PUCCH-ResourceSetId of each set is fixed, so the sets never get released.
+  const auto add_res_set = [&out_pucch](pucch_res_set_id id, const auto& ue_res_ids) {
+    pucch_res_set_s res_set;
+    res_set.pucch_res_set_id = static_cast<uint8_t>(id);
+    for (unsigned ue_res_id : ue_res_ids) {
+      res_set.res_list.push_back(ue_res_id);
+    }
+    out_pucch.res_set_to_add_mod_list.push_back(res_set);
+  };
+  if (set_0_changed) {
+    add_res_set(pucch_res_set_id::set_0, dest_layout.res_set_0);
+  }
+  if (set_1_changed) {
+    add_res_set(pucch_res_set_id::set_1, dest_layout.res_set_1);
+  }
+
+  // PUCCH Resources. The PUCCH-ResourceId of each resource is its position in the list.
+  for (unsigned ue_res_id = 0, nof_res = std::max(nof_src_res, nof_dest_res); ue_res_id != nof_res; ++ue_res_id) {
+    if (ue_res_id >= nof_dest_res) {
+      out_pucch.res_to_release_list.push_back(ue_res_id);
+    } else if (res_changed(ue_res_id)) {
+      out_pucch.res_to_add_mod_list.push_back(
+          make_asn1_rrc_pucch_resource(cell_res.res.get(dest_layout.res_list[ue_res_id]), ue_res_id));
+    }
+  }
 
   // PUCCH Resource extension (\c pucch-RepetitionNrofSlots-r17): mirror res_to_add_mod_list in size and order.
-  // Only emit the ext list if at least one resource has a non-default repetition factor.
-  const bool any_repetition = std::any_of(dest.pucch_res_list.begin(), dest.pucch_res_list.end(), [](const auto& r) {
-    return r.rep_factor != pucch_repetition_factor::n1;
-  });
-  if (any_repetition and out.res_to_add_mod_list.size() > 0) {
-    out.res_to_add_mod_list_ext_v1610.set_present();
-    auto* ext_list = out.res_to_add_mod_list_ext_v1610.get();
-    for (const auto& asn1_res : out.res_to_add_mod_list) {
-      const auto* const it =
-          std::find_if(dest.pucch_res_list.begin(), dest.pucch_res_list.end(), [&](const pucch_resource& r) {
-            return r.res_id.ded().ue_res_id == asn1_res.pucch_res_id;
-          });
-      pucch_res_ext_v1610_s ext{};
-      if (it != dest.pucch_res_list.end() and it->rep_factor != pucch_repetition_factor::n1) {
+  // Emit the ext list if a signalled resource has or had a non-default repetition factor. The list is Need N, so
+  // omitting it would leave a previously configured repetition unreleased in the UE.
+  const auto dest_rep_factor_of = [&](unsigned ue_res_id) {
+    return effective_rep_factor(cell_res.res.get(dest_layout.res_list[ue_res_id]), dest.pucch);
+  };
+  const auto has_repetition = [&](unsigned ue_res_id) {
+    const bool src_has_rep = ue_res_id < nof_src_res and
+                             effective_rep_factor(cell_res.res.get(src_layout.res_list[ue_res_id]), src->pucch) !=
+                                 pucch_repetition_factor::n1;
+    return src_has_rep or dest_rep_factor_of(ue_res_id) != pucch_repetition_factor::n1;
+  };
+  const bool any_repetition = std::any_of(out_pucch.res_to_add_mod_list.begin(),
+                                          out_pucch.res_to_add_mod_list.end(),
+                                          [&](const auto& asn1_res) { return has_repetition(asn1_res.pucch_res_id); });
+  if (any_repetition) {
+    // resourceToAddModListExt-v1610 is in an extension addition group of PUCCH-Config (TS 38.331).
+    out_pucch.res_to_add_mod_list_ext_v1610.set_present();
+    auto* ext_list = out_pucch.res_to_add_mod_list_ext_v1610.get();
+    for (const auto& asn1_res : out_pucch.res_to_add_mod_list) {
+      const pucch_repetition_factor rep_factor = dest_rep_factor_of(asn1_res.pucch_res_id);
+      pucch_res_ext_v1610_s         ext{};
+      if (rep_factor != pucch_repetition_factor::n1) {
+        // pucch-RepetitionNrofSlots-r17 is in an extension addition group of PUCCH-ResourceExt-v1610.
         ext.pucch_repeat_nrof_slots_r17_present = true;
         ext.pucch_repeat_nrof_slots_r17.value =
             static_cast<pucch_res_ext_v1610_s::pucch_repeat_nrof_slots_r17_opts::options>(
-                log2_ceil(static_cast<unsigned>(it->rep_factor)));
+                log2_ceil(static_cast<unsigned>(rep_factor)));
       }
       ext_list->push_back(ext);
     }
   }
 
-  if ((dest.format_1_common_param.has_value() && not src.format_1_common_param.has_value()) ||
-      (dest.format_1_common_param.has_value() && src.format_1_common_param.has_value() &&
-       dest.format_1_common_param != src.format_1_common_param)) {
-    out.format1_present = true;
-    make_asn1_rrc_pucch_formats_common_param(out.format1.set_setup(), dest.format_1_common_param.value());
-  } else if (src.format_1_common_param.has_value() && not dest.format_1_common_param.has_value()) {
-    out.format1_present = true;
-    out.format1.set_release();
-  }
-  if ((dest.format_2_common_param.has_value() && not src.format_2_common_param.has_value()) ||
-      (dest.format_2_common_param.has_value() && src.format_2_common_param.has_value() &&
-       dest.format_2_common_param != src.format_2_common_param)) {
-    out.format2_present = true;
-    make_asn1_rrc_pucch_formats_common_param(out.format2.set_setup(), dest.format_2_common_param.value());
-  } else if (src.format_2_common_param.has_value() && not dest.format_2_common_param.has_value()) {
-    out.format2_present = true;
-    out.format2.set_release();
-  }
-  if ((dest.format_3_common_param.has_value() && not src.format_3_common_param.has_value()) ||
-      (dest.format_3_common_param.has_value() && src.format_3_common_param.has_value() &&
-       dest.format_3_common_param != src.format_3_common_param)) {
-    out.format3_present = true;
-    make_asn1_rrc_pucch_formats_common_param(out.format3.set_setup(), dest.format_3_common_param.value());
-  } else if (src.format_3_common_param.has_value() && not dest.format_3_common_param.has_value()) {
-    out.format3_present = true;
-    out.format3.set_release();
-  }
-  if ((dest.format_4_common_param.has_value() && not src.format_4_common_param.has_value()) ||
-      (dest.format_4_common_param.has_value() && src.format_4_common_param.has_value() &&
-       dest.format_4_common_param != src.format_4_common_param)) {
-    out.format4_present = true;
-    make_asn1_rrc_pucch_formats_common_param(out.format4.set_setup(), dest.format_4_common_param.value());
-  } else if (src.format_4_common_param.has_value() && not dest.format_4_common_param.has_value()) {
-    out.format4_present = true;
-    out.format4.set_release();
-  }
-
-  // SR Resource.
-  calculate_addmodremlist_diff(
-      out.sched_request_res_to_add_mod_list,
-      out.sched_request_res_to_release_list,
-      src.sr_res_list,
-      dest.sr_res_list,
-      [](const scheduling_request_resource_config& res) { return make_asn1_rrc_sr_resource(res); },
-      [](const scheduling_request_resource_config& res) { return res.sr_id; });
-
-  // dl-DataToUL-ACK.
-  for (const auto& timing : dest.dl_data_to_ul_ack) {
-    out.dl_data_to_ul_ack.push_back(timing);
-  }
-}
-
-static void make_asn1_rrc_ptrs_ul_cfg(asn1::rrc_nr::ptrs_ul_cfg_s& out, const ptrs_uplink_config& cfg)
-{
-  if (cfg.trans_precoder_disabled.has_value()) {
-    out.transform_precoder_disabled_present = true;
-
-    const auto& cfg_trans_preco_dis = cfg.trans_precoder_disabled.value();
-    auto&       out_trans_preco_dis = out.transform_precoder_disabled;
-
-    for (unsigned idx = 0; idx < cfg_trans_preco_dis.t_density.size(); idx++) {
-      out_trans_preco_dis.time_density[idx] = cfg_trans_preco_dis.t_density[idx];
-    }
-
-    for (unsigned idx = 0; idx < cfg_trans_preco_dis.f_density.size(); idx++) {
-      out_trans_preco_dis.freq_density[idx] = cfg_trans_preco_dis.f_density[idx];
-    }
-
-    switch (cfg_trans_preco_dis.max_ports) {
-      case ptrs_uplink_config::transform_precoder_disabled::max_nof_ports::n1:
-        out_trans_preco_dis.max_nrof_ports = ptrs_ul_cfg_s::transform_precoder_disabled_s_::max_nrof_ports_opts::n1;
+  // PUCCH formats. They are the same for all the UEs of the cell, so they are only sent in the initial setup.
+  if (src == nullptr) {
+    // The Format 3 and 4 resources of a cell have the same DM-RS and modulation configuration.
+    bool f34_additional_dmrs = false;
+    bool f34_pi_2_bpsk       = false;
+    for (const pucch_resource& res : cell_res.res.resources) {
+      if (const auto* f3 = std::get_if<pucch_resource::f3_config>(&res.format_params)) {
+        f34_additional_dmrs = f3->additional_dmrs;
+        f34_pi_2_bpsk       = f3->pi_2_bpsk;
         break;
-      case ptrs_uplink_config::transform_precoder_disabled::max_nof_ports::n2:
-        out_trans_preco_dis.max_nrof_ports = ptrs_ul_cfg_s::transform_precoder_disabled_s_::max_nrof_ports_opts::n2;
+      }
+      if (const auto* f4 = std::get_if<pucch_resource::f4_config>(&res.format_params)) {
+        f34_additional_dmrs = f4->additional_dmrs;
+        f34_pi_2_bpsk       = f4->pi_2_bpsk;
         break;
-      default:
-        ocudu_assertion_failure("Invalid PTRS UL Cfg Max. Ports={}", fmt::underlying(cfg_trans_preco_dis.max_ports));
-    }
-
-    if (cfg_trans_preco_dis.res_elem_offset !=
-        ocudu::ptrs_uplink_config::transform_precoder_disabled::resource_element_offset::not_set) {
-      switch (cfg_trans_preco_dis.res_elem_offset) {
-        case ptrs_uplink_config::transform_precoder_disabled::resource_element_offset::offset01:
-          out_trans_preco_dis.res_elem_offset =
-              ptrs_ul_cfg_s::transform_precoder_disabled_s_::res_elem_offset_opts::offset01;
-          break;
-        case ptrs_uplink_config::transform_precoder_disabled::resource_element_offset::offset10:
-          out_trans_preco_dis.res_elem_offset =
-              ptrs_ul_cfg_s::transform_precoder_disabled_s_::res_elem_offset_opts::offset10;
-          break;
-        case ptrs_uplink_config::transform_precoder_disabled::resource_element_offset::offset11:
-          out_trans_preco_dis.res_elem_offset =
-              ptrs_ul_cfg_s::transform_precoder_disabled_s_::res_elem_offset_opts::offset11;
-          break;
-        default:
-          ocudu_assertion_failure("Invalid Resource Element Offset={}",
-                                  fmt::underlying(cfg_trans_preco_dis.res_elem_offset));
       }
     }
-
-    switch (cfg_trans_preco_dis.power) {
-      case ptrs_uplink_config::transform_precoder_disabled::ptrs_power::p00:
-        out_trans_preco_dis.ptrs_pwr = ptrs_ul_cfg_s::transform_precoder_disabled_s_::ptrs_pwr_opts::p00;
-        break;
-      case ptrs_uplink_config::transform_precoder_disabled::ptrs_power::p01:
-        out_trans_preco_dis.ptrs_pwr = ptrs_ul_cfg_s::transform_precoder_disabled_s_::ptrs_pwr_opts::p01;
-        break;
-      case ptrs_uplink_config::transform_precoder_disabled::ptrs_power::p10:
-        out_trans_preco_dis.ptrs_pwr = ptrs_ul_cfg_s::transform_precoder_disabled_s_::ptrs_pwr_opts::p10;
-        break;
-      case ptrs_uplink_config::transform_precoder_disabled::ptrs_power::p11:
-        out_trans_preco_dis.ptrs_pwr = ptrs_ul_cfg_s::transform_precoder_disabled_s_::ptrs_pwr_opts::p11;
-        break;
-      default:
-        ocudu_assertion_failure("Invalid PTRS UL Cfg Power={}", fmt::underlying(cfg_trans_preco_dis.power));
-    }
+    // Format 1 has no common parameters.
+    out_pucch.format1_present = true;
+    out_pucch.format1.set_setup();
+    out_pucch.format2_present = true;
+    make_asn1_rrc_pucch_format_cfg(out_pucch.format2.set_setup(), cell_res.max_code_rate_234, false, false);
+    out_pucch.format3_present = true;
+    make_asn1_rrc_pucch_format_cfg(
+        out_pucch.format3.set_setup(), cell_res.max_code_rate_234, f34_additional_dmrs, f34_pi_2_bpsk);
+    out_pucch.format4_present = true;
+    make_asn1_rrc_pucch_format_cfg(
+        out_pucch.format4.set_setup(), cell_res.max_code_rate_234, f34_additional_dmrs, f34_pi_2_bpsk);
   }
 
-  if (cfg.trans_precoder_enabled.has_value()) {
-    out.transform_precoder_enabled_present = true;
-
-    const auto& cfg_trans_preco_enbl = cfg.trans_precoder_enabled.value();
-    auto&       out_trans_preco_enbl = out.transform_precoder_enabled;
-
-    for (unsigned idx = 0; idx < cfg_trans_preco_enbl.sampl_density.size(); idx++) {
-      out_trans_preco_enbl.sample_density[idx] = cfg_trans_preco_enbl.sampl_density[idx];
-    }
-    if (cfg_trans_preco_enbl.is_t_density_trans_precoding_d2) {
-      out_trans_preco_enbl.time_density_transform_precoding_present = true;
-    }
+  // SR Resource. The UE has a single SR resource, which is never released.
+  static constexpr unsigned ue_sr_res_id = 1;
+  static constexpr unsigned ue_sr_id     = 0;
+  if (sr_changed) {
+    out_pucch.sched_request_res_to_add_mod_list.push_back(make_asn1_rrc_sr_resource(
+        ue_sr_res_id, uint_to_sched_req_id(ue_sr_id), cell_res.sr_period, dest.pucch.sr_offset, dest_layout.sr_res_id));
   }
+
+  // dl-DataToUL-ACK.
+  for (uint8_t timing : cell_res.dl_data_to_ul_ack) {
+    out_pucch.dl_data_to_ul_ack.push_back(timing);
+  }
+
+  return true;
 }
 
 static void make_asn1_rrc_dmrs_ul_for_pusch(asn1::rrc_nr::dmrs_ul_cfg_s& out,
-                                            const dmrs_uplink_config&    src,
-                                            const dmrs_uplink_config&    dest)
+                                            dmrs_additional_positions    add_pos,
+                                            dmrs_max_length              max_len,
+                                            bool                         transform_precoding_enabled)
 {
-  if (dest.is_dmrs_type2) {
-    out.dmrs_type_present = true;
-  }
-
-  if (dest.additional_positions != ocudu::dmrs_additional_positions::pos2) {
+  if (add_pos != ocudu::dmrs_additional_positions::pos2) {
     out.dmrs_add_position_present = true;
-    switch (dest.additional_positions) {
+    switch (add_pos) {
       case dmrs_additional_positions::pos0:
         out.dmrs_add_position = dmrs_ul_cfg_s::dmrs_add_position_opts::pos0;
         break;
@@ -1893,53 +1791,17 @@ static void make_asn1_rrc_dmrs_ul_for_pusch(asn1::rrc_nr::dmrs_ul_cfg_s& out,
         out.dmrs_add_position = dmrs_ul_cfg_s::dmrs_add_position_opts::pos3;
         break;
       default:
-        ocudu_assertion_failure("Invalid UL DMRS Add. pos={}", fmt::underlying(dest.additional_positions));
+        ocudu_assertion_failure("Invalid UL DMRS Add. pos={}", fmt::underlying(add_pos));
     }
   }
 
-  if ((dest.ptrs.has_value() && not src.ptrs.has_value()) ||
-      (dest.ptrs.has_value() && src.ptrs.has_value() && dest.ptrs != src.ptrs)) {
-    out.phase_tracking_rs_present = true;
-    make_asn1_rrc_ptrs_ul_cfg(out.phase_tracking_rs.set_setup(), dest.ptrs.value());
-  } else if (src.ptrs.has_value() && not dest.ptrs.has_value()) {
-    out.phase_tracking_rs_present = true;
-    out.phase_tracking_rs.set_release();
-  }
-
-  if (dest.is_max_length_len2) {
+  if (max_len == dmrs_max_length::len2) {
     out.max_len_present = true;
   }
 
-  if (dest.trans_precoder_disabled.has_value()) {
-    out.transform_precoding_disabled_present = true;
-
-    if (dest.trans_precoder_disabled.value().scrambling_id0.has_value()) {
-      out.transform_precoding_disabled.scrambling_id0_present = true;
-      out.transform_precoding_disabled.scrambling_id0 = dest.trans_precoder_disabled.value().scrambling_id0.value();
-    }
-
-    if (dest.trans_precoder_disabled.value().scrambling_id1.has_value()) {
-      out.transform_precoding_disabled.scrambling_id1_present = true;
-      out.transform_precoding_disabled.scrambling_id1 = dest.trans_precoder_disabled.value().scrambling_id1.value();
-    }
-  }
-
-  if (dest.trans_precoder_enabled.has_value()) {
-    out.transform_precoding_enabled_present = true;
-
-    if (dest.trans_precoder_enabled.value().n_pusch_id.has_value()) {
-      out.transform_precoding_enabled.npusch_id_present = true;
-      out.transform_precoding_enabled.npusch_id         = dest.trans_precoder_enabled.value().n_pusch_id.value();
-    }
-
-    if (dest.trans_precoder_enabled.value().is_seq_grp_hopping_disabled) {
-      out.transform_precoding_enabled.seq_group_hop_present = true;
-    }
-
-    if (dest.trans_precoder_enabled.value().is_seq_hopping_enabled) {
-      out.transform_precoding_enabled.seq_hop_present = true;
-    }
-  }
+  // The DMRS has the type 1, no PTRS and the default scrambling.
+  out.transform_precoding_disabled_present = true;
+  out.transform_precoding_enabled_present  = transform_precoding_enabled;
 }
 
 asn1::rrc_nr::pusch_pathloss_ref_rs_s
@@ -2114,66 +1976,11 @@ static void fill_uci_beta_offset(beta_offsets_s& beta_out, const beta_offsets& b
   }
 }
 
-static void fill_uci_on_pusch(asn1::rrc_nr::uci_on_pusch_s& uci_asn1, const uci_on_pusch& uci_in)
+static void fill_uci_on_pusch(asn1::rrc_nr::uci_on_pusch_s& uci_asn1, const beta_offsets& beta_offsets)
 {
-  switch (uci_in.scaling) {
-    case alpha_scaling_opt::f0p5:
-      uci_asn1.scaling.value = uci_on_pusch_s::scaling_opts::f0p5;
-      break;
-    case alpha_scaling_opt::f0p65:
-      uci_asn1.scaling.value = uci_on_pusch_s::scaling_opts::f0p65;
-      break;
-    case alpha_scaling_opt::f0p8:
-      uci_asn1.scaling.value = uci_on_pusch_s::scaling_opts::f0p8;
-      break;
-    case alpha_scaling_opt::f1:
-      uci_asn1.scaling.value = uci_on_pusch_s::scaling_opts::f1;
-      break;
-    default:
-      ocudu_assertion_failure("Invalid Alpha Value Scaling={}", fmt::underlying(uci_in.scaling));
-  }
-
-  if (uci_in.beta_offsets_cfg.has_value()) {
-    uci_asn1.beta_offsets_present = true;
-    if (const auto* in_semi_static =
-            std::get_if<uci_on_pusch::beta_offsets_semi_static>(&uci_in.beta_offsets_cfg.value())) {
-      auto& out_semi_static = uci_asn1.beta_offsets.set_semi_static();
-      fill_uci_beta_offset(out_semi_static, *in_semi_static);
-    } else {
-      const auto& input_dynamic = std::get<uci_on_pusch::beta_offsets_dynamic>(uci_in.beta_offsets_cfg.value());
-      auto&       out_dynamic   = uci_asn1.beta_offsets.set_dyn();
-
-      ocudu_assert(input_dynamic.size() == out_dynamic.max_size(), "Mismatch between input and output vectors");
-
-      for (unsigned i = 0, e = input_dynamic.size(); i != e; ++i) {
-        fill_uci_beta_offset(out_dynamic[i], input_dynamic[i]);
-      }
-    }
-  } else {
-    uci_asn1.beta_offsets_present = false;
-  }
-}
-
-static asn1::rrc_nr::pusch_time_domain_res_alloc_s
-make_asn1_rrc_pusch_time_domain_alloc_list(const pusch_time_domain_resource_allocation& cfg)
-{
-  pusch_time_domain_res_alloc_s out{};
-  out.k2_present = true;
-  out.k2         = cfg.k2;
-  switch (cfg.map_type) {
-    case sch_mapping_type::typeA:
-      out.map_type = pusch_time_domain_res_alloc_s::map_type_opts::type_a;
-      break;
-    case sch_mapping_type::typeB:
-      out.map_type = pusch_time_domain_res_alloc_s::map_type_opts::type_b;
-      break;
-    default:
-      ocudu_assertion_failure("Invalid SCH mapping Type={}", fmt::underlying(cfg.map_type));
-  }
-
-  out.start_symbol_and_len = ofdm_symbol_range_to_sliv(cfg.symbols);
-
-  return out;
+  uci_asn1.scaling.value        = uci_on_pusch_s::scaling_opts::f1;
+  uci_asn1.beta_offsets_present = true;
+  fill_uci_beta_offset(uci_asn1.beta_offsets.set_semi_static(), beta_offsets);
 }
 
 static asn1::rrc_nr::pusch_time_domain_res_alloc_r16_s
@@ -2212,73 +2019,53 @@ make_asn1_rrc_pusch_time_domain_alloc_r16(const pusch_time_domain_resource_alloc
   return out;
 }
 
-static void
-calculate_pusch_config_diff(asn1::rrc_nr::pusch_cfg_s& out, const pusch_config& src, const pusch_config& dest)
+/// Checks whether the PUSCH values of the UE that the PUSCH-Config carries change.
+static bool pusch_cfg_changed(const ue_pusch_rrm_config* src_ue, const ue_pusch_rrm_config& dest_ue)
 {
-  if (dest.data_scrambling_id_pusch.has_value()) {
-    out.data_scrambling_id_pusch_present = true;
-    out.data_scrambling_id_pusch         = dest.data_scrambling_id_pusch.value();
-  }
+  return src_ue == nullptr or src_ue->mcs_table != dest_ue.mcs_table or not(src_ue->tx_cfg == dest_ue.tx_cfg) or
+         src_ue->res_alloc != dest_ue.res_alloc or src_ue->dci_harq_field_size != dest_ue.dci_harq_field_size or
+         src_ue->max_nof_repetitions != dest_ue.max_nof_repetitions;
+}
 
+/// \param[in] src_ue PUSCH parameters of the UE before the change. Null if the UE has no PUSCH configuration.
+static void calculate_pusch_config_diff(asn1::rrc_nr::pusch_cfg_s&   out,
+                                        const pusch_config&          src,
+                                        const pusch_config&          dest,
+                                        const ue_pusch_rrm_config*   src_ue,
+                                        const ue_pusch_rrm_config&   dest_ue,
+                                        const cell_pusch_rrm_config& cell)
+{
   // According to TS 38.331 Section 6.3.2 Information Element PUSCH-Config, the fields codebookSubset and maxRank must
   // be present if the field txConfig is set to codebook.
-  if (dest.tx_cfg.has_value()) {
-    if (std::holds_alternative<tx_scheme_codebook>(dest.tx_cfg.value())) {
-      // Extract codebook transmit scheme parameters.
-      const auto& tx_cfg = std::get<tx_scheme_codebook>(dest.tx_cfg.value());
+  out.tx_cfg_present = true;
+  out.tx_cfg         = pusch_cfg_s::tx_cfg_opts::codebook;
 
-      // Set the transmission scheme.
-      out.tx_cfg_present = true;
-      out.tx_cfg         = pusch_cfg_s::tx_cfg_opts::codebook;
-
-      // Set the codebook subset field.
-      out.codebook_subset_present = true;
-      switch (tx_cfg.codebook_subset) {
-        case tx_scheme_codebook_subset::fully_and_partial_and_non_coherent:
-          out.codebook_subset = pusch_cfg_s::codebook_subset_opts::fully_and_partial_and_non_coherent;
-          break;
-        case tx_scheme_codebook_subset::partial_and_non_coherent:
-          out.codebook_subset = pusch_cfg_s::codebook_subset_opts::partial_and_non_coherent;
-          break;
-        case tx_scheme_codebook_subset::non_coherent:
-          out.codebook_subset = pusch_cfg_s::codebook_subset_opts::non_coherent;
-          break;
-      }
-
-      // Set maximum rank field.
-      out.max_rank_present = true;
-      out.max_rank         = tx_cfg.max_rank.value();
-    } else if (std::holds_alternative<tx_scheme_non_codebook>(dest.tx_cfg.value())) {
-      // Set the transmission scheme to non-codebook.
-      out.tx_cfg_present = true;
-      out.tx_cfg         = pusch_cfg_s::tx_cfg_opts::non_codebook;
-    }
+  out.codebook_subset_present = true;
+  switch (dest_ue.tx_cfg.codebook_subset) {
+    case tx_scheme_codebook_subset::fully_and_partial_and_non_coherent:
+      out.codebook_subset = pusch_cfg_s::codebook_subset_opts::fully_and_partial_and_non_coherent;
+      break;
+    case tx_scheme_codebook_subset::partial_and_non_coherent:
+      out.codebook_subset = pusch_cfg_s::codebook_subset_opts::partial_and_non_coherent;
+      break;
+    case tx_scheme_codebook_subset::non_coherent:
+      out.codebook_subset = pusch_cfg_s::codebook_subset_opts::non_coherent;
+      break;
   }
 
-  if ((dest.pusch_mapping_type_a_dmrs.has_value() && not src.pusch_mapping_type_a_dmrs.has_value()) ||
-      (dest.pusch_mapping_type_a_dmrs.has_value() && src.pusch_mapping_type_a_dmrs.has_value() &&
-       dest.pusch_mapping_type_a_dmrs != src.pusch_mapping_type_a_dmrs)) {
+  out.max_rank_present = true;
+  out.max_rank         = dest_ue.tx_cfg.max_rank.value();
+
+  // The cell parameters are the same for all the UEs. The UE gets them with its first PUSCH configuration.
+  if (src_ue == nullptr) {
     out.dmrs_ul_for_pusch_map_type_a_present = true;
     make_asn1_rrc_dmrs_ul_for_pusch(out.dmrs_ul_for_pusch_map_type_a.set_setup(),
-                                    src.pusch_mapping_type_a_dmrs.has_value() ? src.pusch_mapping_type_a_dmrs.value()
-                                                                              : dmrs_uplink_config{},
-                                    dest.pusch_mapping_type_a_dmrs.value());
-  } else if (src.pusch_mapping_type_a_dmrs.has_value() && not dest.pusch_mapping_type_a_dmrs.has_value()) {
-    out.dmrs_ul_for_pusch_map_type_a_present = true;
-    out.dmrs_ul_for_pusch_map_type_a.set_release();
-  }
+                                    cell.dmrs_add_pos,
+                                    cell.dmrs_max_len,
+                                    cell.transform_precoding_enabled);
 
-  if ((dest.pusch_mapping_type_b_dmrs.has_value() && not src.pusch_mapping_type_b_dmrs.has_value()) ||
-      (dest.pusch_mapping_type_b_dmrs.has_value() && src.pusch_mapping_type_b_dmrs.has_value() &&
-       dest.pusch_mapping_type_b_dmrs != src.pusch_mapping_type_b_dmrs)) {
-    out.dmrs_ul_for_pusch_map_type_b_present = true;
-    make_asn1_rrc_dmrs_ul_for_pusch(out.dmrs_ul_for_pusch_map_type_b.set_setup(),
-                                    src.pusch_mapping_type_b_dmrs.has_value() ? src.pusch_mapping_type_b_dmrs.value()
-                                                                              : dmrs_uplink_config{},
-                                    dest.pusch_mapping_type_b_dmrs.value());
-  } else if (src.pusch_mapping_type_b_dmrs.has_value() && not dest.pusch_mapping_type_b_dmrs.has_value()) {
-    out.dmrs_ul_for_pusch_map_type_b_present = true;
-    out.dmrs_ul_for_pusch_map_type_b.set_release();
+    out.uci_on_pusch_present = true;
+    fill_uci_on_pusch(out.uci_on_pusch.set_setup(), cell.uci_beta_offsets);
   }
 
   if (dest.pusch_pwr_ctrl.has_value()) {
@@ -2289,18 +2076,18 @@ calculate_pusch_config_diff(asn1::rrc_nr::pusch_cfg_s& out, const pusch_config& 
                                  dest.pusch_pwr_ctrl.value());
   }
 
-  switch (dest.res_alloc) {
-    case pusch_config::resource_allocation::resource_allocation_type_0:
+  switch (dest_ue.res_alloc) {
+    case resource_allocation::type_0:
       out.res_alloc = pusch_cfg_s::res_alloc_opts::res_alloc_type0;
       break;
-    case pusch_config::resource_allocation::resource_allocation_type_1:
+    case resource_allocation::type_1:
       out.res_alloc = pusch_cfg_s::res_alloc_opts::res_alloc_type1;
       break;
-    case pusch_config::resource_allocation::dynamic_switch:
+    case resource_allocation::dynamic_switch:
       out.res_alloc = pusch_cfg_s::res_alloc_opts::dyn_switch;
       break;
     default:
-      ocudu_assertion_failure("Invalid PUSCH Resource Allocation={}", fmt::underlying(dest.res_alloc));
+      ocudu_assertion_failure("Invalid PUSCH Resource Allocation={}", fmt::underlying(dest_ue.res_alloc));
   }
 
   // PUSCH Time Domain Allocation: encoded via the legacy IE (pusch-TimeDomainAllocationList), or, when an entry
@@ -2310,54 +2097,40 @@ calculate_pusch_config_diff(asn1::rrc_nr::pusch_cfg_s& out, const pusch_config& 
   auto has_pusch_repetitions = [](const std::vector<pusch_time_domain_resource_allocation>& list) {
     return std::any_of(list.begin(), list.end(), [](const auto& alloc) { return alloc.nof_repetitions.has_value(); });
   };
-  const bool dest_is_r16 = has_pusch_repetitions(dest.pusch_td_alloc_list);
-  const bool src_is_r16  = has_pusch_repetitions(src.pusch_td_alloc_list);
+  const std::vector<pusch_time_domain_resource_allocation> src_td_list =
+      src_ue != nullptr ? make_ue_pusch_td_alloc_list(cell.rep_td_alloc_list, src_ue->max_nof_repetitions)
+                        : std::vector<pusch_time_domain_resource_allocation>{};
+  const std::vector<pusch_time_domain_resource_allocation> dest_td_list =
+      make_ue_pusch_td_alloc_list(cell.rep_td_alloc_list, dest_ue.max_nof_repetitions);
+  const bool dest_is_r16 = has_pusch_repetitions(dest_td_list);
+  const bool src_is_r16  = has_pusch_repetitions(src_td_list);
 
-  if (not dest.pusch_td_alloc_list.empty() && dest_is_r16) {
-    if (not src_is_r16 && not src.pusch_td_alloc_list.empty()) {
+  if (not dest_td_list.empty() && dest_is_r16) {
+    if (not src_is_r16 && not src_td_list.empty()) {
       out.pusch_time_domain_alloc_list_present = true;
       out.pusch_time_domain_alloc_list.set_release();
     }
     // pusch-RepTypeIndicatorDCI-0-1-r16 is a Cond field, mandatory whenever
     // pusch-TimeDomainAllocationListDCI-0-1-r16 is configured. Only Rel-16 PUSCH repetition Type A is supported.
-    out.ext                                    = true;
     out.pusch_rep_type_ind_dci_0_1_r16_present = true;
     out.pusch_rep_type_ind_dci_0_1_r16.value   = pusch_cfg_s::pusch_rep_type_ind_dci_0_1_r16_opts::pusch_rep_type_a;
     // availableSlotCounting-r17: the scheduler counts occasions over available (fully UL), not consecutive, slots.
     out.available_slot_count_r17_present = true;
-    if (not src_is_r16 || dest.pusch_td_alloc_list != src.pusch_td_alloc_list) {
+    if (not src_is_r16 || dest_td_list != src_td_list) {
       out.pusch_time_domain_alloc_list_dci_0_1_r16.set_present();
       auto& alloc_list = out.pusch_time_domain_alloc_list_dci_0_1_r16->set_setup();
-      for (const auto& td_alloc : dest.pusch_td_alloc_list) {
+      for (const auto& td_alloc : dest_td_list) {
         alloc_list.push_back(make_asn1_rrc_pusch_time_domain_alloc_r16(td_alloc));
       }
     }
-  } else if (not dest.pusch_td_alloc_list.empty()) {
-    // dest is a legacy (non-repetition) list.
-    if (src_is_r16) {
-      out.ext = true;
-      out.pusch_time_domain_alloc_list_dci_0_1_r16.set_present();
-      out.pusch_time_domain_alloc_list_dci_0_1_r16->set_release();
-    }
-    if (src_is_r16 || src.pusch_td_alloc_list.empty() || dest.pusch_td_alloc_list != src.pusch_td_alloc_list) {
-      out.pusch_time_domain_alloc_list_present = true;
-      auto& alloc_list                         = out.pusch_time_domain_alloc_list.set_setup();
-      for (const auto& td_alloc : dest.pusch_td_alloc_list) {
-        alloc_list.push_back(make_asn1_rrc_pusch_time_domain_alloc_list(td_alloc));
-      }
-    }
   } else if (src_is_r16) {
-    out.ext = true;
     out.pusch_time_domain_alloc_list_dci_0_1_r16.set_present();
     out.pusch_time_domain_alloc_list_dci_0_1_r16->set_release();
-  } else if (not src.pusch_td_alloc_list.empty()) {
-    out.pusch_time_domain_alloc_list_present = true;
-    out.pusch_time_domain_alloc_list.set_release();
   }
 
-  if (dest.mcs_table != ocudu::pusch_mcs_table::qam64) {
+  if (dest_ue.mcs_table != ocudu::pusch_mcs_table::qam64) {
     out.mcs_table_present = true;
-    switch (dest.mcs_table) {
+    switch (dest_ue.mcs_table) {
       case pusch_mcs_table::qam64LowSe:
         out.mcs_table.value = pusch_cfg_s::mcs_table_opts::qam64_low_se;
         break;
@@ -2365,60 +2138,31 @@ calculate_pusch_config_diff(asn1::rrc_nr::pusch_cfg_s& out, const pusch_config& 
         out.mcs_table.value = pusch_cfg_s::mcs_table_opts::qam256;
         break;
       default:
-        report_fatal_error("Invalid PUSCH MCS Table={}", fmt::underlying(dest.mcs_table));
+        report_fatal_error("Invalid PUSCH MCS Table={}", fmt::underlying(dest_ue.mcs_table));
     }
   }
 
-  if (dest.trans_precoder != ocudu::pusch_config::transform_precoder::not_set) {
-    out.transform_precoder_present = true;
-    switch (dest.trans_precoder) {
-      case pusch_config::transform_precoder::enabled:
-        out.transform_precoder = pusch_cfg_s::transform_precoder_opts::enabled;
+  out.transform_precoder_present = true;
+  out.transform_precoder         = cell.transform_precoding_enabled ? pusch_cfg_s::transform_precoder_opts::enabled
+                                                                    : pusch_cfg_s::transform_precoder_opts::disabled;
+  if (dest_ue.mcs_table != pusch_mcs_table::qam64) {
+    out.mcs_table_transform_precoder_present = true;
+    switch (dest_ue.mcs_table) {
+      case pusch_mcs_table::qam64LowSe:
+        out.mcs_table_transform_precoder.value = pusch_cfg_s::mcs_table_transform_precoder_opts::qam64_low_se;
         break;
-      case pusch_config::transform_precoder::disabled:
-        out.transform_precoder = pusch_cfg_s::transform_precoder_opts::disabled;
+      case pusch_mcs_table::qam256:
+        out.mcs_table_transform_precoder.value = pusch_cfg_s::mcs_table_transform_precoder_opts::qam256;
         break;
       default:
-        ocudu_assertion_failure("Invalid PUSCH Transform Precoder={}", fmt::underlying(dest.trans_precoder));
-    }
-
-    if (dest.mcs_table != pusch_mcs_table::qam64) {
-      out.mcs_table_transform_precoder_present = true;
-      switch (dest.mcs_table) {
-        case pusch_mcs_table::qam64LowSe:
-          out.mcs_table_transform_precoder.value = pusch_cfg_s::mcs_table_transform_precoder_opts::qam64_low_se;
-          break;
-        case pusch_mcs_table::qam256:
-          out.mcs_table_transform_precoder.value = pusch_cfg_s::mcs_table_transform_precoder_opts::qam256;
-          break;
-        default:
-          report_fatal_error("Invalid PUSCH MCS Table={}", fmt::underlying(dest.mcs_table));
-      }
+        report_fatal_error("Invalid PUSCH MCS Table={}", fmt::underlying(dest_ue.mcs_table));
     }
   }
 
-  if ((dest.uci_cfg.has_value() && not src.uci_cfg.has_value()) ||
-      (dest.uci_cfg.has_value() && src.uci_cfg.has_value() && dest.uci_cfg.has_value() != src.uci_cfg.has_value())) {
-    out.uci_on_pusch_present = true;
-    auto& uci                = out.uci_on_pusch.set_setup();
-    fill_uci_on_pusch(uci, dest.uci_cfg.value());
-  } else if (src.uci_cfg.has_value() && not dest.uci_cfg.has_value()) {
-    out.uci_on_pusch_present = true;
-    out.uci_on_pusch.set_release();
-  }
-
-  // DCI Format 0_1 size.
-  if (dest.harq_process_num_size_dci_0_1.has_value() and
-      dest.harq_process_num_size_dci_0_1 == pusch_config::harq_process_num_dci_0_1_size::n5) {
-    out.ext                                       = true;
-    out.harq_process_num_size_dci_0_1_r17_present = true;
-    out.harq_process_num_size_dci_0_1_r17         = 5;
-  }
-
-  // DCI Format 0_2 size.
-  if (dest.harq_process_num_size_dci_0_2.has_value() and
-      dest.harq_process_num_size_dci_0_2 == pusch_config::harq_process_num_dci_0_2_size::n5) {
-    out.ext                                         = true;
+  // HARQ process number field size of the DCI formats 0_1 and 0_2.
+  if (dest_ue.dci_harq_field_size == harq_process_num_field_size::n5) {
+    out.harq_process_num_size_dci_0_1_r17_present   = true;
+    out.harq_process_num_size_dci_0_1_r17           = 5;
     out.harq_process_num_size_dci_0_2_v1700_present = true;
     out.harq_process_num_size_dci_0_2_v1700         = 5;
   }
@@ -2764,248 +2508,144 @@ static void calculate_srs_config_diff(asn1::rrc_nr::srs_cfg_s& out, const srs_co
   }
 }
 
-static void make_asn1_rrc_cfg_grant_cfg(asn1::rrc_nr::cfg_grant_cfg_s& out, const cg_configuration& cfg)
+/// Converts the CG periodicity from slots to the ASN.1 symbol×slot enum for 14-symbol slots.
+// TODO: Add support for 12-symbol slots.
+static asn1::rrc_nr::cfg_grant_cfg_s::periodicity_e_ make_asn1_rrc_cg_periodicity(cg_periodicity periodicity)
 {
-  // Frequency hopping.
-  if (cfg.frequency_hopping != cg_configuration::freq_hopping::disabled) {
-    out.freq_hop_present = true;
-    out.freq_hop         = cfg.frequency_hopping == cg_configuration::freq_hopping::intra_slot
-                               ? cfg_grant_cfg_s::freq_hop_e_::intra_slot
-                               : cfg_grant_cfg_s::freq_hop_e_::inter_slot;
+  using namespace asn1::rrc_nr;
+  switch (periodicity) {
+    case cg_periodicity::sl1:
+      return cfg_grant_cfg_s::periodicity_e_::sym1x14;
+    case cg_periodicity::sl2:
+      return cfg_grant_cfg_s::periodicity_e_::sym2x14;
+    case cg_periodicity::sl4:
+      return cfg_grant_cfg_s::periodicity_e_::sym4x14;
+    case cg_periodicity::sl5:
+      return cfg_grant_cfg_s::periodicity_e_::sym5x14;
+    case cg_periodicity::sl8:
+      return cfg_grant_cfg_s::periodicity_e_::sym8x14;
+    case cg_periodicity::sl10:
+      return cfg_grant_cfg_s::periodicity_e_::sym10x14;
+    case cg_periodicity::sl16:
+      return cfg_grant_cfg_s::periodicity_e_::sym16x14;
+    case cg_periodicity::sl20:
+      return cfg_grant_cfg_s::periodicity_e_::sym20x14;
+    case cg_periodicity::sl32:
+      return cfg_grant_cfg_s::periodicity_e_::sym32x14;
+    case cg_periodicity::sl40:
+      return cfg_grant_cfg_s::periodicity_e_::sym40x14;
+    case cg_periodicity::sl64:
+      return cfg_grant_cfg_s::periodicity_e_::sym64x14;
+    case cg_periodicity::sl80:
+      return cfg_grant_cfg_s::periodicity_e_::sym80x14;
+    case cg_periodicity::sl128:
+      return cfg_grant_cfg_s::periodicity_e_::sym128x14;
+    case cg_periodicity::sl160:
+      return cfg_grant_cfg_s::periodicity_e_::sym160x14;
+    case cg_periodicity::sl256:
+      return cfg_grant_cfg_s::periodicity_e_::sym256x14;
+    case cg_periodicity::sl320:
+      return cfg_grant_cfg_s::periodicity_e_::sym320x14;
+    case cg_periodicity::sl512:
+      return cfg_grant_cfg_s::periodicity_e_::sym512x14;
+    case cg_periodicity::sl640:
+      return cfg_grant_cfg_s::periodicity_e_::sym640x14;
+    case cg_periodicity::sl1024:
+      return cfg_grant_cfg_s::periodicity_e_::sym1024x14;
+    case cg_periodicity::sl1280:
+      return cfg_grant_cfg_s::periodicity_e_::sym1280x14;
+    case cg_periodicity::sl2560:
+      return cfg_grant_cfg_s::periodicity_e_::sym2560x14;
+    case cg_periodicity::sl5120:
+      return cfg_grant_cfg_s::periodicity_e_::sym5120x14;
+    default:
+      break;
   }
+  ocudu_assertion_failure("Invalid CG periodicity={}", fmt::underlying(periodicity));
+  return cfg_grant_cfg_s::periodicity_e_::sym1x14;
+}
 
-  // DMRS for CG-PUSCH.
-  make_asn1_rrc_dmrs_ul_for_pusch(out.cg_dmrs_cfg, dmrs_uplink_config{}, cfg.cg_dmrs_cfg);
-
-  // MCS table.
-  if (cfg.mcs_table != pusch_mcs_table::qam64) {
-    out.mcs_table_present = true;
-    out.mcs_table         = cfg.mcs_table == pusch_mcs_table::qam256 ? cfg_grant_cfg_s::mcs_table_e_::qam256
-                                                                     : cfg_grant_cfg_s::mcs_table_e_::qam64_low_se;
-  }
-
-  // MCS table for transform precoder.
-  if (cfg.mcs_table_transform_precoder != pusch_mcs_table::qam64) {
-    out.mcs_table_transform_precoder_present = true;
-    out.mcs_table_transform_precoder         = cfg.mcs_table_transform_precoder == pusch_mcs_table::qam256
-                                                   ? cfg_grant_cfg_s::mcs_table_transform_precoder_e_::qam256
-                                                   : cfg_grant_cfg_s::mcs_table_transform_precoder_e_::qam64_low_se;
-  }
+static void make_asn1_rrc_cfg_grant_cfg(asn1::rrc_nr::cfg_grant_cfg_s& out,
+                                        const cell_cg_rrm_config&      cfg,
+                                        const ue_cg_rrm_config&        ue_cg)
+{
+  // Implementation choice: the CG PUSCH uses no frequency hopping, the MCS table 1, the transform precoder disabled and
+  // a single repetition. The resource allocation is of type 1, and the power control uses the closed loop 0 and the
+  // P0-PUSCH-Alpha set 0. Thus, the fields of these parameters are absent or have their default value.
+  make_asn1_rrc_dmrs_ul_for_pusch(out.cg_dmrs_cfg, CG_DMRS_ADD_POS, CG_DMRS_MAX_LEN, false);
 
   // UCI on PUSCH (CG-UCI-OnPUSCH carries only beta offsets, no scaling field).
-  if (cfg.uci_on_pusch_cfg.beta_offsets_cfg.has_value()) {
-    out.uci_on_pusch_present = true;
-    auto& cg_uci             = out.uci_on_pusch.set_setup();
-    if (const auto* semi_static =
-            std::get_if<uci_on_pusch::beta_offsets_semi_static>(&cfg.uci_on_pusch_cfg.beta_offsets_cfg.value())) {
-      fill_uci_beta_offset(cg_uci.set_semi_static(), *semi_static);
-    } else {
-      const auto& dyn = std::get<uci_on_pusch::beta_offsets_dynamic>(cfg.uci_on_pusch_cfg.beta_offsets_cfg.value());
-      auto&       asn1_dyn = cg_uci.set_dyn();
-      asn1_dyn.resize(dyn.size());
-      for (unsigned i = 0; i < dyn.size(); ++i) {
-        fill_uci_beta_offset(asn1_dyn[i], dyn[i]);
-      }
-    }
-  }
+  out.uci_on_pusch_present = true;
+  fill_uci_beta_offset(out.uci_on_pusch.set_setup().set_semi_static(), cfg.uci_beta_offsets);
 
-  // Resource allocation type.
-  switch (cfg.res_alloc) {
-    case cg_configuration::res_allocation::type_0:
-      out.res_alloc = cfg_grant_cfg_s::res_alloc_e_::res_alloc_type0;
-      break;
-    case cg_configuration::res_allocation::type_1:
-      out.res_alloc = cfg_grant_cfg_s::res_alloc_e_::res_alloc_type1;
-      break;
-    case cg_configuration::res_allocation::dynamic_switch:
-      out.res_alloc = cfg_grant_cfg_s::res_alloc_e_::dyn_switch;
-      break;
-    default:
-      ocudu_assertion_failure("Invalid CG resource allocation type={}", fmt::underlying(cfg.res_alloc));
-  }
+  out.res_alloc            = cfg_grant_cfg_s::res_alloc_e_::res_alloc_type1;
+  out.pwr_ctrl_loop_to_use = cfg_grant_cfg_s::pwr_ctrl_loop_to_use_e_::n0;
+  out.p0_pusch_alpha       = MIN_P0_PUSCH_ALPHASET_ID;
 
-  // Power control loop.
-  out.pwr_ctrl_loop_to_use = cfg.enable_pwr_ctrl_loop_n1 ? cfg_grant_cfg_s::pwr_ctrl_loop_to_use_e_::n1
-                                                         : cfg_grant_cfg_s::pwr_ctrl_loop_to_use_e_::n0;
+  out.transform_precoder_present = true;
+  out.transform_precoder         = cfg_grant_cfg_s::transform_precoder_e_::disabled;
 
-  // P0-PUSCH-Alpha set index.
-  out.p0_pusch_alpha = cfg.p0_pusch_alpha;
-
-  // Transform precoder.
-  if (cfg.trans_precoder.has_value()) {
-    out.transform_precoder_present = true;
-    out.transform_precoder         = cfg.trans_precoder.value() ? cfg_grant_cfg_s::transform_precoder_e_::enabled
-                                                                : cfg_grant_cfg_s::transform_precoder_e_::disabled;
-  }
-
-  // Number of HARQ processes.
   out.nrof_harq_processes = cfg.nof_harq_processes;
+  out.rep_k               = cfg_grant_cfg_s::rep_k_e_::n1;
 
-  // repK.
-  switch (cfg.rep.rep_k) {
-    case cg_configuration::rep_k_t::n1:
-      out.rep_k = cfg_grant_cfg_s::rep_k_e_::n1;
-      break;
-    case cg_configuration::rep_k_t::n2:
-      out.rep_k = cfg_grant_cfg_s::rep_k_e_::n2;
-      break;
-    case cg_configuration::rep_k_t::n4:
-      out.rep_k = cfg_grant_cfg_s::rep_k_e_::n4;
-      break;
-    case cg_configuration::rep_k_t::n8:
-      out.rep_k = cfg_grant_cfg_s::rep_k_e_::n8;
-      break;
-    default:
-      ocudu_assertion_failure("Invalid CG repK={}", fmt::underlying(cfg.rep.rep_k));
-  }
+  out.periodicity = make_asn1_rrc_cg_periodicity(cfg.periodicity);
 
-  // repK-RV (absent means the default sequence {0,2,3,1}).
-  if (cfg.rep.rv_seq != cg_configuration::rep_k_rv::s1_0231) {
-    out.rep_k_rv_present = true;
-    switch (cfg.rep.rv_seq) {
-      case cg_configuration::rep_k_rv::s2_0303:
-        out.rep_k_rv = cfg_grant_cfg_s::rep_k_rv_e_::s2_neg0303;
-        break;
-      case cg_configuration::rep_k_rv::s3_0000:
-        out.rep_k_rv = cfg_grant_cfg_s::rep_k_rv_e_::s3_neg0000;
-        break;
-      default:
-        break;
-    }
-  }
-
-  // Periodicity (mapping from slot count to ASN.1 symbol×slot enum for 14-symbol slots).
-  // TODO: Add support for 12-symbol slots.
-  switch (cfg.periodicity) {
-    case cg_configuration::periodicity_t::sl1:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym1x14;
-      break;
-    case cg_configuration::periodicity_t::sl2:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym2x14;
-      break;
-    case cg_configuration::periodicity_t::sl4:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym4x14;
-      break;
-    case cg_configuration::periodicity_t::sl5:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym5x14;
-      break;
-    case cg_configuration::periodicity_t::sl8:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym8x14;
-      break;
-    case cg_configuration::periodicity_t::sl10:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym10x14;
-      break;
-    case cg_configuration::periodicity_t::sl16:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym16x14;
-      break;
-    case cg_configuration::periodicity_t::sl20:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym20x14;
-      break;
-    case cg_configuration::periodicity_t::sl32:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym32x14;
-      break;
-    case cg_configuration::periodicity_t::sl40:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym40x14;
-      break;
-    case cg_configuration::periodicity_t::sl64:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym64x14;
-      break;
-    case cg_configuration::periodicity_t::sl80:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym80x14;
-      break;
-    case cg_configuration::periodicity_t::sl128:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym128x14;
-      break;
-    case cg_configuration::periodicity_t::sl160:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym160x14;
-      break;
-    case cg_configuration::periodicity_t::sl256:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym256x14;
-      break;
-    case cg_configuration::periodicity_t::sl320:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym320x14;
-      break;
-    case cg_configuration::periodicity_t::sl512:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym512x14;
-      break;
-    case cg_configuration::periodicity_t::sl640:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym640x14;
-      break;
-    case cg_configuration::periodicity_t::sl1024:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym1024x14;
-      break;
-    case cg_configuration::periodicity_t::sl1280:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym1280x14;
-      break;
-    case cg_configuration::periodicity_t::sl2560:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym2560x14;
-      break;
-    case cg_configuration::periodicity_t::sl5120:
-      out.periodicity = cfg_grant_cfg_s::periodicity_e_::sym5120x14;
-      break;
-    default:
-      ocudu_assertion_failure("Invalid CG periodicity={}", fmt::underlying(cfg.periodicity));
-  }
-
-  // Configured grant timer.
-  if (cfg.configured_grant_timer != 0) {
-    out.cfg_grant_timer_present = true;
-    out.cfg_grant_timer         = cfg.configured_grant_timer;
-  }
+  out.cfg_grant_timer_present = true;
+  out.cfg_grant_timer         = CG_TIMER;
 
   // RRC-configured UL grant (Type 1 CG).
-  if (cfg.rrc_configured_ul_grant_cfg.has_value()) {
+  if (cfg.type1.has_value()) {
     out.rrc_cfg_ul_grant_present = true;
-    auto&       asn1_grant       = out.rrc_cfg_ul_grant;
-    const auto& grant            = cfg.rrc_configured_ul_grant_cfg.value();
+    auto& asn1_grant             = out.rrc_cfg_ul_grant;
 
-    asn1_grant.time_domain_offset = grant.time_domain_offset;
-    asn1_grant.time_domain_alloc  = grant.time_domain_allocation;
+    asn1_grant.time_domain_offset = ue_cg.cg_offset;
+    asn1_grant.time_domain_alloc  = cfg.type1->time_domain_allocation;
 
     // Frequency domain allocation: RIV encoding for resource allocation type 1 (TS 38.214, clause 6.1.2.2).
-    const unsigned riv = ra_frequency_type1_get_riv(std::get<ra_frequency_type1_configuration>(grant.freq_domain_res));
+    const unsigned riv = ra_frequency_type1_get_riv(
+        ra_frequency_type1_configuration{cfg.type1->bwp_nof_rbs, ue_cg.vrbs.start(), ue_cg.vrbs.length()});
     asn1_grant.freq_domain_alloc.from_number(riv);
 
-    asn1_grant.ant_port = grant.antenna_port;
-    if (grant.dmrs_seq_initialization.has_value()) {
-      asn1_grant.dmrs_seq_initization_present = true;
-      asn1_grant.dmrs_seq_initization         = grant.dmrs_seq_initialization.value();
-    }
-    asn1_grant.precoding_and_nof_layers = grant.precoding_and_nof_layers;
-    if (grant.srs_resource_indicator.has_value()) {
-      asn1_grant.srs_res_ind_present = true;
-      asn1_grant.srs_res_ind         = grant.srs_resource_indicator.value();
-    }
-    asn1_grant.mcs_and_tbs = grant.mcs;
-    if (grant.frequency_hopping_offset.has_value()) {
-      asn1_grant.freq_hop_offset_present = true;
-      asn1_grant.freq_hop_offset         = grant.frequency_hopping_offset.value();
-    }
-    asn1_grant.pathloss_ref_idx = grant.pathloss_ref_index;
+    // Implementation choice: one layer on the DMRS port 0 of the type 1, with all the CDM groups without data.
+    constexpr bool trans_precoding = false;
+    dmrs_port_mask cg_dmrs_ports(DMRS_MAX_NPORTS);
+    cg_dmrs_ports.set(0);
+    const std::optional<unsigned> ant_port = find_pusch_antenna_port_mapping_row_index(
+        trans_precoding,
+        dmrs_config_type::type1,
+        CG_DMRS_MAX_LEN,
+        {get_max_nof_cdm_groups_without_data(dmrs_config_type::type1), cg_dmrs_ports, 1});
+    ocudu_assert(ant_port.has_value(), "No antenna ports row for the DM-RS of the CG PUSCH");
+    asn1_grant.ant_port                     = *ant_port;
+    asn1_grant.dmrs_seq_initization_present = true;
+    asn1_grant.dmrs_seq_initization         = 0;
+    asn1_grant.precoding_and_nof_layers     = 0;
+    asn1_grant.mcs_and_tbs                  = cfg.type1->mcs;
+    asn1_grant.pathloss_ref_idx             = 0;
   }
 }
 
-static bool calculate_bwp_ul_dedicated_diff(asn1::rrc_nr::bwp_ul_ded_s& out,
-                                            const bwp_uplink_dedicated& src,
-                                            const bwp_uplink_dedicated& dest)
+static bool calculate_bwp_ul_dedicated_diff(asn1::rrc_nr::bwp_ul_ded_s&              out,
+                                            const bwp_uplink_dedicated&              src,
+                                            const bwp_uplink_dedicated&              dest,
+                                            const cell_pucch_rrm_config&             cell_pucch,
+                                            const cell_pusch_rrm_config&             cell_pusch,
+                                            const std::optional<cell_cg_rrm_config>& cell_cg,
+                                            const ue_rrm_config*                     src_rrm,
+                                            const ue_rrm_config&                     dest_rrm)
 {
-  if ((dest.pucch_cfg.has_value() && not src.pucch_cfg.has_value()) ||
-      (dest.pucch_cfg.has_value() && src.pucch_cfg.has_value() && dest.pucch_cfg != src.pucch_cfg)) {
-    out.pucch_cfg_present = true;
-    calculate_pucch_config_diff(out.pucch_cfg.set_setup(),
-                                src.pucch_cfg.has_value() ? src.pucch_cfg.value() : pucch_config{},
-                                dest.pucch_cfg.value());
-  } else if (src.pucch_cfg.has_value() && not dest.pucch_cfg.has_value()) {
-    out.pucch_cfg_present = true;
-    out.pucch_cfg.set_release();
-  }
+  calculate_pucch_config_diff(out, cell_pucch, src_rrm, dest_rrm);
 
-  if ((dest.pusch_cfg.has_value() && not src.pusch_cfg.has_value()) ||
-      (dest.pusch_cfg.has_value() && src.pusch_cfg.has_value() && dest.pusch_cfg != src.pusch_cfg)) {
+  if (dest.pusch_cfg.has_value() &&
+      (not src.pusch_cfg.has_value() || dest.pusch_cfg != src.pusch_cfg ||
+       pusch_cfg_changed(src_rrm != nullptr ? &src_rrm->pusch : nullptr, dest_rrm.pusch))) {
     out.pusch_cfg_present = true;
     calculate_pusch_config_diff(out.pusch_cfg.set_setup(),
                                 src.pusch_cfg.has_value() ? src.pusch_cfg.value() : pusch_config{},
-                                dest.pusch_cfg.value());
+                                dest.pusch_cfg.value(),
+                                src_rrm != nullptr ? &src_rrm->pusch : nullptr,
+                                dest_rrm.pusch,
+                                cell_pusch);
   } else if (src.pusch_cfg.has_value() && not dest.pusch_cfg.has_value()) {
     out.pusch_cfg_present = true;
     out.pusch_cfg.set_release();
@@ -3021,11 +2661,12 @@ static bool calculate_bwp_ul_dedicated_diff(asn1::rrc_nr::bwp_ul_ded_s& out,
     out.srs_cfg.set_release();
   }
 
-  if ((dest.cg_cfg.has_value() && not src.cg_cfg.has_value()) ||
-      (dest.cg_cfg.has_value() && src.cg_cfg.has_value() && dest.cg_cfg != src.cg_cfg)) {
+  const bool src_has_cg  = cell_cg.has_value() and src_rrm != nullptr and src_rrm->cg.has_value();
+  const bool dest_has_cg = cell_cg.has_value() and dest_rrm.cg.has_value();
+  if (dest_has_cg and (not src_has_cg or not(src_rrm->cg.value() == dest_rrm.cg.value()))) {
     out.cfg_grant_cfg_present = true;
-    make_asn1_rrc_cfg_grant_cfg(out.cfg_grant_cfg.set_setup(), dest.cg_cfg.value());
-  } else if (src.cg_cfg.has_value() && not dest.cg_cfg.has_value()) {
+    make_asn1_rrc_cfg_grant_cfg(out.cfg_grant_cfg.set_setup(), cell_cg.value(), dest_rrm.cg.value());
+  } else if (src_has_cg and not dest_has_cg) {
     out.cfg_grant_cfg_present = true;
     out.cfg_grant_cfg.set_release();
   }
@@ -3034,88 +2675,96 @@ static bool calculate_bwp_ul_dedicated_diff(asn1::rrc_nr::bwp_ul_ded_s& out,
 }
 
 static void calculate_pusch_serving_cell_cfg_diff(asn1::rrc_nr::pusch_serving_cell_cfg_s& out,
-                                                  const pusch_serving_cell_config&        src,
-                                                  const pusch_serving_cell_config&        dest)
+                                                  const ue_pusch_rrm_config&              src,
+                                                  const ue_pusch_rrm_config&              dest,
+                                                  x_overhead                              x_ov_head)
 {
-  if (dest.nof_harq_proc != pusch_serving_cell_config::nof_harq_proc_for_pusch::n16) {
+  if (x_ov_head != x_overhead::not_set) {
+    out.xoverhead_present = true;
+    switch (x_ov_head) {
+      case x_overhead::xoh6:
+        out.xoverhead = pusch_serving_cell_cfg_s::xoverhead_opts::xoh6;
+        break;
+      case x_overhead::xoh12:
+        out.xoverhead = pusch_serving_cell_cfg_s::xoverhead_opts::xoh12;
+        break;
+      case x_overhead::xoh18:
+        out.xoverhead = pusch_serving_cell_cfg_s::xoverhead_opts::xoh18;
+        break;
+      default:
+        ocudu_assertion_failure("Invalid xOverhead={}", fmt::underlying(x_ov_head));
+    }
+  }
+
+  if (dest.nof_harqs != MAX_NOF_HARQS_NON_NTN) {
     out.nrof_harq_processes_for_pusch_r17_present = true;
   }
 
-  if (not dest.ul_harq_mode.all()) {
+  if (not dest.harq_mode.all()) {
     out.ul_harq_mode_r17.set_present();
     auto& ul_harq_mode_b = out.ul_harq_mode_r17->set_setup();
-    ul_harq_mode_b.from_number(dest.ul_harq_mode.to_uint64());
-  } else if (not src.ul_harq_mode.all()) {
+    ul_harq_mode_b.from_number(dest.harq_mode.to_uint64());
+  } else if (not src.harq_mode.all()) {
     out.ul_harq_mode_r17.set_present();
     out.ul_harq_mode_r17->set_release();
   } else {
     out.ul_harq_mode_r17.reset();
   }
-  out.ext = out.ul_harq_mode_r17.is_present() or out.nrof_harq_processes_for_pusch_r17_present;
-
   // TODO: Remaining.
 }
 
-static bool
-calculate_uplink_config_diff(asn1::rrc_nr::ul_cfg_s& out, const uplink_config& src, const uplink_config& dest)
+/// Checks whether the PUSCH-ServingCellConfig of the UE changes.
+static bool pusch_serving_cell_cfg_changed(const ue_rrm_config* src_rrm, const ue_rrm_config& dest_rrm)
 {
-  out.init_ul_bwp_present = calculate_bwp_ul_dedicated_diff(out.init_ul_bwp, src.init_ul_bwp, dest.init_ul_bwp);
+  return src_rrm == nullptr or src_rrm->pusch.nof_harqs != dest_rrm.pusch.nof_harqs or
+         src_rrm->pusch.harq_mode != dest_rrm.pusch.harq_mode;
+}
 
-  if ((dest.pusch_serv_cell_cfg.has_value() && not src.pusch_serv_cell_cfg.has_value()) ||
-      (dest.pusch_serv_cell_cfg.has_value() && src.pusch_serv_cell_cfg.has_value() &&
-       dest.pusch_serv_cell_cfg != src.pusch_serv_cell_cfg)) {
+static bool calculate_uplink_config_diff(asn1::rrc_nr::ul_cfg_s& out,
+                                         const uplink_config&    src,
+                                         const uplink_config&    dest,
+                                         const cell_rrm_config&  cell_rrm,
+                                         const ue_rrm_config*    src_rrm,
+                                         const ue_rrm_config&    dest_rrm)
+{
+  out.init_ul_bwp_present = calculate_bwp_ul_dedicated_diff(out.init_ul_bwp,
+                                                            src.init_ul_bwp,
+                                                            dest.init_ul_bwp,
+                                                            cell_rrm.pucch,
+                                                            cell_rrm.pusch,
+                                                            cell_rrm.cg,
+                                                            src_rrm,
+                                                            dest_rrm);
+
+  // PUSCH-ServingCellConfig.
+  if (pusch_serving_cell_cfg_changed(src_rrm, dest_rrm)) {
     out.pusch_serving_cell_cfg_present = true;
     calculate_pusch_serving_cell_cfg_diff(out.pusch_serving_cell_cfg.set_setup(),
-                                          src.pusch_serv_cell_cfg.has_value() ? src.pusch_serv_cell_cfg.value()
-                                                                              : pusch_serving_cell_config{},
-                                          dest.pusch_serv_cell_cfg.value());
-  } else if (src.pusch_serv_cell_cfg.has_value() && not dest.pusch_serv_cell_cfg.has_value()) {
-    out.pusch_serving_cell_cfg_present = true;
-    out.pusch_serving_cell_cfg.set_release();
+                                          src_rrm != nullptr ? src_rrm->pusch : ue_pusch_rrm_config{},
+                                          dest_rrm.pusch,
+                                          cell_rrm.pusch.x_ov_head);
   }
   // TODO: Remaining.
 
   return out.init_ul_bwp_present || out.pusch_serving_cell_cfg_present;
 }
 
-static void calculate_pdsch_serving_cell_cfg_diff(asn1::rrc_nr::pdsch_serving_cell_cfg_s& out,
-                                                  const pdsch_serving_cell_config&        src,
-                                                  const pdsch_serving_cell_config&        dest)
+/// Checks whether the PDSCH-ServingCellConfig of the UE changes.
+static bool pdsch_serving_cell_cfg_changed(const ue_rrm_config* src_rrm, const ue_rrm_config& dest_rrm)
 {
-  if ((dest.code_block_group_tx.has_value() && not src.code_block_group_tx.has_value()) ||
-      (dest.code_block_group_tx.has_value() && src.code_block_group_tx.has_value() &&
-       dest.code_block_group_tx != src.code_block_group_tx)) {
-    out.code_block_group_tx_present       = true;
-    auto& cbg_grp_tx                      = out.code_block_group_tx.set_setup();
-    cbg_grp_tx.code_block_group_flush_ind = dest.code_block_group_tx.value().code_block_group_flush_indicator;
-    switch (dest.code_block_group_tx.value().max_cbg_per_tb) {
-      case pdsch_code_block_group_transmission::max_code_block_groups_per_tb::n2:
-        cbg_grp_tx.max_code_block_groups_per_transport_block =
-            pdsch_code_block_group_tx_s::max_code_block_groups_per_transport_block_opts::n2;
-        break;
-      case pdsch_code_block_group_transmission::max_code_block_groups_per_tb::n4:
-        cbg_grp_tx.max_code_block_groups_per_transport_block =
-            pdsch_code_block_group_tx_s::max_code_block_groups_per_transport_block_opts::n4;
-        break;
-      case pdsch_code_block_group_transmission::max_code_block_groups_per_tb::n6:
-        cbg_grp_tx.max_code_block_groups_per_transport_block =
-            pdsch_code_block_group_tx_s::max_code_block_groups_per_transport_block_opts::n6;
-        break;
-      case pdsch_code_block_group_transmission::max_code_block_groups_per_tb::n8:
-        cbg_grp_tx.max_code_block_groups_per_transport_block =
-            pdsch_code_block_group_tx_s::max_code_block_groups_per_transport_block_opts::n8;
-        break;
-      default:
-        ocudu_assertion_failure("Invalid xOverhead={}", fmt::underlying(dest.x_ov_head));
-    }
-  } else if (src.code_block_group_tx.has_value() && not dest.code_block_group_tx.has_value()) {
-    out.code_block_group_tx_present = true;
-    out.code_block_group_tx.set_release();
-  }
+  return src_rrm == nullptr or src_rrm->pdsch.nof_harqs != dest_rrm.pdsch.nof_harqs or
+         src_rrm->pdsch.harq_feedback_disabled != dest_rrm.pdsch.harq_feedback_disabled or
+         src_rrm->pdsch.max_nof_layers != dest_rrm.pdsch.max_nof_layers;
+}
 
-  if (dest.x_ov_head != x_overhead::not_set) {
+static void calculate_pdsch_serving_cell_cfg_diff(asn1::rrc_nr::pdsch_serving_cell_cfg_s& out,
+                                                  const ue_pdsch_rrm_config&              src,
+                                                  const ue_pdsch_rrm_config&              dest,
+                                                  x_overhead                              x_ov_head)
+{
+  if (x_ov_head != x_overhead::not_set) {
     out.xoverhead_present = true;
-    switch (dest.x_ov_head) {
+    switch (x_ov_head) {
       case x_overhead::xoh6:
         out.xoverhead = pdsch_serving_cell_cfg_s::xoverhead_opts::xoh6;
         break;
@@ -3126,95 +2775,93 @@ static void calculate_pdsch_serving_cell_cfg_diff(asn1::rrc_nr::pdsch_serving_ce
         out.xoverhead = pdsch_serving_cell_cfg_s::xoverhead_opts::xoh18;
         break;
       default:
-        ocudu_assertion_failure("Invalid xOverhead={}", fmt::underlying(dest.x_ov_head));
+        ocudu_assertion_failure("Invalid xOverhead={}", fmt::underlying(x_ov_head));
     }
   }
 
-  if (dest.nof_harq_proc != pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n8) {
+  if (dest.nof_harqs != 8) {
     out.nrof_harq_processes_for_pdsch_present = true;
-    switch (dest.nof_harq_proc) {
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n2:
+    switch (dest.nof_harqs) {
+      case 2:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n2;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n4:
+      case 4:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n4;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n6:
+      case 6:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n6;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n10:
+      case 10:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n10;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n12:
+      case 12:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n12;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n16:
+      case 16:
         out.nrof_harq_processes_for_pdsch = pdsch_serving_cell_cfg_s::nrof_harq_processes_for_pdsch_opts::n16;
         break;
-      case pdsch_serving_cell_config::nof_harq_proc_for_pdsch::n32:
+      case 32:
         out.nrof_harq_processes_for_pdsch_present       = false;
-        out.ext                                         = true;
         out.nrof_harq_processes_for_pdsch_v1700_present = true;
         break;
       default:
-        ocudu_assertion_failure("Invalid max. nof.HARQ process for PDSCH={}", fmt::underlying(dest.nof_harq_proc));
+        ocudu_assertion_failure("Invalid max. nof.HARQ process for PDSCH={}", dest.nof_harqs);
     }
   }
 
-  if (dest.dl_harq_feedback_disabled.any()) {
-    if (src.dl_harq_feedback_disabled != dest.dl_harq_feedback_disabled) {
+  if (dest.harq_feedback_disabled.any()) {
+    if (src.harq_feedback_disabled != dest.harq_feedback_disabled) {
       out.dl_harq_feedback_disabled_r17.set_present();
       auto& dl_harq_feedback_disabled = out.dl_harq_feedback_disabled_r17->set_setup();
-      dl_harq_feedback_disabled.from_number(dest.dl_harq_feedback_disabled.to_uint64());
+      dl_harq_feedback_disabled.from_number(dest.harq_feedback_disabled.to_uint64());
     }
-  } else if (src.dl_harq_feedback_disabled.any()) {
+  } else if (src.harq_feedback_disabled.any()) {
     out.dl_harq_feedback_disabled_r17.set_present();
     out.dl_harq_feedback_disabled_r17->set_release();
   } else {
     out.dl_harq_feedback_disabled_r17.reset();
   }
-  out.ext = out.dl_harq_feedback_disabled_r17.is_present() or out.nrof_harq_processes_for_pdsch_v1700_present;
 
-  if (dest.pucch_cell.has_value()) {
-    out.pucch_cell_present = true;
-    out.pucch_cell         = dest.pucch_cell.value();
-  }
-
-  if (dest.max_mimo_layers > 0) {
+  if (dest.max_nof_layers.has_value()) {
     out.max_mimo_layers_present = true;
-    out.max_mimo_layers         = dest.max_mimo_layers;
-  }
-
-  if (dest.processing_type_2_enabled.has_value()) {
-    out.processing_type2_enabled_present = true;
-    out.processing_type2_enabled         = dest.processing_type_2_enabled.value();
+    out.max_mimo_layers         = *dest.max_nof_layers;
   }
 }
 
+/// \param[in] src_ue Configuration of the UE cell before the change. Null if the UE has no configuration in the cell.
 static bool calculate_serving_cell_config_diff(asn1::rrc_nr::serving_cell_cfg_s& out,
-                                               const serving_cell_config&        src,
-                                               const serving_cell_config&        dest)
+                                               const ue_cell_config*             src_ue,
+                                               const ue_cell_config&             dest_ue,
+                                               const cell_rrm_config&            cell_rrm)
 {
-  out.init_dl_bwp_present = calculate_bwp_dl_dedicated_diff(out.init_dl_bwp, src.init_dl_bwp, dest.init_dl_bwp);
+  const serving_cell_config  src  = src_ue != nullptr ? src_ue->serv_cell_cfg : serving_cell_config{};
+  const serving_cell_config& dest = dest_ue.serv_cell_cfg;
+
+  out.init_dl_bwp_present = calculate_bwp_dl_dedicated_diff(out.init_dl_bwp,
+                                                            src.init_dl_bwp,
+                                                            dest.init_dl_bwp,
+                                                            src_ue != nullptr ? &src_ue->rrm : nullptr,
+                                                            dest_ue.rrm,
+                                                            cell_rrm);
 
   // UplinkConfig.
   if (dest.ul_config.has_value()) {
-    out.ul_cfg_present = calculate_uplink_config_diff(
-        out.ul_cfg, src.ul_config.has_value() ? src.ul_config.value() : uplink_config{}, dest.ul_config.value());
+    out.ul_cfg_present =
+        calculate_uplink_config_diff(out.ul_cfg,
+                                     src.ul_config.has_value() ? src.ul_config.value() : uplink_config{},
+                                     dest.ul_config.value(),
+                                     cell_rrm,
+                                     src_ue != nullptr ? &src_ue->rrm : nullptr,
+                                     dest_ue.rrm);
   }
 
   // PDSCH-ServingCellConfig.
-  if ((dest.pdsch_serv_cell_cfg.has_value() && not src.pdsch_serv_cell_cfg.has_value()) ||
-      (dest.pdsch_serv_cell_cfg.has_value() && src.pdsch_serv_cell_cfg.has_value() &&
-       dest.pdsch_serv_cell_cfg != src.pdsch_serv_cell_cfg)) {
+  if (pdsch_serving_cell_cfg_changed(src_ue != nullptr ? &src_ue->rrm : nullptr, dest_ue.rrm)) {
     out.pdsch_serving_cell_cfg_present = true;
     calculate_pdsch_serving_cell_cfg_diff(out.pdsch_serving_cell_cfg.set_setup(),
-                                          src.pdsch_serv_cell_cfg.has_value() ? src.pdsch_serv_cell_cfg.value()
-                                                                              : pdsch_serving_cell_config{},
-                                          dest.pdsch_serv_cell_cfg.value());
-  } else if (src.pdsch_serv_cell_cfg.has_value() && not dest.pdsch_serv_cell_cfg.has_value()) {
-    out.pdsch_serving_cell_cfg_present = true;
-    out.pdsch_serving_cell_cfg.set_release();
+                                          src_ue != nullptr ? src_ue->rrm.pdsch : ue_pdsch_rrm_config{},
+                                          dest_ue.rrm.pdsch,
+                                          cell_rrm.pdsch.x_ov_head);
   }
 
   // CSI-MeasConfig.
@@ -3230,7 +2877,7 @@ static bool calculate_serving_cell_config_diff(asn1::rrc_nr::serving_cell_cfg_s&
   }
 
   // TAG-ID.
-  out.tag_id = dest.tag_id.value();
+  out.tag_id = DEFAULT_TAG_ID.value();
 
   return out.init_dl_bwp_present || out.ul_cfg_present || out.pdsch_serving_cell_cfg_present ||
          out.csi_meas_cfg_present;
@@ -3787,8 +3434,6 @@ static bool calculate_mac_cell_group_config_diff(asn1::rrc_nr::mac_cell_group_cf
     // Either tar-Config is unchanged, or it was never configured. Nothing to signal.
     out.tar_cfg_r17.reset();
   }
-  out.ext = out.ext or out.tar_cfg_r17.is_present() or out.sched_request_cfg_v1700.is_present();
-
   return out.drx_cfg_present || out.sched_request_cfg_present || out.bsr_cfg_present || out.tag_cfg_present ||
          out.phr_cfg_present || out.tar_cfg_r17.is_present() || out.sched_request_cfg_v1700.is_present();
 }
@@ -3822,7 +3467,8 @@ static static_vector<rlc_bearer_config, MAX_NOF_RB_LCIDS> fill_rlc_bearers(const
 
 void ocudu::odu::calculate_cell_group_config_diff(asn1::rrc_nr::cell_group_cfg_s& out,
                                                   const du_ue_resource_config&    src,
-                                                  const du_ue_resource_config&    dest)
+                                                  const du_ue_resource_config&    dest,
+                                                  const cell_rrm_config&          pcell_rrm)
 {
   static_vector<rlc_bearer_config, MAX_NOF_RB_LCIDS> src_bearers  = fill_rlc_bearers(src);
   static_vector<rlc_bearer_config, MAX_NOF_RB_LCIDS> dest_bearers = fill_rlc_bearers(dest);
@@ -3838,9 +3484,9 @@ void ocudu::odu::calculate_cell_group_config_diff(asn1::rrc_nr::cell_group_cfg_s
   if (dest.cell_group.cells.contains(SERVING_PCELL_IDX)) {
     out.sp_cell_cfg.sp_cell_cfg_ded_present = calculate_serving_cell_config_diff(
         out.sp_cell_cfg.sp_cell_cfg_ded,
-        src.cell_group.cells.contains(SERVING_PCELL_IDX) ? src.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg
-                                                         : serving_cell_config{},
-        dest.cell_group.cells.at(SERVING_PCELL_IDX).serv_cell_cfg);
+        src.cell_group.cells.contains(SERVING_PCELL_IDX) ? &src.cell_group.cells.at(SERVING_PCELL_IDX) : nullptr,
+        dest.cell_group.cells.at(SERVING_PCELL_IDX),
+        pcell_rrm);
 
     out.sp_cell_cfg_present = out.sp_cell_cfg.sp_cell_cfg_ded_present;
   }
@@ -3899,11 +3545,10 @@ static ssb_mtc_s make_ssb_mtc(const du_cell_config& du_cell_cfg)
   return ret;
 }
 
-bool ocudu::odu::calculate_reconfig_with_sync_diff(asn1::rrc_nr::recfg_with_sync_s&    out,
-                                                   const du_cell_config&               du_cell_cfg,
-                                                   const du_ue_resource_config&        dest,
-                                                   const asn1::rrc_nr::ho_prep_info_s& ho_prep_info,
-                                                   rnti_t                              rnti)
+void ocudu::odu::calculate_reconfig_with_sync_diff(asn1::rrc_nr::recfg_with_sync_s& out,
+                                                   const du_cell_config&            du_cell_cfg,
+                                                   const du_ue_resource_config&     dest,
+                                                   rnti_t                           rnti)
 {
   out.sp_cell_cfg_common_present = true;
 
@@ -3994,7 +3639,6 @@ bool ocudu::odu::calculate_reconfig_with_sync_diff(asn1::rrc_nr::recfg_with_sync
     // Use rachConfigCommon to get "occasions".
     rach_ded.cfra.occasions_present = false;
     // Note: All RA preambles not used for CBRA are used for CFRA.
-    rach_ded.cfra.ext                          = true;
     rach_ded.cfra.total_nof_ra_preambs_present = true;
     rach_ded.cfra.total_nof_ra_preambs = rach_common.total_nof_ra_preambles - rach_common.nof_cb_preambles_per_ssb;
     // Make CFRA-SSB-Resource.
@@ -4004,21 +3648,16 @@ bool ocudu::odu::calculate_reconfig_with_sync_diff(asn1::rrc_nr::recfg_with_sync
     ssbres.ra_preamb_idx = dest.cfra.value().preamble_id;
     cfra_ssb.ssb_res_list.push_back(ssbres);
   }
-
-  out.ext = true;
   out.smtc.set_present();
   *out.smtc = make_ssb_mtc(du_cell_cfg);
 
   if (du_cell_cfg.ran.ntn_params.has_value() && du_cell_cfg.ran.ntn_params->is_enabled()) {
-    const auto& ntn            = du_cell_cfg.ran.ntn_params.value();
-    out.sp_cell_cfg_common.ext = true;
+    const auto& ntn = du_cell_cfg.ran.ntn_params.value();
     out.sp_cell_cfg_common.ntn_cfg_r17.set_present();
     auto* ntn_cfg_r17 = out.sp_cell_cfg_common.ntn_cfg_r17.get();
     *ntn_cfg_r17      = make_asn1_rrc_cell_ntn_cfg(ntn.ntn_cfg);
   }
   // TODO
-
-  return true;
 }
 
 static gap_cfg_s make_gap_cfg(const meas_gap_config& cfg)
@@ -4026,7 +3665,15 @@ static gap_cfg_s make_gap_cfg(const meas_gap_config& cfg)
   gap_cfg_s gap;
 
   gap.gap_offset = cfg.offset;
-  gap.mgl.value  = (asn1::rrc_nr::gap_cfg_s::mgl_opts::options)cfg.mgl;
+  if (cfg.mgl == meas_gap_length::ms10 or cfg.mgl == meas_gap_length::ms20) {
+    // The UE ignores mgl when mgl-r16 is present, as per TS 38.331.
+    gap.mgl.value       = gap_cfg_s::mgl_opts::ms6;
+    gap.mgl_r16_present = true;
+    gap.mgl_r16.value =
+        cfg.mgl == meas_gap_length::ms10 ? gap_cfg_s::mgl_r16_opts::ms10 : gap_cfg_s::mgl_r16_opts::ms20;
+  } else {
+    gap.mgl.value = (asn1::rrc_nr::gap_cfg_s::mgl_opts::options)cfg.mgl;
+  }
   if (not asn1::number_to_enum(gap.mgrp, (uint8_t)cfg.mgrp)) {
     gap.mgrp.value = asn1::rrc_nr::gap_cfg_s::mgrp_opts::nulltype;
   }
@@ -4041,9 +3688,8 @@ void odu::calculate_meas_gap_config_diff(meas_gap_cfg_s&                       o
 {
   out = {};
   out.gap_ue.set_present();
-  out.ext =
-      calculate_setup_release(*out.gap_ue, src, dest, [](const meas_gap_config& cfg) { return make_gap_cfg(cfg); });
-  if (not out.ext) {
+  if (not calculate_setup_release(
+          *out.gap_ue, src, dest, [](const meas_gap_config& cfg) { return make_gap_cfg(cfg); })) {
     out.gap_ue.reset();
   }
 }

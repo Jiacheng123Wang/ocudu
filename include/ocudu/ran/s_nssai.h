@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,7 +25,7 @@ public:
   uint8_t value() const { return val; }
 
   bool operator==(const slice_service_type& rhs) const { return val == rhs.val; }
-  bool operator!=(const slice_service_type& rhs) const { return not(val != rhs.val); }
+  bool operator!=(const slice_service_type& rhs) const { return val != rhs.val; }
   bool operator<(const slice_service_type& rhs) const { return val < rhs.val; }
 
 private:
@@ -45,7 +46,7 @@ public:
   uint32_t value() const { return val; }
 
   bool operator==(const slice_differentiator& rhs) const { return val == rhs.val; }
-  bool operator!=(const slice_differentiator& rhs) const { return not(val != rhs.val); }
+  bool operator!=(const slice_differentiator& rhs) const { return val != rhs.val; }
   bool operator<(const slice_differentiator& rhs) const
   {
     if (val == default_val && rhs.val != default_val) {

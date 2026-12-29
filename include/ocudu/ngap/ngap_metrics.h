@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -117,7 +118,8 @@ struct pdu_session_metrics_t {
 struct ngap_metrics {
   std::map<s_nssai_t, pdu_session_metrics_t> pdu_session_metrics;
   /// Paging Measurement metrics, see TS 28.552 section 5.1.1.27.
-  unsigned nof_cn_initiated_paging_requests = 0;
+  unsigned nof_cn_initiated_paging_requests           = 0;
+  unsigned nof_discarded_cn_initiated_paging_requests = 0;
   /// UE-associated logical NG-connection metrics, see TS 28.552 section 5.1.1.16.
   /// Incremented after InitialUEMessage is successfully sent to AMF.
   unsigned nof_ue_associated_logical_ng_connection_establishment_attempts = 0;
@@ -175,8 +177,14 @@ inline std::string format_ngap_metrics(const std::vector<ngap_info>&      report
       fmt::format_to(std::back_inserter(buffer), " ]");
     }
     fmt::format_to(std::back_inserter(buffer),
-                   " nof_cn_initiated_paging_requests={}",
-                   ngap_info.metrics.nof_cn_initiated_paging_requests);
+                   " nof_cn_initiated_paging_requests={} nof_discarded_cn_initiated_paging_requests={}",
+                   ngap_info.metrics.nof_cn_initiated_paging_requests,
+                   ngap_info.metrics.nof_discarded_cn_initiated_paging_requests);
+    fmt::format_to(std::back_inserter(buffer),
+                   " nof_ue_associated_logical_ng_connection_establishment_attempts={} "
+                   "nof_ue_associated_logical_ng_connection_establishment_successes={}",
+                   ngap_info.metrics.nof_ue_associated_logical_ng_connection_establishment_attempts,
+                   ngap_info.metrics.nof_ue_associated_logical_ng_connection_establishment_successes);
 
     fmt::format_to(std::back_inserter(buffer), " ],");
   }
@@ -185,6 +193,18 @@ inline std::string format_ngap_metrics(const std::vector<ngap_info>&      report
                  " nof_handover_preparations_requested={} nof_successful_handover_preparations={}",
                  mobility_metrics.nof_handover_preparations_requested,
                  mobility_metrics.nof_successful_handover_preparations);
+  fmt::format_to(std::back_inserter(buffer),
+                 " nof_inter_gnb_handover_resource_allocations_requested={} "
+                 "nof_successful_inter_gnb_handover_resource_allocations={}",
+                 mobility_metrics.nof_inter_gnb_handover_resource_allocations_requested,
+                 mobility_metrics.nof_successful_inter_gnb_handover_resource_allocations);
+  fmt::format_to(std::back_inserter(buffer),
+                 " nof_inter_gnb_handover_executions_requested={} nof_successful_inter_gnb_handover_executions={}",
+                 mobility_metrics.nof_inter_gnb_handover_executions_requested,
+                 mobility_metrics.nof_successful_inter_gnb_handover_executions);
+  fmt::format_to(std::back_inserter(buffer),
+                 " nof_ues_configured_with_inter_gnb_cho={}",
+                 mobility_metrics.nof_ues_configured_with_inter_gnb_cho);
 
   return to_c_str(buffer);
 }

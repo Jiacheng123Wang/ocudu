@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,6 +19,7 @@
 #include "ocudu/mac/mac_cell_timing_context.h"
 #include "ocudu/ran/prach/ra_helper.h"
 #include "ocudu/scheduler/config/scheduler_expert_config_factory.h"
+#include "ocudu/support/async/sync_wait.h"
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/io/io_broker_factory.h"
 
@@ -49,6 +51,9 @@ du_high_configuration odu::create_du_high_configuration(const du_high_env_sim_pa
   cfg.ran.cells.reserve(params.nof_cells);
   auto builder_params =
       params.builder_params.has_value() ? params.builder_params.value() : cell_config_builder_params{};
+  if (params.pucch_cfg.has_value()) {
+    builder_params.pucch_resources = params.pucch_cfg;
+  }
   for (unsigned i = 0; i < params.nof_cells; ++i) {
     builder_params.pci = (pci_t)i;
     auto du_cell_cfg   = config_helpers::make_default_du_cell_config(builder_params);
@@ -59,9 +64,6 @@ du_high_configuration odu::create_du_high_configuration(const du_high_env_sim_pa
     du_cell_cfg.ran.init_bwp.pdsch.mcs_table = pdsch_mcs_table::qam256;
     cfg.ran.cells.push_back(du_cell_cfg);
     cfg.ran.cells.back().nr_cgi.nci = nr_cell_identity::create(i).value();
-    if (params.pucch_cfg.has_value()) {
-      cfg.ran.cells.back().ran.init_bwp.pucch.resources = params.pucch_cfg.value();
-    }
     cfg.ran.mac_cfg.configs.push_back({10000, 10000, 10000});
     if (params.srs_period.has_value()) {
       auto& cell_ran_cfg                                   = cfg.ran.cells.back().ran;
@@ -80,6 +82,8 @@ du_high_configuration odu::create_du_high_configuration(const du_high_env_sim_pa
   }
 
   cfg.f1ap.retry_tnl_connection = params.retry_f1c_connection;
+  // Before cell activation, timers tick with the wall clock, which can catch up in bursts on slow runs (e.g. valgrind).
+  cfg.f1ap.f1_setup_response_timeout = std::chrono::seconds{60};
 
   cfg.metrics.enable_f1ap    = true;
   cfg.metrics.enable_mac     = true;
@@ -103,6 +107,7 @@ du_high_env_simulator::du_high_env_simulator(const du_high_configuration& du_hi_
   cu_notifier(workers.test_worker, active_cells_on_start),
   du_metrics(workers.test_worker),
   du_high_cfg(du_hi_cfg_),
+  phy_cell_op_ctrls(du_high_cfg.ran.cells.size()),
   du_hi_dependencies([this]() {
     init_loggers();
     du_high_dependencies dependencies;
@@ -115,6 +120,9 @@ du_high_env_simulator::du_high_env_simulator(const du_high_configuration& du_hi_
     dependencies.timer_ctrl         = timer_ctrl.get();
     dependencies.mac_p              = &mac_pcap;
     dependencies.rlc_p              = &rlc_pcap;
+    for (auto& ctrl : phy_cell_op_ctrls) {
+      dependencies.phy_cell_op_controllers.push_back(&ctrl);
+    }
     return dependencies;
   }()),
   du_hi(make_du_high(du_high_cfg, du_hi_dependencies)),
@@ -129,7 +137,7 @@ du_high_env_simulator::du_high_env_simulator(const du_high_configuration& du_hi_
 {
   if (auto_start) {
     // Start DU and try to connect to CU.
-    du_hi->start();
+    start_du();
 
     // Ensure the result is saved in the notifier.
     run_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); });
@@ -138,12 +146,22 @@ du_high_env_simulator::du_high_env_simulator(const du_high_configuration& du_hi_
 
 du_high_env_simulator::~du_high_env_simulator()
 {
-  du_hi->stop();
+  stop_du();
 
   timer_ctrl.reset();
 
   // Stop workers before starting to take down other components.
   workers.stop();
+}
+
+void du_high_env_simulator::start_du()
+{
+  sync_wait([this](task_executor& exec) { return du_hi->start(exec); });
+}
+
+void du_high_env_simulator::stop_du()
+{
+  sync_wait([this](task_executor& exec) { return du_hi->stop(exec); });
 }
 
 bool du_high_env_simulator::run_until(unique_function<bool()> condition, std::optional<unsigned> max_slot_count)
@@ -182,6 +200,8 @@ bool du_high_env_simulator::add_ue(rnti_t rnti, du_cell_index_t cell_index)
   // Send UL-CCCH message.
   du_hi->get_pdu_handler().handle_rx_data_indication(
       test_helpers::create_ccch_message(next_slot.without_hyper_sfn(), rnti, cell_index));
+  // Hold slots until Msg3 is decoded, so a stalled worker cannot expire ra-ContentionResolutionTimer.
+  workers.flush_pending_msg3_pdus();
 
   // Wait for Init UL RRC Message to come out of the F1AP and ConRes CE to be scheduled.
   // Note: These events are concurrent.
@@ -201,10 +221,9 @@ bool du_high_env_simulator::add_ue(rnti_t rnti, du_cell_index_t cell_index)
     }
     phy_cell_test_dummy& phy_cell = phy.cells[cell_index];
     if (phy_cell.last_dl_res.has_value()) {
-      const auto& dl_res = *phy_cell.last_dl_res.value().dl_res;
-      if (find_ue_pdsch(rnti, dl_res.ue_grants) != nullptr) {
-        report_fatal_error_if_not(find_ue_pdsch_with_lcid(rnti, lcid_dl_sch_t::UE_CON_RES_ID, dl_res.ue_grants) !=
-                                      nullptr,
+      const auto ue_grants = phy_cell.last_dl_res->dl_res.ue_grants();
+      if (find_ue_pdsch(rnti, ue_grants) != nullptr) {
+        report_fatal_error_if_not(find_ue_pdsch_with_lcid(rnti, lcid_dl_sch_t::UE_CON_RES_ID, ue_grants) != nullptr,
                                   "UE ConRes not scheduled");
         conres_sent = true;
       }
@@ -310,9 +329,8 @@ bool du_high_env_simulator::await_dl_msg_sched(const ue_sim_context&   u,
 
   bool ret = run_until(
       [&]() {
-        if (phy_cell.last_dl_res.has_value() and phy_cell.last_dl_res.value().dl_res != nullptr) {
-          const auto& dl_res = *phy_cell.last_dl_res.value().dl_res;
-          return find_ue_pdsch_with_lcid(u.rnti, lcid, dl_res.ue_grants) != nullptr;
+        if (phy_cell.last_dl_res.has_value()) {
+          return find_ue_pdsch_with_lcid(u.rnti, lcid, phy_cell.last_dl_res->dl_res.ue_grants()) != nullptr;
         }
         return false;
       },
@@ -396,10 +414,14 @@ bool du_high_env_simulator::run_ue_context_setup(rnti_t rnti)
        ++i) {
     run_slot();
 
+    const du_cell_index_t cell_idx = it->second.pcell_index;
+    if (not phy.cells[cell_idx].last_dl_res.has_value()) {
+      continue;
+    }
+
     // Sum all the bytes scheduled for SRB1.
-    du_cell_index_t     cell_idx = it->second.pcell_index;
     const dl_msg_alloc* pdsch =
-        find_ue_pdsch_with_lcid(rnti, LCID_SRB1, phy.cells[cell_idx].last_dl_res.value().dl_res->ue_grants);
+        find_ue_pdsch_with_lcid(rnti, LCID_SRB1, phy.cells[cell_idx].last_dl_res->dl_res.ue_grants());
     if (pdsch != nullptr) {
       for (const dl_msg_lc_info& lc_grant : pdsch->tb_list[0].lc_chs_to_sched) {
         if (lc_grant.lcid == LCID_SRB1) {
@@ -440,6 +462,39 @@ bool du_high_env_simulator::run_ue_context_setup(rnti_t rnti)
   }
 
   return true;
+}
+
+bool du_high_env_simulator::run_ue_context_modification(rnti_t rnti, const byte_buffer& ue_capabilities)
+{
+  auto it = ues.find(rnti);
+  if (it == ues.end()) {
+    return false;
+  }
+  auto& u = it->second;
+
+  // DU receives UE Context Modification Request carrying the UE capabilities.
+  cu_notifier.f1ap_ul_msgs.clear();
+  f1ap_message msg = test_helpers::generate_ue_context_modification_request(*u.du_ue_id, *u.cu_ue_id);
+  asn1::f1ap::ue_context_mod_request_s& cmd        = msg.pdu.init_msg().value.ue_context_mod_request();
+  cmd->cu_to_du_rrc_info_present                   = true;
+  cmd->cu_to_du_rrc_info.ue_cap_rat_container_list = ue_capabilities.copy();
+  this->du_hi->get_f1ap_pdu_handler().handle_message(msg);
+
+  // Wait until the DU sends the UE Context Modification Response.
+  if (not run_until([this]() { return not cu_notifier.f1ap_ul_msgs.empty(); })) {
+    test_logger.error("rnti={}: No UE Context Modification Response was sent back to the CU-CP", rnti);
+    return false;
+  }
+  if (not test_helpers::is_valid_ue_context_modification_response(cu_notifier.f1ap_ul_msgs.rbegin()->second, msg)) {
+    test_logger.error("rnti={}: UE Context Modification Response sent back to the CU-CP is not valid", rnti);
+    return false;
+  }
+
+  // CU-CP sends the RRC Reconfiguration. The DU takes its RLC delivery and the UL RRC message that follows as the
+  // confirmation that the UE applied the new configuration, which takes the UE out of the fallback mode.
+  cu_notifier.f1ap_ul_msgs.clear();
+  msg = generate_dl_rrc_message_transfer(*u.du_ue_id, *u.cu_ue_id, srb_id_t::srb1, make_dummy_payload());
+  return send_dl_rrc_msg_and_await_ul_rrc_msg(u, msg);
 }
 
 bool du_high_env_simulator::run_ue_context_release(rnti_t rnti, srb_id_t srb_id)
@@ -536,40 +591,50 @@ void du_high_env_simulator::handle_slot_results(du_cell_index_t cell_index)
   auto& phy_cell = phy.cells[cell_index];
 
   // Auto-generate UCI indications.
-  if (phy_cell.last_ul_res.has_value() and phy_cell.last_ul_res->ul_res != nullptr) {
-    const ul_sched_result& ul_res = *phy_cell.last_ul_res->ul_res;
-    slot_point             sl_rx  = phy_cell.last_ul_res->slot;
+  if (phy_cell.last_ul_res.has_value()) {
+    const auto       ul_res = phy_cell.last_ul_res->ul_res;
+    const slot_point sl_rx  = phy_cell.last_ul_res->slot;
 
-    if (not ul_res.pucchs.empty()) {
-      mac_uci_indication_message uci_ind = test_helpers::create_uci_indication(sl_rx, ul_res.pucchs.unsorted(), false);
+    if (not ul_res.pucchs().empty()) {
+      mac_uci_indication_message uci_ind =
+          test_helpers::create_uci_indication(sl_rx, ul_res.pucchs().unsorted(), false);
       this->du_hi->get_control_info_handler(cell_index).handle_uci(uci_ind);
     }
 
-    if (not ul_res.puschs.empty()) {
-      mac_crc_indication_message crc_ind = test_helpers::create_crc_indication(sl_rx, ul_res.puschs);
+    const auto pusch_list = ul_res.puschs();
+    if (not pusch_list.empty()) {
+      // The PUSCH grants are not contiguous in memory, so they are gathered before the indications are built.
+      const static_vector<ul_sched_info, MAX_PUSCH_PDUS_PER_SLOT> puschs(pusch_list.begin(), pusch_list.end());
+
+      mac_crc_indication_message crc_ind = test_helpers::create_crc_indication(sl_rx, puschs);
+      if (not crc_modifier.is_empty()) {
+        for (mac_crc_pdu& crc : crc_ind.crcs) {
+          crc_modifier(crc);
+        }
+      }
       this->du_hi->get_control_info_handler(cell_index).handle_crc(crc_ind);
 
-      std::optional<mac_uci_indication_message> uci_ind = test_helpers::create_uci_indication(sl_rx, ul_res.puschs);
+      std::optional<mac_uci_indication_message> uci_ind = create_pusch_uci_indication(sl_rx, puschs);
       if (uci_ind.has_value()) {
         this->du_hi->get_control_info_handler(cell_index).handle_uci(uci_ind.value());
       }
     }
 
-    if (not ul_res.srss.empty()) {
-      mac_srs_indication_message srs_ind = test_helpers::create_srs_indication(sl_rx, ul_res.srss);
+    if (not ul_res.srss().empty()) {
+      mac_srs_indication_message srs_ind = test_helpers::create_srs_indication(sl_rx, ul_res.srss(), srs_pos_aoa);
       this->du_hi->get_control_info_handler(cell_index).handle_srs(srs_ind);
     }
   }
 
   // Forward PDU data to the simulated UEs.
-  if (phy_cell.last_dl_res.has_value() and phy_cell.last_dl_res->dl_res != nullptr) {
-    const dl_sched_result& dl_res = *phy_cell.last_dl_res->dl_res;
+  if (phy_cell.last_dl_res.has_value()) {
+    const auto ue_grants = phy_cell.last_dl_res->dl_res.ue_grants();
 
     if (phy_cell.last_dl_data.has_value()) {
       const auto& ue_pdus = phy_cell.last_dl_data->ue_pdus;
       for (unsigned pdu_idx = 0, sz = ue_pdus.size(); pdu_idx < sz; ++pdu_idx) {
         const mac_dl_data_result::dl_pdu& pdu   = ue_pdus[pdu_idx];
-        const auto&                       grant = dl_res.ue_grants[pdu_idx];
+        const auto&                       grant = ue_grants[pdu_idx];
         auto                              ue_it = ues.find(grant.pdsch_cfg.rnti);
         if (ue_it == ues.end()) {
           test_logger.warning("rnti={}: Received DL PDUs for unknown UE", grant.pdsch_cfg.rnti);
@@ -580,6 +645,12 @@ void du_high_env_simulator::handle_slot_results(du_cell_index_t cell_index)
       }
     }
   }
+}
+
+std::optional<mac_uci_indication_message>
+du_high_env_simulator::create_pusch_uci_indication(slot_point sl_rx, span<const ul_sched_info> puschs)
+{
+  return test_helpers::create_uci_indication(sl_rx, puschs);
 }
 
 void du_high_env_simulator::schedule_task(async_task<void> task)
@@ -659,6 +730,8 @@ du_high_env_simulator::launch_ue_creation_task(rnti_t rnti, du_cell_index_t cell
     // Forward UL-CCCH message.
     du_hi->get_pdu_handler().handle_rx_data_indication(
         test_helpers::create_ccch_message(next_slot.without_hyper_sfn(), rnti, cell_index));
+    // Hold slots until Msg3 is decoded, so a stalled worker cannot expire ra-ContentionResolutionTimer.
+    workers.flush_pending_msg3_pdus();
 
     for (count = 0; (not conres_sent or not init_ul_rrc_msg) and count < ue_creation_timeout; ++count) {
       // On every run_slot.
@@ -673,10 +746,9 @@ du_high_env_simulator::launch_ue_creation_task(rnti_t rnti, du_cell_index_t cell
       if (not conres_sent) {
         phy_cell_test_dummy& phy_cell = phy.cells[cell_index];
         if (phy_cell.last_dl_res.has_value()) {
-          const auto& dl_res = *phy_cell.last_dl_res.value().dl_res;
-          if (find_ue_pdsch(rnti, dl_res.ue_grants) != nullptr) {
-            report_fatal_error_if_not(find_ue_pdsch_with_lcid(rnti, lcid_dl_sch_t::UE_CON_RES_ID, dl_res.ue_grants) !=
-                                          nullptr,
+          const auto ue_grants = phy_cell.last_dl_res->dl_res.ue_grants();
+          if (find_ue_pdsch(rnti, ue_grants) != nullptr) {
+            report_fatal_error_if_not(find_ue_pdsch_with_lcid(rnti, lcid_dl_sch_t::UE_CON_RES_ID, ue_grants) != nullptr,
                                       "rnti={}: UE ConRes not scheduled",
                                       rnti);
             conres_sent = true;
@@ -824,9 +896,8 @@ async_task<bool> du_high_env_simulator::launch_await_dl_msg_sched_task(const ue_
 
         for (count = 0U; count < max_count; ++count) {
           // Check LCID was scheduled for the given UE.
-          if (phy_cell->last_dl_res.has_value() and phy_cell->last_dl_res->dl_res != nullptr) {
-            const auto& dl_res = *phy_cell->last_dl_res.value().dl_res;
-            if (find_ue_pdsch_with_lcid(u.rnti, lcid, dl_res.ue_grants) != nullptr) {
+          if (phy_cell->last_dl_res.has_value()) {
+            if (find_ue_pdsch_with_lcid(u.rnti, lcid, phy_cell->last_dl_res->dl_res.ue_grants()) != nullptr) {
               CORO_EARLY_RETURN(true);
             }
           }
@@ -949,9 +1020,8 @@ async_task<void> du_high_env_simulator::launch_rach_attempts_task(unsigned      
       const phy_cell_test_dummy& phy_cell = phy.cells[cell_index];
 
       // Detect one contention-based preamble in the PRACH occasions of this slot.
-      if (result.nof_attempts != nof_attempts and phy_cell.last_ul_res.has_value() and
-          phy_cell.last_ul_res->ul_res != nullptr) {
-        for (const prach_occasion_info& occasion : phy_cell.last_ul_res->ul_res->prachs) {
+      if (result.nof_attempts != nof_attempts and phy_cell.last_ul_res.has_value()) {
+        for (const prach_occasion_info& occasion : phy_cell.last_ul_res->ul_res.prachs()) {
           rach_attempt_context& attempt = attempts.emplace_back();
           attempt.ind     = test_helpers::create_rach_indication(phy_cell.last_ul_res->slot, occasion, msg1_scs);
           const auto& occ = attempt.ind.occasions.front();
@@ -974,8 +1044,8 @@ async_task<void> du_high_env_simulator::launch_rach_attempts_task(unsigned      
       }
 
       // Resolve the attempts whose RAR the scheduler has sent.
-      if (phy_cell.last_dl_res.has_value() and phy_cell.last_dl_res->dl_res != nullptr) {
-        for (const rar_information& rar : phy_cell.last_dl_res->dl_res->rar_grants) {
+      if (phy_cell.last_dl_res.has_value()) {
+        for (const rar_information& rar : phy_cell.last_dl_res->dl_res.rar_grants()) {
           auto it = std::find_if(attempts.begin(), attempts.end(), [&rar](const rach_attempt_context& attempt) {
             return attempt.sent and attempt.ra_rnti == rar.pdsch_cfg.rnti;
           });

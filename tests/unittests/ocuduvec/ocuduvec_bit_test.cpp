@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/ocuduvec/bit.h"
@@ -52,7 +53,7 @@ TEST_P(OcuduvecBitFixture, OcuduvecBitTestUnpack)
     GTEST_SKIP();
   }
 
-  std::uniform_int_distribution<unsigned> dist(0, (1U << size) - 1U);
+  std::uniform_int_distribution<unsigned> dist(0, static_cast<unsigned>((uint64_t(1) << size) - 1ULL));
 
   // Create random value to unpack
   unsigned value = dist(rgen);

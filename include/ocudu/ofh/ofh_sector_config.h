@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
@@ -16,6 +17,7 @@
 #include "ocudu/ofh/transmitter/ofh_transmitter_configuration.h"
 #include "ocudu/ran/bs_channel_bandwidth.h"
 #include "ocudu/ran/cyclic_prefix.h"
+#include <optional>
 #include <string>
 
 namespace ocudu {
@@ -52,6 +54,8 @@ struct sector_configuration {
   tx_window_timing_parameters tx_window_timing_params;
   /// Reception window timing parameters.
   rx_window_timing_parameters rx_window_timing_params;
+  /// PRACH reception window timing parameters.
+  rx_window_timing_parameters prach_rx_window_timing_params;
 
   /// Cyclic prefix.
   cyclic_prefix cp;
@@ -73,6 +77,9 @@ struct sector_configuration {
 
   /// Enables the Control-Plane PRACH message signalling.
   bool is_prach_control_plane_enabled = false;
+  /// Requests every PRACH time-domain occasion of a slot, one Control-Plane message per occasion and PRACH eAxC.
+  /// Requires the PRACH Control-Plane, otherwise only the first occasion is processed.
+  bool is_prach_multiple_td_occasions_enabled = false;
   /// Ignore the start symbol value received in the PRACH U-Plane packets.
   bool ignore_prach_start_symbol = false;
   /// If set to true, the payload size encoded in a eCPRI header is ignored.
@@ -97,16 +104,16 @@ struct sector_configuration {
   bool is_uplink_static_compr_hdr_enabled = true;
   /// IQ data scaling to be applied prior to Downlink data compression.
   float iq_scaling;
+  /// O-RAN FS_Offset of the downlink IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  std::optional<unsigned> dl_fs_offset;
+  /// O-RAN FS_Offset of the uplink and PRACH IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  std::optional<unsigned> ul_fs_offset;
   /// C-Plane PRACH FFT size (to be used in Type 3 messages).
   ofh::cplane_fft_size c_plane_prach_fft_len = ofh::cplane_fft_size::fft_4096;
   /// \brief Number of slots the timing handler is notified in advance of the transmission time.
   ///
   /// Sets the maximum allowed processing delay in slots.
   unsigned max_processing_delay_slots;
-  /// Downlink processing time in microseconds.
-  std::chrono::microseconds dl_processing_time;
-  /// Uplink request processing time in microseconds.
-  std::chrono::microseconds ul_processing_time;
   /// Number of reception antennas.
   unsigned nof_antennas_ul;
 

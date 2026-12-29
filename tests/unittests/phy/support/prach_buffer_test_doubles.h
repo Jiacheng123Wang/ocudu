@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -231,6 +232,14 @@ public:
                  get_max_nof_symbols());
     return data.get_view({i_symbol, i_fd_occasion, i_td_occasion, i_port});
   }
+
+  unsigned
+  get_symbol_offset(unsigned i_port, unsigned i_td_occasion, unsigned i_fd_occasion, unsigned i_symbol) const override
+  {
+    return data.get_view_offset<1>({i_symbol, i_fd_occasion, i_td_occasion, i_port});
+  }
+
+  span<const cbf16_t> get_buffer() const override { return data.get_data(); }
 
 private:
   /// Data storage.

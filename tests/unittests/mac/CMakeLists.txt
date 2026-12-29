@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,6 +15,7 @@ add_executable(mac_test
         mac_ul_pdu_test.cpp
         mac_ul_processor_test.cpp
         mac_rlf_detector_test.cpp
+        cg_dtx_detector_test.cpp
         uci_cell_decoder_test.cpp
         mac_cell_processor_test.cpp
         mac_cell_pcap_writer_test.cpp
@@ -22,6 +24,7 @@ add_executable(mac_test
         mac_rar_pdu_assembler_test.cpp
         sib_pdu_assembler_test.cpp
         si_message_controller_test.cpp
+        si_message_extension_handler_test.cpp
         ssb_assembler_test.cpp
         rnti_manager_test.cpp
         mac_rach_handler_test.cpp

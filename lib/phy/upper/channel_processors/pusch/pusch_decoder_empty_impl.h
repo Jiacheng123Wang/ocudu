@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -68,15 +69,8 @@ private:
     unique_rx_buffer rm_buffer;
     /// Current notifier.
     pusch_decoder_notifier* notifier = nullptr;
-    /// Set to true if the current transmission is the first transmission and requires to reset the rate matching
-    /// buffer.
-    bool is_new_data = false;
     /// Counts the number of soft bits in the buffer.
     unsigned softbits_count = 0;
-    /// Number of codeblocks of the current transmission.
-    unsigned nof_codeblocks = 0;
-    /// Full code block size, it is used for setting the rate matching buffer to zero.
-    units::bits codeblock_size = units::bits(0);
   };
 
   /// Buffer instance.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -11,6 +12,7 @@
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/scheduler/result/sched_result.h"
 #include "ocudu/scheduler/scheduler_rach_handler.h"
+#include <cmath>
 
 using namespace ocudu;
 
@@ -53,6 +55,8 @@ cell_metrics_handler::cell_metrics_handler(
   // cell, so the range of indexes is reserved separately.
   ues.reserve(cell_cfg.max_nof_ue_contexts, MAX_NOF_DU_UES);
   rnti_to_ue_index_lookup.reserve(cell_cfg.max_nof_ue_contexts);
+  slices.reserve(MAX_NOF_RAN_SLICE_IDS, MAX_NOF_RAN_SLICE_IDS);
+  removed_slices.reserve(MAX_NOF_RAN_SLICE_IDS);
   const unsigned pre_reserved_event_capacity =
       std::min(3U * cell_cfg.max_nof_ue_contexts, metrics_cfg->max_ue_events_per_report);
   pending_events.reserve(pre_reserved_event_capacity);
@@ -66,6 +70,41 @@ cell_metrics_handler::~cell_metrics_handler() {}
 bool cell_metrics_handler::enabled() const
 {
   return &notifier != &null_notifier;
+}
+
+void cell_metrics_handler::handle_slice_creation(ran_slice_id_t                          slice_id,
+                                                 const std::optional<rrm_policy_member>& member)
+{
+  if (not enabled()) {
+    return;
+  }
+
+  slice_metric_context ctx;
+  ctx.slice_id = slice_id;
+  ctx.member   = member;
+  slices.emplace(slice_id, ctx);
+}
+
+void cell_metrics_handler::handle_slice_removal(ran_slice_id_t slice_id)
+{
+  if (not enabled() or not slices.contains(slice_id)) {
+    return;
+  }
+
+  // The capacity of the list is reserved, so slices removed beyond it in a report period are not reported.
+  const slice_metric_context& s = slices[slice_id];
+  if (removed_slices.size() < removed_slices.capacity()) {
+    removed_slices.push_back({slice_id.value(), s.member, s.tot_pdsch_prbs_used, s.tot_pusch_prbs_used});
+  }
+  slices.erase(slice_id);
+}
+
+cell_metrics_handler::slice_metric_context* cell_metrics_handler::find_slice(std::optional<uint8_t> ran_slice_id)
+{
+  if (not ran_slice_id.has_value() or not slices.contains(ran_slice_id_t{*ran_slice_id})) {
+    return nullptr;
+  }
+  return &slices[ran_slice_id_t{*ran_slice_id}];
 }
 
 void cell_metrics_handler::handle_ue_creation(du_ue_index_t ue_index, rnti_t rnti, pci_t pcell_pci)
@@ -154,6 +193,14 @@ void cell_metrics_handler::handle_msg3_crc_indication(const ul_crc_pdu_indicatio
   } else {
     data.nof_msg3_nok++;
   }
+}
+
+void cell_metrics_handler::handle_msg3_dtx()
+{
+  if (not enabled()) {
+    return;
+  }
+  data.nof_msg3_dtx++;
 }
 
 void cell_metrics_handler::handle_conres_timer_expired()
@@ -360,10 +407,11 @@ void cell_metrics_handler::handle_ul_phr_indication(const ul_phr_indication_mess
 
     // Store last PHR.
     if (not phr_ind.phr.get_phr().empty()) {
-      // Log the floor of the average of the PH interval.
-      interval<int> rg = phr_ind.phr.get_phr().front().ph;
-      u.last_phr       = (rg.start() + rg.stop()) / 2;
-      auto diff        = last_slot_tx.without_hyper_sfn() - phr_ind.slot_rx;
+      // Log the floor of the average of the PH interval. Integer division would round the negative averages up
+      // instead, so that [-1, 0) dB would read 0 like [0, 1) dB.
+      const interval<int> rg = phr_ind.phr.get_phr().front().ph;
+      u.last_phr             = static_cast<int>(std::floor(0.5F * static_cast<float>(rg.start() + rg.stop())));
+      auto diff              = last_slot_tx.without_hyper_sfn() - phr_ind.slot_rx;
       u.data.sum_ul_ce_delay_slots += diff;
       u.data.max_ul_ce_delay_slots = std::max(static_cast<unsigned>(diff), u.data.max_ul_ce_delay_slots);
       ++u.data.nof_ul_ces;
@@ -423,7 +471,8 @@ void cell_metrics_handler::report_metrics()
 {
   auto next_report = notifier.get_builder();
 
-  const std::chrono::milliseconds report_period{data.nof_slots / last_slot_tx.nof_slots_per_subframe()};
+  // In microseconds, since a report may span less than a subframe, e.g. one slot when reports are late.
+  const std::chrono::microseconds report_period{data.nof_slots * 1000U / last_slot_tx.nof_slots_per_subframe()};
   for (ue_metric_context& ue : ues) {
     // Compute statistics of the UE metrics and push the result to the report. This includes the final report of UEs
     // that were removed during this report period.
@@ -439,7 +488,15 @@ void cell_metrics_handler::report_metrics()
     }
   }
   next_report->events.swap(pending_events);
+  for (slice_metric_context& s : slices) {
+    next_report->slice_metrics.push_back({s.slice_id.value(), s.member, s.tot_pdsch_prbs_used, s.tot_pusch_prbs_used});
+    s.tot_pdsch_prbs_used = 0;
+    s.tot_pusch_prbs_used = 0;
+  }
+  next_report->slice_metrics.insert(next_report->slice_metrics.end(), removed_slices.begin(), removed_slices.end());
+  removed_slices.clear();
 
+  next_report->nci = cell_cfg.nci;
   next_report->pci = cell_cfg.params.pci;
   // The window of slots for a report should be [start, stop) = [last_slot_tx + 1 - period, last_slot_tx + 1).
   // e.g. if the report period is 10, and we are at slot 0.9 (the last slot of the report), then the start slot is
@@ -467,6 +524,7 @@ void cell_metrics_handler::report_metrics()
   next_report->failed_fallback_uci_allocs         = data.failed_fallback_uci_allocs;
   next_report->nof_msg3_ok                        = data.nof_msg3_ok;
   next_report->nof_msg3_nok                       = data.nof_msg3_nok;
+  next_report->nof_msg3_dtx                       = data.nof_msg3_dtx;
   next_report->nof_conres_timer_expired           = data.nof_conres_timer_expired;
   next_report->nof_conres_ce_never_acked          = data.nof_conres_ce_never_acked;
   next_report->avg_prach_delay_slots              = data.total_prach_preambles > 0
@@ -513,7 +571,7 @@ void cell_metrics_handler::report_metrics()
 }
 
 void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
-                                              const sched_result&       slot_result,
+                                              sched_slot_result_reader  slot_result,
                                               std::chrono::microseconds slot_decision_latency)
 {
   if (OCUDU_UNLIKELY(not last_slot_tx.valid())) {
@@ -523,8 +581,11 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
   }
   last_slot_tx = sl_tx;
 
-  data.nof_ue_pdsch_grants += slot_result.dl.ue_grants.size();
-  for (const dl_msg_alloc& dl_grant : slot_result.dl.ue_grants) {
+  const auto dl_result = slot_result.dl();
+  const auto ul_result = slot_result.ul();
+
+  data.nof_ue_pdsch_grants += dl_result.ue_grants().size();
+  for (const dl_msg_alloc& dl_grant : dl_result.ue_grants()) {
     auto it = rnti_to_ue_index_lookup.find(dl_grant.pdsch_cfg.rnti);
     if (it == rnti_to_ue_index_lookup.end()) {
       // UE not found.
@@ -536,16 +597,11 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
       ++u.data.nof_dl_cws;
     }
 
-    unsigned grant_prbs;
-    if (dl_grant.pdsch_cfg.rbs.is_type0()) {
-      grant_prbs = convert_rbgs_to_prbs(dl_grant.pdsch_cfg.rbs.type0(),
-                                        {0, cell_cfg.nof_dl_prbs},
-                                        get_nominal_rbg_size(cell_cfg.nof_dl_prbs, true))
-                       .count();
-    } else {
-      grant_prbs = (dl_grant.pdsch_cfg.rbs.type1().length());
-    }
+    const unsigned grant_prbs = dl_grant.pdsch_cfg.rbs.nof_vrbs();
     u.data.tot_dl_prbs_used += grant_prbs;
+    if (slice_metric_context* s = find_slice(dl_grant.context.ran_slice_id); s != nullptr) {
+      s->tot_pdsch_prbs_used += grant_prbs;
+    }
     if (not dl_prbs_used_per_tdd_slot_idx.empty()) {
       dl_prbs_used_per_tdd_slot_idx[last_slot_tx.count() % dl_prbs_used_per_tdd_slot_idx.size()] += grant_prbs;
     }
@@ -558,23 +614,18 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
     u.data.last_pdsch_slot = last_slot_tx.without_hyper_sfn();
   }
 
-  data.nof_ue_pusch_grants += slot_result.ul.puschs.size();
-  for (const ul_sched_info& ul_grant : slot_result.ul.puschs) {
+  data.nof_ue_pusch_grants += ul_result.puschs().size();
+  for (const ul_sched_info& ul_grant : ul_result.puschs()) {
     auto it = rnti_to_ue_index_lookup.find(ul_grant.pusch_cfg.rnti);
     if (it == rnti_to_ue_index_lookup.end()) {
       // UE not found.
       continue;
     }
-    unsigned grant_prbs;
-    if (ul_grant.pusch_cfg.rbs.is_type0()) {
-      grant_prbs = convert_rbgs_to_prbs(ul_grant.pusch_cfg.rbs.type0(),
-                                        {0, cell_cfg.nof_dl_prbs},
-                                        get_nominal_rbg_size(cell_cfg.nof_dl_prbs, true))
-                       .count();
-    } else {
-      grant_prbs = (ul_grant.pusch_cfg.rbs.type1().length());
-    }
+    const unsigned grant_prbs = ul_grant.pusch_cfg.rbs.nof_vrbs();
     ues[it->second].data.tot_ul_prbs_used += grant_prbs;
+    if (slice_metric_context* s = find_slice(ul_grant.context.ran_slice_id); s != nullptr) {
+      s->tot_pusch_prbs_used += grant_prbs;
+    }
     if (not ul_prbs_used_per_tdd_slot_idx.empty()) {
       ul_prbs_used_per_tdd_slot_idx[last_slot_tx.count() % ul_prbs_used_per_tdd_slot_idx.size()] += grant_prbs;
     }
@@ -599,7 +650,7 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
 
   // PUCCH resource usage.
   prb_bitmap pucch_prbs(cell_cfg.nof_ul_prbs);
-  for (const auto& pucch : slot_result.ul.pucchs) {
+  for (const auto& pucch : ul_result.pucchs()) {
     // Mark the PRBs used by this PUCCH.
     const prb_interval prbs = pucch.grant_prbs();
     pucch_prbs.fill(prbs.start(), prbs.stop());
@@ -610,8 +661,8 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
   data.pucch_rbs_used += pucch_prbs.count();
 
   // Count DL and UL slots.
-  data.nof_dl_slots += slot_result.dl.nof_dl_symbols > 0;
-  data.nof_ul_slots += slot_result.ul.nof_ul_symbols > 0;
+  data.nof_dl_slots += dl_result.nof_dl_symbols() > 0;
+  data.nof_ul_slots += ul_result.nof_ul_symbols() > 0;
 
   // Process latency.
   data.decision_latency_sum += slot_decision_latency;
@@ -624,23 +675,24 @@ void cell_metrics_handler::handle_slot_result(slot_point_extended       sl_tx,
   ++data.decision_latency_hist[bin_idx];
 
   // Failed allocation attempts.
-  data.failed_dl_pdcch += slot_result.failed_attempts.dl_pdcch;
-  data.failed_ul_pdcch += slot_result.failed_attempts.ul_pdcch;
-  data.failed_common_dl_pdcch += slot_result.failed_attempts.common_dl_pdcch;
-  data.failed_common_ul_pdcch += slot_result.failed_attempts.common_ul_pdcch;
-  data.nof_failed_uci_allocs += slot_result.failed_attempts.uci;
-  data.failed_fallback_uci_allocs += slot_result.failed_attempts.fallback_uci_allocs;
+  const failed_alloc_attempts& attempts = slot_result.failed_attempts();
+  data.failed_dl_pdcch += attempts.dl_pdcch;
+  data.failed_ul_pdcch += attempts.ul_pdcch;
+  data.failed_common_dl_pdcch += attempts.common_dl_pdcch;
+  data.failed_common_ul_pdcch += attempts.common_ul_pdcch;
+  data.nof_failed_uci_allocs += attempts.uci;
+  data.failed_fallback_uci_allocs += attempts.fallback_uci_allocs;
 }
 
 void cell_metrics_handler::handle_skipped_slot(slot_point_extended sl_tx)
 {
   // A skipped slot scheduled nothing and took no time to decide.
   static const sched_result empty_result{};
-  push_result(sl_tx, empty_result, std::chrono::microseconds{0});
+  push_result(sl_tx, sched_slot_result_reader{empty_result}, std::chrono::microseconds{0});
 }
 
 void cell_metrics_handler::push_result(slot_point_extended       sl_tx,
-                                       const sched_result&       slot_result,
+                                       sched_slot_result_reader  slot_result,
                                        std::chrono::microseconds slot_decision_latency)
 {
   if (not enabled()) {
@@ -663,11 +715,16 @@ void cell_metrics_handler::handle_cell_deactivation()
 }
 
 scheduler_ue_metrics
-cell_metrics_handler::ue_metric_context::compute_report(std::chrono::milliseconds metric_report_period,
+cell_metrics_handler::ue_metric_context::compute_report(std::chrono::microseconds metric_report_period,
                                                         unsigned                  slots_per_sf)
 {
   auto convert_slots_to_ms = [slots_per_sf](unsigned slots) {
     return static_cast<float>(slots) / static_cast<float>(slots_per_sf);
+  };
+  // A report spans no slots when the cell is deactivated right after a periodic report.
+  auto convert_bytes_to_kbps = [metric_report_period](uint64_t nof_bytes) {
+    return metric_report_period.count() > 0 ? static_cast<double>(nof_bytes * 8U * 1000U) / metric_report_period.count()
+                                            : 0.0;
   };
   scheduler_ue_metrics ret{};
   ret.ue_index            = ue_index;
@@ -681,8 +738,8 @@ cell_metrics_handler::ue_metric_context::compute_report(std::chrono::millisecond
   ret.ul_mcs              = sch_mcs_index{mcs};
   ret.tot_pdsch_prbs_used = data.tot_dl_prbs_used;
   ret.tot_pusch_prbs_used = data.tot_ul_prbs_used;
-  ret.dl_brate_kbps       = static_cast<double>(data.sum_dl_tb_bytes * 8U) / metric_report_period.count();
-  ret.ul_brate_kbps       = static_cast<double>(data.sum_ul_tb_bytes * 8U) / metric_report_period.count();
+  ret.dl_brate_kbps       = convert_bytes_to_kbps(data.sum_dl_tb_bytes);
+  ret.ul_brate_kbps       = convert_bytes_to_kbps(data.sum_ul_tb_bytes);
   ret.dl_nof_ok           = data.count_uci_harq_acks;
   ret.dl_nof_nok          = data.count_uci_harqs - data.count_uci_harq_acks;
   ret.ul_nof_ok           = data.count_crc_acks;

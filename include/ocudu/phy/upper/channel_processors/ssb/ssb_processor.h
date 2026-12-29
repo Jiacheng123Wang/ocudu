@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -76,9 +77,9 @@ public:
 
   /// \brief Validates SSB processor configuration parameters.
   /// \param[in] pdu SS/PBCH Block PDU to be validated.
-  /// \param[in] cell_bandwith_prbs Carrier bandwidth in PRBs based on common subcarrier spacing.
+  /// \param[in] cell_bandwidth_prbs Carrier bandwidth in PRBs based on common subcarrier spacing.
   /// \return A success if the parameters contained in \c pdu are supported, an error message otherwise.
-  virtual error_type<std::string> is_valid(const ssb_processor::pdu_t& pdu, unsigned cell_bandwith_prbs) const = 0;
+  virtual error_type<std::string> is_valid(const ssb_processor::pdu_t& pdu, unsigned cell_bandwidth_prbs) const = 0;
 };
 
 } // namespace ocudu

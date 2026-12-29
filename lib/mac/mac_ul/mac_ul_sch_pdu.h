@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
-#include "lcid_ul_sch.h"
 #include "ul_bsr.h"
 #include "ul_phr.h"
 #include "ul_ta_report.h"
@@ -12,6 +12,7 @@
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/span.h"
 #include "ocudu/adt/static_vector.h"
+#include "ocudu/ran/logical_channel/lcid_ul_sch.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/support/macos_compat.h" // compat::le16toh / htole16 / le32toh / htole32
 #include "ocudu/support/ocudu_assert.h"
@@ -110,6 +111,12 @@ struct formatter<ocudu::mac_ul_sch_subpdu> {
       case lcid_ul_sch_t::CCCH_SIZE_48:
         format_to(ctx.out(), "CCCH48: len={}", subpdu.sdu_length());
         break;
+      case lcid_ul_sch_t::CCCH_SIZE_48_REDCAP:
+        format_to(ctx.out(), "RedCap CCCH48: len={}", subpdu.sdu_length());
+        break;
+      case lcid_ul_sch_t::CCCH_SIZE_64_REDCAP:
+        format_to(ctx.out(), "RedCap CCCH64: len={}", subpdu.sdu_length());
+        break;
       case lcid_ul_sch_t::CRNTI:
         format_to(ctx.out(), "C-RNTI: {}", decode_crnti_ce(subpdu.payload()));
         break;
@@ -145,6 +152,9 @@ struct formatter<ocudu::mac_ul_sch_subpdu> {
       }
       case lcid_ul_sch_t::TIMING_ADVANCE_REPORT:
         format_to(ctx.out(), "TA_REPORT: t_ta={}us", decode_ta_report(subpdu.payload()).count());
+        break;
+      case lcid_ul_sch_t::CG_CONFIRMATION:
+        format_to(ctx.out(), "CG_CONF");
         break;
       case lcid_ul_sch_t::PADDING:
         format_to(ctx.out(), "PAD: len={}", subpdu.sdu_length());

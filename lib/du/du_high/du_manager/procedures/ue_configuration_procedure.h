@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,6 +8,7 @@
 #include "../du_cell_manager.h"
 #include "../du_ue/du_ue_manager_repository.h"
 #include "procedure_logger.h"
+#include "ocudu/asn1/rrc_nr/cell_group_config.h"
 #include "ocudu/du/du_high/du_manager/du_manager_mem_resources.h"
 #include "ocudu/du/du_high/du_manager/du_manager_params.h"
 #include "ocudu/mac/mac_ue_configurator.h"
@@ -29,7 +31,9 @@ public:
 
 private:
   bool changed_detected() const;
-  bool handle_conditional_mobility_request();
+  /// Checks the parts of the request that the UE resource update does not check, before any change to the UE.
+  bool validate_request();
+  void handle_conditional_mobility_request();
   // Stop activity in DRBs that need to be replaced.
   async_task<void> stop_drbs_to_rem();
   // Update DU UE bearers. This stage includes the creation/modification/removal of SRBs/DRBs, creation of RLC
@@ -42,8 +46,12 @@ private:
   async_task<mac_ue_reconfiguration_response> update_mac_and_sched(bool cs_rnti_requested = false);
 
   f1ap_ue_context_update_response        make_ue_config_response();
+  f1ap_ue_context_update_response        make_ue_config_query_response() const;
   static f1ap_ue_context_update_response make_empty_ue_config_response();
-  static f1ap_ue_context_update_response make_ue_config_failure();
+  static f1ap_ue_context_update_response make_ue_config_failure(bool ue_release_required = false);
+  /// Sets reestablishRLC for the RLC bearers that the source configures, or for all RLC bearers without the source.
+  static void set_rlc_bearers_to_reestablish(asn1::rrc_nr::cell_group_cfg_s&                      cell_group,
+                                             const std::optional<asn1::rrc_nr::cell_group_cfg_s>& src_cell_group);
 
   void handle_rrc_reconfiguration_complete_ind();
 

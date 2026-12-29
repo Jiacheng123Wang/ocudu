@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "test_dummies.h"
@@ -99,6 +100,23 @@ static bool when_logging_in_disabled_log_channel_then_log_entry_is_ignored()
   log("test", 42, "Hello");
 
   ASSERT_EQ(backend.push_invocation_count(), 0);
+
+  return true;
+}
+
+static bool when_logging_at_a_time_point_then_log_entry_carries_it()
+{
+  backend_spy              backend;
+  test_dummies::sink_dummy s;
+  log_channel              log("id", s, backend);
+
+  const std::chrono::system_clock::time_point tp{std::chrono::seconds(1000)};
+  log.log_at(tp, "test {}", 42);
+  ASSERT_EQ(backend.last_entry().metadata.tp, tp);
+
+  const auto before = std::chrono::system_clock::now();
+  log("test {}", 42);
+  ASSERT_EQ(backend.last_entry().metadata.tp >= before, true);
 
   return true;
 }
@@ -272,6 +290,7 @@ int main()
   TEST_FUNCTION(when_log_channel_is_enabled_then_enabled_returns_true);
   TEST_FUNCTION(when_logging_in_log_channel_then_log_entry_is_pushed_into_the_backend);
   TEST_FUNCTION(when_logging_in_disabled_log_channel_then_log_entry_is_ignored);
+  TEST_FUNCTION(when_logging_at_a_time_point_then_log_entry_carries_it);
   TEST_FUNCTION(when_logging_then_filled_in_log_entry_is_pushed_into_the_backend);
   TEST_FUNCTION(when_logging_with_hex_dump_then_filled_in_log_entry_is_pushed_into_the_backend);
   TEST_FUNCTION(when_hex_array_length_is_less_than_hex_log_max_size_then_array_length_is_used);

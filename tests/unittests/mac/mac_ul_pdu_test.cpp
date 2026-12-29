@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,8 @@
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/bit_encoding.h"
 #include <gtest/gtest.h>
+#include <utility>
+#include <vector>
 
 using namespace ocudu;
 
@@ -252,6 +255,35 @@ TEST(mac_ul_subpdu, decode_long_bsr_with_8_lcgs)
   fmt::print("subPDU: {}\n", subpdu);
 }
 
+// A zero-length Long BSR or Long Truncated BSR MAC CE must be rejected rather than read.
+TEST(mac_ul_pdu, decode_zero_length_long_bsr_fails)
+{
+  // R/F/LCID/L MAC subheader = 0x3e - F=0, LCID=62 (Long BSR), L=0.
+  // R/F/LCID/L MAC subheader = 0x3c - F=0, LCID=60 (Long Truncated BSR), L=0.
+  const std::array<std::pair<uint8_t, bsr_format>, 2> cases = {
+      {{0x3e, bsr_format::LONG_BSR}, {0x3c, bsr_format::LONG_TRUNC_BSR}}};
+
+  for (const auto& [lcid, bsr_fmt] : cases) {
+    // Zero-length CE as the last subPDU of the PDU.
+    mac_ul_sch_pdu pdu;
+    byte_buffer    msg = byte_buffer::create({lcid, 0x00}).value();
+    ASSERT_TRUE(pdu.unpack(msg));
+    ASSERT_EQ(pdu.nof_subpdus(), 1);
+    ASSERT_EQ(pdu.subpdu(0).sdu_length(), 0);
+    ASSERT_FALSE(decode_lbsr(bsr_fmt, pdu.subpdu(0).payload()).has_value());
+    fmt::print("PDU: {}\n", pdu);
+
+    // Zero-length CE followed by another subPDU.
+    // R/LCID MAC subheader = 0x3d - LCID=61 (Short BSR), MAC CE = 0x5f.
+    mac_ul_sch_pdu pdu2;
+    byte_buffer    msg2 = byte_buffer::create({lcid, 0x00, 0x3d, 0x5f}).value();
+    ASSERT_TRUE(pdu2.unpack(msg2));
+    ASSERT_EQ(pdu2.nof_subpdus(), 2);
+    ASSERT_FALSE(decode_lbsr(bsr_fmt, pdu2.subpdu(0).payload()).has_value());
+    fmt::print("PDU: {}\n", pdu2);
+  }
+}
+
 // Test the unpacking function for MAC subPDU with MAC CE (Long Truncated BSR).
 TEST(mac_ul_subpdu, decode_long_trunc_bsr)
 {
@@ -359,12 +391,12 @@ TEST(mac_ul_subpdu, decode_single_entry_phr)
   fmt::print("subPDU: {}\n", subpdu);
 }
 
-// Test that LCID 44 is treated as a fixed size MAC CE, even though it sits inside the reserved range.
+// Test that LCID 44 is treated as a fixed-size MAC CE among unsupported codepoints.
 TEST(mac_ul_subpdu, timing_advance_report_lcid_is_a_fixed_size_ce)
 {
   const lcid_ul_sch_t ta_report{lcid_ul_sch_t::TIMING_ADVANCE_REPORT};
 
-  ASSERT_TRUE(ta_report.is_valid_lcid()) << "LCID 44 must be carved out of the reserved range";
+  ASSERT_TRUE(ta_report.is_valid_lcid()) << "LCID 44 must be accepted among unsupported codepoints";
   ASSERT_TRUE(ta_report.is_ce());
   ASSERT_FALSE(ta_report.is_sdu());
   ASSERT_FALSE(ta_report.is_ccch());
@@ -373,7 +405,7 @@ TEST(mac_ul_subpdu, timing_advance_report_lcid_is_a_fixed_size_ce)
   ASSERT_FALSE(ta_report.is_var_len_ce());
   ASSERT_EQ(2, ta_report.sizeof_ce());
 
-  // The carve-out must not leak into the neighbouring reserved codepoints.
+  // The acceptance must not extend to neighbouring unsupported codepoints.
   ASSERT_FALSE(lcid_ul_sch_t{43}.is_valid_lcid());
   ASSERT_FALSE(lcid_ul_sch_t{45}.is_valid_lcid());
   ASSERT_FALSE(lcid_ul_sch_t{43}.is_ce());
@@ -410,6 +442,58 @@ TEST(mac_ul_subpdu, decode_timing_advance_report)
 }
 
 // Test the decoding of the Timing Advance field at both ends of its range.
+// PH index to dB interval, TS 38.133 Table 10.1.17.1-1: PH_0 is below -32 dB, PH_1 to PH_54 are 1 dB wide from
+// -32 dB, PH_55 to PH_62 are 2 dB wide from 22 dB, and PH_63 is 38 dB or more.
+TEST(mac_ul_subpdu, ph_index_maps_to_the_ts38133_intervals)
+{
+  EXPECT_EQ(ph_to_db_range(0), ph_db_range(-32, -32));
+  EXPECT_EQ(ph_to_db_range(1), ph_db_range(-32, -31));
+  EXPECT_EQ(ph_to_db_range(2), ph_db_range(-31, -30));
+  EXPECT_EQ(ph_to_db_range(32), ph_db_range(-1, 0));
+  EXPECT_EQ(ph_to_db_range(33), ph_db_range(0, 1));
+  EXPECT_EQ(ph_to_db_range(53), ph_db_range(20, 21));
+  EXPECT_EQ(ph_to_db_range(54), ph_db_range(21, 22));
+  EXPECT_EQ(ph_to_db_range(55), ph_db_range(22, 24));
+  EXPECT_EQ(ph_to_db_range(56), ph_db_range(24, 26));
+  EXPECT_EQ(ph_to_db_range(57), ph_db_range(26, 28));
+  EXPECT_EQ(ph_to_db_range(58), ph_db_range(28, 30));
+  EXPECT_EQ(ph_to_db_range(59), ph_db_range(30, 32));
+  EXPECT_EQ(ph_to_db_range(60), ph_db_range(32, 34));
+  EXPECT_EQ(ph_to_db_range(61), ph_db_range(34, 36));
+  EXPECT_EQ(ph_to_db_range(62), ph_db_range(36, 38));
+  EXPECT_EQ(ph_to_db_range(63), ph_db_range(38, 38));
+}
+
+// The intervals of PH_1 to PH_62 cover the reporting range of -32 to 38 dB without gaps or overlaps (TS 38.133
+// clause 10.1.17.1.1).
+TEST(mac_ul_subpdu, ph_intervals_tile_the_reporting_range)
+{
+  EXPECT_EQ(ph_to_db_range(1).start(), -32);
+  EXPECT_EQ(ph_to_db_range(62).stop(), 38);
+  for (unsigned ph = 1; ph != 63; ++ph) {
+    const ph_db_range range = ph_to_db_range(ph);
+    EXPECT_EQ(range.length(), (ph < 55) ? 1U : 2U) << "PH_" << ph;
+    if (ph > 1) {
+      EXPECT_EQ(range.start(), ph_to_db_range(ph - 1).stop()) << "PH_" << ph;
+    }
+  }
+}
+
+// A Single Entry PHR reporting PH_60 decodes to 32 dB <= PH < 34 dB.
+TEST(mac_ul_subpdu, decode_se_phr_with_a_two_db_power_headroom_level)
+{
+  mac_ul_sch_subpdu subpdu;
+
+  // R/LCID MAC subheader = R|R|LCID = 0x39 or LCID=57.
+  // MAC CE SE PHR = {R|R|PH = 60, R|R|P_CMAX = 47}.
+  byte_buffer msg = byte_buffer::create({0x39, 0x3c, 0x2f}).value();
+  ASSERT_TRUE(subpdu.unpack(msg));
+
+  const phr_report se_phr = decode_se_phr(subpdu.payload());
+  EXPECT_EQ(se_phr.get_se_phr().ph, ph_db_range(32, 34));
+  EXPECT_EQ(se_phr.get_se_phr().p_cmax, p_cmax_dbm_range(17, 18));
+}
+
 TEST(mac_ul_subpdu, decode_timing_advance_report_boundary_values)
 {
   struct test_case {
@@ -430,6 +514,36 @@ TEST(mac_ul_subpdu, decode_timing_advance_report_boundary_values)
     byte_buffer msg = byte_buffer::create(tc.ce.begin(), tc.ce.end()).value();
     ASSERT_EQ(tc.expected, decode_ta_report(byte_buffer_view(msg))) << tc.description;
   }
+}
+
+// Test the unpacking function for MAC subPDU with MAC CE (Configured Grant Confirmation).
+TEST(mac_ul_subpdu, decode_cg_confirmation)
+{
+  const lcid_ul_sch_t cg_conf{lcid_ul_sch_t::CG_CONFIRMATION};
+  ASSERT_TRUE(cg_conf.is_valid_lcid());
+  ASSERT_TRUE(cg_conf.is_ce());
+  // The CE has a fixed size of zero (TS 38.321, 6.1.3.7), so the subheader carries no length field.
+  ASSERT_FALSE(cg_conf.has_length_field());
+  ASSERT_FALSE(cg_conf.is_var_len_ce());
+  ASSERT_EQ(0, cg_conf.sizeof_ce());
+
+  mac_ul_sch_subpdu subpdu;
+
+  // MAC subPDU with:
+  // - 8-bit R/LCID MAC subheader.
+  // - Configured Grant Confirmation MAC CE, which has zero size.
+  //
+  // |   |   |   |   |   |   |   |   |
+  // | R | R |         LCID          |  Octet 1
+
+  // R/LCID MAC subheader = R|R|LCID = 0x37 or LCID=55
+  byte_buffer msg = byte_buffer::create({0x37}).value();
+  ASSERT_TRUE(subpdu.unpack(msg));
+
+  // Test expected length.
+  ASSERT_EQ(0, subpdu.sdu_length()) << "Wrong SDU length for MAC CE CG Confirmation (0 bytes)";
+  ASSERT_EQ(1, subpdu.total_length()) << "Wrong subPDU length for MAC CE CG Confirmation (1 B header + 0B SDU)";
+  fmt::print("subPDU: {}\n", subpdu);
 }
 
 // Test the unpacking function for MAC subPDU with padding.
@@ -643,4 +757,100 @@ TEST(mac_ul_pdu, handle_the_case_when_pdu_length_is_too_short_to_decode_length_p
 
   mac_ul_sch_pdu pdu;
   ASSERT_FALSE(pdu.unpack(msg)); // Should not crash.
+}
+
+class ul_ccch_codec_test : public ::testing::TestWithParam<std::pair<uint8_t, unsigned>>
+{
+protected:
+  byte_buffer make_ccch(unsigned payload_size) const
+  {
+    std::vector<uint8_t> bytes(payload_size + 1, 0xa5);
+    bytes[0] = GetParam().first;
+    return byte_buffer::create(bytes).value();
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(ordinary_and_redcap,
+                         ul_ccch_codec_test,
+                         ::testing::Values(std::make_pair(uint8_t{0}, 8U),
+                                           std::make_pair(uint8_t{52}, 6U),
+                                           std::make_pair(uint8_t{35}, 6U),
+                                           std::make_pair(uint8_t{36}, 8U)));
+
+TEST_P(ul_ccch_codec_test, decodes_fixed_payload_without_length_field_and_preserves_lcid)
+{
+  const auto        lcid         = GetParam().first;
+  const unsigned    payload_size = GetParam().second;
+  byte_buffer       msg          = make_ccch(payload_size);
+  mac_ul_sch_subpdu subpdu;
+
+  auto result = subpdu.unpack(msg);
+
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_EQ(subpdu.lcid().value(), lcid);
+  EXPECT_TRUE(subpdu.lcid().is_ccch());
+  EXPECT_FALSE(subpdu.lcid().is_sdu());
+  EXPECT_FALSE(subpdu.lcid().is_ce());
+  EXPECT_FALSE(subpdu.lcid().has_length_field());
+  EXPECT_EQ(subpdu.sdu_length(), payload_size);
+  EXPECT_EQ(subpdu.total_length(), payload_size + 1);
+  EXPECT_EQ(subpdu.payload(), byte_buffer_view(msg).view(1, payload_size));
+}
+
+TEST_P(ul_ccch_codec_test, preserves_boundaries_before_bsr_and_padding)
+{
+  const unsigned payload_size = GetParam().second;
+  byte_buffer    msg          = make_ccch(payload_size);
+  ASSERT_TRUE(msg.append({0x3d, 0x59, 0x3f, 0xfe, 0xaa}));
+  mac_ul_sch_pdu pdu;
+
+  auto result = pdu.unpack(msg);
+
+  ASSERT_TRUE(result.has_value()) << result.error();
+  ASSERT_EQ(pdu.nof_subpdus(), 3U);
+  EXPECT_EQ(pdu.subpdu(0).lcid().value(), GetParam().first);
+  EXPECT_EQ(pdu.subpdu(0).sdu_length(), payload_size);
+  EXPECT_EQ(pdu.subpdu(1).lcid(), lcid_ul_sch_t::SHORT_BSR);
+  EXPECT_EQ(pdu.subpdu(1).sdu_length(), 1U);
+  EXPECT_EQ(pdu.subpdu(1).payload()[0], 0x59);
+  EXPECT_EQ(pdu.subpdu(2).lcid(), lcid_ul_sch_t::PADDING);
+  EXPECT_EQ(pdu.subpdu(2).sdu_length(), 2U);
+}
+
+TEST_P(ul_ccch_codec_test, rejects_every_truncated_payload_and_discards_preceding_subpdus)
+{
+  for (unsigned size = 0; size != GetParam().second; ++size) {
+    SCOPED_TRACE(size);
+    byte_buffer msg = byte_buffer::create({0x3d, 0x59}).value();
+    ASSERT_TRUE(msg.append(make_ccch(size)));
+    mac_ul_sch_pdu pdu;
+
+    EXPECT_FALSE(pdu.unpack(msg).has_value());
+    EXPECT_EQ(pdu.nof_subpdus(), 0U);
+  }
+}
+
+TEST_P(ul_ccch_codec_test, rejects_reserved_lcid_after_ccch_without_leaving_partial_decode)
+{
+  byte_buffer msg = make_ccch(GetParam().second);
+  ASSERT_TRUE(msg.append({0x25, 0x00}));
+  mac_ul_sch_pdu pdu;
+
+  EXPECT_FALSE(pdu.unpack(msg).has_value());
+  EXPECT_EQ(pdu.nof_subpdus(), 0U);
+}
+
+TEST(mac_ul_subpdu, redcap_lcid_acceptance_does_not_widen_other_unsupported_codepoints)
+{
+  for (uint8_t value = 0; value != 64; ++value) {
+    SCOPED_TRACE(unsigned(value));
+    const bool accepted = value <= 32 || value == 35 || value == 36 || value == 44 || value >= 52;
+    EXPECT_EQ(lcid_ul_sch_t{value}.is_valid_lcid(), accepted);
+    if (!accepted) {
+      std::vector<uint8_t> bytes(16, 0);
+      bytes[0] = value;
+      mac_ul_sch_subpdu subpdu;
+      EXPECT_FALSE(subpdu.unpack(byte_buffer::create(bytes).value()).has_value());
+    }
+  }
 }

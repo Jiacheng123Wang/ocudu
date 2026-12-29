@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,7 +9,7 @@
 #include "e2sm/e2sm_kpm/e2sm_kpm_asn1_packer.h"
 #include "e2sm/e2sm_rc/e2sm_rc_asn1_packer.h"
 #include "ocudu/adt/byte_buffer.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/e2/e2.h"
 #include "ocudu/e2/e2_node_component_config.h"
 #include "ocudu/e2/e2ap_config.h"
@@ -185,12 +186,11 @@ inline void fill_asn1_e2ap_setup_request(ocudulog::basic_logger&                
                  resp_copy.length());
 
     if (e2node_cfg_item.e2node_component_cfg.e2node_component_request_part.resize(req_copy.length())) {
-      std::copy(
+      copy(
           req_copy.begin(), req_copy.end(), e2node_cfg_item.e2node_component_cfg.e2node_component_request_part.begin());
     }
     if (e2node_cfg_item.e2node_component_cfg.e2node_component_resp_part.resize(resp_copy.length())) {
-      std::copy(
-          resp_copy.begin(), resp_copy.end(), e2node_cfg_item.e2node_component_cfg.e2node_component_resp_part.begin());
+      copy(resp_copy.begin(), resp_copy.end(), e2node_cfg_item.e2node_component_cfg.e2node_component_resp_part.begin());
     }
   }
 }

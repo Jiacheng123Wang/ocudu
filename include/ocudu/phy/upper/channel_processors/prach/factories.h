@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -48,6 +49,12 @@ struct prach_detector_cuda_configuration {
   unsigned min_short_preamble_work = 64;
   /// Smallest amount of work offloaded for a long preamble.
   unsigned min_long_preamble_work = 4;
+  /// \brief Scaling factor applied to the detection threshold.
+  ///
+  /// It carries the same value as \c prach_detector_factory_sw_configuration::threshold_scaling. An
+  /// occasion detected on the device and the same occasion detected on the CPU side are compared
+  /// against the same threshold only when both carry it.
+  float threshold_scaling = 1.0F;
 };
 
 /// \brief Creates a PRACH detector factory that searches the preambles on an NVIDIA GPU.
@@ -61,7 +68,7 @@ struct prach_detector_cuda_configuration {
 ///
 /// \param[in] fallback_factory  Factory of the detectors used when the detection is not offloaded.
 /// \param[in] generator_factory Factory of the generators producing the root sequences.
-/// \param[in] config            Offload limits.
+/// \param[in] config            Offload limits and threshold scaling.
 /// \return A factory, or nullptr when the build has no CUDA support or no device is available, in
 /// which case the caller uses \c fallback_factory directly (without the wrapper).
 std::shared_ptr<prach_detector_factory>

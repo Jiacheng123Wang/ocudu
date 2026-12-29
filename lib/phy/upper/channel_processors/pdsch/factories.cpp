@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -211,8 +212,10 @@ public:
   std::shared_ptr<pdsch_processor_flexible_impl::pdsch_block_processor_pool> create()
   {
     if (!pool) {
-      // Create vector of PDSCH block processors.
-      std::vector<std::unique_ptr<pdsch_block_processor>> instances(nof_concurrent_threads);
+      // Create vector of PDSCH block processors. Transmissions with codewords on overlapping ports take one block
+      // processor per codeword in each task.
+      std::vector<std::unique_ptr<pdsch_block_processor>> instances(pdsch_constants::MAX_NOF_CODEWORDS *
+                                                                    nof_concurrent_threads);
       std::generate(instances.begin(), instances.end(), [this]() { return block_processor_factory->create(); });
       pool = std::make_shared<pdsch_processor_flexible_impl::pdsch_block_processor_pool>(instances);
     }

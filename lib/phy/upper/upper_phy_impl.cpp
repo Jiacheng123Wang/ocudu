@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -14,15 +15,6 @@ using namespace ocudu;
 
 namespace {
 
-/// Dummy operation controller.
-class upper_phy_operation_controller_dummy : public upper_phy_operation_controller
-{
-public:
-  void start() override {}
-
-  void stop() override {}
-};
-
 /// Dummy implementation of an upper PHY timing notifier.
 class upper_phy_timing_notifier_dummy : public upper_phy_timing_notifier
 {
@@ -32,8 +24,7 @@ public:
 
 } // namespace
 
-static upper_phy_timing_notifier_dummy      notifier_dummy;
-static upper_phy_operation_controller_dummy controller_dummy;
+static upper_phy_timing_notifier_dummy notifier_dummy;
 
 upper_phy_impl::upper_phy_impl(upper_phy_impl_config&& config) :
   logger(ocudulog::fetch_basic_logger("PHY", true)),
@@ -61,12 +52,18 @@ upper_phy_impl::upper_phy_impl(upper_phy_impl_config&& config) :
   ocudu_assert(rx_results_notifier, "Invalid receive results notifier");
   ocudu_assert(rx_symbol_handler, "Invalid Rx symbol handler");
 
+  // Interpose the operation controller's timing proxy between the timing handler and the external
+  // notifier, so the controller's start and stop operations control the propagation of slot boundary
+  // events towards higher layers. The proxy is a stable object owned by the operation controller;
+  // only the downstream notifier is connected later, in set_timing_notifier().
+  timing_handler.set_upper_phy_notifier(operation_controller.get_timing_notifier_proxy());
+
   logger.set_level(config.log_level);
 }
 
 upper_phy_operation_controller& upper_phy_impl::get_operation_controller()
 {
-  return controller_dummy;
+  return operation_controller;
 }
 
 upper_phy_error_handler& upper_phy_impl::get_error_handler()
@@ -116,7 +113,9 @@ void upper_phy_impl::set_error_notifier(upper_phy_error_notifier& notifier)
 
 void upper_phy_impl::set_timing_notifier(ocudu::upper_phy_timing_notifier& notifier)
 {
-  timing_handler.set_upper_phy_notifier(notifier);
+  // The operation controller's timing proxy is already interposed in the timing handler (see the
+  // constructor). Connect the external notifier that receives the forwarded slot boundary events.
+  operation_controller.connect_timing_notifier(notifier);
 }
 
 void upper_phy_impl::set_rx_results_notifier(upper_phy_rx_results_notifier& notifier)

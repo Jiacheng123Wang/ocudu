@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -254,7 +255,7 @@ public:
     /// LCID of the MAC CE.
     lcid_dl_sch_t ce_lcid;
     /// Holds payload of CE except UE Contention Resolution Identity.
-    std::variant<ta_cmd_ce_payload, dummy_ce_payload> ce_payload = dummy_ce_payload{0};
+    dl_mac_ce_payload ce_payload = dummy_ce_payload{0};
   };
 
   logical_channel_system();
@@ -265,12 +266,10 @@ public:
   /// Creates a new UE logical channel repository.
   /// \param[in] ue_index DU UE index.
   /// \param[in] slot_ind_scs Subcarrier spacing associated with slot indications.
-  /// \param[in] starts_in_fallback Whether the UE starts in fallback mode (no DRB tx).
   /// \param[in] log_channels_configs List of logical channel configurations for this UE.
   /// \return Handle to the created UE logical channel repository.
   ue_logical_channel_repository create_ue(du_ue_index_t                   ue_index,
                                           subcarrier_spacing              slot_ind_scs,
-                                          bool                            starts_in_fallback,
                                           logical_channel_config_list_ptr log_channels_configs);
 
   /// Number of UEs managed by the system.
@@ -292,6 +291,18 @@ public:
   /// \param[in] slice_id RAN slice identifier.
   /// \return Bitset of UEs with pending data for the provided RAN slice.
   bounded_bitset<MAX_NOF_DU_UES> get_ues_with_ul_pending_data(ran_slice_id_t slice_id) const;
+
+  /// Bitset of UEs with pending ConRes CE, SRB0 or SRB1 newTx DL data, as served in fallback.
+  const bounded_bitset<MAX_NOF_DU_UES>& get_fallback_ues_with_dl_pending_data() const
+  {
+    return fallback_pending_dl_ues;
+  }
+
+  /// Bitset of UEs with pending SRB UL data or SR, as served in fallback.
+  const bounded_bitset<MAX_NOF_DU_UES>& get_fallback_ues_with_ul_pending_data() const
+  {
+    return fallback_pending_ul_ues;
+  }
 
 private:
   friend class ue_logical_channel_repository;
@@ -331,6 +342,8 @@ private:
     static_vector<lcid_t, MAX_NOF_RB_LCIDS> sorted_channels;
     /// Context of channels currently configured.
     static_flat_map<lcid_t, soa::row_id, MAX_NOF_RB_LCIDS> channels;
+    /// Slices holding a channel that restricts the transport blocks it can be multiplexed into.
+    static_vector<ran_slice_id_t, MAX_RAN_SLICES_PER_UE> restricted_slices;
   };
   /// UE context relative to its UL channel management.
   struct ue_ul_channel_context {
@@ -338,20 +351,21 @@ private:
     static_flat_map<lcg_id_t, soa::row_id, MAX_NOF_LCGS> lcgs;
     /// Slot at which the oldest, unserved SR indication was received for this UE.
     slot_point oldest_sr_sl_rx;
+    /// Slices holding a channel that restricts the grants it can be served on.
+    static_vector<ran_slice_id_t, MAX_RAN_SLICES_PER_UE> restricted_slices;
   };
   /// UE context relative to its DL state.
   struct ue_context {
-    /// Whether the UE is in fallback (no DRB tx).
-    bool fallback_state : 1;
     /// Whether a CON RES CE needs to be sent.
     bool pending_con_res_id : 1;
     /// Cached sum of pending CE bytes for this UE, excluding CON RES CE.
-    uint16_t pending_ce_bytes : 14;
+    uint16_t pending_ce_bytes : 15;
+    /// Arrival order of the pending DL data served in fallback.
+    uint16_t fallback_dl_arrival_seq = 0;
+    /// Arrival order of the pending UL data served in fallback.
+    uint16_t fallback_ul_arrival_seq = 0;
 
-    explicit ue_context(bool fallback = false) :
-      fallback_state(fallback), pending_con_res_id(false), pending_ce_bytes(0)
-    {
-    }
+    ue_context() : pending_con_res_id(false), pending_ce_bytes(0) {}
   };
   /// Context relative to a UE DL slice state.
   struct ue_dl_slice_context {
@@ -385,6 +399,15 @@ private:
   void deregister_lc_ran_slice(soa::row_id ue_rid, lcid_t lcid);
   void set_lcg_ran_slice(soa::row_id, lcg_id_t lcgid, ran_slice_id_t slice_id);
   void deregister_lcg_ran_slice(soa::row_id ue_rid, lcg_id_t lcgid);
+
+  /// \brief Rebuilds the slices of a UE that hold a restricted logical channel.
+  ///
+  /// Runs whenever a channel configuration or a slice mapping changes, so that a slice without a restricted
+  /// channel resolves its grant without walking the channels.
+  void refresh_restricted_slices(soa::row_id ue_rid);
+
+  /// Updates the bitsets of UEs with pending data, as served in fallback.
+  void refresh_fallback_pending_data(soa::row_id ue_rid);
 
   void
   handle_dl_buffer_status_indication(soa::row_id ue_row_id, lcid_t lcid, unsigned buffer_status, slot_point hol_toa);
@@ -421,7 +444,7 @@ private:
   }
   unsigned ul_pending_bytes(lcg_id_t lcgid, soa::row_id lcg_rid) const
   {
-    // Note: TS38.321, 6.1.3.1 - The size of the RLC and MAC headers are not considered in the buffer size computation.
+    // Note: TS 38.321, 6.1.3.1 - The size of the RLC and MAC headers are not considered in the buffer size computation.
     return get_mac_sdu_required_bytes(add_upper_layer_header_bytes(lcgid, lc_mapper.ul_buf_st(lcg_rid).value()));
   }
 
@@ -447,6 +470,18 @@ private:
 
   /// Bitset of UEs with pending SRs.
   bounded_bitset<MAX_NOF_DU_UES> ues_with_pending_sr;
+
+  /// Bitset of UEs with pending ConRes CE, SRB0 or SRB1 newTx DL data, as served in fallback.
+  bounded_bitset<MAX_NOF_DU_UES> fallback_pending_dl_ues;
+
+  /// Bitset of UEs with pending SRB UL data or SR, as served in fallback.
+  bounded_bitset<MAX_NOF_DU_UES> fallback_pending_ul_ues;
+
+  /// Next arrival order to assign to UE pending DL data served in fallback.
+  uint16_t next_fallback_dl_arrival_seq = 0;
+
+  /// Next arrival order to assign to UE pending UL data served in fallback.
+  uint16_t next_fallback_ul_arrival_seq = 0;
 
   /// Table of Logical Channel fields.
   logical_channel_system_utils::logical_channel_mapper lc_mapper;
@@ -479,6 +514,16 @@ public:
 
   /// UCI slot since which the SR is pending.
   [[nodiscard]] slot_point pending_sr_slot_rx() const;
+
+  /// \brief Number of DL arrivals since the pending DL data served in fallback arrived, i.e. ConRes CE, SRB0 or SRB1.
+  ///
+  /// Wraps around after 2^16 arrivals.
+  [[nodiscard]] uint16_t fallback_dl_arrival_age() const;
+
+  /// \brief Number of UL arrivals since the pending UL data served in fallback arrived, i.e. SRB LCG data or SR.
+  ///
+  /// Wraps around after 2^16 arrivals.
+  [[nodiscard]] uint16_t fallback_ul_arrival_age() const;
 
   /// \brief Enqueue new MAC CE to be scheduled.
   void handle_mac_ce_indication(const mac_ce_info& ce);
@@ -519,6 +564,8 @@ class ue_logical_channel_repository : private ue_logical_channel_repository_view
 
 public:
   // inherited methods
+  using ue_logical_channel_repository_view::fallback_dl_arrival_age;
+  using ue_logical_channel_repository_view::fallback_ul_arrival_age;
   using ue_logical_channel_repository_view::handle_mac_ce_indication;
   using ue_logical_channel_repository_view::has_pending_sr;
   using ue_logical_channel_repository_view::pending_sr_slot_rx;
@@ -526,12 +573,7 @@ public:
 
   ue_logical_channel_repository()                                     = default;
   ue_logical_channel_repository(const ue_logical_channel_repository&) = delete;
-  ue_logical_channel_repository(ue_logical_channel_repository&& other) noexcept :
-    ue_logical_channel_repository_view(*other.parent, other.ue_index, other.ue_row_id)
-  {
-    other.parent   = nullptr;
-    other.ue_index = INVALID_DU_UE_INDEX;
-  }
+  ue_logical_channel_repository(ue_logical_channel_repository&& other) noexcept { *this = std::move(other); }
   ue_logical_channel_repository& operator=(const ue_logical_channel_repository&) = delete;
   ue_logical_channel_repository& operator=(ue_logical_channel_repository&& other) noexcept
   {
@@ -559,9 +601,6 @@ public:
 
   /// \brief Deactivate all bearers and drop all pending CEs.
   void deactivate();
-
-  /// Set UE fallback state.
-  void set_fallback_state(bool fallback_active);
 
   /// Assign a RAN slice to a logical channel.
   void set_lcid_ran_slice(lcid_t lcid, ran_slice_id_t slice_id);
@@ -613,17 +652,10 @@ public:
     return parent->lc_mapper.find_row_id(ue_index, lcgid).has_value();
   }
 
-  /// Check whether the UE is in fallback state.
-  [[nodiscard]] bool is_in_fallback_state() const { return get_ue_row().at<ue_context>().fallback_state; }
-
-  /// \brief Check whether the UE has pending DL data, given its current state.
+  /// \brief Check whether the UE has pending DL data, excluding SRB0.
   [[nodiscard]] bool has_dl_pending_bytes() const
   {
-    auto        u      = get_ue_row();
-    const auto& ue_ctx = u.at<ue_context>();
-    if (ue_ctx.fallback_state) {
-      return ue_ctx.pending_con_res_id or has_pending_bytes(LCID_SRB0) or has_pending_bytes(LCID_SRB1);
-    }
+    auto u = get_ue_row();
     if (has_pending_ces()) {
       return true;
     }
@@ -636,23 +668,29 @@ public:
     });
   }
 
-  /// \brief Check whether the UE has pending UL data (excluding SR), given its current state.
+  /// \brief Check whether the UE has pending DL data that can be served in fallback, i.e. ConRes CE, SRB0 or SRB1.
+  [[nodiscard]] bool has_fallback_dl_pending_bytes() const
+  {
+    return is_con_res_id_pending() or has_pending_bytes(LCID_SRB0) or has_pending_bytes(LCID_SRB1);
+  }
+
+  /// \brief Check whether the UE has pending UL data (excluding SR).
   [[nodiscard]] bool has_ul_pending_bytes() const
   {
-    auto        u      = get_ue_row();
-    const auto& ue_ctx = u.at<ue_context>();
-    if (ue_ctx.fallback_state) {
-      return has_pending_bytes(uint_to_lcg_id(0U));
-    }
+    auto        u       = get_ue_row();
     const auto& chs_ctx = u.at<ue_ul_channel_context>();
     return std::any_of(chs_ctx.lcgs.begin(), chs_ctx.lcgs.end(), [this](const auto& p) {
       return parent->lc_mapper.ul_buf_st(p.second).value() > 0;
     });
   }
 
+  /// \brief Check whether the UE has pending UL data that can be served in fallback, i.e. of the SRB LCG (excluding
+  /// SR).
+  [[nodiscard]] bool has_fallback_ul_pending_bytes() const { return has_pending_bytes(uint_to_lcg_id(0U)); }
+
   /// \brief Check whether the UE has pending data in the provided RAN slice.
-  /// \return Returns true if the UE is active, in non-fallback mode, it has pending bytes for the provided RAN slice
-  /// ID and the slice is configured. Returns false, otherwise.
+  /// \return Returns true if the UE has pending bytes for the provided RAN slice ID and the slice is configured.
+  /// Returns false, otherwise.
   [[nodiscard]] bool has_pending_dl_bytes(ran_slice_id_t slice_id) const
   {
     auto slice_bitset_it = parent->slices.find(slice_id);
@@ -673,8 +711,8 @@ public:
   }
 
   /// \brief Check whether the UE has pending UL data in the provided RAN slice.
-  /// \return Returns true if the UE is active, in non-fallback mode, it has pending bytes for the provided RAN slice
-  /// ID and the slice is configured. Returns false, otherwise.
+  /// \return Returns true if the UE has pending bytes for the provided RAN slice ID and the slice is configured.
+  /// Returns false, otherwise.
   [[nodiscard]] bool has_pending_ul_bytes(ran_slice_id_t slice_id) const
   {
     auto slice_bitset_it = parent->slices.find(slice_id);
@@ -695,6 +733,37 @@ public:
     return lcg_rid.has_value() and parent->lc_mapper.ul_buf_st(*lcg_rid).value() > 0;
   }
 
+  /// Transport block a slice can build next.
+  struct dl_transport_block_selection {
+    /// Restrictions the block carries, as the channels it serves set them.
+    dl_transport_block_restrictions restrictions;
+    /// Pending bytes the block can carry, i.e. the slice total less the channels it leaves out.
+    unsigned pending_bytes;
+  };
+
+  /// \brief Selects the transport block a new grant for the given slice is built on.
+  ///
+  /// The channels holding data join in decreasing order of priority, the order the block is filled in, and the bytes
+  /// of those left out are dropped from the size. With nothing buffered the highest priority restricted channel
+  /// decides.
+  [[nodiscard]] dl_transport_block_selection select_dl_transport_block(ran_slice_id_t slice_id) const;
+
+  /// Grant a slice can build next.
+  struct ul_grant_selection {
+    /// Restrictions the grant satisfies, as the channels served on it set them.
+    ul_grant_restrictions restrictions;
+    /// Pending bytes the grant can serve, i.e. the slice total less the groups it leaves out.
+    unsigned pending_bytes;
+  };
+
+  /// \brief Selects the grant a new allocation for the given slice is built on.
+  ///
+  /// A channel bound to mode A wins as soon as it has data: mode A holds each process a full round trip, so it cannot
+  /// crowd mode B out. Otherwise the configuration decides, mode A first, as the UE cannot be served on a grant its
+  /// channels forbid, whatever it buffers after its last report. The UE leaves a group the grant cannot serve out of
+  /// its LCP, so its bytes are dropped from the size.
+  [[nodiscard]] ul_grant_selection select_ul_grant(ran_slice_id_t slice_id) const;
+
   /// \brief Checks whether a ConRes CE is pending for transmission.
   bool is_con_res_id_pending() const { return get_ue_row().at<ue_context>().pending_con_res_id; }
 
@@ -704,24 +773,28 @@ public:
     return parent->ues_with_pending_ces.test(ue_index) or get_ue_row().at<ue_context>().pending_con_res_id;
   }
 
-  /// \brief Calculates total number of DL bytes, including MAC header overhead, and without taking into account
-  /// the UE state (same result if fallback or not fallback).
+  /// \brief Calculates total number of DL bytes, including MAC header overhead.
   unsigned total_dl_pending_bytes() const;
 
-  /// \brief Calculates number of DL pending bytes, including MAC header overhead, and taking UE state into account.
+  /// \brief Calculates number of DL pending bytes, including MAC header overhead, excluding SRB0.
   unsigned dl_pending_bytes() const;
 
-  /// \brief Calculates number of UL pending bytes, including MAC header overhead, and taking UE state into account.
+  /// \brief Calculates number of DL pending bytes that can be served in fallback, i.e. of ConRes CE, SRB0 and SRB1,
+  /// including MAC header overhead.
+  unsigned fallback_dl_pending_bytes() const;
+
+  /// \brief Calculates number of UL pending bytes, including MAC header overhead.
   unsigned ul_pending_bytes() const;
+
+  /// \brief Calculates number of UL pending bytes that can be served in fallback, i.e. of the SRB LCG, including MAC
+  /// header overhead.
+  unsigned fallback_ul_pending_bytes() const;
 
   /// Calculates the number of DL pending bytes, including MAC header overhead, for a RAN slice.
   unsigned dl_pending_bytes(ran_slice_id_t slice_id) const
   {
-    const auto  u      = get_ue_row();
-    const auto& ue_ctx = u.at<ue_context>();
-    if (ue_ctx.fallback_state) {
-      return 0;
-    }
+    const auto  u         = get_ue_row();
+    const auto& ue_ctx    = u.at<ue_context>();
     const auto& ue_dl_ctx = u.at<ue_dl_slice_context>();
     auto        slice_it  = ue_dl_ctx.pending_bytes_per_slice.find(slice_id);
     if (slice_it == ue_dl_ctx.pending_bytes_per_slice.end()) {
@@ -755,9 +828,6 @@ public:
   /// Calculates the number of UL pending bytes for a RAN slice.
   unsigned ul_pending_bytes(ran_slice_id_t slice_id) const
   {
-    if (get_ue_row().at<ue_context>().fallback_state) {
-      return 0;
-    }
     const auto& ue_ul_ctx = get_ue_row().at<ue_ul_slice_context>();
     auto        slice_it  = ue_ul_ctx.pending_bytes_per_slice.find(slice_id);
     if (slice_it == ue_ul_ctx.pending_bytes_per_slice.end()) {
@@ -896,9 +966,10 @@ unsigned build_dl_fallback_transport_block_info(dl_msg_tb_info&                t
 /// given RAN slice.
 /// \return Returns the number of bytes reserved in the TB for subPDUs (other than padding).
 /// \remark Excludes SRB0, as this operation is specific to a given RAN slice.
-unsigned build_dl_transport_block_info(dl_msg_tb_info&                tb_info,
-                                       ue_logical_channel_repository& lch_mng,
-                                       units::bytes                   tb_size_bytes,
-                                       ran_slice_id_t                 slice_id);
+unsigned build_dl_transport_block_info(dl_msg_tb_info&                 tb_info,
+                                       ue_logical_channel_repository&  lch_mng,
+                                       units::bytes                    tb_size_bytes,
+                                       ran_slice_id_t                  slice_id,
+                                       dl_transport_block_restrictions restrictions);
 
 } // namespace ocudu

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -59,13 +60,21 @@ void rrc_setup_procedure::operator()(coro_context<async_task<void>>& ctx)
   CORO_AWAIT(transaction);
 
   if (!transaction.has_response()) {
-    if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
-      logger.log_warning("\"{}\" timed out after {}ms", name(), procedure_timeout.count());
-      metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::no_reply);
-      rrc_ue.on_ue_release_required(cause_protocol_t::unspecified);
-    } else {
-      logger.log_warning("\"{}\" cancelled", name());
-      // Do nothing. We are likely shutting down the DU processor.
+    switch (transaction.failure_cause()) {
+      case protocol_transaction_failure::timeout:
+        logger.log_warning("\"{}\" timed out after {}ms", name(), procedure_timeout.count());
+        metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::no_reply);
+        rrc_ue.on_ue_release_required(cause_protocol_t::unspecified);
+        break;
+      case protocol_transaction_failure::abnormal:
+        logger.log_info("\"{}\" cancelled due to a UE-specific failure", name());
+        metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::no_reply);
+        break;
+      case protocol_transaction_failure::cancel:
+      default:
+        logger.log_info("\"{}\" cancelled", name());
+        // Do nothing. We are likely shutting down the DU processor.
+        break;
     }
     CORO_EARLY_RETURN();
   }
@@ -79,30 +88,36 @@ void rrc_setup_procedure::operator()(coro_context<async_task<void>>& ctx)
     CORO_EARLY_RETURN();
   }
 
+  if (resp.msg.c1().rrc_setup_complete().crit_exts.type().value !=
+      rrc_setup_complete_s::crit_exts_c_::types_opts::rrc_setup_complete) {
+    logger.log_warning("Unsupported critical extension in RRC Setup Complete");
+    metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::other);
+    rrc_ue.on_ue_release_required(cause_protocol_t::unspecified);
+    CORO_EARLY_RETURN();
+  }
+
   rrc_setup_complete_msg = transaction.response().msg.c1().rrc_setup_complete();
 
-  // Store selected PLMN in the RRC UE context and in the CU-CP UE.
+  // Store the selected PLMN in the CU-CP UE, which keeps it for the User Location Information of later messages.
   // Note: The selected PLMN starts at 1.
   sel_plmn_id = rrc_setup_complete_msg.crit_exts.rrc_setup_complete().sel_plmn_id;
   if (sel_plmn_id == 0 || sel_plmn_id > context.cell.plmn_identity_list.size()) {
     logger.log_warning("Invalid selected PLMN id {} in RRC Setup Complete", sel_plmn_id);
-    metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
+    metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::other);
     rrc_ue.on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     CORO_EARLY_RETURN();
   }
 
   selected_plmn = context.cell.plmn_identity_list[sel_plmn_id - 1];
 
-  // Notify the CU-CP about the selected PLMN.
-  if (!cu_cp_notifier.on_ue_setup_complete_received(selected_plmn)) {
-    logger.log_warning("PLMN {} not supported, rejecting UE", selected_plmn);
-    metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::network_reject);
+  // Notify the CU-CP about the selected PLMN and the identities that select the AMF.
+  store_five_g_s_tmsi();
+  if (!cu_cp_notifier.on_ue_setup_complete_received(get_amf_selection_request())) {
+    logger.log_warning("No AMF for PLMN {} accepts the UE, rejecting UE", selected_plmn);
+    metrics_notifier.on_failed_rrc_connection_establishment(establishment_fail_cause_t::other);
     rrc_ue.on_ue_release_required(ngap_cause_radio_network_t::unspecified);
     CORO_EARLY_RETURN();
   }
-  // Store the selected PLMN in the RRC UE context.
-  context.plmn_id = selected_plmn;
-
   context.state = rrc_state::connected;
 
   if (is_reestablishment_fallback) {
@@ -114,7 +129,9 @@ void rrc_setup_procedure::operator()(coro_context<async_task<void>>& ctx)
         establishment_cause_to_resume_cause(context.connection_cause));
   } else {
     // Notify metrics about successful RRC connection establishment.
-    metrics_notifier.on_successful_rrc_connection_establishment(context.connection_cause);
+    metrics_notifier.on_successful_rrc_connection_establishment(
+        context.connection_cause,
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_time));
   }
 
   // Notify metrics about new RRC connection.
@@ -158,31 +175,12 @@ void rrc_setup_procedure::send_initial_ue_msg()
   init_ue_msg.ue_index                    = context.ue_index;
   init_ue_msg.nas_pdu                     = rrc_setup_complete.ded_nas_msg.copy();
   init_ue_msg.establishment_cause         = context.connection_cause;
-  init_ue_msg.user_location_info.nr_cgi   = {context.plmn_id, context.cell.cgi.nci};
-  init_ue_msg.user_location_info.tai      = {context.plmn_id, context.cell.tac};
+  init_ue_msg.user_location_info.nr_cgi   = {selected_plmn, context.cell.cgi.nci};
+  init_ue_msg.user_location_info.tai      = {selected_plmn, context.cell.tac};
   init_ue_msg.user_location_info.tac_list = context.cell.tac_list;
-
-  if (rrc_setup_complete.ng_5_g_s_tmsi_value_present) {
-    if (rrc_setup_complete.ng_5_g_s_tmsi_value.type() ==
-        asn1::rrc_nr::rrc_setup_complete_ies_s::ng_5_g_s_tmsi_value_c_::types_opts::options::ng_5_g_s_tmsi) {
-      context.five_g_s_tmsi = asn1_to_five_g_s_tmsi(rrc_setup_complete.ng_5_g_s_tmsi_value.ng_5_g_s_tmsi());
-    } else {
-      if (!std::holds_alternative<asn1::fixed_bitstring<39>>(context.setup_ue_id)) {
-        logger.log_warning("5G-S-TMSI part 1 is missing");
-      } else {
-        context.five_g_s_tmsi = asn1_to_five_g_s_tmsi(std::get<asn1::fixed_bitstring<39>>(context.setup_ue_id),
-                                                      rrc_setup_complete.ng_5_g_s_tmsi_value.ng_5_g_s_tmsi_part2());
-      }
-    }
-  }
 
   if (context.five_g_s_tmsi.has_value()) {
     init_ue_msg.five_g_s_tmsi = context.five_g_s_tmsi.value();
-  }
-
-  if (rrc_setup_complete.registered_amf_present) {
-    amf_identifier_t amf_id = asn1_to_amf_identifier(rrc_setup_complete.registered_amf.amf_id);
-    init_ue_msg.amf_set_id  = amf_id.amf_set_id;
   }
 
   ngap_notifier.on_initial_ue_message(init_ue_msg);
@@ -215,4 +213,58 @@ rrc_setup_procedure::establishment_cause_to_resume_cause(const establishment_cau
     default:
       return resume_cause_t::unknown;
   }
+}
+
+void rrc_setup_procedure::store_five_g_s_tmsi()
+{
+  const auto& rrc_setup_complete = rrc_setup_complete_msg.crit_exts.rrc_setup_complete();
+  if (rrc_setup_complete.ng_5_g_s_tmsi_value_present) {
+    if (rrc_setup_complete.ng_5_g_s_tmsi_value.type() ==
+        asn1::rrc_nr::rrc_setup_complete_ies_s::ng_5_g_s_tmsi_value_c_::types_opts::options::ng_5_g_s_tmsi) {
+      context.five_g_s_tmsi = asn1_to_five_g_s_tmsi(rrc_setup_complete.ng_5_g_s_tmsi_value.ng_5_g_s_tmsi());
+    } else {
+      if (!std::holds_alternative<asn1::fixed_bitstring<39>>(context.setup_ue_id)) {
+        logger.log_warning("5G-S-TMSI part 1 is missing");
+      } else {
+        context.five_g_s_tmsi = asn1_to_five_g_s_tmsi(std::get<asn1::fixed_bitstring<39>>(context.setup_ue_id),
+                                                      rrc_setup_complete.ng_5_g_s_tmsi_value.ng_5_g_s_tmsi_part2());
+      }
+    }
+  }
+}
+
+amf_selection_request rrc_setup_procedure::get_amf_selection_request() const
+{
+  const auto& rrc_setup_complete = rrc_setup_complete_msg.crit_exts.rrc_setup_complete();
+
+  amf_selection_request request;
+  request.plmn                = selected_plmn;
+  request.establishment_cause = context.connection_cause;
+  for (const auto& asn1_s_nssai : rrc_setup_complete.s_nssai_list) {
+    request.requested_nssai.push_back(asn1_to_s_nssai(asn1_s_nssai));
+  }
+
+  // The UE sends either the 5G-S-TMSI or the registered GUAMI (TS 24.501 section 5.3.1.1).
+  request.five_g_s_tmsi = context.five_g_s_tmsi;
+
+  if (rrc_setup_complete.registered_amf_present) {
+    // The PLMN identity of the registered AMF is absent if it is the selected PLMN (TS 38.331 section 5.3.3.4).
+    plmn_identity registered_plmn = selected_plmn;
+    if (rrc_setup_complete.registered_amf.plmn_id_present) {
+      expected<plmn_identity> plmn = asn1_to_plmn_identity(rrc_setup_complete.registered_amf.plmn_id, selected_plmn);
+      if (not plmn.has_value()) {
+        logger.log_warning("Ignoring the registered AMF. Cause: Invalid PLMN identity");
+        return request;
+      }
+      registered_plmn = plmn.value();
+    }
+    amf_identifier_t amf_id  = asn1_to_amf_identifier(rrc_setup_complete.registered_amf.amf_id);
+    request.registered_guami = guami_t{registered_plmn, amf_id.amf_set_id, amf_id.amf_pointer, amf_id.amf_region_id};
+    if (rrc_setup_complete.guami_type_present and
+        rrc_setup_complete.guami_type.value == asn1::rrc_nr::rrc_setup_complete_ies_s::guami_type_opts::mapped) {
+      request.registered_guami_type = guami_type_t::mapped;
+    }
+  }
+
+  return request;
 }

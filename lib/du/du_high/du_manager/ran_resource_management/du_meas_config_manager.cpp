@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,15 +7,17 @@
 #include "du_ue_resource_config.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/asn1/rrc_nr/dl_dcch_msg_ies.h"
+#include "ocudu/asn1/rrc_nr/ul_dcch_msg_ies.h"
 #include "ocudu/ocudulog/ocudulog.h"
-#include "ocudu/ran/csi_rs/csi_meas_config.h"
-#include "ocudu/ran/csi_rs/csi_report_config.h"
 #include "ocudu/ran/sr_configuration.h"
 #include "ocudu/ran/ssb/ssb_properties.h"
 #include "ocudu/ran/subcarrier_spacing.h"
+#include "ocudu/scheduler/config/csi_helper.h"
 #include "ocudu/scheduler/rrm/ue_capability_summary.h"
 #include "ocudu/support/enum_utils.h"
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <vector>
@@ -26,7 +29,7 @@ using namespace asn1::rrc_nr;
 static bool unpack_meas_cfg(meas_cfg_s& meas_cfg, const byte_buffer& container)
 {
   asn1::cbit_ref bref{container};
-  return meas_cfg.unpack(bref) == asn1::OCUDUASN_SUCCESS;
+  return asn1::unpack(meas_cfg, bref) == asn1::OCUDUASN_SUCCESS;
 }
 
 namespace {
@@ -243,44 +246,57 @@ du_meas_config_manager::du_meas_config_manager(span<const du_cell_config> cell_c
 {
 }
 
-// Collects SR and periodic-CSI occasions from the UE's PCell serving cell config.
-static std::vector<periodic_uci_config> collect_ul_occasions(const ue_cell_config& pcell_ue_cfg)
+// Collects SR and periodic-CSI occasions from the resources that the RRM allocates to the UE in its PCell.
+static std::vector<periodic_uci_config> collect_ul_occasions(const ue_cell_config& pcell_ue_cfg,
+                                                             const du_cell_config& pcell_common)
 {
   std::vector<periodic_uci_config> out;
 
-  if (pcell_ue_cfg.serv_cell_cfg.ul_config.has_value() &&
-      pcell_ue_cfg.serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg.has_value()) {
-    for (const auto& sr : pcell_ue_cfg.serv_cell_cfg.ul_config->init_ul_bwp.pucch_cfg->sr_res_list) {
-      out.push_back({sr_periodicity_to_slot(sr.period), sr.offset});
-    }
-  }
+  out.push_back({sr_periodicity_to_slot(pcell_common.ran.init_bwp.pucch.sr_period), pcell_ue_cfg.rrm.pucch.sr_offset});
 
-  if (pcell_ue_cfg.serv_cell_cfg.csi_meas_cfg.has_value()) {
-    for (const auto& rep : pcell_ue_cfg.serv_cell_cfg.csi_meas_cfg->csi_report_cfg_list) {
-      const auto* pucch_rep =
-          std::get_if<csi_report_config::periodic_or_semi_persistent_report_on_pucch>(&rep.report_cfg_type);
-      if (pucch_rep != nullptr &&
-          pucch_rep->report_type ==
-              csi_report_config::periodic_or_semi_persistent_report_on_pucch::report_type_t::periodic) {
-        out.push_back({to_underlying(pucch_rep->report_slot_period), pucch_rep->report_slot_offset});
-      }
-    }
+  const auto& periodic_csi = pcell_ue_cfg.rrm.csi.periodic_report;
+  if (periodic_csi.has_value() and pcell_common.ran.init_bwp.csi.has_value()) {
+    const csi_report_periodicity period =
+        csi_helper::convert_csi_resource_period_to_report_period(pcell_common.ran.init_bwp.csi->csi_rs_period);
+    out.push_back({to_underlying(period), periodic_csi->offset});
   }
 
   return out;
 }
 
-void du_meas_config_manager::update(du_ue_resource_config&       ue_cfg,
-                                    const byte_buffer&           packed_meas_cfg,
+bool du_meas_config_manager::update(du_ue_resource_config&       ue_cfg,
+                                    const byte_buffer&           meas_cfg,
+                                    const byte_buffer&           location_meas_info,
                                     const ue_capability_summary* ue_caps)
 {
-  if (packed_meas_cfg.empty()) {
-    return;
-  }
-
   const supported_meas_gap_patterns supported_patterns =
       ue_caps != nullptr ? ue_caps->supported_meas_gaps : supported_meas_gap_patterns{};
+  // A failed update leaves the UE configuration unchanged.
+  const std::optional<meas_gap_config> prev_ssb_meas_gap = ue_cfg.ssb_meas_gap;
 
+  if (not meas_cfg.empty()) {
+    update_ssb_meas_gap(ue_cfg, meas_cfg, supported_patterns);
+    if (location_meas_info.empty()) {
+      // The CU-CP sends the LocationMeasurementInfo with each measConfig until the UE stops the location measurements.
+      ue_cfg.prs_meas_gaps.clear();
+      ue_cfg.meas_gap = ue_cfg.ssb_meas_gap;
+      return true;
+    }
+  }
+  if (location_meas_info.empty()) {
+    return true;
+  }
+  if (not update_location_meas(ue_cfg, location_meas_info, supported_patterns)) {
+    ue_cfg.ssb_meas_gap = prev_ssb_meas_gap;
+    return false;
+  }
+  return true;
+}
+
+void du_meas_config_manager::update_ssb_meas_gap(du_ue_resource_config&             ue_cfg,
+                                                 const byte_buffer&                 packed_meas_cfg,
+                                                 const supported_meas_gap_patterns& supported_patterns)
+{
   meas_cfg_s meas_cfg;
   if (not unpack_meas_cfg(meas_cfg, packed_meas_cfg)) {
     logger.error("Failed to unpack meas config. Discarding it...");
@@ -290,14 +306,15 @@ void du_meas_config_manager::update(du_ue_resource_config&       ue_cfg,
   const ue_cell_config& pcell_ue_cfg = ue_cfg.cell_group.cells.at(SERVING_PCELL_IDX);
   const du_cell_config& pcell_common = cell_cfg_list[pcell_ue_cfg.serv_cell_cfg.cell_index];
 
-  const auto ul_occasions = collect_ul_occasions(pcell_ue_cfg);
+  const auto ul_occasions = collect_ul_occasions(pcell_ue_cfg, pcell_common);
 
-  // The periodic UL occasions are expressed in the slot numbering the gNB receives them in, while the gap is
-  // anchored to the UE downlink timing, so the UEs' uplink timing advance is needed to compare the two.
+  // The periodic UL occasions are expressed in the UE uplink frame numbering (TS 38.213, Section 9.2.4 and
+  // TS 38.214, Section 5.2.1.4), while the gap is anchored to the UE downlink timing, so the UEs' uplink timing
+  // advance is needed to compare the two.
   const std::optional<std::chrono::microseconds> ul_ta = get_ref_location_ul_ta(pcell_common.ran.ntn_params);
   if (not ul_ta.has_value() and pcell_common.ran.ntn_params.has_value() and pcell_common.ran.ntn_params->is_enabled()) {
-    // With no T_TA the offset is placed as if it were zero, i.e. against the gNB receive timeline rather than the UE
-    // transmit one. Correctness holds - is_ul_enabled() re-tests the window per slot - but in GEO, where T_TA barely
+    // With no T_TA the offset is placed as if it were zero, i.e. against the UE downlink timeline rather than its
+    // uplink one. Correctness holds - is_ul_enabled() re-tests the window per slot - but in GEO, where T_TA barely
     // moves, a gap landing on an SR or CSI occasion shadows it for the whole connection.
     //
     // TODO: place the offset against the range of T_TA the cell will see, sourced from the NTN configuration manager.
@@ -325,10 +342,137 @@ void du_meas_config_manager::update(du_ue_resource_config&       ue_cfg,
       continue;
     }
 
-    ue_cfg.meas_gap = create_meas_gap(pcell_common.ran.dl_cfg_common.init_dl_bwp.generic_params.scs,
-                                      asn1nr.smtc1,
-                                      ul_occasions,
-                                      ul_ta,
-                                      supported_patterns);
+    ue_cfg.ssb_meas_gap = create_meas_gap(pcell_common.ran.dl_cfg_common.init_dl_bwp.generic_params.scs,
+                                          asn1nr.smtc1,
+                                          ul_occasions,
+                                          ul_ta,
+                                          supported_patterns);
   }
+}
+
+// Returns the measurement gap required by the PRS of one frequency layer, whose fields share the values of a GapConfig,
+// as per TS 38.331.
+static std::optional<meas_gap_config> make_prs_meas_gap(const nr_prs_meas_info_r16_s& prs_info)
+{
+  const auto mgl = static_cast<meas_gap_length>(prs_info.nr_meas_prs_len_r16.value);
+
+  using repeat_opts             = nr_prs_meas_info_r16_s::nr_meas_prs_repeat_and_offset_r16_c_::types_opts;
+  const auto& repeat_and_offset = prs_info.nr_meas_prs_repeat_and_offset_r16;
+  switch (repeat_and_offset.type().value) {
+    case repeat_opts::ms20_r16:
+      return meas_gap_config{repeat_and_offset.ms20_r16(), mgl, meas_gap_repetition_period::ms20};
+    case repeat_opts::ms40_r16:
+      return meas_gap_config{repeat_and_offset.ms40_r16(), mgl, meas_gap_repetition_period::ms40};
+    case repeat_opts::ms80_r16:
+      return meas_gap_config{repeat_and_offset.ms80_r16(), mgl, meas_gap_repetition_period::ms80};
+    case repeat_opts::ms160_r16:
+      return meas_gap_config{repeat_and_offset.ms160_r16(), mgl, meas_gap_repetition_period::ms160};
+    default:
+      return std::nullopt;
+  }
+}
+
+// Returns the shortest gap, of at most \c max_mgl and with a gap pattern supported by the UE, that encloses one
+// occurrence of each gap.
+static std::optional<meas_gap_config> make_enclosing_gap(span<const meas_gap_config>        gaps,
+                                                         meas_gap_length                    max_mgl,
+                                                         const supported_meas_gap_patterns& supported_patterns)
+{
+  // The periods are 20*2^i ms, so the gap with the smallest period can cover all other gaps.
+  const unsigned min_period_ms = static_cast<unsigned>(
+      std::min_element(gaps.begin(), gaps.end(), [](const meas_gap_config& lhs, const meas_gap_config& rhs) {
+        return static_cast<unsigned>(lhs.mgrp) < static_cast<unsigned>(rhs.mgrp);
+      })->mgrp);
+
+  // A shorter gap period also divides all the periods, so it is tried when the UE does not support a gap pattern with
+  // the smallest one, at the cost of more frequent gaps.
+  static constexpr unsigned min_mgrp_ms = static_cast<unsigned>(meas_gap_repetition_period::ms20);
+  for (unsigned mgrp_ms = min_period_ms; mgrp_ms >= min_mgrp_ms; mgrp_ms /= 2) {
+    // The gaps wrap around the gap period, so each gap start is tried as the gap offset, keeping the one that encloses
+    // all the gaps in the shortest span.
+    unsigned gap_offset_ms = 0;
+    float    gap_span_ms   = std::numeric_limits<float>::max();
+    for (const meas_gap_config& anchor : gaps) {
+      const unsigned candidate_offset_ms = anchor.offset % mgrp_ms;
+      float          span_ms             = 0;
+      for (const meas_gap_config& g : gaps) {
+        const unsigned offset_ms = g.offset % mgrp_ms;
+        // A gap starting before the candidate is enclosed by its occurrence in the next gap period.
+        const unsigned start_ms = offset_ms >= candidate_offset_ms ? offset_ms - candidate_offset_ms
+                                                                   : offset_ms + mgrp_ms - candidate_offset_ms;
+        span_ms                 = std::max(span_ms, start_ms + meas_gap_length_to_msec(g.mgl));
+      }
+      if (span_ms < gap_span_ms) {
+        gap_offset_ms = candidate_offset_ms;
+        gap_span_ms   = span_ms;
+      }
+    }
+
+    const auto mgrp = static_cast<meas_gap_repetition_period>(mgrp_ms);
+    for (unsigned mgl_idx = 0; mgl_idx <= static_cast<unsigned>(max_mgl); ++mgl_idx) {
+      const auto mgl = static_cast<meas_gap_length>(mgl_idx);
+      if (meas_gap_length_to_msec(mgl) >= gap_span_ms and supported_patterns.is_supported(mgl, mgrp)) {
+        return meas_gap_config{gap_offset_ms, mgl, mgrp};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// The UE supports a single gap, as per TS 38.331 gapUE, so the gap of the PRS must also enclose the SSB gap to keep the
+// SSB measurements running.
+static std::optional<meas_gap_config> make_prs_gap(const std::optional<meas_gap_config>& ssb_gap,
+                                                   span<const meas_gap_config>           prs_meas_gaps,
+                                                   const supported_meas_gap_patterns&    supported_patterns)
+{
+  static_vector<meas_gap_config, MAX_NOF_PRS_FREQ_LAYERS + 1> gaps(prs_meas_gaps.begin(), prs_meas_gaps.end());
+  if (ssb_gap.has_value()) {
+    gaps.push_back(*ssb_gap);
+  }
+
+  // Gaps of 10ms and 20ms can only be configured if a PRS needs them, as per TS 38.133, Table 9.1.2-3, NOTE 8.
+  // Thus, do not use them only to enclose several PRS and SSB gaps together.
+  meas_gap_length max_mgl = meas_gap_length::ms6;
+  for (const meas_gap_config& prs_meas_gap : prs_meas_gaps) {
+    max_mgl = std::max(max_mgl, prs_meas_gap.mgl);
+  }
+  return make_enclosing_gap(gaps, max_mgl, supported_patterns);
+}
+
+bool du_meas_config_manager::update_location_meas(du_ue_resource_config&             ue_cfg,
+                                                  const byte_buffer&                 packed_location_meas_info,
+                                                  const supported_meas_gap_patterns& supported_patterns)
+{
+  location_meas_info_c location_meas_info;
+  asn1::cbit_ref       bref{packed_location_meas_info};
+  if (asn1::unpack(location_meas_info, bref) != asn1::OCUDUASN_SUCCESS) {
+    logger.error("Failed to unpack LocationMeasurementInfo");
+    return false;
+  }
+
+  if (location_meas_info.type().value != location_meas_info_c::types_opts::nr_prs_meas_r16) {
+    logger.warning("Rejecting LocationMeasurementInfo. Cause: Unsupported type {}",
+                   location_meas_info.type().to_string());
+    return false;
+  }
+  static_vector<meas_gap_config, MAX_NOF_PRS_FREQ_LAYERS> prs_meas_gaps;
+  for (const nr_prs_meas_info_r16_s& prs_info : location_meas_info.nr_prs_meas_r16()) {
+    const std::optional<meas_gap_config> prs_meas_gap = make_prs_meas_gap(prs_info);
+    if (not prs_meas_gap.has_value()) {
+      logger.warning("Rejecting LocationMeasurementInfo. Cause: Unsupported PRS repetition period {}",
+                     prs_info.nr_meas_prs_repeat_and_offset_r16.type().to_string());
+      return false;
+    }
+    prs_meas_gaps.push_back(*prs_meas_gap);
+  }
+
+  const std::optional<meas_gap_config> gap = make_prs_gap(ue_cfg.ssb_meas_gap, prs_meas_gaps, supported_patterns);
+  if (not gap.has_value()) {
+    logger.warning("Rejecting LocationMeasurementInfo. Cause: PRS do not fit in a single gap supported by the UE with "
+                   "the SSB measurement gap");
+    return false;
+  }
+  ue_cfg.prs_meas_gaps = std::move(prs_meas_gaps);
+  ue_cfg.meas_gap      = gap;
+  return true;
 }

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "../xnap_asn1_converters.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/xnap/xnap_pdu_contents.h"
 #include "ocudu/support/io/transport_layer_address.h"
 #include "ocudu/xnap/xnap_ue_context_retrieval.h"
@@ -217,7 +218,12 @@ inline bool asn1_to_retrieve_ue_context_response(xnap_retrieve_ue_context_respon
       asn1::xnap::cp_transport_layer_info_c::types_opts::endpoint_ip_address) {
     return false;
   }
-  ue_context_info.amf_addr = tla_from_asn1_bitstring(asn1_ue_context_info.sig_tnl_at_source.endpoint_ip_address());
+  expected<transport_layer_address> amf_addr =
+      tla_from_asn1_bitstring(asn1_ue_context_info.sig_tnl_at_source.endpoint_ip_address());
+  if (not amf_addr.has_value()) {
+    return false;
+  }
+  ue_context_info.amf_addr = amf_addr.value();
   asn1_to_security_context(
       ue_context_info.security_context, asn1_ue_context_info.ue_security_cap, asn1_ue_context_info.security_info);
   ue_context_info.ue_ambr.dl = asn1_ue_context_info.ue_ambr.dl_ue_ambr;
@@ -232,10 +238,12 @@ inline bool asn1_to_retrieve_ue_context_response(xnap_retrieve_ue_context_respon
       pdu_session_item.pdu_session_aggregate_maximum_bit_rate_dl = asn1_pdu_session.pdu_session_ambr.dl_session_ambr;
       pdu_session_item.pdu_session_aggregate_maximum_bit_rate_ul = asn1_pdu_session.pdu_session_ambr.ul_session_ambr;
     }
-    if (asn1_pdu_session.ul_ng_u_tnl_at_up_f.type() != asn1::xnap::up_transport_layer_info_c::types_opts::gtp_tunnel) {
+    expected<up_transport_layer_info> ul_ngu_up_tnl_info =
+        asn1_to_up_transport_layer_info(asn1_pdu_session.ul_ng_u_tnl_at_up_f);
+    if (not ul_ngu_up_tnl_info.has_value()) {
       return false;
     }
-    pdu_session_item.ul_ngu_up_tnl_info = asn1_to_up_transport_layer_info(asn1_pdu_session.ul_ng_u_tnl_at_up_f);
+    pdu_session_item.ul_ngu_up_tnl_info = ul_ngu_up_tnl_info.value();
     pdu_session_item.pdu_session_type   = asn1_to_pdu_session_type(asn1_pdu_session.pdu_session_type);
     if (asn1_pdu_session.security_ind_present) {
       pdu_session_item.security_ind.emplace();
@@ -257,7 +265,12 @@ inline bool asn1_to_retrieve_ue_context_response(xnap_retrieve_ue_context_respon
   ue_context_info.rrc_context = asn1_ue_context_info.rrc_context.copy();
 
   if (asn1_response->location_report_info_present) {
-    response.location_report_info = asn1_to_location_report_info(asn1_response->location_report_info);
+    expected<location_report_request> location_report_info =
+        asn1_to_location_report_info(asn1_response->location_report_info);
+    if (not location_report_info.has_value()) {
+      return false;
+    }
+    response.location_report_info = location_report_info.value();
   }
 
   response.success = true;

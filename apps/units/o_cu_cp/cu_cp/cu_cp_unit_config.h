@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,6 +27,7 @@
 #include "ocudu/ran/s_nssai.h"
 #include "ocudu/ran/supported_tracking_area.h"
 #include "ocudu/ran/tac.h"
+#include "ocudu/rlc/rlc_resource_defaults.h"
 #include "ocudu/security/security.h"
 #include <algorithm>
 #include <chrono>
@@ -161,6 +163,12 @@ struct cu_cp_unit_neighbor_cell_config_item {
   std::vector<uint64_t> report_cfg_ids;
 };
 
+/// E-UTRA neighbor of an NR cell, referenced by its E-UTRAN Cell Identity.
+struct cu_cp_unit_eutra_neighbor_cell_config_item {
+  /// E-UTRAN Cell Identity.
+  uint32_t eutra_cell_id;
+};
+
 /// Each item describes the relationship between one cell to all other cells.
 struct cu_cp_unit_cell_config_item {
   /// Cell id.
@@ -192,7 +200,19 @@ struct cu_cp_unit_cell_config_item {
   std::optional<cu_cp_unit_cell_ntn_config> ntn_cfg;
   /// Vector of cells that are a neighbor of this cell.
   std::vector<cu_cp_unit_neighbor_cell_config_item> ncells;
+  /// E-UTRA cells that are a neighbor of this cell, in order of preference.
+  std::vector<cu_cp_unit_eutra_neighbor_cell_config_item> eutra_ncells;
   // TODO: Add optional SSB parameters.
+};
+
+/// E-UTRA cell known to the CU-CP.
+struct cu_cp_unit_eutra_cell_config_item {
+  /// E-UTRAN Cell Identity (TS 36.331 section 6.3.4, CellIdentity).
+  uint32_t eutra_cell_id;
+  /// E-UTRA downlink EARFCN (TS 36.101 section 5.7.3).
+  uint32_t dl_earfcn;
+  /// E-UTRA operating band (TS 36.101 section 5.5).
+  uint16_t band;
 };
 
 /// \brief Logical cell configuration item, parsed by the CU-CP from the logical_cells list of the cu_cp section.
@@ -218,6 +238,8 @@ struct cu_cp_unit_logical_cell_config {
 struct cu_cp_unit_mobility_config {
   /// List of all cells known to the CU-CP.
   std::vector<cu_cp_unit_cell_config_item> cells;
+  /// List of all E-UTRA cells known to the CU-CP.
+  std::vector<cu_cp_unit_eutra_cell_config_item> eutra_cells;
   /// Report config.
   std::vector<cu_cp_unit_report_config> report_configs;
   /// Whether to start HO if neighbor cell measurements arrive.
@@ -230,6 +252,12 @@ struct cu_cp_unit_mobility_config {
   unsigned ntn_update_period_ms = 1000;
 };
 
+/// EPS fallback for IMS voice configuration (TS 23.502 section 4.13.6.1).
+struct cu_cp_unit_eps_fallback_config {
+  /// Whether the CU-CP moves a UE to E-UTRA when the AMF requests a QoS flow for IMS voice.
+  bool enabled = false;
+};
+
 /// RRC specific configuration parameters.
 struct cu_cp_unit_rrc_config {
   bool force_reestablishment_fallback = false;
@@ -238,10 +266,9 @@ struct cu_cp_unit_rrc_config {
   /// NOTE: Guard time needs to be larger than SRB max retx thres * t-PollRetransmit.
   /// (2 * default SRB maxRetxThreshold * t-PollRetransmit = 2 * 8 * 45ms = 720ms, see TS 38.331 Sec 9.2.1)
   unsigned rrc_procedure_guard_time_ms = 1000;
-  /// waitTime [s] (1..16) for the RRC Reject waitTime IE.
-  /// waitTime is Optional, -- Need N.
-  /// If not provided, no waitTime field will be sent with RRC Reject.
-  std::optional<unsigned> rrc_reject_wait_time_s;
+  /// Wait time [s] (1..16) in the waitTime field of the RRC Reject. This field is mandatory
+  /// (TS 38.331 section 6.2.2, RRCReject-IEs field descriptions).
+  unsigned rrc_reject_wait_time_s = 1;
 };
 
 /// Security configuration parameters.
@@ -402,8 +429,11 @@ struct cu_cp_unit_rlc_rx_am_config {
 
   /// Implementation-specific parameters that are not specified by 3GPP.
 
-  /// Maximum number of visited SNs in the RX window when building a status report. 0 means no limit.
+  /// Maximum number of visited SNs in the RX window when building a status report.
+  /// 0 means use the SN-size-appropriate default (2048 for 12-bit SN, 8192 for 18-bit SN).
   uint32_t max_sn_per_status = 0;
+  /// Maximum number of SDU segments buffered across all incomplete SDUs.
+  uint32_t max_nof_stored_segments = rlc_rx_max_nof_stored_segments;
 };
 
 /// RLC AM configuration.
@@ -553,6 +583,8 @@ struct cu_cp_unit_config {
   cu_cp_unit_xnap_config xnap_config;
   /// Mobility configuration.
   cu_cp_unit_mobility_config mobility_config;
+  /// EPS fallback for IMS voice configuration.
+  cu_cp_unit_eps_fallback_config eps_fallback_config;
   /// Coarse UE location to TAC mappings, one entry per NTN cell.
   std::vector<cu_cp_unit_ntn_location_mapping_item> ntn_location_mapping;
   /// RRC configuration.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "sctp_network_server_impl.h"
@@ -39,7 +40,7 @@ public:
   {
   }
 
-  ~sctp_send_notifier() override { close(); }
+  ~sctp_send_notifier() override { close(SCTP_EOF); }
 
   bool on_new_sdu(byte_buffer sdu) override
   {
@@ -47,11 +48,10 @@ public:
       // It has already been released.
       return false;
     }
-    if (sdu.length() > network_gateway_sctp_max_len) {
-      logger.error("{}: PDU of {} bytes exceeds maximum length of {} bytes",
-                   if_name,
-                   sdu.length(),
-                   network_gateway_sctp_max_len);
+    // A PDU that DTLS cannot write would close the association, so it is refused here.
+    const uint32_t max_len = ssl_enabled ? dtls_ssl::dtls_max_len : network_gateway_sctp_max_len;
+    if (sdu.length() > max_len) {
+      logger.error("{}: PDU of {} bytes exceeds maximum length of {} bytes", if_name, sdu.length(), max_len);
       return false;
     }
     logger.debug("{} assoc={}: Sending PDU of {} bytes", if_name, assoc_id, sdu.length());
@@ -75,35 +75,46 @@ public:
     }
 
     if (bytes_sent <= 0) {
-      close();
+      close(SCTP_EOF);
       return false;
     }
 
     return true;
   }
 
+  void abort_association() override { close(SCTP_ABORT); }
+
 private:
-  void close()
+  /// \brief Closes the association, with a graceful shutdown (SCTP_EOF) or an abort (SCTP_ABORT).
+  ///
+  /// With an abort, the association ends at once and the server gets SCTP_COMM_LOST, even if the client does not
+  /// respond. A graceful shutdown ends only when the client completes it, or when the SCTP retransmissions give up.
+  void close(uint16_t snd_flags)
   {
     if (assoc_shutdown_flag->load(std::memory_order_relaxed)) {
       // Already closed.
       return;
     }
 
-    // Send EOF to SCTP client (platform mechanism in the backend: sendmsg + SCTP_SNDINFO control message on Linux,
-    // sctp_sendmsg with SCTP_EOF through the usrsctp shim on macOS).
+    const char* close_type = snd_flags == SCTP_ABORT ? "ABORT" : "EOF";
+
+    // Send EOF or ABORT to SCTP client (platform mechanism in the backend: sendmsg + SCTP_SNDINFO control message
+    // on Linux, sctp_sendmsg with the flag through the usrsctp shim on macOS).
     transport_layer_address::native_type dest_addr  = client_addr.native();
     int                                  bytes_sent = sctp_backend::send_eof(
-        fd, dest_addr.addr, dest_addr.addrlen, htonl(ppid), stream_no);
+        fd, dest_addr.addr, dest_addr.addrlen, htonl(ppid), stream_no, snd_flags);
 
     if (bytes_sent == -1) {
-      // Failed to send EOF.
+      // Failed to send EOF or ABORT.
       // Note: It may happen when the sender notifier is removed just before the SCTP shutdown event is handled in
       // the server recv thread.
-      logger.info(
-          "{} assoc={}: Couldn't send EOF during shut down (errno=\"{}\")", if_name, assoc_id, ::strerror(errno));
+      logger.info("{} assoc={}: Couldn't send {} during shut down (errno=\"{}\")",
+                  if_name,
+                  assoc_id,
+                  close_type,
+                  ::strerror(errno));
     } else {
-      logger.debug("{} assoc={}: Sent EOF to SCTP client and closed SCTP association", if_name, assoc_id);
+      logger.debug("{} assoc={}: Sent {} to SCTP client and closed SCTP association", if_name, assoc_id, close_type);
     }
 
     // Signal sender closed the channel.
@@ -486,11 +497,12 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
       assoc_factory.create(std::make_unique<sctp_send_notifier>(*this, assoc_ctxt, logger),
                            sctp_association_info{assoc_ctxt.assoc_id, assoc_ctxt.addr});
   if (assoc_ctxt.sctp_data_recv_notifier == nullptr) {
-    associations.erase(assoc_id);
+    // Log before the association is erased, as the erase destroys assoc_ctxt.
     logger.error("{} assoc={} client={}: Unable to create a new SCTP association handler",
                  node_cfg.if_name,
                  assoc_id,
                  assoc_ctxt.addr);
+    associations.erase(assoc_id);
     return;
   }
 
@@ -518,7 +530,7 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
   // close it on the first failed dispatch and leave later retries subscribing an already closed socket. Hold it
   // behind a shared_ptr so ownership survives until an attempt is actually enqueued.
   auto fd_holder = std::make_shared<unique_fd>(std::move(peeled.fd));
-  while (not app_exec.defer([this, addr = assoc_ctxt.addr, fd_holder, &assoc_ctxt]() mutable {
+  while (not app_exec.defer([this, addr = assoc_ctxt.addr, fd_holder, assoc_id]() mutable {
     auto pending_it = std::find_if(pending_connects.begin(),
                                    pending_connects.end(),
                                    [&addr](const pending_connect& pending) { return pending.contains(addr); });
@@ -528,11 +540,18 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
     if (pending_it != pending_connects.end() && !node_cfg.dtls_cfg.has_value()) {
       pending_it->event.set(true);
     }
+    // The association may have been removed before this task runs, so it is looked up again.
+    auto assoc_it = associations.find(assoc_id);
+    if (assoc_it == associations.end()) {
+      logger.info(
+          "{} assoc={}: Association removed before its registration in the IO broker", node_cfg.if_name, assoc_id);
+      return;
+    }
     /// Register peeled-off socket in IO broker (Linux only: there is no peeled-off fd on macOS).
-    if (fd_holder->is_open() and not subscribe_association_to_broker(std::move(*fd_holder), assoc_ctxt)) {
+    if (fd_holder->is_open() and not subscribe_association_to_broker(std::move(*fd_holder), assoc_it->second)) {
       logger.error("Connection loss due to IO broker subscription failure");
-      handle_association_shutdown(assoc_ctxt.assoc_id, "IO broker error");
-      remove_association(assoc_ctxt.assoc_id);
+      handle_association_shutdown(assoc_id, "IO broker error");
+      remove_association(assoc_id);
       return;
     }
   })) {

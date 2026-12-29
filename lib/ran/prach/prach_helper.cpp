@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -15,19 +16,20 @@ using namespace ocudu;
 error_type<std::string>
 ocudu::prach_helper::prach_config_index_is_valid(uint16_t prach_cfg_idx, frequency_range fr, duplex_mode mode)
 {
-  // Supported PRACH Configuration Index values for FDD in FR1, as per TS38.211 Table 6.3.3.2-2.
+  // Supported PRACH Configuration Index values for FDD in FR1, as per TS 38.211 Table 6.3.3.2-2.
   static constexpr auto fr1_fdd_intervals = to_array<interval<unsigned>>({{0, 108}, {147, 167}, {198, 256}});
-  // Supported PRACH Configuration Index values for TDD in FR1, as per TS38.211 Table 6.3.3.2-3.
+  // Supported PRACH Configuration Index values for TDD in FR1, as per TS 38.211 Table 6.3.3.2-3.
   static constexpr auto fr1_tdd_intervals = to_array<interval<unsigned>>({{0, 87}, {110, 133}, {145, 211}});
-  // Supported PRACH Configuration Index values for TDD in FR2, as per TS38.211 Table 6.3.3.2-4.
+  // Supported PRACH Configuration Index values for TDD in FR2, as per TS 38.211 Table 6.3.3.2-4.
   static constexpr auto fr2_tdd_intervals = to_array<interval<unsigned>>({{112, 144}});
 
+  // Table 6.3.3.2-4, TS 38.211, covers FR2 whatever the duplex mode, since FR2-NTN (paired spectrum) uses it too.
   span<const interval<unsigned>> intervals;
-  if (mode == duplex_mode::FDD) {
-    intervals = fr1_fdd_intervals;
+  if (fr == frequency_range::FR2) {
+    intervals = fr2_tdd_intervals;
   } else {
-    intervals = fr == frequency_range::FR1 ? span<const interval<unsigned>>(fr1_tdd_intervals)
-                                           : span<const interval<unsigned>>(fr2_tdd_intervals);
+    intervals = mode == duplex_mode::FDD ? span<const interval<unsigned>>(fr1_fdd_intervals)
+                                         : span<const interval<unsigned>>(fr1_tdd_intervals);
   }
 
   const bool is_prach_cfg_idx_supported = std::any_of(

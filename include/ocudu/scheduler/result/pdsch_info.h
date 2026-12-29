@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -13,6 +14,7 @@
 #include "ocudu/ran/precoding/precoding_and_beamforming_info.h"
 #include "ocudu/ran/resource_allocation/vrb_to_prb.h"
 #include "ocudu/ran/rnti.h"
+#include "ocudu/ran/sch/sch_constants.h"
 #include "ocudu/ran/sib/sib_type.h"
 #include "ocudu/ran/slot_pdu_capacity_constants.h"
 #include "ocudu/ran/time_alignment_config.h"
@@ -20,6 +22,7 @@
 #include "ocudu/scheduler/result/dmrs_info.h"
 #include "ocudu/scheduler/result/vrb_alloc.h"
 #include "ocudu/support/units.h"
+#include <chrono>
 #include <optional>
 
 namespace ocudu {
@@ -74,6 +77,14 @@ struct pdsch_information {
   precoding_and_beamforming_info precoding_and_beamforming;
   /// Transmit power information for the PDSCH.
   tx_power_pdsch_information tx_pwr_info;
+  /// \brief Transport block size for limited buffer rate matching, parameter \f$TBS_{LBRM}\f$ of TS 38.212
+  /// Section 5.4.2.1.
+  ///
+  /// The PDSCHs scheduled with a C-RNTI use the value derived from the UE configuration.
+  /// [Implementation-defined] The other PDSCHs (SI, paging, RAR and Msg4) use \ref tbs_lbrm_default. For a transport
+  /// block of a single codeblock, \f$N_{ref}\f$ is greater than \f$N\f$ for any \f$TBS_{LBRM}\f$ that a UE can derive,
+  /// so that the circular buffer is not limited.
+  units::bytes tbs_lbrm = tbs_lbrm_default;
 };
 
 /// Dummy MAC CE payload.
@@ -86,13 +97,26 @@ struct ta_cmd_ce_payload {
   unsigned                   ta_cmd;
 };
 
+/// Differential Koffset CE payload, as per TS 38.321, Section 6.1.3.57.
+struct differential_koffset_ce_payload {
+  /// \brief Differential Koffset the UE subtracts from the cell-specific Koffset, as per TS 38.213, Section 4.2.
+  ///
+  /// \note In the specifications, the field is expressed as a number of slots assuming a subcarrier spacing of
+  /// 15 kHz (i.e., 1 slot = 1 ms). To avoid ambiguity with other subcarrier spacings, this parameter is represented
+  /// in the implementation as std::chrono::milliseconds.
+  std::chrono::milliseconds koffset;
+};
+
+/// Payload of a DL MAC CE, except the UE Contention Resolution Identity.
+using dl_mac_ce_payload = std::variant<ta_cmd_ce_payload, differential_koffset_ce_payload, dummy_ce_payload>;
+
 struct dl_msg_lc_info {
   /// Values of LCID for DL-SCH. See TS 38.321, Table 6.2.1-1.
   lcid_dl_sch_t lcid;
   /// Number of bytes available to fill in this SDU for the specified logical channel. {0..65535}.
   unsigned sched_bytes;
   /// Holds payload of CE except UE Contention Resolution Identity.
-  std::variant<ta_cmd_ce_payload, dummy_ce_payload> ce_payload;
+  dl_mac_ce_payload ce_payload;
 };
 
 /// Information relative to the transport blocks scheduled for a given PDSCH.
@@ -130,6 +154,8 @@ struct dl_msg_alloc {
     unsigned buffer_occupancy;
     /// Offset that the OLLA algorithm applied to the DL MCS candidate to account for channel impairments.
     std::optional<float> olla_offset;
+    /// RAN slice the grant was scheduled for. Unset for the grants that belong to no slice.
+    std::optional<uint8_t> ran_slice_id;
   } context;
 };
 
@@ -186,7 +212,7 @@ struct ssb_information {
 
 /// Stores the information associated with an SIB1 or other SI allocation.
 struct sib_information {
-  enum si_indicator_type { sib1, other_si } si_indicator;
+  enum si_indicator_type { sib1, other_si } si_indicator = sib1;
   /// Position of the SI message in the SIB1 schedulingInfoList of the SI epoch this grant was scheduled with.
   std::optional<uint8_t> si_msg_index;
   /// \brief SIBs carried by the SI message. Empty for SIB1.
@@ -201,7 +227,7 @@ struct sib_information {
   /// If the SI message is segmented, all transmission events are counted, regardless of the transmitted segment.
   unsigned long nof_txs;
   /// Set to \c true if the SIB allocation is for an SIB retransmission, \c false otherwise.
-  bool              is_repetition;
+  bool              is_repetition = false;
   pdsch_information pdsch_cfg;
 };
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,6 +21,7 @@
 namespace ocudu {
 
 struct sched_cell_configuration_request_message;
+struct sched_ue_cell_config;
 struct sched_ue_creation_request_message;
 struct sched_ue_reconfiguration_message;
 struct serving_cell_config;
@@ -35,23 +37,22 @@ public:
   const bwp_downlink_common& dl_common() const { return bwp_dl_cmn; }
 
   // Builds the UE-dedicated BWP config.
-  sched_bwp_config add_ded_cfg(const bwp_downlink_dedicated* dl_ded,
-                               const bwp_uplink_dedicated*   ul_ded,
-                               const ue_bwp_config&          ue_bwp_cfg);
+  sched_bwp_config add_ded_cfg(const bwp_downlink_dedicated*                     dl_ded,
+                               const bwp_uplink_dedicated*                       ul_ded,
+                               const ue_bwp_config&                              ue_bwp_cfg,
+                               span<const pdsch_time_domain_resource_allocation> ded_pdsch_td_list,
+                               span<const pusch_time_domain_resource_allocation> ded_pusch_td_list);
 
   const sched_bwp_config& cell_cfg() const { return common_bwp_cfg; }
 
 private:
-  /// \brief Retrieve the DL TD resource mapper to use for a UE with the given dedicated DL BWP config (or \c nullptr
-  /// for the cell-wide common config). Builds a new mapper and interns it in \c dl_td_mapper_pool, unless an equal
-  /// one already exists in the pool (flyweight pattern). The dedicated list may carry repetition rows (TS 38.214,
-  /// Table 5.1.2.1.1-1).
-  const dl_time_domain_mapper& get_dl_td_mapper(const bwp_downlink_dedicated* dl_ded);
+  /// \brief Retrieve the DL TD resource mapper for the given dedicated PDSCH TDRA list (empty: the common list).
+  /// Builds and interns a new mapper in \c dl_td_mapper_pool unless an equal one is already there (flyweight).
+  const dl_time_domain_mapper& get_dl_td_mapper(span<const pdsch_time_domain_resource_allocation> ded_pdsch_td_list);
 
-  /// \brief Retrieve the UL TD resource mapper for a UE with the given dedicated UL BWP config (or \c nullptr for
-  /// the cell-wide common config). Builds and interns a new mapper in \c ul_td_mapper_pool unless an equal one is
-  /// already there (flyweight). The dedicated list may carry repetition rows (TS 38.214, Table 6.1.2.1.1-1).
-  const ul_time_domain_mapper& get_ul_td_mapper(const bwp_uplink_dedicated* ul_ded);
+  /// \brief Retrieve the UL TD resource mapper for the given dedicated PUSCH TDRA list (empty: the common list).
+  /// Builds and interns a new mapper in \c ul_td_mapper_pool unless an equal one is already there (flyweight).
+  const ul_time_domain_mapper& get_ul_td_mapper(span<const pusch_time_domain_resource_allocation> ded_pusch_td_list);
 
   const bwp_id_t                               bwp_id;
   const bwp_downlink_common                    bwp_dl_cmn;
@@ -75,14 +76,13 @@ public:
   const cell_configuration& cell_cfg() const { return cell_cfg_inst; }
   cell_configuration&       cell_cfg() { return cell_cfg_inst; }
 
-  // Builds a reference-counted UE-dedicated cell config.
-  ue_cell_config_ptr update_ue(const ue_cell_config& ue_cell);
+  /// \brief Builds a reference-counted UE cell config.
+  ///
+  /// Without a dedicated configuration, the UE cell config holds only the common configuration of the cell.
+  ue_cell_config_ptr update_ue(const sched_ue_cell_config& ue_cell);
 
 private:
-  void add_bwp(ue_cell_res_config&           out,
-               const bwp_downlink_dedicated& dl_bwp_ded,
-               const bwp_uplink_dedicated*   ul_bwp_ded,
-               const ue_bwp_config&          ue_bwp_cfg);
+  static void add_bwp(ue_cell_res_config& out, sched_bwp_config bwp_cfg);
 
   /// \brief Returns a reusable ue_cell_res_config slot from the pool, growing the pool if none is free.
   /// The returned slot has its payload cleared, ready to be populated.
@@ -100,10 +100,6 @@ private:
 
   /// Cell common configuration.
   cell_configuration cell_cfg_inst;
-
-  // Pools of UE-dedicated configurations.
-  config_object_pool<pdsch_serving_cell_config> pdsch_serv_cell_pool;
-  config_object_pool<pusch_serving_cell_config> pusch_serv_cell_pool;
 };
 
 /// Class responsible for managing the configurations of all the entities (cells, UEs, slices) in a cell group.

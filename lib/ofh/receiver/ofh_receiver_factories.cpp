@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_receiver_factories.h"
@@ -23,7 +24,7 @@ static std::unique_ptr<uplane_message_decoder> create_uplane_decoder(const recei
   // Compressors.
   std::array<std::unique_ptr<iq_decompressor>, NOF_COMPRESSION_TYPES_SUPPORTED> decompr;
   for (unsigned i = 0; i != NOF_COMPRESSION_TYPES_SUPPORTED; ++i) {
-    decompr[i] = create_iq_decompressor(static_cast<compression_type>(i), logger);
+    decompr[i] = create_iq_decompressor(static_cast<compression_type>(i), logger, receiver_cfg.ul_fs_offset);
   }
 
   frequency_range freq_range =

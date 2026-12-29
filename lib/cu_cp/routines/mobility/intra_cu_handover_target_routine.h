@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,15 +11,18 @@
 #include "ocudu/e1ap/cu_cp/e1ap_cu_cp.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu.h"
 #include "ocudu/support/async/async_task.h"
+#include <chrono>
 
 namespace ocudu::ocucp {
+
+class cu_up_processor_repository;
 
 /// \brief Handles the handover of a UE between two different cells managed by the same CU.
 class intra_cu_handover_target_routine
 {
 public:
   intra_cu_handover_target_routine(const cu_cp_intra_cu_handover_target_request& request_,
-                                   e1ap_bearer_context_manager&                  e1ap_bearer_ctxt_mng_,
+                                   cu_up_processor_repository&                   cu_up_db_,
                                    f1ap_ue_context_manager&                      target_du_f1ap_ue_ctxt_mng_,
                                    cu_cp_ue_context_release_handler&             ue_context_release_handler_,
                                    cu_cp_ue_removal_handler&                     ue_removal_handler_,
@@ -37,6 +41,9 @@ private:
 
   bool add_security_context_to_bearer_context_modification(const ocudu::security::sec_as_config& security_cfg);
 
+  /// Clear the handover context of the source UE if it still refers to this target UE.
+  void clear_source_handover_context();
+
   /// Schedule the source UE release onto the source UE's own task scheduler. Kept out of the coroutine body because
   /// CORO_BEGIN cannot be nested (macro-local name collision).
   void schedule_source_release_on_source_task_sched(cu_cp_ue_index_t source_ue_index);
@@ -48,7 +55,7 @@ private:
   // Pointer to UE in the target DU.
   cu_cp_ue* target_ue = nullptr;
 
-  e1ap_bearer_context_manager&           e1ap_bearer_ctxt_mng;
+  cu_up_processor_repository&            cu_up_db;
   f1ap_ue_context_manager&               target_du_f1ap_ue_ctxt_mng;
   cu_cp_ue_context_release_handler&      ue_context_release_handler;
   cu_cp_ue_removal_handler&              ue_removal_handler;
@@ -65,8 +72,13 @@ private:
   f1ap_ue_context_modification_request     target_ue_context_modification_request;
   cu_cp_ue_context_release_command         ue_context_release_command;
 
+  /// \brief Time at which the routine was created. The routine is created when the CU-CP sends the RRC Reconfiguration
+  /// to the source DU.
+  std::chrono::steady_clock::time_point start_time = std::chrono::steady_clock::now();
+
   // (Sub-)routine results.
-  bool                                      reconf_result = false;
+  error_type<protocol_transaction_failure>  reconf_result;
+  bool                                      ue_context_moved = false;
   e1ap_bearer_context_modification_response bearer_context_modification_response;
 };
 

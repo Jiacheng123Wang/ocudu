@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -53,6 +54,7 @@ private:
   cu_cp_intra_cu_cho_response response{};
 
   cu_cp_ue*                         source_ue = nullptr;
+  byte_buffer                       source_cell_group_cfg; // cellGroupConfig of the UE at the source DU
   std::vector<cu_cp_cho_candidate>  all_candidates;
   cu_cp_cho_reconfiguration_request cho_reconfig_request;
   bool                              cho_reconfig_result = false;

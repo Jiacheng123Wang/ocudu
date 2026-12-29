@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,14 +13,11 @@
 #include "procedures/e1ap_cu_up_release_procedure.h"
 #include "procedures/e1ap_cu_up_setup_procedure.h"
 #include "ocudu/asn1/e1ap/common.h"
+#include "ocudu/support/async/async_no_op_task.h"
 
 using namespace ocudu;
 using namespace asn1::e1ap;
 using namespace ocuup;
-
-namespace {
-
-} // namespace
 
 e1ap_cu_up_impl::e1ap_cu_up_impl(const e1ap_configuration&           e1ap_cfg_,
                                  const e1ap_cu_up_impl_dependencies& dependencies) :
@@ -28,8 +26,12 @@ e1ap_cu_up_impl::e1ap_cu_up_impl(const e1ap_configuration&           e1ap_cfg_,
   cu_up_notifier(dependencies.cu_up_notifier),
   timers(dependencies.timers),
   cu_up_exec(dependencies.cu_up_exec),
-  connection_handler(e1ap_cfg.e1_index, dependencies.e1_client_handler, *this, dependencies.cu_up_notifier, cu_up_exec),
   ue_ctxt_list(e1ap_cfg.max_nof_ues, logger),
+  connection_handler(e1ap_cu_up_connection_handler_dependencies{.e1ap_client_handler = dependencies.e1_client_handler,
+                                                                .e1ap_pdu_handler    = *this,
+                                                                .e1ap_ev_handler     = *this,
+                                                                .cu_up_executor      = cu_up_exec,
+                                                                .logger              = logger}),
   ev_mng(std::make_unique<e1ap_event_manager>(timer_factory{timers, cu_up_exec})),
   metrics(e1ap_cfg.metrics_period.count())
 {
@@ -51,35 +53,45 @@ e1ap_cu_up_impl::~e1ap_cu_up_impl() = default;
 
 bool e1ap_cu_up_impl::connect_to_cu_cp()
 {
-  e1ap_message_notifier* notif = connection_handler.connect_to_cu_cp();
-  if (!notif) {
+  std::unique_ptr<e1ap_message_notifier> notif = connection_handler.connect_to_cu_cp();
+  if (notif == nullptr) {
     // Note: Logged at debug level, as the SCTP gateway already reports the failure with its cause, and the CU-UP
     // reports once that the connection is being retried in the background.
     logger.log_debug("Failed to connect to CU-CP");
     return false;
   }
-  pdu_notifier = std::make_unique<e1ap_message_notifier_with_logging>(*this, *notif);
+  pdu_notifier = std::make_unique<e1ap_message_notifier_with_logging>(*this, std::move(notif));
   return true;
+}
+
+async_task<void> e1ap_cu_up_impl::disconnect_from_cu_cp()
+{
+  return connection_handler.handle_tnl_association_removal();
 }
 
 async_task<cu_up_e1_setup_response>
 e1ap_cu_up_impl::handle_cu_up_e1_setup_request(const cu_up_e1_setup_request& request)
 {
   return launch_async<e1ap_cu_up_setup_procedure>(
-      request, *pdu_notifier, *ev_mng, timer_factory{timers, cu_up_exec}, logger);
+      e1ap_cu_up_setup_procedure_configuration{.request = request},
+      e1ap_cu_up_setup_procedure_dependencies{.cu_cp_notif = *pdu_notifier, .ev_mng = *ev_mng, .logger = logger});
 }
 
 async_task<void> e1ap_cu_up_impl::handle_cu_up_e1ap_release_request()
 {
   metrics_timer.stop();
-  return launch_async<e1ap_cu_up_release_procedure>(connection_handler, *pdu_notifier, *ev_mng, logger);
+  if (pdu_notifier == nullptr) {
+    return launch_no_op_task();
+  }
+  return launch_async<e1ap_cu_up_release_procedure>(e1ap_cu_up_release_procedure_dependencies{
+      .cu_up_conn_handler = connection_handler, .tx_pdu_notifier = *pdu_notifier, .ev_mng = *ev_mng, .logger = logger});
 }
 
 void e1ap_cu_up_impl::handle_bearer_context_inactivity_notification(
     const e1ap_bearer_context_inactivity_notification& msg)
 {
   if (!ue_ctxt_list.contains(msg.ue_index)) {
-    logger.log_error("ue={}: Dropping BearerContextInactivityNotification. UE does not exist", msg.ue_index);
+    logger.log_info("ue={}: Dropping BearerContextInactivityNotification. UE does not exist", msg.ue_index);
     return;
   }
 
@@ -112,7 +124,7 @@ void e1ap_cu_up_impl::handle_bearer_context_inactivity_notification(
 void e1ap_cu_up_impl::handle_bearer_context_release_request_required(cu_up_ue_index_t ue_index)
 {
   if (!ue_ctxt_list.contains(ue_index)) {
-    logger.log_error("ue={}: Could not initiate BearerContextReleaseRequest. UE does not exist.", ue_index);
+    logger.log_info("ue={}: Could not initiate BearerContextReleaseRequest. UE does not exist.", ue_index);
     return;
   }
 
@@ -136,7 +148,7 @@ void e1ap_cu_up_impl::handle_dl_data_notification_required(cu_up_ue_index_t ue_i
 {
   // Get UE context.
   if (!ue_ctxt_list.contains(ue_index)) {
-    logger.log_error("ue={}: Dropping DL data notification. UE does not exist", ue_index);
+    logger.log_info("ue={}: Dropping DL data notification. UE does not exist", ue_index);
     return;
   }
   e1ap_ue_context& ue_ctxt = ue_ctxt_list[ue_index];
@@ -207,10 +219,12 @@ void e1ap_cu_up_impl::handle_bearer_context_setup_request(const bearer_context_s
   e1ap_msg.pdu.unsuccessful_outcome().load_info_obj(ASN1_E1AP_ID_BEARER_CONTEXT_SETUP);
   e1ap_msg.pdu.unsuccessful_outcome().value.bearer_context_setup_fail()->gnb_cu_cp_ue_e1ap_id =
       msg->gnb_cu_cp_ue_e1ap_id;
-  e1ap_msg.pdu.unsuccessful_outcome().value.bearer_context_setup_fail()->cause.set_protocol();
+  auto& fail_cause = e1ap_msg.pdu.unsuccessful_outcome().value.bearer_context_setup_fail()->cause;
+  fail_cause.set_protocol();
 
   // Do basic syntax/semantic checks on the validity of the received message.
   if (!check_e1ap_bearer_context_setup_request_valid(msg, logger)) {
+    fail_cause.set_protocol() = cause_protocol_opts::semantic_error;
     logger.log_debug("Sending BearerContextSetupFailure. Cause: Received invalid BearerContextSetupRequest");
     pdu_notifier->on_new_message(e1ap_msg);
     return;
@@ -233,17 +247,19 @@ void e1ap_cu_up_impl::handle_bearer_context_setup_request(const bearer_context_s
       to_underlying(cu_up_ue_e1ap_id);
 
   // Forward message to CU-UP.
-  e1ap_bearer_context_setup_request bearer_context_setup = {};
-  bearer_context_setup.e1_index                          = e1ap_cfg.e1_index;
-  if (!fill_e1ap_bearer_context_setup_request(bearer_context_setup, msg)) {
+  std::optional<e1ap_bearer_context_setup_request> bearer_context_setup =
+      make_e1ap_bearer_context_setup_request(msg, e1ap_cfg.e1_index, logger.get_basic_logger());
+  if (!bearer_context_setup.has_value()) {
+    fail_cause.set_protocol() = cause_protocol_opts::semantic_error;
     logger.log_error("Sending BearerContextSetupFailure. Cause: Invalid BearerContextSetupRequest");
     // Send response.
     pdu_notifier->on_new_message(e1ap_msg);
     return;
   }
 
+  bearer_context_setup->e1_index = e1ap_cfg.e1_index;
   e1ap_bearer_context_setup_response bearer_context_setup_response_msg =
-      cu_up_notifier.on_bearer_context_setup_request_received(bearer_context_setup);
+      cu_up_notifier.on_bearer_context_setup_request_received(*bearer_context_setup);
 
   if (bearer_context_setup_response_msg.ue_index == INVALID_CU_UP_UE_INDEX) {
     logger.log_error("Sending BearerContextSetupFailure. Cause: Invalid UE index");
@@ -306,22 +322,20 @@ void e1ap_cu_up_impl::handle_bearer_context_modification_request(const bearer_co
 
   e1ap_ue_context& ue_ctxt = ue_ctxt_list[int_to_gnb_cu_up_ue_e1ap_id(msg->gnb_cu_up_ue_e1ap_id)];
 
-  cu_up_notifier.on_schedule_ue_async_task(
-      ue_ctxt.ue_ids.ue_index,
-      launch_async<bearer_context_modification_procedure>(ue_ctxt, msg, *pdu_notifier, cu_up_notifier, metrics));
+  if (not cu_up_notifier.on_schedule_ue_async_task(
+          ue_ctxt.ue_ids.ue_index,
+          launch_async<bearer_context_modification_procedure>(ue_ctxt, msg, *pdu_notifier, cu_up_notifier, metrics))) {
+    logger.log_warning("Failed to start a Bearer Context Modification procedure");
+  }
 }
 
 void e1ap_cu_up_impl::handle_bearer_context_release_command(const bearer_context_release_cmd_s& msg)
 {
   if (!ue_ctxt_list.contains(int_to_gnb_cu_up_ue_e1ap_id(msg->gnb_cu_up_ue_e1ap_id))) {
-    // Create failure message for early returns.
-    e1ap_message e1ap_msg;
-    e1ap_msg.pdu.set_unsuccessful_outcome();
-    e1ap_msg.pdu.unsuccessful_outcome().load_info_obj(ASN1_E1AP_ID_BEARER_CONTEXT_RELEASE);
-    // TODO fill other values.
-
-    logger.log_error("No UE context for the received gnb_cu_up_ue_e1ap_id={} available", msg->gnb_cu_up_ue_e1ap_id);
-    pdu_notifier->on_new_message(e1ap_msg);
+    // Received a release command for a context that we do not possess.
+    // Reply with release complete.
+    logger.log_warning("No UE context for the received gnb_cu_up_ue_e1ap_id={} available", msg->gnb_cu_up_ue_e1ap_id);
+    send_bearer_context_release_complete(msg);
     return;
   }
 
@@ -332,15 +346,43 @@ void e1ap_cu_up_impl::handle_bearer_context_release_command(const bearer_context
   ue_ctxt_list.remove_ue(ue_ctxt.ue_ids.ue_index);
 
   // Handle the release procedure.
-  cu_up_notifier.on_schedule_ue_async_task(
-      ue_index,
-      launch_async<bearer_context_release_procedure>(ue_index, msg, *pdu_notifier, cu_up_notifier, metrics, logger));
+  if (!cu_up_notifier.on_schedule_ue_async_task(
+          ue_index,
+          launch_async<bearer_context_release_procedure>(
+              bearer_context_release_procedure_configuration{.ue_index = ue_index},
+              bearer_context_release_procedure_dependencies{.cmd            = msg,
+                                                            .pdu_notifier   = *pdu_notifier,
+                                                            .cu_up_notifier = cu_up_notifier,
+                                                            .metrics        = metrics,
+                                                            .logger         = logger}))) {
+    // The procedure has no failure message. Reply with release complete, as per TS 37.483 section 8.3.4.2.
+    logger.log_error("ue={}: Failed to start Bearer Context Release procedure", ue_index);
+    send_bearer_context_release_complete(msg);
+  }
+}
+
+void e1ap_cu_up_impl::send_bearer_context_release_complete(const bearer_context_release_cmd_s& msg)
+{
+  e1ap_message e1ap_msg;
+  e1ap_msg.pdu.set_successful_outcome();
+  e1ap_msg.pdu.successful_outcome().load_info_obj(ASN1_E1AP_ID_BEARER_CONTEXT_RELEASE);
+  e1ap_msg.pdu.successful_outcome().value.bearer_context_release_complete()->gnb_cu_cp_ue_e1ap_id =
+      msg->gnb_cu_cp_ue_e1ap_id;
+  e1ap_msg.pdu.successful_outcome().value.bearer_context_release_complete()->gnb_cu_up_ue_e1ap_id =
+      msg->gnb_cu_up_ue_e1ap_id;
+  pdu_notifier->on_new_message(e1ap_msg);
 }
 
 void e1ap_cu_up_impl::handle_cu_up_e1ap_reset(const reset_s& msg)
 {
-  cu_up_notifier.on_schedule_cu_up_async_task(
-      launch_async<e1ap_cu_up_reset_procedure>(msg, ue_ctxt_list, cu_up_notifier, *pdu_notifier, logger));
+  if (!cu_up_notifier.on_schedule_cu_up_async_task(launch_async<e1ap_cu_up_reset_procedure>(
+          e1ap_cu_up_reset_procedure_configuration{.reset_msg = msg, .e1_index = e1ap_cfg.e1_index},
+          e1ap_cu_up_reset_procedure_dependencies{.ue_ctxt_list    = ue_ctxt_list,
+                                                  .cu_up_notifier  = cu_up_notifier,
+                                                  .tx_pdu_notifier = *pdu_notifier,
+                                                  .logger          = logger}))) {
+    logger.log_warning("Failed to start E1AP Reset procedure");
+  }
 }
 
 void e1ap_cu_up_impl::handle_successful_outcome(const successful_outcome_s& outcome)
@@ -371,6 +413,13 @@ void e1ap_cu_up_impl::handle_unsuccessful_outcome(const unsuccessful_outcome_s& 
   }
 }
 
+void e1ap_cu_up_impl::handle_connection_loss()
+{
+  // The CU-UP removes the UEs of a lost E1 TNL association. Thus, remove their E1AP UE contexts as well.
+  ue_ctxt_list.clear();
+  cu_up_notifier.on_connection_loss(e1ap_cfg.e1_index);
+}
+
 void e1ap_cu_up_impl::log_pdu(bool is_rx, const e1ap_message& e1ap_pdu)
 {
   if (!logger.get_basic_logger().info.enabled()) {
@@ -394,9 +443,9 @@ void e1ap_cu_up_impl::log_pdu(bool is_rx, const e1ap_message& e1ap_pdu)
 // ---- e1ap_message_notifier_with_logging
 
 e1ap_cu_up_impl::e1ap_message_notifier_with_logging::e1ap_message_notifier_with_logging(
-    e1ap_cu_up_impl&       parent_,
-    e1ap_message_notifier& notifier_) :
-  parent(parent_), notifier(notifier_)
+    e1ap_cu_up_impl&                       parent_,
+    std::unique_ptr<e1ap_message_notifier> notifier_) :
+  parent(parent_), notifier(std::move(notifier_))
 {
 }
 
@@ -406,5 +455,5 @@ void e1ap_cu_up_impl::e1ap_message_notifier_with_logging::on_new_message(const e
   parent.log_pdu(false, msg);
 
   // Forward message to notifier.
-  notifier.on_new_message(msg);
+  notifier->on_new_message(msg);
 }

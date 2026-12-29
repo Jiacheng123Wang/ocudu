@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,7 +11,7 @@
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/ran/subcarrier_spacing.h"
 #include "ocudu/scheduler/config/logical_channel_group.h"
-#include "ocudu/scheduler/result/sched_result.h"
+#include "ocudu/scheduler/result/sched_result_grid.h"
 #include "ocudu/scheduler/sched_consts.h"
 #include "ocudu/support/units.h"
 
@@ -31,10 +32,13 @@ public:
 
   /// Scans finalized DL grants and enqueues triggered UL grants for UEs whose DL grant included a LCID configured
   /// with triggered_ul_grant. \p pdsch_slot must be valid.
-  void process_dl_results(slot_point sl_tx, const sched_result& sched_result);
+  void process_dl_results(slot_point sl_tx, sched_slot_result_reader sched_result);
 
   /// Fires triggered UL grants due by \p pdcch_slot by injecting a synthetic BSR into the affected UEs.
   void run_slot(slot_point pdcch_slot);
+
+  /// Discards the pending triggered UL grants of a UE that is about to be removed.
+  void rem_ue(du_ue_index_t ue_index);
 
 private:
   struct pending_grant {

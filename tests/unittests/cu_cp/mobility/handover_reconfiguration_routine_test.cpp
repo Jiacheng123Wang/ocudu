@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -96,11 +97,27 @@ protected:
     source_f1ap_ue_ctxt_mng.set_ue_context_modification_outcome(ue_context_outcome_t{outcome, {}, {}, {}});
   }
 
+  /// The source DU does not answer the UE CONTEXT MODIFICATION REQUEST in time.
+  void set_sub_procedure_timeout()
+  {
+    source_f1ap_ue_ctxt_mng.set_ue_context_modification_outcome(
+        ue_context_outcome_t{.outcome = false, .failure_received = false});
+  }
+
   bool procedure_ready() const { return t.ready(); }
 
   bool get_result() { return t.get(); }
 
   bool check_transaction_id(unsigned transaction_id) { return cu_cp_handler.last_transaction_id == transaction_id; }
+
+  bool check_source_ue_release_timer_initialized() const
+  {
+    return cu_cp_handler.last_handover_ue_release_timer_ue_index == source_ue->get_ue_index();
+  }
+
+  const std::optional<cu_cp_ue_handover_context>& get_source_ho_context() { return source_ue->get_ho_context(); }
+
+  cu_cp_ue_index_t get_target_ue_index() const { return target_ue->get_ue_index(); }
 
   const f1ap_ue_context_modification_request& get_source_f1ap_ctxt_mod_request()
   {
@@ -150,6 +167,8 @@ TEST_F(handover_reconfiguration_routine_test, when_reconfiguration_successful_th
   f1ap_ue_context_modification_request context_mod = get_source_f1ap_ctxt_mod_request();
   ASSERT_TRUE(context_mod.drbs_to_be_setup_mod_list.empty());
   ASSERT_TRUE(context_mod.drbs_to_be_released_list.empty());
+
+  ASSERT_TRUE(check_source_ue_release_timer_initialized());
 }
 
 TEST_F(handover_reconfiguration_routine_test, when_ue_context_mod_unsuccessful_then_return_false)
@@ -168,4 +187,78 @@ TEST_F(handover_reconfiguration_routine_test, when_ue_context_mod_unsuccessful_t
 
   // Reconfiguration complete was received.
   ASSERT_FALSE(get_result());
+}
+
+TEST_F(handover_reconfiguration_routine_test,
+       when_ue_context_mod_unsuccessful_then_source_ue_release_timer_not_initialized)
+{
+  unsigned test_transaction_id = 35;
+
+  // Test Preamble.
+  create_ues(false, test_transaction_id);
+
+  set_sub_procedure_outcome(false);
+
+  start_procedure();
+
+  ASSERT_TRUE(procedure_ready());
+  ASSERT_FALSE(get_result());
+
+  // The source DU performed none of the requested modifications and still serves the UE (TS 38.473 section 8.3.4.3).
+  ASSERT_FALSE(check_source_ue_release_timer_initialized());
+}
+
+TEST_F(handover_reconfiguration_routine_test, when_ue_context_mod_times_out_then_source_ue_release_timer_initialized)
+{
+  unsigned test_transaction_id = 36;
+
+  // Test Preamble.
+  create_ues(false, test_transaction_id);
+
+  set_sub_procedure_timeout();
+
+  start_procedure();
+
+  ASSERT_TRUE(procedure_ready());
+  ASSERT_FALSE(get_result());
+
+  // Without an answer from the source DU, the UE may have got the handover command.
+  ASSERT_TRUE(check_source_ue_release_timer_initialized());
+}
+
+TEST_F(handover_reconfiguration_routine_test, when_reconfiguration_successful_then_source_ho_context_refers_to_target)
+{
+  unsigned test_transaction_id = 3;
+
+  // Test Preamble.
+  create_ues(true, test_transaction_id);
+
+  set_sub_procedure_outcome(true);
+
+  start_procedure();
+
+  ASSERT_TRUE(procedure_ready());
+  ASSERT_TRUE(get_result());
+
+  ASSERT_TRUE(get_source_ho_context().has_value());
+  ASSERT_EQ(get_source_ho_context()->target_ue_index, get_target_ue_index());
+  ASSERT_EQ(get_source_ho_context()->rrc_reconfig_transaction_id, test_transaction_id);
+}
+
+TEST_F(handover_reconfiguration_routine_test, when_ue_context_mod_unsuccessful_then_source_ho_context_is_cleared)
+{
+  unsigned test_transaction_id = 35;
+
+  // Test Preamble.
+  create_ues(false, test_transaction_id);
+
+  set_sub_procedure_outcome(false);
+
+  start_procedure();
+
+  ASSERT_TRUE(procedure_ready());
+  ASSERT_FALSE(get_result());
+
+  // The source DU did not send the RRC Reconfiguration, so the source UE has no handover to cancel.
+  ASSERT_FALSE(get_source_ho_context().has_value());
 }

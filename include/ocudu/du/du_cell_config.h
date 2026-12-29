@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,6 +7,7 @@
 
 #include "ocudu/mac/config/mac_cell_group_params.h"
 #include "ocudu/ran/nr_cgi.h"
+#include "ocudu/ran/positioning/common.h"
 #include "ocudu/ran/positioning/trp_information_exchange.h"
 #include "ocudu/ran/prs/prs.h"
 #include "ocudu/ran/sib/system_info_config.h"
@@ -21,6 +23,17 @@ struct phy_cell_group_params {
   /// \brief \c p-NR-FR1, part \c PhysicalCellGroupConfig, TS 38.331.
   /// The maximum total TX power to be used by the UE in this NR cell group across all serving cells in FR1.
   std::optional<bounded_integer<int, -30, 33>> p_nr_fr1;
+};
+
+/// RedCap broadcast configuration, as per TS 38.331, Section 6.2.2.
+struct du_cell_redcap_config {
+  /// [Implementation-defined] Enables RedCap broadcast.
+  bool enabled = false;
+  /// SIB1 intraFreqReselectionRedCap-r17, as per TS 38.331, Section 6.2.2. True means allowed.
+  bool intra_freq_reselection = true;
+  /// SIB1 cellBarredRedCap1Rx-r17 and cellBarredRedCap2Rx-r17, as per TS 38.331, Section 6.2.2.
+  /// Both fields use the same value. True means barred.
+  bool cell_barred = false;
 };
 
 /// Cell Configuration, including common and UE-dedicated configs, that the DU will use to generate other configs for
@@ -43,6 +56,8 @@ struct du_cell_config {
   bool cell_barred = false;
   /// MIB intraFreqReselection field (TS 38.331): true=allowed, false=notAllowed.
   bool intra_freq_reselection = true;
+  /// RedCap broadcast configuration.
+  du_cell_redcap_config redcap;
 
   /// Information for UE cell access and SI scheduling.
   si_acquisition_info si;
@@ -62,6 +77,20 @@ struct du_cell_config {
   /// Geographical coordinates of the cell/TRP antenna, Direct definition (normal or high accuracy), as per
   /// TS 38.473, Section 9.3.1.184. Reported to the gNB-CU in the TRP Information Response procedure.
   std::optional<trp_position_direct_accuracy_t> trp_geo_coordinates;
+
+  /// \brief Orientation of the antenna array of the cell/TRP, as the LCS to GCS Translation of TS 38.473,
+  /// Section 9.3.1.241.
+  ///
+  /// The LCS x-axis is the array normal. The LCS y-axis is the array axis and points to the side of positive broadside
+  /// angles, as the PHY reports them. The DU reports the angle of arrival measurements in this LCS.
+  std::optional<lcs_to_gcs_translation_t> trp_antenna_orientation;
+
+  /// \brief Reports the TRP angle of arrival of a linear array as the Zenith Angle of Arrival Information, as per
+  /// TS 38.473, Section 9.3.1.239.
+  ///
+  /// The IE has the criticality "reject", so only an LMF with Rel-17 support accepts it. The DU uses it only with
+  /// \c trp_antenna_orientation.
+  bool trp_report_zenith_aoa = false;
 };
 
 } // namespace odu

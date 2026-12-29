@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,6 +31,8 @@ private:
   const char* name() const { return "E1 Reset Procedure"; }
 
   bool send_e1_reset();
+
+  void log_aborted_transaction() const;
 
   const e1ap_configuration  e1ap_cfg;
   const cu_cp_reset         reset;

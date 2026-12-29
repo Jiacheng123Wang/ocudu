@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "flexible_o_du_factory.h"
 #include "apps/helpers/e2/e2_metric_connector_manager.h"
+#include "apps/helpers/ntn/ntn_config_update_remote_command.h"
 #include "apps/services/worker_manager/worker_manager.h"
 #include "apps/units/flexible_o_du/flexible_o_du_commands.h"
 #include "apps/units/flexible_o_du/o_du_high/du_high/du_high_config_translators.h"
 #include "apps/units/flexible_o_du/o_du_high/o_du_high_unit_factory.h"
 #include "apps/units/flexible_o_du/o_du_low/du_low_phy_pipeline.h"
 #include "apps/units/flexible_o_du/o_du_low/o_du_low_unit_factory.h"
-#include "commands/ntn_config_update_remote_command.h"
 #include "flexible_o_du_impl.h"
 #include "metrics/flexible_o_du_metrics_builder.h"
 #include "ocudu/adt/format.h"
@@ -27,6 +28,8 @@
 #include "ocudu/fapi_adaptor/phy/phy_fapi_fastpath_adaptor.h"
 #include "ocudu/fapi_adaptor/phy/phy_fapi_sector_fastpath_adaptor.h"
 #include "ocudu/ntn/ntn_configuration_manager.h"
+#include "ocudu/ran/ntn_cell_params.h"
+#include "ocudu/ran/prach/prach_configuration.h"
 #include <algorithm>
 
 using namespace ocudu;
@@ -47,17 +50,6 @@ static fapi::carrier_config generate_carrier_config_tlv(const odu::du_cell_confi
   fapi_config.num_rx_ant = du_cell.ran.ul_carrier.nof_ant;
 
   return fapi_config;
-}
-
-/// Returns the NTN k_mac of the cell in slots, or zero if not configured.
-static unsigned get_ntn_k_mac_slots(const odu::du_cell_config& cell)
-{
-  const auto& ntn_params = cell.ran.ntn_params;
-  if (!ntn_params.has_value() || !ntn_params->ntn_cfg.k_mac.has_value()) {
-    return 0;
-  }
-  return static_cast<unsigned>(ntn_params->ntn_cfg.k_mac->count()) *
-         get_nof_slots_per_subframe(cell.ran.dl_cfg_common.init_dl_bwp.generic_params.scs);
 }
 
 static o_du_low_unit_config generate_o_du_low_config(const du_low_unit_config&            du_low_unit_cfg,
@@ -89,7 +81,8 @@ static o_du_low_unit_config generate_o_du_low_config(const du_low_unit_config&  
         // applied (rx_gain_dB is 0).
         .dbfs_to_dbm_conversion_factor = du_low_unit_cfg.power_calibration.dbfs_to_dbm_conversion_factor - rx_gain_dB,
         .db_to_dbfs_conversion_factor  = du_low_unit_cfg.power_calibration.db_to_dbfs_conversion_factor,
-        .ntn_k_mac_slots               = get_ntn_k_mac_slots(cell)};
+        .ntn_k_mac_slots =
+            get_ntn_k_mac_slots(cell.ran.ntn_params, cell.ran.dl_cfg_common.init_dl_bwp.generic_params.scs)};
 
     odu_low_cfg.fapi_cfg.sectors.push_back({.p5_config = p5_cfg, .p7_config = p7_cfg});
 
@@ -144,8 +137,15 @@ static flexible_o_du_ru_config generate_o_du_ru_config(span<const odu::du_cell_c
     out_cell.ul_arfcn                   = cell.ran.ul_carrier.arfcn_f_ref.value();
     out_cell.tdd_config                 = cell.ran.tdd_cfg;
     out_cell.bw                         = cell.ran.dl_carrier.carrier_bw;
+    out_cell.band                       = cell.ran.dl_carrier.band;
     out_cell.freq_range                 = band_helper::get_freq_range(cell.ran.dl_carrier.band);
+    out_cell.bw_rb                      = band_helper::get_n_rbs_from_bw(out_cell.bw, scs_common, out_cell.freq_range);
     out_cell.cp                         = cell.ran.dl_cfg_common.init_dl_bwp.generic_params.cp;
+    const rach_config_common& rach_cfg  = *cell.ran.ul_cfg_common.init_ul_bwp.rach_cfg_common;
+    out_cell.prach_format               = prach_configuration_get(out_cell.freq_range,
+                                                    band_helper::get_duplex_mode(cell.ran.dl_carrier.band),
+                                                    rach_cfg.rach_cfg_generic.prach_config_index)
+                                .format;
   }
 
   return out_cfg;
@@ -179,7 +179,6 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
   flexible_o_du_metrics_notifier* flexible_odu_metrics_notifier =
       build_flexible_o_du_metrics_config(o_du.metrics,
                                          ru_metrics_subcommands,
-                                         *dependencies.metrics_notifier,
                                          dependencies.remote_metrics_gateway,
                                          config.ru_cfg.config,
                                          std::move(pci_cell_mapper),
@@ -193,8 +192,8 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
   o_du_low_unit_dependencies odu_low_dependencies = {.rg_gateway = du_impl->get_upper_ru_dl_rg_adapter(),
                                                      .rx_symbol_request_notifier =
                                                          du_impl->get_upper_ru_ul_request_adapter(),
-                                                     .workers = dependencies.workers->get_du_low_executor_mapper(),
-                                                     .fapi_p5_executor = dependencies.workers->get_cmd_line_executor()};
+                                                     .workers = dependencies.workers.get_du_low_executor_mapper(),
+                                                     .fapi_p5_executor = dependencies.workers.get_cmd_line_executor()};
   o_du_low_unit_factory      odu_low_factory(du_lo.hal_config);
   auto                       odu_lo_unit = odu_low_factory.create(odu_low_cfg, odu_low_dependencies);
 
@@ -202,22 +201,24 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
     o_du.metrics.emplace_back(std::move(e));
   });
 
-  o_du_high_unit_dependencies odu_hi_unit_dependencies = {dependencies.workers->get_du_high_executor_mapper(),
-                                                          *dependencies.f1c_client_handler,
-                                                          *dependencies.f1u_teid_allocator,
-                                                          *dependencies.f1u_gw,
-                                                          *dependencies.timer_ctrl,
-                                                          *dependencies.mac_p,
-                                                          *dependencies.rlc_p,
-                                                          *dependencies.e2_client_handler,
-                                                          *(o_du.e2_metric_connectors),
-                                                          *dependencies.metrics_notifier,
-                                                          dependencies.remote_metrics_gateway,
-                                                          {}};
+  o_du_high_unit_dependencies odu_hi_unit_dependencies = {.execution_mapper =
+                                                              dependencies.workers.get_du_high_executor_mapper(),
+                                                          .f1c_client_handler     = dependencies.f1c_client_handler,
+                                                          .f1u_teid_allocator     = dependencies.f1u_teid_allocator,
+                                                          .f1u_gw                 = dependencies.f1u_gw,
+                                                          .timer_ctrl             = dependencies.timer_ctrl,
+                                                          .mac_p                  = dependencies.mac_p,
+                                                          .rlc_p                  = dependencies.rlc_p,
+                                                          .e2_client_handler      = dependencies.e2_client_handler,
+                                                          .e2_metric_connectors   = *(o_du.e2_metric_connectors),
+                                                          .du_logger              = dependencies.du_logger,
+                                                          .remote_metrics_gateway = dependencies.remote_metrics_gateway,
+                                                          .sectors                = {},
+                                                          .ntn_doppler_handler    = nullptr};
 
   // Bridge the NTN configuration manager of the DU-high to the RU, which is created further below. The adapter is
   // owned by the flexible O-DU, so it outlives both.
-  odu_hi_unit_dependencies.o_du_hi_dependencies.du_hi.ntn_doppler_handler = &du_impl->get_ru_doppler_adapter();
+  odu_hi_unit_dependencies.ntn_doppler_handler = &du_impl->get_ru_doppler_adapter();
 
   // Adjust the dependencies.
   for (unsigned i = 0, e = du_cells.size(); i != e; ++i) {
@@ -234,16 +235,16 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
                                     .get_sector_adaptor(i)
                                     .get_p7_sector_adaptor()
                                     .get_p7_last_request_notifier(),
-        .timer_mng          = dependencies.timer_ctrl->get_timer_manager(),
-        .fapi_ctrl_executor = dependencies.workers->get_cmd_line_executor(),
-        .mac_ctrl_executor  = dependencies.workers->get_du_high_executor_mapper().du_control_executor(),
-        .fapi_logger        = *dependencies.fapi_logger,
+        .timer_mng          = dependencies.timer_ctrl.get_timer_manager(),
+        .fapi_ctrl_executor = dependencies.workers.get_fapi_ctrl_executor(),
+        .mac_ctrl_executor  = dependencies.workers.get_du_high_executor_mapper().du_control_executor(),
+        .fapi_logger        = dependencies.fapi_logger,
     };
 
-    odu_hi_unit_dependencies.o_du_hi_dependencies.sectors.push_back(sector_dependencies);
+    odu_hi_unit_dependencies.sectors.push_back(sector_dependencies);
   }
 
-  o_du_high_unit odu_hi_unit = make_o_du_high_unit(config.odu_high_cfg, std::move(odu_hi_unit_dependencies));
+  o_du_high_unit odu_hi_unit = make_o_du_high_unit(config.odu_high_cfg, odu_hi_unit_dependencies);
 
   // Connect the adaptors.
   for (unsigned i = 0, e = du_cells.size(); i != e; ++i) {
@@ -281,15 +282,19 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
   auto odu_instance = make_o_du(std::move(odu_dependencies));
   report_error_if_not(odu_instance, "Invalid Distributed Unit");
 
-  // The DFT backend of the lower PHY follows the uplink PHY pipeline mode. Both layers resolve their backends through
-  // the same entry point, so the two sides of the boundary cannot drift apart.
+  // The lower PHY DFT follows the uplink pipeline mode. The CPU backend comes from --dft_factory; the pipeline
+  // resolver overrides it when the Metal DFT is selected.
   const phy_pipeline_effective uplink_pipeline = resolve_phy_pipeline_or_fatal(du_lo.expert_phy_cfg);
-  flexible_o_du_ru_config     ru_config        = generate_o_du_ru_config(du_cells,
-                                                              du_lo.expert_phy_cfg.max_processing_delay_slots,
-                                                              du_hi.cells_cfg.front().cell.prach_cfg.ports.size(),
-                                                              uplink_pipeline.dft,
-                                                              uplink_pipeline.device_grid);
-  flexible_o_du_ru_dependencies ru_dependencies{*dependencies.workers,
+  const bool                  dft_on_device    = (uplink_pipeline.dft == "metal") || (uplink_pipeline.dft == "gpu");
+  const std::string           lower_phy_dft_type =
+      dft_on_device ? std::string("metal") : du_lo.expert_phy_cfg.dft_processor_type;
+  flexible_o_du_ru_config ru_config =
+      generate_o_du_ru_config(du_cells,
+                              du_lo.expert_phy_cfg.max_processing_delay_slots,
+                              du_hi.cells_cfg.front().cell.prach_cfg.ports.size(),
+                              lower_phy_dft_type,
+                              uplink_pipeline.device_grid);
+  flexible_o_du_ru_dependencies ru_dependencies{dependencies.workers,
                                                 du_impl->get_upper_ru_ul_adapter(),
                                                 du_impl->get_upper_ru_timing_adapter(),
                                                 du_impl->get_upper_ru_error_adapter()};

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -22,32 +23,37 @@ namespace ocudu {
 struct ru_ofh_scaling_config {
   /// \brief RU reference level in dBFS.
   ///
-  /// This parameter must be set to the magnitude that is required for a single subcarrier to reach the nominal RF power
-  /// of the RU. Some RUs specify their IQ reference level in their documentation. It is referenced to the full scale
-  /// value of the selected OFH compression scheme.
+  /// IQ power level that, carried over a single subcarrier, the RU maps to its maximum RMS output power. It
+  /// corresponds to the O-RAN Reference_Level (O-RAN.WG4.CUS, clauses 8.1.3.2.2 and 8.1.3.3), which is 0 dBFS if the
+  /// RU does not support or configure it. The default of -12 dBFS is a conservative legacy value.
   ///
-  /// \warning Check the RU documentation before settings this parameter, as incorrect values may damage the RU.
+  /// The dBFS scale follows O-RAN.WG4.CUS, clause 8.1.3.1: 0 dBFS is an IQ power \f$I^2+Q^2 = FS_0 2^{-FS\_Offset}\f$,
+  /// where \f$FS_0 = \max(I^2) = \max(Q^2)\f$ is the largest IQ power that can be represented with arbitrary phase with
+  /// the given IQ bit width and compression. The FS_Offset is:
+  /// - \ref ru_ofh_unit_base_cell_config::fs_offset_dl, if set.
+  /// - Otherwise, the one of the OCUDU native full scale:
+  ///   - 0 without compression, i.e., the full scale of the configured IQ bit width;
+  ///   - \f$2(m-1)\f$ for BFP with an \f$m\f$-bit mantissa, because the IQ data are quantized to 16 bits before
+  ///     compression and the exponents above \f$16-m\f$ are never used. For BFP9, this is 16, i.e., the OCUDU full
+  ///     scale is \f$6.02(m-1) = 48.2\f$ dB below \f$FS_0\f$.
+  ///
+  /// This value equals the RU Reference_Level only if the effective FS_Offset matches the one configured in the RU.
+  /// Otherwise, a level of \f$L\f$ dBFS here is \f$L - 3.01(FS\_Offset_{OCUDU} - FS\_Offset_{RU})\f$ dBFS at the RU.
+  ///
+  /// \warning Check the RU documentation before setting this parameter, as incorrect values may damage the RU.
   float ru_reference_level_dBFS = -12.0f;
-  /// \brief Attenuation of the subcarrier IQ data as a back-off to \ref ru_reference_level_dBFS.
+  /// \brief Back-off of the subcarrier RMS power with respect to \ref ru_reference_level_dBFS.
   ///
-  /// Set this parameter to the desired RMS power attenuation of the IQ symbols in the resource grid. It acts as a
-  /// back-off applied to the RU reference level. Its intended use is to prevent the sum of the power contributions of
-  /// each subcarrier in the signal from exceeding the RU reference level. Some RUs specify the expected subcarrier
-  /// magnitude in their documentation. If no expected subcarrier magnitude is stated on the RU documentation, it is
-  /// recommended to start with a large back-off (e.g., 30 dB), and decrease gradually until the desired RF power is
-  /// reached.
+  /// The O-RAN TX power budget (O-RAN.WG4.CUS, clause 8.1.3.3) requires the power summed over all simultaneously
+  /// transmitted subcarriers not to exceed the reference level. If not set, the back-off is
+  /// \f$10\log_{10}(12 N_{RB})\f$, which meets this budget for a fully allocated carrier. Smaller values exceed the
+  /// O-RAN power budget and should only be used if the RU documentation specifies the expected subcarrier level.
   ///
-  /// Some RUs that support multiple channel bandwidths normalize their internal gain according to the selected RU
-  /// bandwidth. This makes the subcarrier RMS power valid for all supported bandwidth settings. For RUs that don't
-  /// normalize based on channel bandwidth, a subcarrier RMS power for a new BW can be derived from a subcarrier RMS
-  /// power calibrated for a previous BW by applying the following expression:
+  /// RUs that apply bandwidth normalization internally (not O-RAN compliant) typically require a fixed back-off
+  /// independent of the bandwidth. For RUs that do not normalize their gain to the channel bandwidth, a back-off
+  /// calibrated for one bandwidth converts to another as \f$B_{BW2} = B_{BW1} + 10\log_{10}(BW2/BW1)\f$.
   ///
-  /// \f$ $$P_{BW2}\text{ [dBFS]}=P_{BW1}\text{ [dBFS]} - 10\log_{10}{\bigg(\frac{BW2}{BW1}\bigg)}\f$
-  ///
-  /// If no value is specified, then the bandwidth is normalized based on the number of subcarriers, i.e.,
-  /// the back-off is set to \f$10\log_{10}(12 N_{RB})}\f$.
-  ///
-  /// \warning Check the RU documentation before settings this parameter, as incorrect values may damage the RU.
+  /// \warning Check the RU documentation before setting this parameter, as incorrect values may damage the RU.
   std::optional<float> subcarrier_rms_backoff_dB;
 };
 
@@ -59,7 +65,7 @@ struct ru_ofh_legacy_scaling_config {
   /// subcarrier_rms_backoff_dB. To preserve backwards-compatibility with older configs, the IQ scaling factor applied
   /// to the OFH symbols will include \f$ G_{iq}=\frac{\text{iq\_scaling}}{\sqrt{12 N_{RB}}} \f$.
   ///
-  /// \warning Check the RU documentation before settings this parameter, as incorrect values may damage the RU.
+  /// \warning Check the RU documentation before setting this parameter, as incorrect values may damage the RU.
   float iq_scaling = 0.1f;
 };
 
@@ -69,6 +75,14 @@ struct ru_ofh_beamforming_config {
   std::string compression_method = "none";
   /// Beamforming weights compression bitwidth.
   unsigned compression_bitwidth = 16;
+};
+
+/// Ta4 parameters for long format PRACH User-Plane.
+struct ru_ofh_prach_ta4_config {
+  /// Ta4 maximum parameter in microseconds.
+  std::chrono::microseconds Ta4_max;
+  /// Ta4 minimum parameter in microseconds.
+  std::chrono::microseconds Ta4_min;
 };
 
 /// gNB app Open Fronthaul base cell configuration.
@@ -93,8 +107,12 @@ struct ru_ofh_unit_base_cell_config {
   std::chrono::microseconds Ta4_max{500};
   /// Ta4 minimum parameter for uplink User-Plane in microseconds.
   std::chrono::microseconds Ta4_min{85};
+  /// Ta4 parameters for long format PRACH User-Plane. The maximum and minimum values are set together.
+  std::optional<ru_ofh_prach_ta4_config> prach_Ta4;
   /// Enables the Control-Plane PRACH message signalling.
   bool is_prach_control_plane_enabled = true;
+  /// Requests every PRACH time-domain occasion of a slot from the RU. Requires the PRACH Control-Plane.
+  bool is_prach_multiple_td_occasions_enabled = false;
   /// Ignore the start symbol value received in the PRACH U-Plane packets.
   bool ignore_prach_start_symbol = false;
   /// If set to true, the payload size encoded in a eCPRI header is ignored.
@@ -121,6 +139,30 @@ struct ru_ofh_unit_base_cell_config {
   bool is_downlink_static_comp_hdr_enabled = true;
   /// Uplink static compression header flag.
   bool is_uplink_static_comp_hdr_enabled = true;
+  /// \brief O-RAN FS_Offset of the downlink IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  ///
+  /// Sets the full scale that the downlink IQ data refer to as \f$FS_0 2^{-\text{FS\_Offset}}\f$, where \f$FS_0\f$ is
+  /// the largest IQ power of the compression format and each step is 3.01 dB. It must match the downlink FS_Offset
+  /// configured in the RU.
+  ///
+  /// If not set, no full scale scaling is applied and the IQ data keep the OCUDU native full scale, as in previous
+  /// OCUDU versions. This corresponds to an FS_Offset of 0 without compression and \f$2(m-1)\f$ for BFP compression
+  /// with an \f$m\f$-bit mantissa, e.g., 16 for BFP9, which is the FS_Offset used by FlexRAN. Setting this value to
+  /// the native FS_Offset is therefore equivalent to leaving it unset.
+  ///
+  /// \note Leaving it unset is not the same as setting it to 0, even though 0 is the O-RAN default. RUs that follow
+  /// the O-RAN default with BFP compression need this value to be set to 0 explicitly.
+  ///
+  /// \warning Check the RU documentation before setting this parameter, as incorrect values may damage the RU.
+  std::optional<unsigned> fs_offset_dl;
+  /// \brief O-RAN FS_Offset of the uplink IQ full scale (O-RAN.WG4.CUS, clause 8.1.3.1).
+  ///
+  /// Same as \ref fs_offset_dl, but applies to the uplink IQ data, including PRACH. It must match the uplink
+  /// FS_Offset configured in the RU. If not set, the native FS_Offset is derived separately from the uplink and the
+  /// PRACH compression parameters.
+  ///
+  /// \warning Check the RU documentation before setting this parameter, as incorrect values may damage the RU.
+  std::optional<unsigned> fs_offset_ul;
   /// Scaling configuration parameters.
   std::variant<std::monostate, ru_ofh_scaling_config, ru_ofh_legacy_scaling_config> iq_scaling_config;
   /// PRACH FFT size (to be used in the C-plane Type 3 messages).
@@ -199,10 +241,6 @@ struct ru_ofh_unit_config {
   unsigned gps_Alpha = 0;
   /// GPS Beta - Valid value range: [-32768, 32767].
   int gps_Beta = 0;
-  /// Downlink processing time in microseconds.
-  unsigned dl_processing_time = 400U;
-  /// Uplink request processing time in microseconds.
-  unsigned ul_processing_time = 30U;
   /// Loggers.
   ru_ofh_unit_logger_config loggers;
   /// \brief Individual Open Fronthaul cells configurations.

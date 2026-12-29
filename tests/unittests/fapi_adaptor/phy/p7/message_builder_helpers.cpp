@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -225,9 +226,9 @@ dl_pdsch_pdu unittest::build_valid_dl_pdsch_pdu()
   pdu.num_dmrs_cdm_grps_no_data = 2;
   pdu.dmrs_ports                = dmrs_ports_mask(12);
   pdu.dmrs_ports.from_uint64(0);
-  pdu.resource_alloc.vrbs = {42, 89};
-  pdu.vrb_to_prb_mapping  = vrb_to_prb::mapping_type::interleaved_n2;
-  pdu.symbols             = generate_symbols();
+  pdu.resource_alloc     = fapi::resource_allocation_type_1{{42, 89}};
+  pdu.vrb_to_prb_mapping = vrb_to_prb::mapping_type::interleaved_n2;
+  pdu.symbols            = generate_symbols();
 
   auto& power                 = pdu.power_config.emplace<dl_pdsch_pdu::power_profile_nr>();
   power.pwr_control_offset_db = 6;
@@ -298,25 +299,10 @@ dl_tti_request unittest::build_valid_dl_tti_request()
   auto     slot_index = 0U;
   msg.slot            = slot_point(scs, sfn, slot_index);
 
-  // Manually add the SSB PDU to reuse the functions above.
-  auto& last_ssb_pdu = msg.pdus.emplace_back();
-  auto& ssb_pdu      = last_ssb_pdu.pdu.emplace<dl_ssb_pdu>();
-  ssb_pdu            = build_valid_dl_ssb_pdu();
-
-  // Manually add the PDCCH PDU to reuse the functions above.
-  auto& last_pdcch_pdu = msg.pdus.emplace_back();
-  auto& pdcch_pdu      = last_pdcch_pdu.pdu.emplace<dl_pdcch_pdu>();
-  pdcch_pdu            = build_valid_dl_pdcch_pdu();
-
-  // Manually add the PDSCH PDU to reuse the functions above.
-  auto& last_pdsch_pdu = msg.pdus.emplace_back();
-  auto& pdsch_pdu      = last_pdsch_pdu.pdu.emplace<dl_pdsch_pdu>();
-  pdsch_pdu            = build_valid_dl_pdsch_pdu();
-
-  // Manually add the CSI PDU to reuse the functions above.
-  auto& last_csi_rs_pdu = msg.pdus.emplace_back();
-  auto& csi_rs_pdu      = last_csi_rs_pdu.pdu.emplace<dl_csi_rs_pdu>();
-  csi_rs_pdu            = build_valid_dl_csi_pdu();
+  msg.ssb_pdus.push_back(build_valid_dl_ssb_pdu());
+  msg.pdcch_pdus.push_back(build_valid_dl_pdcch_pdu());
+  msg.pdsch_pdus.push_back(build_valid_dl_pdsch_pdu());
+  msg.csi_rs_pdus.push_back(build_valid_dl_csi_pdu());
 
   return msg;
 }
@@ -586,18 +572,22 @@ ul_pusch_pdu unittest::build_valid_ul_pusch_pdu()
     tp_disabled.num_dmrs_cdm_grps_no_data = generate_num_dmrs_cdm_no_data();
   }
 
+  // One DM-RS port per layer, starting at port 0.
+  unsigned        num_layers = generate_num_layers();
+  dmrs_ports_mask dmrs_ports(dmrs_ports_mask::max_size());
+  dmrs_ports.fill(0, num_layers);
+
   pdu.qam_mod_order    = generate_qam_mod_order(transform_precoding);
   pdu.mcs_index        = generate_mcs_index();
   pdu.mcs_table        = generate_mcs_table();
   pdu.nid_pusch        = generate_nid_pucch_hopping();
-  pdu.num_layers       = generate_num_layers();
+  pdu.num_layers       = num_layers;
   pdu.ul_dmrs_symb_pos = dmrs_symbol_mask(13);
   pdu.ul_dmrs_symb_pos.from_uint64(3);
-  pdu.dmrs_type                = generate_dmrs_type();
-  pdu.pusch_dmrs_scrambling_id = 32421;
-  pdu.nscid                    = generate_bool();
-  pdu.dmrs_ports               = dmrs_ports_mask(11);
-  pdu.dmrs_ports.from_uint64(4);
+  pdu.dmrs_type                  = generate_dmrs_type();
+  pdu.pusch_dmrs_scrambling_id   = 32421;
+  pdu.nscid                      = generate_bool();
+  pdu.dmrs_ports                 = dmrs_ports;
   pdu.resource_allocation_1.vrbs = generate_vrb_interval();
   pdu.tx_direct_current_location = generate_tx_direct_current_location();
   pdu.symbols                    = generate_symbols();

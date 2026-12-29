@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,11 +18,14 @@ using namespace ocudu;
 
 split6_flexible_o_du_low_session::~split6_flexible_o_du_low_session()
 {
-  // Stop RU.
-  ru->get_controller().get_operation_controller().stop();
+  // The dependencies are not set when the session creation fails before set_dependencies() is called.
+  if (ru) {
+    ru->get_controller().get_operation_controller().stop();
+  }
 
-  // Stop O-DU low.
-  odu_low->get_operation_controller().stop();
+  if (odu_low) {
+    odu_low->get_operation_controller().stop();
+  }
 }
 
 void split6_flexible_o_du_low_session::set_dependencies(

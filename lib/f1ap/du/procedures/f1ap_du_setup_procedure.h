@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -22,7 +23,6 @@ public:
   f1ap_du_setup_procedure(const f1_setup_request_message& request_,
                           f1ap_message_notifier&          cu_notif_,
                           f1ap_event_manager&             ev_mng_,
-                          timer_factory&                  timers,
                           f1ap_du_context&                du_ctxt_);
 
   void operator()(coro_context<async_task<f1_setup_result>>& ctx);
@@ -33,9 +33,6 @@ private:
   /// Send F1 SETUP REQUEST to CU.
   void send_f1_setup_request();
 
-  /// Checks whether the DU should attempt again to connect to CU.
-  bool retry_required();
-
   /// Creates procedure result to send back to procedure caller.
   f1_setup_result create_f1_setup_result();
 
@@ -45,11 +42,7 @@ private:
   ocudulog::basic_logger&        logger;
   f1ap_du_context&               du_ctxt;
 
-  unique_timer f1_setup_wait_timer;
-
-  f1ap_transaction     transaction;
-  unsigned             f1_setup_retry_no = 0;
-  std::chrono::seconds time_to_wait{0};
+  f1ap_transaction transaction;
   /// Packed F1SetupRequest PDU bytes.
   byte_buffer captured_request;
 };

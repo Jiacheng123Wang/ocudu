@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -98,6 +99,14 @@ public:
     std::lock_guard<std::mutex> lock(map_mutex);
     auto                        it = f1ap_ue_id_to_du_ue_id_map.find(du_ue_f1ap_id);
     return it == f1ap_ue_id_to_du_ue_id_map.end() ? INVALID_DU_UE_INDEX : it->second;
+  }
+
+  /// Stops the periodic E-CID measurement of every UE.
+  void stop_e_cid_measurements()
+  {
+    for (f1ap_du_ue& u : ues) {
+      u.e_cid_meas.reset();
+    }
   }
 
   size_t nof_ues() const { return ues.size(); }

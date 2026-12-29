@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "xnap_test_messages.h"
 #include "lib/xnap/procedures/xn_setup_procedure_asn1_helpers.h"
 #include "lib/xnap/xnap_asn1_converters.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/asn1/xnap/common.h"
 #include "ocudu/asn1/xnap/xnap_ies.h"
@@ -25,7 +26,7 @@ static byte_buffer add_as_config_drb_mapping(const byte_buffer& packed_ho_prep)
 {
   asn1::rrc_nr::ho_prep_info_s ho_prep_info;
   asn1::cbit_ref               bref({packed_ho_prep.begin(), packed_ho_prep.end()});
-  report_fatal_error_if_not(ho_prep_info.unpack(bref) == asn1::OCUDUASN_SUCCESS,
+  report_fatal_error_if_not(asn1::unpack(ho_prep_info, bref) == asn1::OCUDUASN_SUCCESS,
                             "Failed to unpack HandoverPreparationInformation");
 
   // Build the source's RRCReconfiguration carrying the full radio bearer configuration.
@@ -45,7 +46,7 @@ static byte_buffer add_as_config_drb_mapping(const byte_buffer& packed_ho_prep)
 
   byte_buffer   packed_recfg;
   asn1::bit_ref recfg_packer{packed_recfg};
-  report_fatal_error_if_not(source_recfg.pack(recfg_packer) == asn1::OCUDUASN_SUCCESS,
+  report_fatal_error_if_not(asn1::pack(recfg_packer, source_recfg) == asn1::OCUDUASN_SUCCESS,
                             "Failed to pack AS-Config RRCReconfiguration");
 
   auto& ies                = ho_prep_info.crit_exts.c1().ho_prep_info();
@@ -54,7 +55,7 @@ static byte_buffer add_as_config_drb_mapping(const byte_buffer& packed_ho_prep)
 
   byte_buffer   repacked;
   asn1::bit_ref packer{repacked};
-  report_fatal_error_if_not(ho_prep_info.pack(packer) == asn1::OCUDUASN_SUCCESS,
+  report_fatal_error_if_not(asn1::pack(packer, ho_prep_info) == asn1::OCUDUASN_SUCCESS,
                             "Failed to pack HandoverPreparationInformation");
   return repacked;
 }
@@ -87,9 +88,8 @@ xnap_message ocudu::ocucp::generate_xn_setup_response_with_served_cell(const xna
   return generate_asn1_xn_setup_response(peer_cfg, {&served_cell, 1});
 }
 
-xnap_message ocudu::ocucp::generate_handover_request(local_xnap_ue_id_t local_xnap_ue_id,
-                                                     bool               include_drb_to_qos_flow_mapping,
-                                                     bool               include_as_config_drb_mapping)
+xnap_message ocudu::ocucp::generate_handover_request(local_xnap_ue_id_t                local_xnap_ue_id,
+                                                     const xn_handover_request_params& params)
 {
   xnap_message xnap_msg;
 
@@ -98,13 +98,16 @@ xnap_message ocudu::ocucp::generate_handover_request(local_xnap_ue_id_t local_xn
 
   auto& ho_request = xnap_msg.pdu.init_msg().value.ho_request();
 
-  ho_request->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
+  ho_request->source_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
   ho_request->cause.set_radio_network() =
       asn1::xnap::cause_radio_network_layer_opts::options::ho_desirable_for_radio_reasons;
   ho_request->target_cell_global_id.set_nr() =
       cgi_to_asn1(nr_cell_global_id_t{plmn_identity::test_value(), nr_cell_identity::create({411, 22}, 0).value()});
-  ho_request->guami = guami_to_asn1(
-      guami_t{.plmn = plmn_identity::test_value(), .amf_set_id = 1, .amf_pointer = 1, .amf_region_id = 1});
+  ho_request->guami = guami_to_asn1(params.guami);
+  if (params.conditional_handover) {
+    ho_request->ch_oinfo_req_present           = true;
+    ho_request->ch_oinfo_req.cho_trigger.value = asn1::xnap::ch_otrigger_opts::cho_initiation;
+  }
   ho_request->ue_context_info_ho_request.ng_c_ue_ref = 1;
 
   ho_request->ue_context_info_ho_request.cp_tnl_info_source.set_endpoint_ip_address();
@@ -139,7 +142,16 @@ xnap_message ocudu::ocucp::generate_handover_request(local_xnap_ue_id_t local_xn
 
   pdu_session_item.qos_flows_to_be_setup_list.push_back(qos_flow_item);
 
-  if (include_drb_to_qos_flow_mapping) {
+  if (params.propose_dl_data_forwarding) {
+    // Propose the QoS flow of the PDU session for DL data forwarding.
+    pdu_session_item.dataforwardinginfofrom_source_present = true;
+    qos_f_lows_to_be_forwarded_item_s qos_flow_to_be_forwarded;
+    qos_flow_to_be_forwarded.qos_flow_id       = 1;
+    qos_flow_to_be_forwarded.dl_dataforwarding = asn1::xnap::dl_forwarding_opts::dl_forwarding_proposed;
+    pdu_session_item.dataforwardinginfofrom_source.qos_flows_to_be_forwarded.push_back(qos_flow_to_be_forwarded);
+  }
+
+  if (params.include_drb_to_qos_flow_mapping) {
     // Report this source's own DRB-to-QoS-flow mapping (DRB1 <-> QFI1, matching the admitted PDU session).
     pdu_session_item.dataforwardinginfofrom_source_present = true;
     drb_to_qos_flow_map_item_s drb_to_qos_flow_map_item;
@@ -158,7 +170,7 @@ xnap_message ocudu::ocucp::generate_handover_request(local_xnap_ue_id_t local_xn
           "00000040000000247001040000259650100400002596500052388008404008010100200400200801052050")
           .value();
 
-  if (include_as_config_drb_mapping) {
+  if (params.include_as_config_drb_mapping) {
     ho_request->ue_context_info_ho_request.rrc_context =
         add_as_config_drb_mapping(ho_request->ue_context_info_ho_request.rrc_context);
   }
@@ -179,7 +191,7 @@ xnap_message ocudu::ocucp::generate_handover_preparation_failure(peer_xnap_ue_id
 
   auto& ho_prep_fail = xnap_msg.pdu.unsuccessful_outcome().value.ho_prep_fail();
 
-  ho_prep_fail->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  ho_prep_fail->source_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
   // Fill cause.
   ho_prep_fail->cause.set_radio_network() = asn1::xnap::cause_radio_network_layer_opts::options::unspecified;
@@ -188,7 +200,8 @@ xnap_message ocudu::ocucp::generate_handover_preparation_failure(peer_xnap_ue_id
 }
 
 xnap_message ocudu::ocucp::generate_handover_request_ack(local_xnap_ue_id_t local_xnap_ue_id,
-                                                         peer_xnap_ue_id_t  peer_xnap_ue_id)
+                                                         peer_xnap_ue_id_t  peer_xnap_ue_id,
+                                                         bool               with_data_forwarding_info)
 {
   xnap_message xnap_msg;
 
@@ -197,8 +210,8 @@ xnap_message ocudu::ocucp::generate_handover_request_ack(local_xnap_ue_id_t loca
 
   auto& ho_request_ack = xnap_msg.pdu.successful_outcome().value.ho_request_ack();
 
-  ho_request_ack->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
-  ho_request_ack->target_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
+  ho_request_ack->source_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
+  ho_request_ack->target_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
 
   // Fill target to source ng ran node transparent container.
   // Create RRC container.
@@ -213,23 +226,51 @@ xnap_message ocudu::ocucp::generate_handover_request_ack(local_xnap_ue_id_t loca
           "011c00401020800388402710038082042000710804e10070204104000e21009c200e0608108001c420138601c10104100038840270c0"
           "020000002086020406080706800071c40000002004000806000809002200a60000231002271c00600040")
           .value();
-  ho_request_ack->target2_source_ng_ra_nnode_transp_container = std::move(rrc_container);
+  ho_request_ack->target2_source_ng_ran_node_transp_container = std::move(rrc_container);
+
+  if (with_data_forwarding_info) {
+    // Report a PDU session level and a DRB level forwarding tunnel of the handover target.
+    pdu_session_res_admitted_item_s admitted_item;
+    admitted_item.pdu_session_id                                                         = 1;
+    admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target_present = true;
+    auto& asn1_forwarding_info = admitted_item.pdu_session_res_admitted_info.data_forwarding_info_from_target;
+
+    qos_f_lows_accepted_to_be_forwarded_item_s accepted_flow;
+    accepted_flow.qos_flow_id = 1;
+    asn1_forwarding_info.qos_flows_accepted_for_data_forwarding_list.push_back(accepted_flow);
+
+    asn1_forwarding_info.pdu_session_level_dl_data_forwarding_info_present = true;
+    up_transport_layer_info_to_asn1(
+        asn1_forwarding_info.pdu_session_level_dl_data_forwarding_info,
+        up_transport_layer_info{transport_layer_address::create_from_string("127.0.0.3"), gtpu_teid_t{0x20000283}});
+
+    data_forwarding_resp_drb_item_s drb_item;
+    drb_item.drb_id                       = 1;
+    drb_item.dl_forwarding_up_tnl_present = true;
+    up_transport_layer_info_to_asn1(
+        drb_item.dl_forwarding_up_tnl,
+        up_transport_layer_info{transport_layer_address::create_from_string("127.0.0.3"), gtpu_teid_t{0x40000283}});
+    asn1_forwarding_info.data_forwarding_resp_drb_item_list.push_back(drb_item);
+
+    ho_request_ack->pdu_session_res_admitted_list.push_back(admitted_item);
+  }
 
   return xnap_msg;
 }
 
 xnap_message ocudu::ocucp::generate_cho_handover_request_ack(local_xnap_ue_id_t         local_xnap_ue_id,
                                                              peer_xnap_ue_id_t          peer_xnap_ue_id,
-                                                             const nr_cell_global_id_t& cell)
+                                                             const nr_cell_global_id_t& cell,
+                                                             bool                       with_data_forwarding_info)
 {
-  xnap_message xnap_msg = generate_handover_request_ack(local_xnap_ue_id, peer_xnap_ue_id);
+  xnap_message xnap_msg = generate_handover_request_ack(local_xnap_ue_id, peer_xnap_ue_id, with_data_forwarding_info);
 
   auto& ho_request_ack = xnap_msg.pdu.successful_outcome().value.ho_request_ack();
 
   // Note: generate_handover_request_ack() assigns the two UE ID fields the other way round. Set them as a target
   // node would: the source field carries our LOCAL XNAP UE ID, the target field the one the target allocated.
-  ho_request_ack->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
-  ho_request_ack->target_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  ho_request_ack->source_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
+  ho_request_ack->target_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
   ho_request_ack->ch_oinfo_ack_present                                  = true;
   ho_request_ack->ch_oinfo_ack.requested_target_cell_global_id.set_nr() = cgi_to_asn1(cell);
@@ -247,7 +288,7 @@ xnap_message ocudu::ocucp::generate_cho_handover_preparation_failure(local_xnap_
 
   auto& ho_prep_fail = xnap_msg.pdu.unsuccessful_outcome().value.ho_prep_fail();
 
-  ho_prep_fail->source_ng_ra_nnode_ue_xn_ap_id           = to_underlying(local_xnap_ue_id);
+  ho_prep_fail->source_ng_ran_node_ue_xnap_id            = to_underlying(local_xnap_ue_id);
   ho_prep_fail->cause.set_radio_network()                = asn1::xnap::cause_radio_network_layer_opts::unspecified;
   ho_prep_fail->requested_target_cell_global_id_present  = true;
   ho_prep_fail->requested_target_cell_global_id.set_nr() = cgi_to_asn1(cell);
@@ -266,8 +307,8 @@ xnap_message ocudu::ocucp::generate_sn_status_transfer(local_xnap_ue_id_t       
 
   auto& sn_status_transfer = xnap_msg.pdu.init_msg().value.sn_status_transfer();
 
-  sn_status_transfer->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
-  sn_status_transfer->target_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  sn_status_transfer->source_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
+  sn_status_transfer->target_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
   drbs_subject_to_status_transfer_item_s drb_item;
   drb_item.drb_id = 1;
@@ -288,6 +329,24 @@ xnap_message ocudu::ocucp::generate_sn_status_transfer(local_xnap_ue_id_t       
   return xnap_msg;
 }
 
+xnap_message ocudu::ocucp::generate_handover_success(local_xnap_ue_id_t         local_xnap_ue_id,
+                                                     peer_xnap_ue_id_t          peer_xnap_ue_id,
+                                                     const nr_cell_global_id_t& cell)
+{
+  xnap_message xnap_msg;
+
+  xnap_msg.pdu.set_init_msg();
+  xnap_msg.pdu.init_msg().load_info_obj(ASN1_XNAP_ID_HO_SUCCESS);
+
+  auto& ho_success = xnap_msg.pdu.init_msg().value.ho_success();
+
+  ho_success->source_ng_ran_node_ue_xnap_id            = to_underlying(local_xnap_ue_id);
+  ho_success->target_ng_ran_node_ue_xnap_id            = to_underlying(peer_xnap_ue_id);
+  ho_success->requested_target_cell_global_id.set_nr() = cgi_to_asn1(cell);
+
+  return xnap_msg;
+}
+
 xnap_message ocudu::ocucp::generate_ue_context_release(local_xnap_ue_id_t local_xnap_ue_id,
                                                        peer_xnap_ue_id_t  peer_xnap_ue_id)
 {
@@ -298,8 +357,8 @@ xnap_message ocudu::ocucp::generate_ue_context_release(local_xnap_ue_id_t local_
 
   auto& ue_context_release = xnap_msg.pdu.init_msg().value.ue_context_release();
 
-  ue_context_release->source_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
-  ue_context_release->target_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
+  ue_context_release->source_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
+  ue_context_release->target_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
 
   return xnap_msg;
 }
@@ -315,7 +374,7 @@ xnap_message ocudu::ocucp::generate_retrieve_ue_context_request(peer_xnap_ue_id_
   auto& request = xnap_msg.pdu.init_msg().value.retrieve_ue_context_request();
 
   // This is sent from the target to the source, so the new NG-RAN node UE XnAP ID is the peer XNAP UE ID.
-  request->new_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  request->new_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
   auto& reest_id = request->ue_context_id.set_rrrc_reest();
   reest_id.c_rnti.from_number(to_underlying(rnti_t::MIN_CRNTI));
@@ -339,7 +398,7 @@ xnap_message ocudu::ocucp::generate_retrieve_ue_context_request_for_resume(peer_
   auto& request = xnap_msg.pdu.init_msg().value.retrieve_ue_context_request();
 
   // This is sent from the target to the source, so the new NG-RAN node UE XnAP ID is the peer XNAP UE ID.
-  request->new_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  request->new_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
   auto& resume_id = request->ue_context_id.set_rrc_resume();
   resume_id.i_rnti.set_i_rnti_short().from_number(i_rnti.value());
@@ -353,7 +412,8 @@ xnap_message ocudu::ocucp::generate_retrieve_ue_context_request_for_resume(peer_
 }
 
 xnap_message ocudu::ocucp::generate_retrieve_ue_context_response(local_xnap_ue_id_t local_xnap_ue_id,
-                                                                 peer_xnap_ue_id_t  peer_xnap_ue_id)
+                                                                 peer_xnap_ue_id_t  peer_xnap_ue_id,
+                                                                 const guami_t&     guami)
 {
   xnap_message xnap_msg;
   xnap_msg.pdu.set_successful_outcome();
@@ -363,11 +423,10 @@ xnap_message ocudu::ocucp::generate_retrieve_ue_context_response(local_xnap_ue_i
 
   // This is sent from the source to the target, so the new NG-RAN node UE XnAP ID is the local XNAP UE ID and the old
   // NG-RAN node UE XnAP ID is the peer XNAP UE ID.
-  response->new_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
-  response->old_ng_ra_nnode_ue_xn_ap_id = to_underlying(peer_xnap_ue_id);
+  response->new_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
+  response->old_ng_ran_node_ue_xnap_id = to_underlying(peer_xnap_ue_id);
 
-  response->guami = guami_to_asn1(
-      guami_t{.plmn = plmn_identity::test_value(), .amf_set_id = 1, .amf_pointer = 1, .amf_region_id = 1});
+  response->guami = guami_to_asn1(guami);
 
   auto& ue_context_info           = response->ue_context_info_retr_ue_ctxt_resp;
   ue_context_info.ng_c_ue_sig_ref = 1;
@@ -425,8 +484,8 @@ xnap_message ocudu::ocucp::generate_retrieve_ue_context_failure(local_xnap_ue_id
   auto& failure = xnap_msg.pdu.unsuccessful_outcome().value.retrieve_ue_context_fail();
 
   // This is sent from the source to the target, so the new NG-RAN node UE XnAP ID is the local XNAP UE ID.
-  failure->new_ng_ra_nnode_ue_xn_ap_id = to_underlying(local_xnap_ue_id);
-  failure->cause.set_radio_network()   = cause_radio_network_layer_opts::ue_context_id_not_known;
+  failure->new_ng_ran_node_ue_xnap_id = to_underlying(local_xnap_ue_id);
+  failure->cause.set_radio_network()  = cause_radio_network_layer_opts::ue_context_id_not_known;
 
   return xnap_msg;
 }
@@ -442,10 +501,10 @@ xnap_message ocudu::ocucp::generate_handover_cancel(local_xnap_ue_id_t         l
 
   auto& ho_cancel = xnap_msg.pdu.init_msg().value.ho_cancel();
 
-  ho_cancel->source_ng_ra_nnode_ue_xn_ap_id         = to_underlying(local_xnap_ue_id);
-  ho_cancel->target_ng_ra_nnode_ue_xn_ap_id_present = true;
-  ho_cancel->target_ng_ra_nnode_ue_xn_ap_id         = to_underlying(peer_xnap_ue_id);
-  ho_cancel->cause.set_radio_network()              = cause_radio_network_layer_opts::proc_cancelled;
+  ho_cancel->source_ng_ran_node_ue_xnap_id         = to_underlying(local_xnap_ue_id);
+  ho_cancel->target_ng_ran_node_ue_xnap_id_present = true;
+  ho_cancel->target_ng_ran_node_ue_xnap_id         = to_underlying(peer_xnap_ue_id);
+  ho_cancel->cause.set_radio_network()             = cause_radio_network_layer_opts::proc_cancelled;
 
   ho_cancel->target_cells_to_cancel_present = true;
   asn1::xnap::target_cell_list_item_s cell_item;

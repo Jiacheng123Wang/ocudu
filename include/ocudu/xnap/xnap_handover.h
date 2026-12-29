@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,10 +31,6 @@ struct xnap_ue_context_info_ho_request {
   slotted_id_vector<pdu_session_id_t, cu_cp_pdu_session_res_setup_item> pdu_session_res_to_be_setup_list;
   byte_buffer                                                           rrc_handover_preparation_information;
   std::optional<location_report_request>                                location_report_info;
-  /// Source DRB-to-QoS-flow mapping, when the source proposed data forwarding for a DRB (TS 38.423 Section
-  /// 9.2.1.17, Data Forwarding and Offloading Info from source NG-RAN node). Used to preserve DRB numbering at
-  /// the target where possible, since DRB IDs are otherwise allocated independently by each RAN node.
-  std::vector<cu_cp_pdu_session_res_info_item> pdu_session_res_info_list;
 };
 
 /// Common type XNAP handover request, defined in TS 38.423 section 9.1.1.1.
@@ -60,12 +57,16 @@ struct xnap_handover_preparation_response {
   byte_buffer packed_rrc_recfg;
   /// Target XNAP UE ID.
   peer_xnap_ue_id_t peer_xnap_ue_id = peer_xnap_ue_id_t::invalid;
+  /// Forwarding tunnels the target allocated, per PDU session (TS 38.423 section 9.2.1.16).
+  std::map<pdu_session_id_t, cu_cp_data_forwarding_info_from_target_ng_ran_node> data_forwarding_info_from_target;
 };
 
 struct xnap_handover_target_execution_context {
-  xnc_peer_index_t                                    xnc_index;
-  cu_cp_ue_index_t                                    ue_index;
-  unsigned                                            amf_ue_id;
+  xnc_peer_index_t xnc_index;
+  cu_cp_ue_index_t ue_index;
+  unsigned         amf_ue_id;
+  /// GUAMI of the AMF that serves the UE, as the source NG-RAN node reported it.
+  guami_t                                             guami;
   std::vector<cu_cp_xn_pdu_session_res_admitted_item> pdu_session_res_admitted_list;
   std::vector<cu_cp_pdu_session_with_cause_item>      pdu_session_failed_to_setup_list;
   /// When true, the UE arrived via Conditional HO (source sent no explicit HO Command);

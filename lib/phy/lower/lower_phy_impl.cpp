@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,13 +9,13 @@
 using namespace ocudu;
 
 lower_phy_impl::lower_phy_impl(dependencies deps) :
-  notification_adaptor(deps.error_notifier, deps.metrics_notifier, deps.rx_symbol_notifier, deps.timing_notifier),
+  controller(std::move(deps.controller)),
+  notification_adaptor(deps.error_notifier, deps.rx_symbol_notifier, deps.timing_notifier),
   downlink_proc(std::move(deps.downlink_proc)),
   uplink_proc(std::move(deps.uplink_proc)),
   handler_adaptor(downlink_proc->get_downlink_request_handler(),
                   uplink_proc->get_prach_request_handler(),
-                  uplink_proc->get_puxch_request_handler()),
-  controller(std::move(deps.controller))
+                  uplink_proc->get_puxch_request_handler())
 {
   ocudu_assert(downlink_proc != nullptr, "Invalid downlink processor.");
   ocudu_assert(uplink_proc != nullptr, "Invalid uplink processor.");

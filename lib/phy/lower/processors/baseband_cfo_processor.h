@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -8,6 +9,7 @@
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/ring_buffer.h"
 #include "ocudu/adt/span.h"
+#include "ocudu/gateways/baseband/baseband_gateway_timestamp.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_writer.h"
 #include "ocudu/ocuduvec/prod.h"
 #include "ocudu/phy/lower/processors/lower_phy_cfo_controller.h"
@@ -15,6 +17,8 @@
 #include "ocudu/support/math/math_utils.h"
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <optional>
 
 namespace ocudu {
 
@@ -30,8 +34,12 @@ public:
   /// \param time Time at which the new CFO value is used.
   /// \param cfo_Hz New CFO value in Hertz.
   /// \param cfo_drift_Hz_s New CFO drift value in Hertz per second.
+  /// \return \c true if the command is queued, \c false if a value is not finite or the queue is full.
   bool schedule_cfo_command(time_point time_, float cfo_Hz_, float cfo_drift_Hz_s_ = 0) override
   {
+    if (!std::isfinite(cfo_Hz_) || !std::isfinite(cfo_drift_Hz_s_)) {
+      return false;
+    }
     cfo_command command{time_, cfo_Hz_, cfo_drift_Hz_s_};
     bool        accepted = cfo_command_queue.try_push(command);
     if (accepted) {
@@ -43,12 +51,9 @@ public:
     return accepted;
   }
 
-  /// Reset sample offset and update the CFO if any command is queued.
+  /// Updates the CFO if any command is queued.
   void next_cfo_command()
   {
-    // Reset the sample offset.
-    sample_offset = 0;
-
     // Skip if there are no commands.
     if (cfo_command_queue.empty()) {
       return;
@@ -79,8 +84,20 @@ public:
     }
   }
 
-  /// Increments the CFO sample offset by a number of samples.
-  void advance(unsigned nof_samples) { sample_offset += nof_samples; }
+  /// \brief Advances the compensation phase to the given timestamp.
+  ///
+  /// The phase follows the elapsed samples, so that it stays continuous in time also across skipped or dropped
+  /// samples. Call it before updating the CFO, so that the elapsed samples rotate with the CFO they were processed
+  /// with.
+  void advance_to(baseband_gateway_timestamp timestamp)
+  {
+    // A non-finite CFO is not applied, and it would leave the phase non-finite after the CFO is valid again.
+    if (phase_timestamp.has_value() && std::isfinite(current_cfo)) {
+      auto nof_samples = static_cast<int64_t>(timestamp - *phase_timestamp);
+      phase_cycles     = std::fmod(phase_cycles + static_cast<double>(current_cfo) * nof_samples, 1.0);
+    }
+    phase_timestamp = timestamp;
+  }
 
   /// \brief Offset currently in effect, in hertz.
   ///
@@ -111,7 +128,7 @@ public:
     }
 
     // Calculate the initial phase of the block in radians.
-    float initial_phase = TWOPI * current_cfo * static_cast<float>(sample_offset);
+    float initial_phase = TWOPI * static_cast<float>(phase_cycles);
 
     // Apply CFO to each channel.
     for (unsigned i_port = 0, i_port_end = buffer.get_nof_channels(); i_port != i_port_end; ++i_port) {
@@ -130,8 +147,10 @@ private:
   sampling_rate srate;
   /// Queue of CFO commands.
   static_ring_buffer<cfo_command, max_nof_commands> cfo_command_queue;
-  /// Current sample count for keeping the phase coherent between calls.
-  unsigned sample_offset = 0;
+  /// Compensation phase at \c phase_timestamp, in cycles.
+  double phase_cycles = 0.0;
+  /// Timestamp of the compensation phase.
+  std::optional<baseband_gateway_timestamp> phase_timestamp;
   /// Current normalized CFO.
   float current_cfo = 0.0;
   /// Commands accepted since construction (probe only, see schedule_cfo_command()).

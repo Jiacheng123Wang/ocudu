@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -12,6 +13,36 @@
 
 using namespace ocudu;
 
+namespace {
+
+/// Downlink and uplink frequencies in Hertz.
+struct dl_ul_freqs_Hz {
+  double dl;
+  double ul;
+};
+
+} // namespace
+
+/// \brief Gets the cell center frequencies used by the OFDM phase compensation.
+///
+/// They are the frequencies derived from the cell ARFCNs, unless the RU configuration overrides them.
+static dl_ul_freqs_Hz get_center_freqs_Hz(const flexible_o_du_ru_config::cell_config& cell,
+                                          const ru_sdr_unit_config&                   ru_cfg)
+{
+  return {.dl = ru_cfg.dl_freq_override_Hz.value_or(band_helper::nr_arfcn_to_freq(cell.dl_arfcn)),
+          .ul = ru_cfg.ul_freq_override_Hz.value_or(band_helper::nr_arfcn_to_freq(cell.ul_arfcn))};
+}
+
+/// \brief Gets the frequencies the radio is tuned to, before applying the offset and clock calibration.
+///
+/// They are the intermediate frequencies if present, otherwise the cell center frequencies.
+static dl_ul_freqs_Hz get_radio_freqs_Hz(const flexible_o_du_ru_config::cell_config& cell,
+                                         const ru_sdr_unit_config&                   ru_cfg)
+{
+  dl_ul_freqs_Hz center_freqs = get_center_freqs_Hz(cell, ru_cfg);
+  return {.dl = ru_cfg.dl_if_freq_Hz.value_or(center_freqs.dl), .ul = ru_cfg.ul_if_freq_Hz.value_or(center_freqs.ul)};
+}
+
 /// Generates a lower PHY configuration from the given RU and cell configurations.
 static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_config::cell_config& config,
                                                          const ru_sdr_unit_config&                   ru_cfg,
@@ -23,18 +54,17 @@ static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_
   // Static configuration that the gnb supports.
   static constexpr cyclic_prefix cp = cyclic_prefix::NORMAL;
 
-  // Calculate channel bandwidth in subcarriers.
-  const unsigned bandwidth_sc =
-      NOF_SUBCARRIERS_PER_RB * band_helper::get_n_rbs_from_bw(config.bw, config.scs, config.freq_range);
+  // Center frequencies used by the OFDM phase compensation.
+  dl_ul_freqs_Hz center_freqs = get_center_freqs_Hz(config, ru_cfg);
 
   lower_phy_configuration out_cfg;
 
   out_cfg.sector_id                  = sector_id;
   out_cfg.scs                        = config.scs;
   out_cfg.cp                         = cp;
-  out_cfg.bandwidth_rb               = band_helper::get_n_rbs_from_bw(config.bw, config.scs, config.freq_range);
-  out_cfg.dl_freq_hz                 = band_helper::nr_arfcn_to_freq(config.dl_arfcn);
-  out_cfg.ul_freq_hz                 = band_helper::nr_arfcn_to_freq(config.ul_arfcn);
+  out_cfg.bandwidth_rb               = config.bw_rb;
+  out_cfg.dl_freq_hz                 = center_freqs.dl;
+  out_cfg.ul_freq_hz                 = center_freqs.ul;
   out_cfg.tx_ant_topology            = config.tx_ant_topology;
   out_cfg.nof_rx_ports               = config.nof_rx_antennas;
   out_cfg.dft_window_offset          = 0.5F;
@@ -42,12 +72,7 @@ static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_
   out_cfg.device_resource_grid       = device_resource_grid;
   out_cfg.max_processing_delay_slots = max_processing_delay_slot;
   out_cfg.srate                      = sampling_rate::from_MHz(ru_cfg.srate_MHz);
-  out_cfg.ta_offset =
-      band_helper::get_ta_offset(band_helper::get_band_from_dl_arfcn(config.dl_arfcn), false /* 5G SA mode */);
-  // The lower PHY only measures the samples for the metrics the application collects: with the RU
-  // metrics disabled nothing reads them (ru_sdr_impl::get_metrics_collector() returns null), and the
-  // measurement is three passes over every received sample.
-  out_cfg.are_metrics_enabled = ru_cfg.metrics_cfg.enable_ru_metrics;
+  out_cfg.ta_offset = band_helper::get_ta_offset(config.band, false /* 5G SA mode */);
 
   if (ru_cfg.time_alignment_calibration.has_value()) {
     // Selects the user specific value.
@@ -65,36 +90,19 @@ static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_
   out_cfg.max_nof_prach_concurrent_requests = max_processing_delay_slot + 2;
 
   // Select RX buffer size policy.
-  //
-  // A slot-sized receive buffer is what removes the last host pass over the uplink samples: the receive
-  // asks the radio for the samples that complete the current slot (see
-  // lower_phy_baseband_processor::ul_process), so a block is a whole number of OFDM symbols and no
-  // symbol straddles two blocks - the uplink processor then reads every symbol where the radio put it
-  // instead of copying it into an assembly buffer (see
-  // lower_phy_uplink_processor_impl::process_symbol_boundary). The cost is that the first symbol of a
-  // slot is processed up to one slot later.
-  //
-  // Exception: with a single executor the same worker receives and transmits, so a receive that blocks
-  // until a slot is complete would hold up the downlink - that profile keeps packet-sized blocks (and
-  // the per-symbol assembly that comes with them).
-  if (ru_cfg.expert_execution_cfg.threads.execution_profile == lower_phy_thread_profile::single) {
+  if (ru_cfg.device_driver == "zmq" || ru_cfg.device_driver == "difi") {
+    out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::slot;
+  } else if (ru_cfg.expert_execution_cfg.threads.execution_profile == lower_phy_thread_profile::single) {
+    // For single executor, the same executor processes uplink and downlink. In this case, the processing is blocked
+    // by the signal reception. The buffers must be smaller than a slot duration considering the downlink baseband
+    // samples must arrive to the baseband device before the transmission time passes.
     out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::single_packet;
   } else {
     out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::slot;
   }
 
-  // Apply gain back-off to account for the PAPR of the signal and the DFT power normalization.
-  out_cfg.amplitude_config.input_gain_dB =
-      -convert_power_to_dB(static_cast<float>(bandwidth_sc)) - ru_cfg.amplitude_cfg.gain_backoff_dB;
-
-  // If clipping is enabled, the amplitude controller will clip the IQ components when their amplitude comes within
-  // 0.1 dB of the radio full scale value.
-  out_cfg.amplitude_config.ceiling_dBFS = ru_cfg.amplitude_cfg.power_ceiling_dBFS;
-
-  out_cfg.amplitude_config.enable_clipping = ru_cfg.amplitude_cfg.enable_clipping;
-
-  // Set the full scale amplitude reference to 1.
-  out_cfg.amplitude_config.full_scale_lin = 1.0F;
+  out_cfg.gain_backoff_dB    = ru_cfg.amplitude_cfg.gain_backoff_dB;
+  out_cfg.dft_processor_type = dft_processor_type;
 
   if (!is_valid_lower_phy_config(out_cfg)) {
     report_error("Invalid lower PHY configuration.\n");
@@ -121,9 +129,9 @@ static std::vector<std::string> split_rf_driver_args(const std::string& driver_a
   return result;
 }
 
-/// Finds the ZMQ ports within the given driver arguments. Returns a vector that contains with the ZMQ transmission or
-/// reception ports.
-static std::vector<std::string> extract_zmq_ports(const std::string& driver_args, const std::string& port_id)
+/// Finds the values of the driver arguments named \c port_id, for example the ZMQ endpoints or the DIFI ports and
+/// addresses, in the order they appear.
+static std::vector<std::string> extract_stream_args(const std::string& driver_args, const std::string& port_id)
 {
   std::vector<std::string> ports;
 
@@ -160,8 +168,23 @@ static void generate_radio_config(radio_configuration::radio&                   
   out_cfg.tx_mode          = radio_configuration::to_transmission_mode(ru_cfg.expert_cfg.transmission_mode);
   out_cfg.power_ramping_us = ru_cfg.expert_cfg.power_ramping_time_us;
 
-  std::vector<std::string> zmq_tx_addr = extract_zmq_ports(ru_cfg.device_arguments, "tx_port");
-  std::vector<std::string> zmq_rx_addr = extract_zmq_ports(ru_cfg.device_arguments, "rx_port");
+  std::vector<std::string> zmq_tx_addr = extract_stream_args(ru_cfg.device_arguments, "tx_port");
+  std::vector<std::string> zmq_rx_addr = extract_stream_args(ru_cfg.device_arguments, "rx_port");
+
+  std::vector<std::string> difi_tx_ports;
+  std::vector<std::string> difi_rx_ports;
+  std::vector<std::string> difi_tx_addrs;
+  std::vector<std::string> difi_rx_addrs;
+  if (ru_cfg.device_driver == "difi") {
+    difi_tx_ports = extract_stream_args(ru_cfg.device_arguments, "tx_port");
+    difi_rx_ports = extract_stream_args(ru_cfg.device_arguments, "rx_port");
+    difi_tx_addrs = extract_stream_args(ru_cfg.device_arguments, "tx_addr");
+    difi_rx_addrs = extract_stream_args(ru_cfg.device_arguments, "rx_addr");
+  }
+  // DIFI carries every antenna as a stream of its own, so the port lists hold one entry per antenna, numbered by cell
+  // and then by antenna. Without a list, every stream takes the driver default port.
+  unsigned difi_tx_port_index = 0;
+  unsigned difi_rx_port_index = 0;
 
   // For each sector...
   for (unsigned sector_id = 0, e = cells.size(); sector_id != e; ++sector_id) {
@@ -172,16 +195,10 @@ static void generate_radio_config(radio_configuration::radio&                   
     radio_configuration::stream tx_stream_config;
     radio_configuration::stream rx_stream_config;
 
-    // Deduce center frequencies.
-    double cell_tx_freq_Hz = band_helper::nr_arfcn_to_freq(cell.dl_arfcn);
-    if (ru_cfg.dl_freq_override_Hz.has_value()) {
-      cell_tx_freq_Hz = *ru_cfg.dl_freq_override_Hz;
-    }
-
-    double cell_rx_freq_Hz = band_helper::nr_arfcn_to_freq(cell.ul_arfcn);
-    if (ru_cfg.ul_freq_override_Hz.has_value()) {
-      cell_rx_freq_Hz = *ru_cfg.ul_freq_override_Hz;
-    }
+    // Deduce the radio frequencies.
+    dl_ul_freqs_Hz radio_freqs     = get_radio_freqs_Hz(cell, ru_cfg);
+    double         cell_tx_freq_Hz = radio_freqs.dl;
+    double         cell_rx_freq_Hz = radio_freqs.ul;
 
     // Correct actual RF center frequencies considering offset and PPM calibration.
     double center_tx_freq_cal_Hz =
@@ -215,7 +232,15 @@ static void generate_radio_config(radio_configuration::radio&                   
 
         tx_ch_config.args = zmq_tx_addr[sector_id * cell.nof_tx_antennas + port_id];
       }
+      if ((ru_cfg.device_driver == "difi") && (difi_tx_port_index < difi_tx_ports.size())) {
+        tx_ch_config.args = fmt::format("port={}", difi_tx_ports[difi_tx_port_index++]);
+      }
       tx_stream_config.channels.emplace_back(tx_ch_config);
+    }
+
+    // DIFI streams share one address, and each channel names its own port.
+    if ((ru_cfg.device_driver == "difi") && !difi_tx_addrs.empty()) {
+      tx_stream_config.args = fmt::format("ip={}", difi_tx_addrs.front());
     }
     out_cfg.tx_streams.emplace_back(tx_stream_config);
 
@@ -239,7 +264,14 @@ static void generate_radio_config(radio_configuration::radio&                   
 
         rx_ch_config.args = zmq_rx_addr[sector_id * cell.nof_rx_antennas + port_id];
       }
+      if ((ru_cfg.device_driver == "difi") && (difi_rx_port_index < difi_rx_ports.size())) {
+        rx_ch_config.args = fmt::format("port={}", difi_rx_ports[difi_rx_port_index++]);
+      }
       rx_stream_config.channels.emplace_back(rx_ch_config);
+    }
+
+    if ((ru_cfg.device_driver == "difi") && !difi_rx_addrs.empty()) {
+      rx_stream_config.args = fmt::format("ip={}", difi_rx_addrs.front());
     }
     out_cfg.rx_streams.emplace_back(rx_stream_config);
   }

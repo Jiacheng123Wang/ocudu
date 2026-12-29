@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -38,7 +39,7 @@ f1ap_cu_test::f1ap_cu_test(const f1ap_configuration& f1ap_cfg)
   f1ap_configuration tmp = f1ap_cfg;
   tmp.json_log_enabled   = true;
 
-  f1ap = create_f1ap(tmp, f1ap_pdu_notifier, du_processor_notifier, timers, ctrl_worker);
+  f1ap = create_f1ap(tmp, f1ap_pdu_notifier, du_processor_notifier, cu_ue_id_alloc, timers, ctrl_worker);
   du_processor_notifier.connect_f1ap(f1ap.get());
 }
 
@@ -105,7 +106,7 @@ bool f1ap_cu_test::was_rrc_reject_sent()
   asn1::rrc_nr::dl_ccch_msg_s ccch;
   {
     asn1::cbit_ref bref{f1ap_pdu_notifier.last_f1ap_msg.pdu.init_msg().value.ue_context_release_cmd()->rrc_container};
-    if (ccch.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(ccch, bref) != asn1::OCUDUASN_SUCCESS) {
       return false;
     }
   }

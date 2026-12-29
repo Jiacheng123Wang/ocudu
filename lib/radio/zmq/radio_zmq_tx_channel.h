@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
+#include "radio_zmq_connection_parser.h"
 #include "radio_zmq_tx_channel_fsm.h"
 #include "ocudu/adt/blocking_queue.h"
 #include "ocudu/adt/complex.h"
@@ -67,7 +69,9 @@ public:
   struct channel_description {
     /// Indicates the socket type.
     int socket_type;
-    /// Indicates the address to bind.
+    /// Indicates whether the socket binds or connects.
+    radio_zmq_connection_mode connection = radio_zmq_connection_mode::bind;
+    /// Indicates the address to bind or connect.
     std::string address;
     /// Stream identifier.
     unsigned stream_id;

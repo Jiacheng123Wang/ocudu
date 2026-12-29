@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -86,7 +87,7 @@ static void configure_cli11_plmn_item_args(CLI::App& app, cu_cp_unit_plmn_item& 
                                                             "--tai_slice_support_list",
                                                             config.tai_slice_support_list,
                                                             configure_cli11_tai_slice_support_args,
-                                                            "Sets the list of TAI slices for this PLMN");
+                                                            "List of TAI slices for this PLMN");
 }
 
 /// Configures the CLI11 supported tracking areas arguments.
@@ -110,7 +111,7 @@ static void configure_cli11_supported_ta_args(CLI::App& app, cu_cp_unit_supporte
                                                "--plmn_list",
                                                config.plmn_list,
                                                configure_cli11_plmn_item_args,
-                                               "Sets the list of PLMN items for this tracking area");
+                                               "List of PLMN items for this tracking area");
 
   add_option(app,
              "--satellite_rat",
@@ -144,7 +145,7 @@ static void configure_cli11_amf_item_args(CLI::App& app, cu_cp_unit_amf_config_i
   declare_object_list_schema<cu_cp_unit_supported_ta_item>(app,
                                                            "--supported_tracking_areas",
                                                            configure_cli11_supported_ta_args,
-                                                           "Sets the list of tracking areas supported by this AMF");
+                                                           "List of tracking areas supported by this AMF");
   add_option_function<std::vector<std::string>>(
       app,
       "--supported_tracking_areas",
@@ -163,7 +164,7 @@ static void configure_cli11_amf_item_args(CLI::App& app, cu_cp_unit_amf_config_i
           subapp.parse_from_stream(ss);
         }
       },
-      "Sets the list of tracking areas supported by this AMF");
+      "List of tracking areas supported by this AMF");
 }
 
 /// Configures the CLI11 AMF arguments.
@@ -210,12 +211,11 @@ static void configure_cli11_xnap_gateway_args(CLI::App& app, cu_cp_unit_xnap_gat
   CLI::App* dtls_subcmd = add_subcommand(app, "dtls", "DTLS options");
   configure_cli11_dtls_peer_args(*dtls_subcmd, config.dtls);
 
-  add_option_object_list<cu_cp_unit_xnap_peer_config>(
-      app,
-      "--connections",
-      config.connections,
-      configure_cli11_xnap_peer_args,
-      "Sets the list of Xn-C peer connections reachable via this gateway");
+  add_option_object_list<cu_cp_unit_xnap_peer_config>(app,
+                                                      "--connections",
+                                                      config.connections,
+                                                      configure_cli11_xnap_peer_args,
+                                                      "List of Xn-C peer connections reachable via this gateway");
 }
 
 /// Configures the CLI11 XNAP arguments.
@@ -232,7 +232,7 @@ static void configure_cli11_xnap_args(CLI::App& app, cu_cp_unit_xnap_config& con
   add_option(app,
              "--no_connection_init",
              config.no_connection_init,
-             "When true, the CU-CP will not initiate XNAP connections, but will only accept inbound ones")
+             "Do not initiate XnAP connections, only accept inbound ones")
       ->capture_default_str()
       ->group(""); // hide this parameter from --help
 
@@ -241,7 +241,7 @@ static void configure_cli11_xnap_args(CLI::App& app, cu_cp_unit_xnap_config& con
       "--gateways",
       config.gateways,
       configure_cli11_xnap_gateway_args,
-      "Sets the list of XnAP gateways, each with its own bind addresses, SCTP options, and Xn-C peer connections");
+      "List of XnAP gateways, each with its own bind addresses, SCTP options, and Xn-C peer connections");
 }
 
 /// Configures the CLI11 report arguments.
@@ -284,13 +284,13 @@ static void configure_cli11_report_args(CLI::App& app, cu_cp_unit_report_config&
   add_option(app,
              "--meas_trigger_quantity_threshold_db",
              report_params.meas_trigger_quantity_threshold_db,
-             "Measurement trigger quantity threshold in dB used for measurement report trigger of event A1/A2/A4/A5"
+             "Measurement trigger quantity threshold in dB used for measurement report trigger of event A1/A2/A4/A5. "
              "Valid ranges: RSRP [-156..-31] dBm, RSRQ [-43..20] dB, SINR [-23..40] dB")
       ->range(-156, 40);
   add_option(app,
              "--meas_trigger_quantity_threshold_2_db",
              report_params.meas_trigger_quantity_threshold_2_db,
-             "Measurement trigger quantity threshold 2 in dB used for measurement report trigger of event A5"
+             "Measurement trigger quantity threshold 2 in dB used for measurement report trigger of event A5. "
              "Valid ranges: RSRP [-156..-31] dBm, RSRQ [-43..20] dB, SINR [-23..40] dB")
       ->range(-156, 40);
   add_option(app,
@@ -383,6 +383,22 @@ static void configure_cli11_ncell_args(CLI::App& app, cu_cp_unit_neighbor_cell_c
       app, "--report_configs", config.report_cfg_ids, "Report configurations to configure for this neighbor cell");
 }
 
+/// Configures the CLI11 E-UTRA neighbor cell arguments.
+static void configure_cli11_eutra_ncell_args(CLI::App& app, cu_cp_unit_eutra_neighbor_cell_config_item& config)
+{
+  add_option(app, "--eutra_cell_id", config.eutra_cell_id, "E-UTRA neighbor cell id")
+      ->required()
+      ->range(0U, 0xfffffffU);
+}
+
+/// Configures the CLI11 E-UTRA cell arguments.
+static void configure_cli11_eutra_cells_args(CLI::App& app, cu_cp_unit_eutra_cell_config_item& config)
+{
+  add_option(app, "--eutra_cell_id", config.eutra_cell_id, "E-UTRAN Cell Identity")->required()->range(0U, 0xfffffffU);
+  add_option(app, "--dl_earfcn", config.dl_earfcn, "E-UTRA downlink EARFCN")->required()->range(0U, 262143U);
+  add_option(app, "--band", config.band, "E-UTRA operating band")->required()->range(1, 256);
+}
+
 /// Configues the CLI11 cells arguments.
 static void configure_cli11_cells_args(CLI::App& app, cu_cp_unit_cell_config_item& config)
 {
@@ -394,22 +410,27 @@ static void configure_cli11_cells_args(CLI::App& app, cu_cp_unit_cell_config_ite
              "Periodical report configuration for the serving cell")
       ->range(1, 64);
 
-  add_auto_enum_option(app, "--band", config.band, "NR frequency band");
+  add_auto_enum_option(app, "--band", config.band, "NR frequency band. Required for cells of other gNBs");
 
   add_option(app,
              "--gnb_id_bit_length",
              config.gnb_id_bit_length,
-             "gNodeB identifier bit length. If not set, it will be automatically set to be equal to the gNodeB Id of "
-             "the CU-CP")
+             "gNodeB identifier bit length. If not set, the bit length of the CU-CP gNodeB Id is used")
       ->range(22, 32);
-  add_option(app, "--pci", config.pci, "Physical Cell Id")->range(0, 1007);
-  add_option(app, "--plmn", config.plmn_id, "PLMN of the cell")->pattern("^[0-9]{5,6}$")->min_length(5)->max_length(6);
-  add_option(app, "--tac", config.tac, "Tracking Area Code")->range(0, 0xffffff);
-  add_option(app, "--ssb_arfcn", config.ssb_arfcn, "SSB ARFCN");
-  add_option(app, "--ssb_scs", config.ssb_scs, "SSB subcarrier spacing")->enum_values({15, 30, 60, 120, 240});
-  add_option(app, "--ssb_period", config.ssb_period, "SSB period in ms")->enum_values({5, 10, 20, 40, 80, 160});
-  add_option(app, "--ssb_offset", config.ssb_offset, "SSB offset");
-  add_option(app, "--ssb_duration", config.ssb_duration, "SSB duration")->enum_values({1, 2, 3, 4, 5});
+  add_option(app, "--pci", config.pci, "Physical Cell Id. Required for cells of other gNBs")->range(0, 1007);
+  add_option(app, "--plmn", config.plmn_id, "PLMN of the cell. Required for cells of other gNBs")
+      ->pattern("^[0-9]{5,6}$")
+      ->min_length(5)
+      ->max_length(6);
+  add_option(app, "--tac", config.tac, "Tracking Area Code. Required for cells of other gNBs")->range(0, 0xffffff);
+  add_option(app, "--ssb_arfcn", config.ssb_arfcn, "SSB ARFCN. Required for cells of other gNBs");
+  add_option(app, "--ssb_scs", config.ssb_scs, "SSB subcarrier spacing in kHz. Required for cells of other gNBs")
+      ->enum_values({15, 30, 60, 120, 240});
+  add_option(app, "--ssb_period", config.ssb_period, "SSB period in ms. Required for cells of other gNBs")
+      ->enum_values({5, 10, 20, 40, 80, 160});
+  add_option(app, "--ssb_offset", config.ssb_offset, "SSB offset. Required for cells of other gNBs");
+  add_option(app, "--ssb_duration", config.ssb_duration, "SSB duration in subframes. Required for cells of other gNBs")
+      ->enum_values({1, 2, 3, 4, 5});
 
   // NTN configuration (ntn-NeighbourCellInfo-r18): satellite reference (globally-defined satellite_idx or inline
   // definition, same options as in the DU NTN cell config) plus an optional 2-D reference location. Each cell is
@@ -439,7 +460,13 @@ static void configure_cli11_cells_args(CLI::App& app, cu_cp_unit_cell_config_ite
 
   // report configuration parameters.
   add_option_object_list<cu_cp_unit_neighbor_cell_config_item>(
-      app, "--ncells", config.ncells, configure_cli11_ncell_args, "Sets the list of neighbor cells known to the CU-CP");
+      app, "--ncells", config.ncells, configure_cli11_ncell_args, "List of neighbor cells of this cell");
+  add_option_object_list<cu_cp_unit_eutra_neighbor_cell_config_item>(
+      app,
+      "--eutra_ncells",
+      config.eutra_ncells,
+      configure_cli11_eutra_ncell_args,
+      "List of E-UTRA neighbor cells of this cell, in order of preference");
 }
 
 /// Configures the CLI11 NTN location area arguments.
@@ -467,7 +494,7 @@ static void configure_cli11_ntn_location_mapping_args(CLI::App& app, cu_cp_unit_
                                                        "--location_areas",
                                                        config.location_areas,
                                                        configure_cli11_ntn_location_area_args,
-                                                       "Sets the areas a coarse UE location is mapped to");
+                                                       "Areas a coarse UE location is mapped to");
 }
 
 /// Configures the CLI11 mobility arguments.
@@ -476,12 +503,12 @@ static void configure_cli11_mobility_args(CLI::App& app, cu_cp_unit_mobility_con
   add_option(app,
              "--trigger_handover_from_measurements",
              config.trigger_handover_from_measurements,
-             "Whether to start HO if neighbor cells become stronger")
+             "Start a handover when a neighbor cell becomes stronger")
       ->capture_default_str();
   add_option(app,
              "--trigger_cho_on_ue_setup",
              config.trigger_cho_on_ue_setup,
-             "Whether to auto-trigger CHO after UE setup when readiness checks pass")
+             "Trigger CHO automatically after UE setup when readiness checks pass")
       ->capture_default_str();
   add_option(app,
              "--cho_timeout_ms",
@@ -498,11 +525,35 @@ static void configure_cli11_mobility_args(CLI::App& app, cu_cp_unit_mobility_con
 
   // Cell map parameters.
   add_option_object_list<cu_cp_unit_cell_config_item>(
-      app, "--cells", config.cells, configure_cli11_cells_args, "Sets the list of cells known to the CU-CP");
+      app,
+      "--cells",
+      config.cells,
+      configure_cli11_cells_args,
+      "List of cells known to the CU-CP: its own cells, whose configuration can come over F1, and cells of other "
+      "gNBs, with their neighbour cells");
+  add_option_object_list<cu_cp_unit_eutra_cell_config_item>(app,
+                                                            "--eutra_cells",
+                                                            config.eutra_cells,
+                                                            configure_cli11_eutra_cells_args,
+                                                            "List of E-UTRA cells known to the CU-CP");
 
   // report configuration parameters.
   add_option_object_list<cu_cp_unit_report_config>(
-      app, "--report_configs", config.report_configs, configure_cli11_report_args, "Sets report configurations");
+      app,
+      "--report_configs",
+      config.report_configs,
+      configure_cli11_report_args,
+      "Report configurations used to build the measurement configuration sent to UEs");
+}
+
+/// Configures the CLI11 EPS fallback arguments.
+static void configure_cli11_eps_fallback_args(CLI::App& app, cu_cp_unit_eps_fallback_config& config)
+{
+  add_option(app,
+             "--enabled",
+             config.enabled,
+             "Enable EPS fallback: move a UE to E-UTRA when the AMF requests a QoS flow for IMS voice")
+      ->capture_default_str();
 }
 
 /// Configures the CLI11 RRC arguments.
@@ -525,8 +576,8 @@ static void configure_cli11_rrc_args(CLI::App& app, cu_cp_unit_rrc_config& confi
   add_option(app,
              "--rrc_reject_wait_time_s",
              config.rrc_reject_wait_time_s,
-             "Optional: WaitTime [s] (1..16) signalled in the RRC Reject waitTime IE. "
-             "If not provided, no waitTime will be sent with RRC Reject.")
+             "Wait time [s] (1..16) that the RRC Reject carries in the waitTime IE")
+      ->capture_default_str()
       ->range(1, 16);
 }
 
@@ -608,7 +659,7 @@ static void configure_cli11_security_args(CLI::App& app, cu_cp_unit_security_con
           config.nea_preference_list[idx] = config.nea_preference_list[0];
         }
       },
-      "Ordered preference list for the selection of encryption algorithm (NEA) (default: NEA0, NEA2, NEA1)")
+      "Ordered preference list for the selection of encryption algorithm (NEA)")
       ->default_str(to_string(config.nea_preference_list))
       ->transform(normalize_algo_pref_list)
       ->check([](const std::string& value) -> std::string {
@@ -657,7 +708,7 @@ static void configure_cli11_security_args(CLI::App& app, cu_cp_unit_security_con
           config.nia_preference_list[idx] = config.nia_preference_list[0];
         }
       },
-      "Ordered preference list for the selection of encryption algorithm (NIA) (default: NIA2, NIA1)")
+      "Ordered preference list for the selection of integrity algorithm (NIA)")
       ->default_str(to_string(config.nia_preference_list))
       ->transform(normalize_algo_pref_list)
       ->check([](const std::string& value) -> std::string {
@@ -804,7 +855,7 @@ static void configure_cli11_cu_cp_args(CLI::App& app, cu_cp_unit_config& cu_cp_p
   add_option(app,
              "--t380",
              cu_cp_params.t380,
-             "RRC inactivity timer T380 in minutes. The timer is started when the UE receives a RRC Release message "
+             "RRC inactivity timer T380 in minutes. The timer is started when the UE receives an RRC Release message "
              "including a suspend config and is stopped on the reception of RRCResume.")
       ->capture_default_str()
       ->enum_values({5, 10, 20, 30, 60, 120, 360, 720});
@@ -837,7 +888,7 @@ static void configure_cli11_cu_cp_args(CLI::App& app, cu_cp_unit_config& cu_cp_p
       "--logical_cells",
       cu_cp_params.cells_cfg,
       configure_cli11_logical_cell_args,
-      "Sets the list of logical cells declared to the CU-CP (sector_id, admin_state, cell_barred)");
+      "List of logical cells declared to the CU-CP (sector_id, admin_state, cell_barred)");
 
   CLI::App* amf_subcmd = add_subcommand(app, "amf", "AMF configuration");
   configure_cli11_amf_args(*amf_subcmd, cu_cp_params.amf_config);
@@ -847,7 +898,7 @@ static void configure_cli11_cu_cp_args(CLI::App& app, cu_cp_unit_config& cu_cp_p
                                                      "--extra_amfs",
                                                      cu_cp_params.extra_amfs,
                                                      configure_cli11_amf_item_args,
-                                                     "Sets the list of extra AMFs for the CU-CP to connect to");
+                                                     "List of extra AMFs for the CU-CP to connect to");
 
   // Xn-C parameters.
   CLI::App* xnap_subcmd = add_subcommand(app, "xnap", "XNAP configuration");
@@ -856,12 +907,15 @@ static void configure_cli11_cu_cp_args(CLI::App& app, cu_cp_unit_config& cu_cp_p
   CLI::App* mobility_subcmd = add_subcommand(app, "mobility", "Mobility configuration");
   configure_cli11_mobility_args(*mobility_subcmd, cu_cp_params.mobility_config);
 
+  CLI::App* eps_fallback_subcmd = add_subcommand(app, "eps_fallback", "EPS fallback for IMS voice configuration");
+  configure_cli11_eps_fallback_args(*eps_fallback_subcmd, cu_cp_params.eps_fallback_config);
+
   // Coarse UE location to TAC mapping, TS 38.413 UE Location Derived TAC in NR NTN.
   add_option_object_list<cu_cp_unit_ntn_location_mapping_item>(app,
                                                                "--ntn_location_mapping",
                                                                cu_cp_params.ntn_location_mapping,
                                                                configure_cli11_ntn_location_mapping_args,
-                                                               "Sets the coarse UE location to TAC mapping per cell");
+                                                               "Per-cell mapping of coarse UE locations to TACs");
 
   CLI::App* rrc_subcmd = add_subcommand(app, "rrc", "RRC specific configuration");
   configure_cli11_rrc_args(*rrc_subcmd, cu_cp_params.rrc_config);
@@ -919,6 +973,11 @@ static void configure_cli11_rlc_am_args(CLI::App& app, cu_cp_unit_rlc_am_config&
       ->capture_default_str();
   add_option(*rx_subcmd, "--max_sn_per_status", rlc_am_params.rx.max_sn_per_status, "RLC AM RX status SN limit")
       ->capture_default_str();
+  add_option(*rx_subcmd,
+             "--max_nof_stored_segments",
+             rlc_am_params.rx.max_nof_stored_segments,
+             "RLC AM RX max buffered SDU segments")
+      ->capture_default_str();
 }
 
 /// Configures the CLI11 RLC arguments.
@@ -958,27 +1017,27 @@ static void configure_cli11_pdcp_rohc_args(CLI::App& app, cu_cp_unit_pdcp_rohc_c
           pdcp_rohc_params.rohc_type = cu_cp_unit_pdcp_rohc_type::uplink_only_rohc;
         }
       },
-      "ROHC type (none/rohc/ul_only_rohc). Values: {none, rohc, ul_only_rohc}. Default: none")
+      "ROHC type")
       ->default_str("none")
       ->enum_values({"none", "rohc", "uplink_only_rohc"});
   add_option(app, "--max_cid", pdcp_rohc_params.max_cid, "Maximum CID")->capture_default_str();
-  add_option(app, "--profile0x0001", pdcp_rohc_params.profile0x0001, "Configure profile0x0001 (ROHCv1 RTP/UDP/IP)")
+  add_option(app, "--profile0x0001", pdcp_rohc_params.profile0x0001, "Enable ROHC profile 0x0001 (ROHCv1 RTP/UDP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0002", pdcp_rohc_params.profile0x0002, "Configure profile0x0002 (ROHCv1 UDP/IP)")
+  add_option(app, "--profile0x0002", pdcp_rohc_params.profile0x0002, "Enable ROHC profile 0x0002 (ROHCv1 UDP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0003", pdcp_rohc_params.profile0x0003, "Configure profile0x0003 (ROHCv1 ESP/IP)")
+  add_option(app, "--profile0x0003", pdcp_rohc_params.profile0x0003, "Enable ROHC profile 0x0003 (ROHCv1 ESP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0004", pdcp_rohc_params.profile0x0004, "Configure profile0x0004 (ROHCv1 IP)")
+  add_option(app, "--profile0x0004", pdcp_rohc_params.profile0x0004, "Enable ROHC profile 0x0004 (ROHCv1 IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0006", pdcp_rohc_params.profile0x0006, "Configure profile0x0006 (ROHCv1 TCP/IP)")
+  add_option(app, "--profile0x0006", pdcp_rohc_params.profile0x0006, "Enable ROHC profile 0x0006 (ROHCv1 TCP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0101", pdcp_rohc_params.profile0x0101, "Configure profile0x0101 (ROHCv2 RTP/UDP/IP)")
+  add_option(app, "--profile0x0101", pdcp_rohc_params.profile0x0101, "Enable ROHC profile 0x0101 (ROHCv2 RTP/UDP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0102", pdcp_rohc_params.profile0x0102, "Configure profile0x0102 (ROHCv2 UDP/IP)")
+  add_option(app, "--profile0x0102", pdcp_rohc_params.profile0x0102, "Enable ROHC profile 0x0102 (ROHCv2 UDP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0103", pdcp_rohc_params.profile0x0103, "Configure profile0x0103 (ROHCv2 ESP/IP)")
+  add_option(app, "--profile0x0103", pdcp_rohc_params.profile0x0103, "Enable ROHC profile 0x0103 (ROHCv2 ESP/IP)")
       ->always_capture_default();
-  add_option(app, "--profile0x0104", pdcp_rohc_params.profile0x0104, "Configure profile0x0104 (ROHCv2 IP)")
+  add_option(app, "--profile0x0104", pdcp_rohc_params.profile0x0104, "Enable ROHC profile 0x0104 (ROHCv2 IP)")
       ->always_capture_default();
 }
 
@@ -1120,7 +1179,7 @@ void ocudu::configure_cli11_with_cu_cp_unit_config_schema(CLI::App& app, cu_cp_u
       "--qos",
       unit_cfg.qos_cfg,
       configure_cli11_qos_args,
-      "Configures RLC and PDCP radio bearers on a per 5QI basis.",
+      "Per-5QI RLC and PDCP radio bearer configuration",
       // The gNB declares --qos in the DU, CU-CP and CU-UP alike, so every unit parses each element and must
       // tolerate the keys owned by the sibling units.
       nullptr,

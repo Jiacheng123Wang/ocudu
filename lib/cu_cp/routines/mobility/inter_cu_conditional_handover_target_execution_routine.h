@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -70,8 +71,8 @@ private:
   cu_cp_ue_context_release_command          release_cmd;
   cu_cp_ue_context_release_complete         release_complete;
 
-  std::chrono::milliseconds reconf_timeout{};
-  bool                      reconf_result = false;
+  std::chrono::milliseconds                reconf_timeout{};
+  error_type<protocol_transaction_failure> reconf_result;
 };
 
 } // namespace ocudu::ocucp

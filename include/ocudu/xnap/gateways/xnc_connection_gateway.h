@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -24,6 +25,10 @@ public:
 
   /// Attach a CU-CP handler to the Xn-C connection server.
   virtual void attach_cu_cp(cu_cp_xnc_handler& xnc_handler_) = 0;
+
+  /// Starts accepting Xn-C connections from peers.
+  /// \return true on success, false otherwise.
+  virtual bool listen() = 0;
 
   /// Stop the Xn-C connection gateway.
   virtual void stop() = 0;

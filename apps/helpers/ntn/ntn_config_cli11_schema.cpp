@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ntn_config_cli11_schema.h"
+#include "apps/helpers/ntn/ntn_timestamp.h"
 #include "ntn_satellite_config.h"
 #include "ocudu/support/cli11_utils.h"
 #include "ocudu/support/config_parsers.h"
@@ -14,50 +16,6 @@ using namespace ocudu;
 static bool is_number(const std::string& s)
 {
   return !s.empty() && std::all_of(s.begin(), s.end(), ::isdigit);
-}
-
-static bool is_valid_timestamp(const std::string& input)
-{
-  static const std::regex timestamp_regex(R"(^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?$)",
-                                          std::regex::ECMAScript);
-
-  return std::regex_match(input, timestamp_regex);
-}
-
-/// Parse ISO 8601 with optional milliseconds: "YYYY-MM-DDTHH:MM:SS[.mmm]" and return UTC timepoint.
-static expected<std::chrono::system_clock::time_point, std::string> parse_timestamp_ms(const std::string& datetime)
-{
-  std::tm tm           = {};
-  int     milliseconds = 0;
-
-  size_t      dot_pos = datetime.find('.');
-  std::string base    = datetime;
-
-  if (dot_pos != std::string::npos) {
-    base = datetime.substr(0, dot_pos);
-  }
-
-  std::istringstream ss(base);
-  ss >> std::get_time(&tm, "%Y-%m-%dT%H:%M:%S");
-  if (ss.fail()) {
-    return make_unexpected("Invalid datetime format (expected YYYY-MM-DDTHH:MM:SS[.mmm])");
-  }
-
-  if (dot_pos != std::string::npos) {
-    std::string ms_str = datetime.substr(dot_pos + 1);
-    if (ms_str.length() > 3) {
-      ms_str = ms_str.substr(0, 3);
-    }
-    while (ms_str.length() < 3) {
-      ms_str += '0';
-    }
-    milliseconds = std::stoi(ms_str);
-  }
-
-  time_t seconds = timegm(&tm);
-  auto   tp      = std::chrono::system_clock::from_time_t(seconds);
-  tp += std::chrono::milliseconds(milliseconds);
-  return tp;
 }
 
 CLI::Option* ocudu::add_ntn_timestamp_option(CLI::App&                                             app,
@@ -75,12 +33,16 @@ CLI::Option* ocudu::add_ntn_timestamp_option(CLI::App&                          
                                            fmt::format("Invalid {} value '{}'", name, value).c_str());
                  dest = std::chrono::system_clock::time_point(std::chrono::milliseconds(*ms_since_epoch));
                } else {
-                 dest = parse_timestamp_ms(value).value();
+                 dest = parse_ntn_timestamp(value).value();
                }
              },
              desc)
       ->check([](const std::string& input) -> std::string {
-        return (!is_number(input) && !is_valid_timestamp(input)) ? "Invalid timestamp format" : std::string{};
+        if (is_number(input)) {
+          return {};
+        }
+        auto result = parse_ntn_timestamp_ms(input);
+        return result.has_value() ? std::string{} : result.error();
       });
 }
 
@@ -95,14 +57,19 @@ void ocudu::configure_cli11_geodetic_coordinates(CLI::App& app, geodetic_coordin
 
 static void configure_cli11_ta_info(CLI::App& app, ta_info_t& ta_info)
 {
-  add_option(app, "--ta_common", ta_info.ta_common, "TA common")->capture_default_str()->range(0.0, 270730.0);
-  add_option(app, "--ta_common_drift", ta_info.ta_common_drift, "Drift rate of the common TA")
+  add_option(app, "--ta_common", ta_info.ta_common, "Common timing advance in microseconds")
+      ->capture_default_str()
+      ->range(0.0, 270730.0);
+  add_option(app, "--ta_common_drift", ta_info.ta_common_drift, "Drift rate of the common TA in us/s")
       ->capture_default_str()
       ->range(-51.4606, 51.4606);
-  add_option(app, "--ta_common_drift_variant", ta_info.ta_common_drift_variant, "Drift rate variation of the common TA")
+  add_option(app,
+             "--ta_common_drift_variant",
+             ta_info.ta_common_drift_variant,
+             "Drift rate variation of the common TA in us/s^2")
       ->capture_default_str()
       ->range(0.0, 0.57898);
-  add_option(app, "--ta_common_offset", ta_info.ta_common_offset, "Constant offset added to TA common")
+  add_option(app, "--ta_common_offset", ta_info.ta_common_offset, "Constant offset added to TA common, in microseconds")
       ->capture_default_str()
       ->range(0.0, 10000.0);
 }
@@ -137,10 +104,11 @@ static void configure_cli11_ephemeris_info_orbital(CLI::App& app, orbital_coordi
   add_option(app, "--eccentricity", ephemeris_info.eccentricity, "Eccentricity of the satellite [-]")
       ->required()
       ->range(0.0, 0.01500510825);
-  add_option(app, "--periapsis", ephemeris_info.periapsis, "Periapsis of the satellite [rad]")
+  add_option(app, "--periapsis", ephemeris_info.periapsis, "Argument of periapsis of the satellite orbit [rad]")
       ->required()
       ->range(0.0, 6.28407400155);
-  add_option(app, "--longitude", ephemeris_info.longitude, "Longitude of the satellites angle of ascending node [rad]")
+  add_option(
+      app, "--longitude", ephemeris_info.longitude, "Longitude of the ascending node of the satellite orbit [rad]")
       ->required()
       ->range(0.0, 6.28407400155);
   add_option(app, "--inclination", ephemeris_info.inclination, "Inclination of the satellite [rad]")

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -174,4 +175,12 @@ TEST_P(CsiReportPucchValidatorFixture, csiReportPucchUnpackingDeathTest)
 INSTANTIATE_TEST_SUITE_P(CsiReportPucchValidatorTest,
                          CsiReportPucchValidatorFixture,
                          ::testing::ValuesIn(csi_pucch_validator_test_data));
+
+TEST(CsiReportPucchValidatorTest, onePortWithoutRiRestrictionIsValid)
+{
+  csi_report_configuration configuration = base_csi_configuration;
+  configuration.ri_restriction           = {};
+
+  ASSERT_TRUE(validate_pucch_csi_payload(base_csi_packed, configuration));
+}
 } // namespace

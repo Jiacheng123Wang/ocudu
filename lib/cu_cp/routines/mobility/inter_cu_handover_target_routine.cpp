@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,7 @@
 #include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/f1ap/cu_cp/f1ap_cu_ue_context_update.h"
 #include "ocudu/ran/cause/e1ap_cause_converters.h"
+#include <algorithm>
 #include <set>
 
 using namespace ocudu;
@@ -36,14 +38,17 @@ static bool handle_ue_context_setup_response(e1ap_bearer_context_modification_re
 // Builds the source's DRB-to-QoS-flow mapping, when known, so DRB allocation at this target can prefer reusing the
 // same DRB ID for the same QoS flow, keeping DRB numbering consistent with the source where possible (DRB IDs are
 // otherwise allocated independently by each RAN node; see TS 38.300 Section 9.2.3.2.3).
-static up_old_drb_association
-build_old_drb_association(const std::vector<cu_cp_pdu_session_res_info_item>& pdu_session_res_info_list)
+static up_old_drb_association build_old_drb_association(
+    const slotted_id_vector<pdu_session_id_t, cu_cp_pdu_session_res_setup_item>& pdu_session_res_setup_list)
 {
   up_old_drb_association old_drb_association;
-  for (const auto& pdu_session : pdu_session_res_info_list) {
-    for (const auto& drb_item : pdu_session.drbs_to_qos_flows_map_list) {
+  for (const auto& pdu_session : pdu_session_res_setup_list) {
+    if (not pdu_session.data_forwarding_info_from_source.has_value()) {
+      continue;
+    }
+    for (const auto& drb_item : pdu_session.data_forwarding_info_from_source->drbs_to_qos_flows_map_list) {
       for (const auto& assoc_flow : drb_item.associated_qos_flow_list) {
-        old_drb_association[pdu_session.pdu_session_id][assoc_flow.qos_flow_id] = drb_item.drb_id;
+        old_drb_association[pdu_session.pdu_session_id][assoc_flow.qos_flow_id] = {drb_item.drb_id};
       }
     }
   }
@@ -94,10 +99,22 @@ void inter_cu_handover_target_routine::operator()(
 
   {
     // Calculate next user-plane configuration based on incoming setup message.
-    up_old_drb_association old_drb_association = build_old_drb_association(request.pdu_session_res_info_list);
+    up_old_drb_association old_drb_association = build_old_drb_association(request.pdu_session_res_setup_list);
     merge_old_drb_association_from_as_config(old_drb_association, request.rrc_handover_preparation_information, logger);
-    next_config =
-        ue->get_up_resource_manager().calculate_update(request.pdu_session_res_setup_list, old_drb_association);
+    // The UE keeps the measurement configuration of the source, so the target configures its own as a delta to it.
+    source_meas_cfg = get_meas_config_from_as_config(request.rrc_handover_preparation_information, logger);
+    std::optional<rrc_ue_capabilities_t> capabilities =
+        decode_handover_capabilities(request.rrc_handover_preparation_information);
+    if (not capabilities.has_value()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: Invalid forwarded UE capabilities", request.ue_index, name());
+      CORO_EARLY_RETURN(generate_handover_resource_allocation_response(false));
+    }
+    next_config = ue->get_up_resource_manager().calculate_update(
+        request.pdu_session_res_setup_list, *capabilities, old_drb_association);
+    if (next_config.pdu_sessions_to_setup_list.empty()) {
+      logger.warning("ue={}: \"{}\" failed. Cause: No PDU sessions admitted", request.ue_index, name());
+      CORO_EARLY_RETURN(generate_handover_resource_allocation_response(false));
+    }
   }
 
   // Prepare E1AP Bearer Context Setup Request and call E1AP notifier.
@@ -108,7 +125,7 @@ void inter_cu_handover_target_routine::operator()(
     }
 
     // On Xn the source already derived K_NG-RAN* for this cell (TS 33.501 Section 6.9.2.3.2); on N2 the AMF supplies
-    // the {NH, NCC} pair and this node derives from it (Section 6.9.2.3.3).
+    // the {NH, NCC} pair and the target derives from it (Section 6.9.2.3.3).
     if (!is_xn_handover()) {
       std::optional<cell_meas_config> cell_cfg = cell_meas_mng.get_cell_config(request.target_cell_id.nci);
       if (!cell_cfg.has_value() || !cell_cfg->serving_cell_cfg.pci.has_value() ||
@@ -151,6 +168,13 @@ void inter_cu_handover_target_routine::operator()(
     ue_context_setup_request.cu_to_du_rrc_info.ie_exts.emplace();
     ue_context_setup_request.cu_to_du_rrc_info.ie_exts.value().ho_prep_info =
         request.rrc_handover_preparation_information.copy();
+    // Add the cell group configuration of the source, so that the target DU generates a delta configuration to it
+    // (TS 38.473 section 8.3.1.2).
+    ue_context_setup_request.cu_to_du_rrc_info.ie_exts.value().cell_group_cfg =
+        get_master_cell_group_from_as_config(request.rrc_handover_preparation_information, logger);
+    if (ue_context_setup_request.cu_to_du_rrc_info.ie_exts.value().cell_group_cfg->empty()) {
+      ue_context_setup_request.cu_to_du_rrc_info.ie_exts.value().cell_group_cfg.reset();
+    }
     ue_context_setup_request.cu_to_du_rrc_info.ue_cap_rat_container_list = rrc_context.ue_cap_rat_container_list.copy();
 
     // For CHO, notify the DU to expect a conditional access (C-RNTI CE) from this UE.
@@ -160,7 +184,7 @@ void inter_cu_handover_target_routine::operator()(
     }
 
     // Generate and add Measurement Configuration to set ServingCellMO. Note that the RRC UE doesn't exist yet.
-    meas_cfg = cell_meas_mng.get_measurement_config(request.ue_index, request.target_cell_id.nci, std::nullopt);
+    meas_cfg = cell_meas_mng.get_measurement_config(request.ue_index, request.target_cell_id.nci, source_meas_cfg);
     if (meas_cfg.has_value()) {
       if (ue_mng.get_measurement_context(request.ue_index).nci_to_meas_obj_id.find(request.target_cell_id.nci) !=
           ue_mng.get_measurement_context(request.ue_index).nci_to_meas_obj_id.end()) {
@@ -187,6 +211,10 @@ void inter_cu_handover_target_routine::operator()(
   }
 
   // Target UE object exists from this point on.
+
+  // The DU generates a full configuration when the source sent no cell group configuration (TS 38.473 section
+  // 8.3.1.2).
+  ue->get_ue_context().inter_gnb_handover_full_config = ue_context_setup_response.full_cfg.value_or(false);
 
   // Store updated cell group config.
   {
@@ -240,15 +268,20 @@ void inter_cu_handover_target_routine::operator()(
                                 {} /* No DRB to be removed */,
                                 ue_context_setup_response.du_to_cu_rrc_info,
                                 {} /* No NAS PDUs required */,
-                                ue->get_rrc_ue()->generate_meas_config(),
+                                ue->get_rrc_ue()->generate_meas_config(source_meas_cfg),
                                 true,
-                                true,
+                                not ue->get_ue_context().inter_gnb_handover_full_config /* Reestablish DRBs */,
                                 ue->get_security_manager().get_ncc(), /* Update keys */
                                 {},
                                 ue->get_security_manager().get_security_algos(),
                                 logger)) {
       logger.warning("ue={}: \"{}\" failed to fill RRC Reconfiguration", request.ue_index, name());
       CORO_EARLY_RETURN(generate_handover_resource_allocation_response(false));
+    }
+    // With full configuration, the UE releases its dedicated configuration before it applies the new one (TS 38.331
+    // section 5.3.5.11).
+    if (ue->get_ue_context().inter_gnb_handover_full_config) {
+      rrc_reconfig_args.non_crit_ext.value().full_cfg_present = true;
     }
 
     // Define transaction ID.
@@ -397,6 +430,16 @@ bool inter_cu_handover_target_routine::fill_e1ap_bearer_context_setup_request(co
                                           ue_mng.get_ue_config(),
                                           default_security_indication);
 
+  // Tell the CU-UP when the source forwards over a direct path, so that it takes the endpoints of the data
+  // forwarding tunnels from the address space of that path (TS 37.483 section 8.3.1.2). The IE covers the whole
+  // bearer context, so it is set once any PDU session has a direct path.
+  bearer_context_setup_request.direct_forwarding_path_available =
+      std::any_of(request.pdu_session_res_setup_list.begin(),
+                  request.pdu_session_res_setup_list.end(),
+                  [](const cu_cp_pdu_session_res_setup_item& pdu_session_res_setup_item) {
+                    return pdu_session_res_setup_item.direct_forwarding_path_available.value_or(false);
+                  });
+
   fill_e1ap_data_forwarding_info_requests();
 
   return true;
@@ -414,13 +457,16 @@ void inter_cu_handover_target_routine::fill_e1ap_data_forwarding_info_requests()
       continue;
     }
 
+    // The target reports a DRB level tunnel on Xn-U, which only the source reaches, so it offers one only over a
+    // direct path (TS 38.413 section 9.3.1.64).
+    const bool direct_data_forwarding_path =
+        request.pdu_session_res_setup_list[psi].direct_forwarding_path_available.value_or(false);
+
     // Collect the QoS flows the source proposed for DL forwarding (TS 38.413 section 9.3.1.33).
     std::set<qos_flow_id_t> proposed_flows;
-    for (const cu_cp_pdu_session_res_info_item& res_info : request.pdu_session_res_info_list) {
-      if (res_info.pdu_session_id != psi) {
-        continue;
-      }
-      for (const cu_cp_qos_flow_info_item& flow_info : res_info.qos_flow_info_list) {
+    if (request.pdu_session_res_setup_list[psi].data_forwarding_info_from_source.has_value()) {
+      for (const cu_cp_qos_flow_to_be_forwarded_item& flow_info :
+           request.pdu_session_res_setup_list[psi].data_forwarding_info_from_source->qos_flows_to_be_forwarded) {
         if (flow_info.dl_forwarding.value_or(false)) {
           proposed_flows.insert(flow_info.qos_flow_id);
         }
@@ -430,12 +476,25 @@ void inter_cu_handover_target_routine::fill_e1ap_data_forwarding_info_requests()
       continue;
     }
 
-    // Request a single PDU session level forwarding tunnel for every admitted QoS flow the source proposed. The
-    // forwarded packets are SDAP SDUs, so their PDCP sequence numbers are not preserved
-    // (TS 38.300 section 9.2.3.2.3).
+    // Request a DRB level forwarding tunnel for every admitted DRB that carries the same QoS flows as at the source,
+    // so that the forwarded PDCP SDUs keep their sequence numbers. Flows on any other DRB are forwarded over a single
+    // PDU session level tunnel as SDAP SDUs instead (TS 38.300 section 9.2.3.2.3). The target reports a DRB level
+    // tunnel on Xn-U, which only the source reaches, so it asks for one only over a direct path.
     slotted_id_vector<qos_flow_id_t, e1ap_qos_flow_map_item> flows_on_pdu_session_tunnel;
     const auto& next_session = next_config.pdu_sessions_to_setup_list.at(psi);
     for (const auto& [drb_id, drb_ctx] : next_session.drb_to_add) {
+      const bool all_flows_proposed =
+          std::all_of(drb_ctx.qos_flows.begin(), drb_ctx.qos_flows.end(), [&proposed_flows](const auto& flow) {
+            return proposed_flows.count(flow.first) != 0;
+          });
+
+      if (direct_data_forwarding_path and drb_ctx.source_drb_id_confirmed and all_flows_proposed) {
+        e1ap_data_forwarding_info_request drb_request;
+        drb_request.data_forwarding_request = e1ap_data_forwarding_request::dl;
+        pdu_session.drb_to_setup_list_ng_ran[drb_id].drb_data_forwarding_info_request = drb_request;
+        continue;
+      }
+
       for (const auto& [qfi, flow_ctx] : drb_ctx.qos_flows) {
         if (proposed_flows.count(qfi) != 0) {
           flows_on_pdu_session_tunnel.emplace(qfi, e1ap_qos_flow_map_item{qfi, std::nullopt});
@@ -463,41 +522,75 @@ void inter_cu_handover_target_routine::create_srb(srb_id_t srb_id)
   ue_mng.find_du_ue(request.ue_index)->get_rrc_ue()->create_srb(srb_msg);
 }
 
-// The DL forwarding tunnel the CU-UP established for a PDU session, together with the QoS flows this target accepts
-// for forwarding over it.
+// The DL forwarding tunnels the CU-UP established for a PDU session, together with the QoS flows this target accepts
+// for forwarding over them. A session can hold both levels at once: a tunnel of its own for each DRB that keeps the
+// DRB of the source, and one session level tunnel for the flows of every other DRB.
 struct pdu_session_dl_data_forwarding {
-  std::optional<up_transport_layer_info> tnl_info;
-  std::set<qos_flow_id_t>                accepted_flows;
+  std::optional<up_transport_layer_info>           tnl_info;
+  std::vector<cu_cp_data_forwarding_resp_drb_item> drb_items;
+  std::set<qos_flow_id_t>                          accepted_flows;
 };
 
-// Determines what this target can accept for data forwarding: the QoS flows that were both requested to be forwarded
-// over the PDU session level tunnel and actually set up, and the tunnel the CU-UP established for them. Returns
-// nothing when no such flow remains, since the tunnel must not be advertised unless forwarding is accepted for at
-// least one QoS flow (TS 38.413 section 8.4.2.2).
+// Determines what this target accepts for data forwarding:
+// - Each DRB the CU-UP gave a tunnel to accepts all of its QoS flows.
+// - The PDU session level tunnel accepts the requested flows that were set up on a DRB without a tunnel of its own.
+// The PDU session level tunnel is left out when no such flow remains, since a tunnel must not be advertised unless
+// forwarding is accepted for at least one QoS flow (TS 38.413 section 8.4.2.2).
 static pdu_session_dl_data_forwarding
 get_pdu_session_dl_data_forwarding(const e1ap_pdu_session_res_to_setup_item&                requested_session,
-                                   const e1ap_pdu_session_resource_setup_modification_item& setup_session)
+                                   const e1ap_pdu_session_resource_setup_modification_item& response_session,
+                                   ocudulog::basic_logger&                                  logger)
 {
   pdu_session_dl_data_forwarding forwarding;
-  if (not setup_session.pdu_session_data_forwarding_info_resp.has_value() or
-      not setup_session.pdu_session_data_forwarding_info_resp->dl_data_forwarding.has_value() or
+
+  // Every DRB a tunnel was requested and given for forwards all of its QoS flows over it.
+  for (const auto& drb_setup_item : response_session.drb_setup_list_ng_ran) {
+    if (not drb_setup_item.drb_data_forwarding_info_resp.has_value() or
+        not drb_setup_item.drb_data_forwarding_info_resp->dl_data_forwarding.has_value()) {
+      continue;
+    }
+    if (not requested_session.drb_to_setup_list_ng_ran.contains(drb_setup_item.drb_id) or
+        not requested_session.drb_to_setup_list_ng_ran[drb_setup_item.drb_id]
+                .drb_data_forwarding_info_request.has_value()) {
+      continue;
+    }
+    cu_cp_data_forwarding_resp_drb_item drb_item;
+    drb_item.drb_id               = drb_setup_item.drb_id;
+    drb_item.dl_forwarding_up_tnl = drb_setup_item.drb_data_forwarding_info_resp->dl_data_forwarding;
+    forwarding.drb_items.push_back(drb_item);
+    for (const auto& flow_setup_item : drb_setup_item.flow_setup_list) {
+      forwarding.accepted_flows.insert(flow_setup_item.qos_flow_id);
+    }
+  }
+
+  if (not response_session.pdu_session_data_forwarding_info_resp.has_value() or
+      not response_session.pdu_session_data_forwarding_info_resp->dl_data_forwarding.has_value() or
       not requested_session.pdu_session_data_forwarding_info_request.has_value()) {
     return forwarding;
   }
 
+  std::set<qos_flow_id_t> flows_on_pdu_session_tunnel;
   for (const e1ap_qos_flow_map_item& requested_flow :
        requested_session.pdu_session_data_forwarding_info_request->qos_flows_forwarded_on_fwd_tunnels) {
-    for (const auto& drb_setup_item : setup_session.drb_setup_list_ng_ran) {
+    for (const auto& drb_setup_item : response_session.drb_setup_list_ng_ran) {
       if (drb_setup_item.flow_setup_list.contains(requested_flow.qos_flow_id)) {
-        forwarding.accepted_flows.insert(requested_flow.qos_flow_id);
+        flows_on_pdu_session_tunnel.insert(requested_flow.qos_flow_id);
         break;
       }
     }
   }
 
-  if (not forwarding.accepted_flows.empty()) {
-    forwarding.tnl_info = setup_session.pdu_session_data_forwarding_info_resp->dl_data_forwarding;
+  if (flows_on_pdu_session_tunnel.empty()) {
+    // The CU-UP built the tunnel, but none of the requested flows was set up on a DRB. The tunnel stays unused until
+    // the target removes the PDU session.
+    logger.warning(
+        "Not advertising the data forwarding tunnel of {}. Cause: none of the requested QoS flows was set up",
+        response_session.pdu_session_id);
+    return forwarding;
   }
+
+  forwarding.tnl_info = response_session.pdu_session_data_forwarding_info_resp->dl_data_forwarding;
+  forwarding.accepted_flows.insert(flows_on_pdu_session_tunnel.begin(), flows_on_pdu_session_tunnel.end());
   return forwarding;
 }
 
@@ -505,13 +598,13 @@ get_pdu_session_dl_data_forwarding(const e1ap_pdu_session_res_to_setup_item&    
 // data forwarding (TS 38.413 section 9.3.2.13).
 template <typename admitted_item_type>
 static void fill_admitted_item_common(admitted_item_type&                                      admitted_item,
-                                      const e1ap_pdu_session_resource_setup_modification_item& setup_session,
+                                      const e1ap_pdu_session_resource_setup_modification_item& response_session,
                                       const std::set<qos_flow_id_t>&                           accepted_flows)
 {
-  admitted_item.pdu_session_id     = setup_session.pdu_session_id;
-  admitted_item.dl_ngu_up_tnl_info = setup_session.ng_dl_up_tnl_info;
+  admitted_item.pdu_session_id     = response_session.pdu_session_id;
+  admitted_item.dl_ngu_up_tnl_info = response_session.ng_dl_up_tnl_info;
 
-  for (const auto& drb_setup_item : setup_session.drb_setup_list_ng_ran) {
+  for (const auto& drb_setup_item : response_session.drb_setup_list_ng_ran) {
     // Fill QoS flow setup resp list.
     for (const auto& flow_setup_item : drb_setup_item.flow_setup_list) {
       cu_cp_qos_flow_with_data_forwarding_item qos_flow_item;
@@ -550,12 +643,13 @@ static inline void fill_ng_pdu_session_res_admitted_list(
       continue;
     }
 
-    const pdu_session_dl_data_forwarding forwarding =
-        get_pdu_session_dl_data_forwarding(pdu_session_res_to_setup_list[pdu_session.pdu_session_id], pdu_session);
+    const pdu_session_dl_data_forwarding forwarding = get_pdu_session_dl_data_forwarding(
+        pdu_session_res_to_setup_list[pdu_session.pdu_session_id], pdu_session, logger);
 
     cu_cp_ng_pdu_session_res_admitted_item admitted_item;
     fill_admitted_item_common(admitted_item, pdu_session, forwarding.accepted_flows);
-    admitted_item.dl_forwarding_up_tnl_info = forwarding.tnl_info;
+    admitted_item.dl_forwarding_up_tnl_info                                           = forwarding.tnl_info;
+    admitted_item.data_forwarding_info_from_target.data_forwarding_resp_drb_item_list = forwarding.drb_items;
 
     pdu_session_res_admitted_list.push_back(admitted_item);
   }
@@ -578,14 +672,15 @@ static inline void fill_xn_pdu_session_res_admitted_list(
       continue;
     }
 
-    const pdu_session_dl_data_forwarding forwarding =
-        get_pdu_session_dl_data_forwarding(pdu_session_res_to_setup_list[pdu_session.pdu_session_id], pdu_session);
+    const pdu_session_dl_data_forwarding forwarding = get_pdu_session_dl_data_forwarding(
+        pdu_session_res_to_setup_list[pdu_session.pdu_session_id], pdu_session, logger);
 
     cu_cp_xn_pdu_session_res_admitted_item admitted_item;
     fill_admitted_item_common(admitted_item, pdu_session, forwarding.accepted_flows);
 
     admitted_item.data_forwarding_info_from_target.emplace();
     admitted_item.data_forwarding_info_from_target->pdu_session_level_dl_data_forwarding_info = forwarding.tnl_info;
+    admitted_item.data_forwarding_info_from_target->data_forwarding_resp_drb_item_list        = forwarding.drb_items;
     admitted_item.data_forwarding_info_from_target->qos_flows_accepted_for_data_forwarding_list.assign(
         forwarding.accepted_flows.begin(), forwarding.accepted_flows.end());
 
@@ -643,7 +738,12 @@ inter_cu_handover_target_routine::generate_handover_resource_allocation_response
 
   cu_cp_handover_request_failure ho_request_failure;
   ho_request_failure.ue_index = request.ue_index;
-  ho_request_failure.cause    = ngap_cause_t{cause_protocol_t::unspecified};
+
+  if (is_xn_handover()) {
+    ho_request_failure.cause = xnap_cause_t{xnap_cause_misc_t::unspecified};
+  } else {
+    ho_request_failure.cause = ngap_cause_t{ngap_cause_misc_t::unspecified};
+  }
 
   return ho_request_failure;
 }

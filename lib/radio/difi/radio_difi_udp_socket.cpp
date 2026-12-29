@@ -1,14 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/macos_compat.h"
 #include "radio_difi_udp_socket.h"
+#include "ocudu/adt/static_vector.h"
+#include "ocudu/radio/radio_constants.h"
+#include "ocudu/support/ocudu_assert.h"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#if defined(__APPLE__)
+#include <sys/select.h>
+#endif
+#include <sys/uio.h>
 #include <unistd.h>
 
 using namespace ocudu;
@@ -49,7 +59,7 @@ bool radio_difi_udp_socket::open_tx(const std::string& ip, uint16_t port)
   return true;
 }
 
-bool radio_difi_udp_socket::open_rx(const std::string& ip, uint16_t port)
+bool radio_difi_udp_socket::open_rx(const std::string& ip, uint16_t port, units::bytes rx_buffer_size)
 {
   // Re-opening would otherwise overwrite fd and leak the previous descriptor.
   close();
@@ -60,22 +70,38 @@ bool radio_difi_udp_socket::open_rx(const std::string& ip, uint16_t port)
     return false;
   }
 
-  // Large receive buffer to absorb bursts without dropping packets.
-  const int buf_size = static_cast<int>(RX_SOCKET_BUFFER_BYTES.value());
+#if defined(SO_TIMESTAMPNS)
+  // Have the kernel stamp each datagram on arrival, so a receiver can tell how early it came in rather than when it
+  // got around to reading it.
+  const int timestamp_on = 1;
+  if (::setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPNS, &timestamp_on, sizeof(timestamp_on)) < 0) {
+    logger.warning("port={}: Receive timestamps unavailable: {}", port, std::strerror(errno));
+  }
+#endif
+
+  // Large receive buffer to absorb bursts without dropping packets. SO_RCVBUF takes an int.
+  const int buf_size = static_cast<int>(std::min<unsigned>(rx_buffer_size.value(), std::numeric_limits<int>::max()));
   if (::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf_size, sizeof(buf_size)) < 0) {
     logger.error("failed to set SO_RCVBUF: {}", std::strerror(errno));
     close();
     return false;
   }
 
-  // 100 ms receive timeout so recv() unblocks periodically for stop checks.
-  struct timeval tv = {};
-  tv.tv_sec         = 0;
-  tv.tv_usec        = RX_TIMEOUT_MS * 1000;
-  if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
-    logger.error("failed to set SO_RCVTIMEO: {}", std::strerror(errno));
-    close();
-    return false;
+  // The kernel silently caps the request at net.core.rmem_max, and getsockopt() reports double the usable size
+  // to account for its own bookkeeping overhead.
+  int       granted_size = 0;
+  socklen_t granted_len  = sizeof(granted_size);
+  if (::getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &granted_size, &granted_len) == 0) {
+    const int usable_size = granted_size / 2;
+    if (usable_size < buf_size) {
+      logger.warning("port={}: Receive buffer capped at net.core.rmem_max, datagrams may be dropped under load. "
+                     "requested={} granted={}",
+                     port,
+                     buf_size,
+                     usable_size);
+    } else {
+      logger.info("port={}: Receive buffer set. size={}", port, usable_size);
+    }
   }
 
   struct sockaddr_in bind_addr = {};
@@ -111,16 +137,15 @@ bool radio_difi_udp_socket::send(span<const uint8_t> buf)
   return true;
 }
 
-expected<span<uint8_t>, difi_recv_error> radio_difi_udp_socket::recv(span<uint8_t> buf)
+expected<span<uint8_t>, difi_recv_error> radio_difi_udp_socket::try_recv(span<uint8_t> buf)
 {
   if (fd < 0) {
     return make_unexpected(difi_recv_error::failure);
   }
 
-  ssize_t n = ::recvfrom(fd, buf.data(), buf.size(), 0, nullptr, nullptr);
+  ssize_t n = ::recvfrom(fd, buf.data(), buf.size(), MSG_DONTWAIT, nullptr, nullptr);
   if (n < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      // No data within RX_TIMEOUT_MS; the caller checks its stop flag and retries.
       return make_unexpected(difi_recv_error::timeout);
     }
     logger.error("recvfrom error: {}", std::strerror(errno));
@@ -130,13 +155,127 @@ expected<span<uint8_t>, difi_recv_error> radio_difi_udp_socket::recv(span<uint8_
   return buf.first(static_cast<size_t>(n));
 }
 
+expected<span<uint8_t>, difi_recv_error>
+radio_difi_udp_socket::try_recv(std::optional<std::chrono::system_clock::time_point>& arrival, span<uint8_t> buf)
+{
+  arrival.reset();
+  if (fd < 0) {
+    return make_unexpected(difi_recv_error::failure);
+  }
+
+  struct iovec iov = {};
+  iov.iov_base     = buf.data();
+  iov.iov_len      = buf.size();
+  // Room for the one receive timestamp the socket is set up to attach.
+  alignas(struct cmsghdr) uint8_t control[CMSG_SPACE(sizeof(struct timespec))];
+  struct msghdr                   msg = {};
+  msg.msg_iov                         = &iov;
+  msg.msg_iovlen                      = 1;
+  msg.msg_control                     = control;
+  msg.msg_controllen                  = sizeof(control);
+
+  const ssize_t n = ::recvmsg(fd, &msg, MSG_DONTWAIT);
+  if (n < 0) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      return make_unexpected(difi_recv_error::timeout);
+    }
+    logger.error("recvmsg error: {}", std::strerror(errno));
+    return make_unexpected(difi_recv_error::failure);
+  }
+
+#if defined(SCM_TIMESTAMPNS)
+  for (struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+    if ((cmsg->cmsg_level != SOL_SOCKET) || (cmsg->cmsg_type != SCM_TIMESTAMPNS)) {
+      continue;
+    }
+    struct timespec ts = {};
+    std::memcpy(&ts, CMSG_DATA(cmsg), sizeof(ts));
+    arrival = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+        std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec)));
+  }
+#endif
+
+  return buf.first(static_cast<size_t>(n));
+}
+
 bool radio_difi_udp_socket::wait_readable(std::chrono::microseconds timeout)
 {
-  if (fd < 0) {
+  radio_difi_udp_socket* const self = this;
+  return wait_any_readable(span<radio_difi_udp_socket* const>(&self, 1), timeout);
+}
+
+bool radio_difi_udp_socket::wait_any_readable(span<radio_difi_udp_socket* const> sockets,
+                                              std::chrono::microseconds          timeout)
+{
+  ocudu_assert(sockets.size() <= RADIO_MAX_NOF_CHANNELS,
+               "Cannot wait on {} sockets, at most {}.",
+               sockets.size(),
+               RADIO_MAX_NOF_CHANNELS);
+
+  static_vector<struct pollfd, RADIO_MAX_NOF_CHANNELS> pfds;
+  ocudulog::basic_logger*                              error_logger = nullptr;
+  for (const radio_difi_udp_socket* socket : sockets) {
+    if (socket->fd < 0) {
+      continue;
+    }
+    struct pollfd& pfd = pfds.emplace_back();
+    pfd.fd             = socket->fd;
+    pfd.events         = POLLIN;
+    error_logger       = &socket->logger;
+  }
+  if (pfds.empty()) {
     return false;
   }
 
-  // A helper rather than ppoll() directly: poll() stops at millisecond granularity, which is the whole budget of
-  // a 1 ms slot, and macOS has no ppoll().
-  return compat::wait_readable(fd, timeout);
+  int ret;
+#if defined(__APPLE__)
+  // select() carries microsecond resolution, which poll() cannot express. macOS has no ppoll().
+  fd_set read_set;
+  FD_ZERO(&read_set);
+  int max_fd = -1;
+  for (const struct pollfd& pfd : pfds) {
+    FD_SET(pfd.fd, &read_set);
+    max_fd = std::max(max_fd, pfd.fd);
+  }
+
+  timeval tv = {};
+  tv.tv_sec  = static_cast<time_t>(timeout.count() / 1000000);
+  tv.tv_usec = static_cast<suseconds_t>(timeout.count() % 1000000);
+
+  ret = ::select(max_fd + 1, &read_set, nullptr, nullptr, &tv);
+  if (ret < 0) {
+    if (errno == EINTR) {
+      // Interrupted by a signal — treat as "nothing ready yet"; the caller re-checks its deadline.
+      return false;
+    }
+    error_logger->error("select error: {}", std::strerror(errno));
+    return false;
+  }
+  if (ret == 0) {
+    return false;
+  }
+  for (struct pollfd& pfd : pfds) {
+    pfd.revents = FD_ISSET(pfd.fd, &read_set) ? POLLIN : 0;
+  }
+#else
+  // ppoll() rather than poll() so sub-millisecond budgets are honoured: at a slot of 1 ms, the
+  // millisecond granularity of poll() would be the whole budget.
+  const auto      secs = std::chrono::duration_cast<std::chrono::seconds>(timeout);
+  struct timespec ts   = {};
+  ts.tv_sec            = secs.count();
+  ts.tv_nsec           = std::chrono::duration_cast<std::chrono::nanoseconds>(timeout - secs).count();
+
+  ret = ::ppoll(pfds.data(), pfds.size(), &ts, nullptr);
+  if (ret < 0) {
+    if (errno == EINTR) {
+      // Interrupted by a signal — treat as "nothing ready yet"; the caller re-checks its deadline.
+      return false;
+    }
+    error_logger->error("ppoll error: {}", std::strerror(errno));
+    return false;
+  }
+#endif
+
+  return (ret > 0) &&
+         std::any_of(pfds.begin(), pfds.end(), [](const struct pollfd& pfd) { return (pfd.revents & POLLIN) != 0; });
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -6,7 +7,7 @@
 #include "../../f1ap_asn1_utils.h"
 #include "asn1_helpers.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/f1ap/common.h"
 #include "ocudu/asn1/f1ap/f1ap_ies.h"
 #include "ocudu/asn1/f1ap/f1ap_pdu_contents.h"
@@ -108,8 +109,12 @@ f1ap_positioning_information_exchange_procedure::create_positioning_information_
 
     res = make_unexpected(fill_positioning_information_failure(fail));
   } else {
-    logger.warning("{}: Procedure failed. Cause: Timeout reached for PositioningInformationResponse reception",
-                   logger_prefix);
+    if (transaction_sink.cancelled()) {
+      logger.info("{}: Procedure cancelled", logger_prefix);
+    } else {
+      logger.warning("{}: Procedure failed. Cause: Timeout reached for PositioningInformationResponse reception",
+                     logger_prefix);
+    }
 
     res = make_unexpected(positioning_information_failure_t{f1ap_to_nrppa_cause(cause_misc_t::unspecified)});
   }
@@ -230,17 +235,14 @@ static void fill_asn1_positioning_information_request(asn1::f1ap::positioning_in
       }
       // Fill spatial relation per SRS res list.
       for (const auto& spatial_relation_per_srs_res : srs_res_set_item.spatial_relation_per_srs_res_list) {
-        asn1::protocol_ext_field_s<asn1::f1ap::srs_res_set_item_ext_ies_o> asn1_ie_exts_item;
-        asn1::f1ap::spatial_relation_per_srs_res_s&                        asn1_spatial_relation_per_srs_res =
-            asn1_ie_exts_item->srs_spatial_relation_per_srs_res();
+        asn1_srs_res_set_item.ie_exts_present                                  = true;
+        asn1_srs_res_set_item.ie_exts.srs_spatial_relation_per_srs_res_present = true;
         for (const auto& ref_sig : spatial_relation_per_srs_res.reference_signals) {
           asn1::f1ap::spatial_relation_per_srs_res_item_s asn1_spatial_relation_per_srs_res_item;
           asn1_spatial_relation_per_srs_res_item.ref_sig = ref_sig_to_asn1(ref_sig);
-          asn1_spatial_relation_per_srs_res.spatial_relation_per_srs_res_list.push_back(
+          asn1_srs_res_set_item.ie_exts.srs_spatial_relation_per_srs_res.spatial_relation_per_srs_res_list.push_back(
               asn1_spatial_relation_per_srs_res_item);
         }
-
-        asn1_srs_res_set_item.ie_exts.push_back(asn1_ie_exts_item);
       }
 
       asn1_request->requested_srs_tx_characteristics.srs_res_set_list.push_back(asn1_srs_res_set_item);
@@ -252,8 +254,8 @@ static void fill_asn1_positioning_information_request(asn1::f1ap::positioning_in
         asn1::f1ap::ssb_info_item_s asn1_ssb_info_item;
         // Fill SSB config.
         asn1_ssb_info_item.ssb_cfg.ssb_freq = ssb_info_item.ssb_cfg.ssb_freq;
-        asn1::string_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing,
-                             to_string(ssb_info_item.ssb_cfg.ssb_subcarrier_spacing));
+        asn1::number_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_subcarrier_spacing,
+                             scs_to_khz(ssb_info_item.ssb_cfg.ssb_subcarrier_spacing));
         asn1_ssb_info_item.ssb_cfg.ssb_tx_pwr = ssb_info_item.ssb_cfg.ssb_tx_pwr;
         asn1::number_to_enum(asn1_ssb_info_item.ssb_cfg.ssb_periodicity,
                              to_underlying(ssb_info_item.ssb_cfg.ssb_period));
@@ -328,10 +330,10 @@ fill_positioning_information_response(const asn1::f1ap::positioning_info_resp_s&
   positioning_information_response_t resp;
 
   // Fill SRS configuration.
-  if (asn1_resp->srs_configuration_present) {
+  if (asn1_resp->srs_cfg_present) {
     srs_configuration_t srs_cfg;
     // Fill SRS carrier list.
-    for (const auto& asn1_srs_carrier_list_item : asn1_resp->srs_configuration.srs_carrier_list) {
+    for (const auto& asn1_srs_carrier_list_item : asn1_resp->srs_cfg.srs_carrier_list) {
       srs_carrier_list_item_t srs_carrier_list_item;
 
       // Fill point A.
@@ -341,15 +343,15 @@ fill_positioning_information_response(const asn1::f1ap::positioning_info_resp_s&
       for (const auto& asn1_carrier : asn1_srs_carrier_list_item.ul_ch_bw_per_scs_list) {
         scs_specific_carrier carrier;
         carrier.offset_to_carrier = asn1_carrier.offset_to_carrier;
-        carrier.scs               = to_subcarrier_spacing(std::to_string(asn1_carrier.subcarrier_spacing.to_number()));
+        carrier.scs               = khz_to_scs(asn1_carrier.subcarrier_spacing.to_number());
         carrier.carrier_bandwidth = asn1_carrier.carrier_bw;
         srs_carrier_list_item.ul_ch_bw_per_scs_list.push_back(carrier);
       }
 
       // Fill active UL BWP.
       srs_carrier_list_item.active_ul_bwp.location_and_bw = asn1_srs_carrier_list_item.active_ul_bwp.location_and_bw;
-      srs_carrier_list_item.active_ul_bwp.scs             = to_subcarrier_spacing(
-          std::to_string(asn1_srs_carrier_list_item.active_ul_bwp.subcarrier_spacing.to_number()));
+      srs_carrier_list_item.active_ul_bwp.scs =
+          khz_to_scs(asn1_srs_carrier_list_item.active_ul_bwp.subcarrier_spacing.to_number());
       if (asn1_srs_carrier_list_item.active_ul_bwp.cp.value == asn1::f1ap::active_ul_bwp_s::cp_opts::options::normal) {
         srs_carrier_list_item.active_ul_bwp.cp = cyclic_prefix::options::NORMAL;
       } else {

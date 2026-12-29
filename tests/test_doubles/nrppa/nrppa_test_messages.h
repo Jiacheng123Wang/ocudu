@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -20,7 +21,8 @@ byte_buffer generate_valid_nrppa_e_cid_measurement_initiation_request(
 
 /// \brief Generate a valid E-CID measurement initiation request with periodic reports.
 byte_buffer
-generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_reports(lmf_ue_meas_id_t lmf_ue_meas_id);
+generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_reports(lmf_ue_meas_id_t lmf_ue_meas_id,
+                                                                                bool             request_aoa = false);
 
 /// \brief Generate a valid E-CID measurement initiation request asking for periodic NR Angle of Arrival reports.
 byte_buffer generate_valid_nrppa_e_cid_measurement_initiation_request_with_periodic_aoa(

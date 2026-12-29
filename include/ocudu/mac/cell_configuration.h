@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -15,6 +16,8 @@
 #include "ocudu/scheduler/scheduler_sys_info_handler.h"
 
 namespace ocudu {
+
+class phy_cell_operation_controller;
 
 /// Type that can hold multiple versions of the payload for segmented messages.
 using bcch_dl_sch_payload_type = std::vector<byte_buffer>;
@@ -68,6 +71,14 @@ struct mac_cell_creation_request {
 
   /// Cell-specific encoded system information.
   mac_cell_sys_info_config sys_info;
+
+  /// \brief PHY cell operation controller of this cell.
+  ///
+  /// MAC cell start/stop drives the PHY through it: a cell cannot be started or stopped without one. It is supplied
+  /// by the layer that owns the controller and must outlive the cell. Keep it the last member: the request is an
+  /// aggregate, and this reference is initialised on its own with a designated initialiser while every other member
+  /// keeps its default.
+  phy_cell_operation_controller& phy_cell_op_controller;
 };
 
 } // namespace ocudu

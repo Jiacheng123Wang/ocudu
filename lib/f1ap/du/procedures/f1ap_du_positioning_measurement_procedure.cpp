@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -56,6 +57,12 @@ void f1ap_du_positioning_measurement_procedure::operator()(coro_context<async_ta
 
   CORO_AWAIT_VALUE(du_result, request_positioning_measurement());
 
+  if (du_result.pos_meas_list.empty()) {
+    logger.warning("Positioning measurement failed. Cause: The DU produced no measurement result");
+    send_failure();
+    CORO_EARLY_RETURN();
+  }
+
   // Respond back to CU-CP.
   send_response();
 
@@ -71,6 +78,17 @@ bool f1ap_du_positioning_measurement_procedure::validate_request() const
   if (msg->trp_meas_request_list.size() == 0U) {
     logger.warning("TRP Measurement Request List is empty: no measurement will be carried out");
     return false;
+  }
+
+  for (const auto& trp_meas_req_item : msg->trp_meas_request_list) {
+    if (trp_meas_req_item.ie_exts_present and trp_meas_req_item.ie_exts.nr_cgi_present and
+        not cgi_from_asn1(trp_meas_req_item.ie_exts.nr_cgi).has_value()) {
+      logger.warning("Invalid NR CGI in TRP Measurement Request List. trp_id={} plmn={} nci={:#x}",
+                     trp_meas_req_item.trp_id,
+                     trp_meas_req_item.ie_exts.nr_cgi.plmn_id.to_string(),
+                     trp_meas_req_item.ie_exts.nr_cgi.nr_cell_id.to_number());
+      return false;
+    }
   }
 
   if (msg->pos_report_characteristics.value != pos_report_characteristics_opts::ondemand) {
@@ -110,7 +128,7 @@ bool f1ap_du_positioning_measurement_procedure::validate_request() const
     }
   }
 
-  if (not msg->srs_configuration_present) {
+  if (not msg->srs_cfg_present) {
     logger.warning("SRS Configuration not present");
     return false;
   }
@@ -123,21 +141,19 @@ bool f1ap_du_positioning_measurement_procedure::validate_request() const
   // TODO: Review this assumption once the F1AP we defined which elements of Positioning measurement request are
   //       mandatory.
   const bool srs_not_configured =
-      msg->srs_configuration.srs_carrier_list.size() == 0U or
-      msg->srs_configuration.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_set_list.size() != 1U or
-      msg->srs_configuration.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_list.size() != 1U;
+      msg->srs_cfg.srs_carrier_list.size() != 1U or
+      msg->srs_cfg.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_set_list.size() != 1U or
+      msg->srs_cfg.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_list.size() != 1U;
   if (srs_not_configured) {
-    logger.warning("SRS Configuration missing, or configured but with several SRS resources or sets");
+    logger.warning("SRS Configuration missing, or configured with several SRS carriers, resources or sets");
     return false;
   }
 
   // At this point, we know only 1 SRS set and 1 SRS resource are configured.
   const bool non_periodic_srs =
-      msg->srs_configuration.srs_carrier_list[0U]
-              .active_ul_bwp.srs_cfg.srs_res_set_list[0U]
-              .res_set_type.type()
-              .value != asn1::f1ap::res_set_type_c::types_opts::periodic or
-      msg->srs_configuration.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_list[0U].res_type.type().value !=
+      msg->srs_cfg.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_set_list[0U].res_set_type.type().value !=
+          asn1::f1ap::res_set_type_c::types_opts::periodic or
+      msg->srs_cfg.srs_carrier_list[0U].active_ul_bwp.srs_cfg.srs_res_list[0U].res_type.type().value !=
           asn1::f1ap::res_type_c::types_opts::periodic;
   if (non_periodic_srs) {
     logger.warning("Only periodic SRS supported for positioning measurement");
@@ -147,20 +163,37 @@ bool f1ap_du_positioning_measurement_procedure::validate_request() const
   return true;
 }
 
+/// \brief Converts the Response Time IE to milliseconds, as per TS 38.473, Section 9.3.1.190.
+static std::chrono::milliseconds response_time_to_msec(const asn1::f1ap::resp_time_s& resp_time)
+{
+  using time_unit = asn1::f1ap::resp_time_s::time_unit_opts;
+
+  switch (resp_time.time_unit.value) {
+    case time_unit::ten_milliseconds:
+      return std::chrono::milliseconds{resp_time.time * 10};
+    case time_unit::ten_seconds:
+      return std::chrono::seconds{resp_time.time * 10};
+    default:
+      return std::chrono::seconds{resp_time.time};
+  }
+}
+
 async_task<du_positioning_meas_response> f1ap_du_positioning_measurement_procedure::request_positioning_measurement()
 {
   du_positioning_meas_request du_req;
+
+  // Response Time.
+  if (msg->resp_time_present) {
+    du_req.response_time = response_time_to_msec(msg->resp_time);
+  }
 
   // TRP Measurement Request List.
   du_req.trp_meas_req_list.resize(msg->trp_meas_request_list.size());
   for (unsigned i = 0, e = du_req.trp_meas_req_list.size(); i != e; ++i) {
     du_req.trp_meas_req_list[i].trp_id = uint_to_trp_id(msg->trp_meas_request_list[i].trp_id);
     if (msg->trp_meas_request_list[i].ie_exts_present and msg->trp_meas_request_list[i].ie_exts.nr_cgi_present) {
-      du_req.trp_meas_req_list[i].cgi.emplace();
-      du_req.trp_meas_req_list[i].cgi.value().plmn_id =
-          plmn_identity::from_bytes(msg->trp_meas_request_list[i].ie_exts.nr_cgi.plmn_id.to_bytes()).value();
-      du_req.trp_meas_req_list[i].cgi.value().nci =
-          nr_cell_identity::create(msg->trp_meas_request_list[i].ie_exts.nr_cgi.nr_cell_id.to_number()).value();
+      // validate_request() accepts only a valid NR CGI.
+      du_req.trp_meas_req_list[i].cgi = cgi_from_asn1(msg->trp_meas_request_list[i].ie_exts.nr_cgi).value();
     }
   }
 
@@ -176,8 +209,8 @@ async_task<du_positioning_meas_response> f1ap_du_positioning_measurement_procedu
   }
 
   // SRS Configuration.
-  if (msg->srs_configuration_present) {
-    du_req.srs_carriers = from_asn1(msg->srs_configuration);
+  if (msg->srs_cfg_present) {
+    du_req.srs_carriers = from_asn1(msg->srs_cfg);
   }
 
   return du_mng.request_positioning_measurement(du_req);
@@ -239,15 +272,14 @@ void f1ap_du_positioning_measurement_procedure::send_response() const
         const auto& du_rsrp_result = std::get<pos_meas_result_ul_rsrp>(du_meas_result);
         auto&       rsrp_item      = asn1_meas_result.measured_results_value.set_ul_srs_rsrp();
         rsrp_item                  = du_rsrp_result.ul_rsrp;
-      } else {
+      } else if (const auto* du_aoa_result = std::get_if<pos_meas_result_ul_aoa>(&du_meas_result)) {
         // UL-AoA measurement result.
-        const auto& du_aoa_result = std::get<pos_meas_result_ul_aoa>(du_meas_result);
-        auto&       aoa_item      = asn1_meas_result.measured_results_value.set_ul_angle_of_arrival();
-        aoa_item.azimuth_ao_a     = du_aoa_result.azimuth_aoa;
-        if (du_aoa_result.zenith_aoa.has_value()) {
-          aoa_item.zenith_ao_a_present = true;
-          aoa_item.zenith_ao_a         = du_aoa_result.zenith_aoa.value();
-        }
+        asn1_meas_result.measured_results_value.set_ul_angle_of_arrival() = ul_aoa_to_asn1(*du_aoa_result);
+      } else {
+        // Zenith Angle of Arrival Information measurement result.
+        auto& asn1_ext = asn1_meas_result.measured_results_value.set_choice_ext();
+        asn1_ext->set(measured_results_value_ext_ies_o::value_c::types_opts::zo_a_info);
+        asn1_ext->zo_a_info() = zoa_to_asn1(std::get<pos_meas_result_zoa>(du_meas_result));
       }
 
       // Slot and time stamp.

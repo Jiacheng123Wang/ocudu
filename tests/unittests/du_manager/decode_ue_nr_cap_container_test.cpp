@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "lib/du/du_high/du_manager/ran_resource_management/ue_capability_manager.h"
 #include "lib/scheduler/rrm/ue_capability_summary_formatter.h"
 #include "tests/ocudu_test_requirements.h"
+#include "tests/test_doubles/rrc/redcap_ue_capability_fixture.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/adt/to_array.h"
+#include "ocudu/asn1/rrc_nr/rrc_nr.h"
 #include "ocudu/asn1/rrc_nr/ue_cap.h"
 #include "ocudu/support/error_handling.h"
 #include "fmt/ostream.h"
@@ -97,6 +100,14 @@ static constexpr ue_capability_summary::supported_band supported_band_2x2_non_co
     .ul_ta_reporting_supported      = false,
     .ue_specific_k_offset_supported = false};
 
+/// Returns the given band capabilities with the given maximum number of PDSCH layers.
+static constexpr ue_capability_summary::supported_band with_pdsch_max_rank(ue_capability_summary::supported_band band,
+                                                                           unsigned pdsch_max_rank)
+{
+  band.pdsch_max_rank = pdsch_max_rank;
+  return band;
+}
+
 const auto test_cases = to_array<decode_ue_nr_cap_container_params>(
     {decode_ue_nr_cap_container_params{
          .model = "Unknown UE with UL-MIMO and PDSCH VRB-toPRB mapping",
@@ -153,22 +164,23 @@ const auto test_cases = to_array<decode_ue_nr_cap_container_params>(
          .expected_capabilities = {.pdsch_qam256_supported     = true,
                                    .pdsch_qam64lowse_supported = true,
                                    .pusch_qam64lowse_supported = false,
-                                   .bands                      = {{nr_band::n78, supported_band_2x2_non_coherent},
-                                                                  {nr_band::n71, supported_band_no_ul_mimo},
-                                                                  {nr_band::n77, supported_band_no_ul_mimo},
-                                                                  {nr_band::n38, supported_band_no_ul_mimo},
-                                                                  {nr_band::n41, supported_band_no_ul_mimo},
-                                                                  {nr_band::n28, supported_band_no_ul_mimo},
-                                                                  {nr_band::n8, supported_band_no_ul_mimo},
-                                                                  {nr_band::n20, supported_band_no_ul_mimo},
-                                                                  {nr_band::n7, supported_band_no_ul_mimo},
-                                                                  {nr_band::n5, supported_band_no_ul_mimo},
-                                                                  {nr_band::n3, supported_band_no_ul_mimo},
-                                                                  {nr_band::n40, supported_band_no_ul_mimo},
-                                                                  {nr_band::n1, supported_band_no_ul_mimo}},
-                                   .long_drx_cycle_supported   = false,
-                                   .short_drx_cycle_supported  = false,
+                                   .bands = {{nr_band::n78, with_pdsch_max_rank(supported_band_2x2_non_coherent, 4)},
+                                             {nr_band::n71, supported_band_no_ul_mimo},
+                                             {nr_band::n77, supported_band_no_ul_mimo},
+                                             {nr_band::n38, supported_band_no_ul_mimo},
+                                             {nr_band::n41, supported_band_no_ul_mimo},
+                                             {nr_band::n28, supported_band_no_ul_mimo},
+                                             {nr_band::n8, supported_band_no_ul_mimo},
+                                             {nr_band::n20, supported_band_no_ul_mimo},
+                                             {nr_band::n7, supported_band_no_ul_mimo},
+                                             {nr_band::n5, supported_band_no_ul_mimo},
+                                             {nr_band::n3, supported_band_no_ul_mimo},
+                                             {nr_band::n40, supported_band_no_ul_mimo},
+                                             {nr_band::n1, supported_band_no_ul_mimo}},
+                                   .long_drx_cycle_supported                = false,
+                                   .short_drx_cycle_supported               = false,
                                    .pdsch_interleaving_vrb_to_prb_supported = true,
+                                   .pdsch_dyn_switch_ra_type0_1_supported   = true,
                                    .ntn_supported                           = false,
                                    .disabled_dl_harq_feedback_supported     = false,
                                    .ul_harq_mode_b_supported                = false,
@@ -261,18 +273,18 @@ const auto test_cases = to_array<decode_ue_nr_cap_container_params>(
            0x06, 0x73, 0x00
 
           },
-      .expected_capabilities = {.pdsch_qam256_supported                  = true,
-                                .pdsch_qam64lowse_supported              = false,
-                                .pusch_qam64lowse_supported              = false,
-                                .bands                                   = {{nr_band::n3, supported_band_no_ul_mimo},
-                                                                            {nr_band::n20, supported_band_no_ul_mimo},
-                                                                            {nr_band::n7, supported_band_no_ul_mimo},
-                                                                            {nr_band::n8, supported_band_no_ul_mimo},
-                                                                            {nr_band::n28, supported_band_no_ul_mimo},
-                                                                            {nr_band::n38, supported_band_no_ul_mimo},
-                                                                            {nr_band::n78, supported_band_no_ul_mimo},
-                                                                            {nr_band::n1, supported_band_no_ul_mimo},
-                                                                            {nr_band::n40, supported_band_no_ul_mimo}},
+      .expected_capabilities = {.pdsch_qam256_supported     = true,
+                                .pdsch_qam64lowse_supported = false,
+                                .pusch_qam64lowse_supported = false,
+                                .bands = {{nr_band::n3, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)},
+                                          {nr_band::n20, with_pdsch_max_rank(supported_band_no_ul_mimo, 2)},
+                                          {nr_band::n7, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)},
+                                          {nr_band::n8, with_pdsch_max_rank(supported_band_no_ul_mimo, 2)},
+                                          {nr_band::n28, with_pdsch_max_rank(supported_band_no_ul_mimo, 2)},
+                                          {nr_band::n38, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)},
+                                          {nr_band::n78, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)},
+                                          {nr_band::n1, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)},
+                                          {nr_band::n40, with_pdsch_max_rank(supported_band_no_ul_mimo, 4)}},
                                 .long_drx_cycle_supported                = true,
                                 .short_drx_cycle_supported               = true,
                                 .pdsch_interleaving_vrb_to_prb_supported = false,
@@ -309,7 +321,6 @@ static byte_buffer pack_ue_cap_with_repetition_caps(const repetition_caps_builde
   band.band_nr = 78;
   if (params.pdsch_tdra_rep) {
     band.mimo_params_per_band_present = true;
-    band.mimo_params_per_band.ext     = true;
     band.mimo_params_per_band.support_inter_slot_tdm_r16.set_present();
     auto& inter_slot_tdm = *band.mimo_params_per_band.support_inter_slot_tdm_r16;
     inter_slot_tdm.support_rep_num_pdsch_tdra_r16.value =
@@ -319,7 +330,6 @@ static byte_buffer pack_ue_cap_with_repetition_caps(const repetition_caps_builde
     inter_slot_tdm.max_num_tci_states_r16 = 1;
   }
   if (params.pusch_rep_avail_slot) {
-    band.ext                                         = true;
     band.pusch_type_a_repeats_avail_slot_r17_present = true;
   }
   ue_cap.rf_params.supported_band_list_nr.push_back(band);
@@ -327,7 +337,6 @@ static byte_buffer pack_ue_cap_with_repetition_caps(const repetition_caps_builde
   if (params.pusch_rep_type_a_shared or params.pusch_rep_type_a_non_shared) {
     auto& phy_common                            = ue_cap.phy_params.phy_params_common;
     ue_cap.phy_params.phy_params_common_present = true;
-    phy_common.ext                              = true;
     phy_common.pusch_repeat_type_a_r16.set_present();
     phy_common.pusch_repeat_type_a_r16->shared_spec_ch_access_r16_present     = params.pusch_rep_type_a_shared;
     phy_common.pusch_repeat_type_a_r16->non_shared_spec_ch_access_r16_present = params.pusch_rep_type_a_non_shared;
@@ -335,7 +344,7 @@ static byte_buffer pack_ue_cap_with_repetition_caps(const repetition_caps_builde
 
   byte_buffer   buf;
   asn1::bit_ref bref{buf};
-  report_fatal_error_if_not(ue_cap.pack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+  report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
   return buf;
 }
 
@@ -408,7 +417,6 @@ static byte_buffer pack_ue_cap_with_type2_codebook_caps(const type2_codebook_cap
   band_nr_s band;
   band.band_nr                      = 78;
   band.mimo_params_per_band_present = true;
-  band.mimo_params_per_band.ext     = true;
   band.mimo_params_per_band.codebook_params.set_present();
   codebook_params_s& cb_params = *band.mimo_params_per_band.codebook_params;
 
@@ -438,7 +446,7 @@ static byte_buffer pack_ue_cap_with_type2_codebook_caps(const type2_codebook_cap
 
   byte_buffer   buf;
   asn1::bit_ref bref{buf};
-  report_fatal_error_if_not(ue_cap.pack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+  report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
   return buf;
 }
 
@@ -495,6 +503,101 @@ TEST(decode_ue_nr_cap_container_type2_codebook_test, absent_type2_codebook_yield
   ASSERT_EQ(*caps, expected_caps);
 }
 
+/// \brief Packs a UE-NR-Capability container advertising band n78 with a single \e FeatureSetUplinkPerCC entry of two
+/// PUSCH layers.
+/// \param[in] ul_per_cc_id Identifier \e FeatureSetUplinkPerCC-Id that the UL feature set refers to.
+/// \param[in] with_ul_per_cc_list Whether \e featureSetsUplinkPerCC is present.
+static byte_buffer pack_ue_cap_with_feature_set_ul_per_cc_id(uint16_t ul_per_cc_id, bool with_ul_per_cc_list = true)
+{
+  using namespace asn1::rrc_nr;
+
+  ue_nr_cap_s ue_cap;
+  ue_cap.access_stratum_release.value                    = access_stratum_release_opts::rel17;
+  ue_cap.pdcp_params.max_num_rohc_context_sessions.value = pdcp_params_s::max_num_rohc_context_sessions_opts::cs2;
+
+  band_nr_s band;
+  band.band_nr = 78;
+  ue_cap.rf_params.supported_band_list_nr.push_back(band);
+
+  band_combination_s band_combination;
+  band_combination.band_list.resize(1);
+  band_combination.band_list[0].set_nr().band_nr = 78;
+  band_combination.feature_set_combination       = 0;
+  ue_cap.rf_params.supported_band_combination_list.push_back(band_combination);
+
+  ue_cap.feature_set_combinations.resize(1);
+  ue_cap.feature_set_combinations[0].resize(1);
+  ue_cap.feature_set_combinations[0][0].resize(1);
+  auto& feature_set     = ue_cap.feature_set_combinations[0][0][0].set_nr();
+  feature_set.dl_set_nr = 1;
+  feature_set.ul_set_nr = 1;
+
+  ue_cap.feature_sets_present = true;
+  ue_cap.feature_sets.feature_sets_ul.resize(1);
+  ue_cap.feature_sets.feature_sets_ul[0].feature_set_list_per_ul_cc.push_back(ul_per_cc_id);
+  if (not with_ul_per_cc_list) {
+    byte_buffer   buf;
+    asn1::bit_ref bref{buf};
+    report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+    return buf;
+  }
+  ue_cap.feature_sets.feature_sets_ul_per_cc.resize(1);
+  feature_set_ul_per_cc_s& ul_per_cc                           = ue_cap.feature_sets.feature_sets_ul_per_cc[0];
+  ul_per_cc.supported_subcarrier_spacing_ul.value              = subcarrier_spacing_opts::khz30;
+  ul_per_cc.supported_bw_ul.set_fr1().value                    = supported_bw_c::fr1_opts::mhz100;
+  ul_per_cc.mimo_cb_pusch_present                              = true;
+  ul_per_cc.mimo_cb_pusch.max_num_mimo_layers_cb_pusch_present = true;
+  ul_per_cc.mimo_cb_pusch.max_num_mimo_layers_cb_pusch.value   = mimo_layers_ul_opts::two_layers;
+
+  byte_buffer   buf;
+  asn1::bit_ref bref{buf};
+  report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+  return buf;
+}
+
+TEST(decode_ue_nr_cap_container_feature_set_test, reported_ul_per_cc_feature_set_is_applied)
+{
+  byte_buffer container = pack_ue_cap_with_feature_set_ul_per_cc_id(1);
+
+  expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+  ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+  ue_capability_summary                 expected_caps;
+  ue_capability_summary::supported_band band_caps;
+  band_caps.pusch_max_rank = 2;
+  expected_caps.bands.emplace(nr_band::n78, band_caps);
+
+  ASSERT_EQ(*caps, expected_caps);
+}
+
+TEST(decode_ue_nr_cap_container_feature_set_test, ul_per_cc_feature_set_id_without_entry_is_ignored)
+{
+  for (uint16_t ul_per_cc_id : {2, 1024}) {
+    byte_buffer container = pack_ue_cap_with_feature_set_ul_per_cc_id(ul_per_cc_id);
+
+    expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+    ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+    ue_capability_summary expected_caps;
+    expected_caps.bands.emplace(nr_band::n78, ue_capability_summary::supported_band{});
+
+    ASSERT_EQ(*caps, expected_caps);
+  }
+}
+
+TEST(decode_ue_nr_cap_container_feature_set_test, ul_per_cc_feature_set_id_without_list_is_ignored)
+{
+  byte_buffer container = pack_ue_cap_with_feature_set_ul_per_cc_id(1, false);
+
+  expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+  ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+  ue_capability_summary expected_caps;
+  expected_caps.bands.emplace(nr_band::n78, ue_capability_summary::supported_band{});
+
+  ASSERT_EQ(*caps, expected_caps);
+}
+
 /// NTN capabilities used to build a UE-NR-Capability container for the NTN band n256.
 struct ntn_caps_builder_params {
   /// Sets \e nonTerrestrialNetwork-r17 and \e ntn-Parameters-r17.
@@ -532,7 +635,6 @@ static byte_buffer pack_ue_cap_with_ntn_caps(const ntn_caps_builder_params& para
 
   band_nr_s band;
   band.band_nr                          = 256;
-  band.ext                              = true;
   band.ul_pre_compensation_r17_present  = params.ul_pre_compensation;
   band.ul_ta_report_r17_present         = params.ul_ta_report;
   band.ue_specific_k_offset_r17_present = params.ue_specific_k_offset;
@@ -552,7 +654,6 @@ static byte_buffer pack_ue_cap_with_ntn_caps(const ntn_caps_builder_params& para
       auto& mac_common                                = v1700.ntn_params_r17.mac_params_ntn_r17.mac_params_common;
       v1700.ntn_params_r17.mac_params_ntn_r17_present = true;
       v1700.ntn_params_r17.mac_params_ntn_r17.mac_params_common_present = true;
-      mac_common.ext                                                    = true;
       mac_common.harq_feedback_disabled_r17_present                     = params.harq_feedback_disabled;
       mac_common.ul_harq_mode_b_r17_present                             = params.ul_harq_mode_b;
     }
@@ -560,7 +661,7 @@ static byte_buffer pack_ue_cap_with_ntn_caps(const ntn_caps_builder_params& para
 
   byte_buffer   buf;
   asn1::bit_ref bref{buf};
-  report_fatal_error_if_not(ue_cap.pack(bref) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+  report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
   return buf;
 }
 
@@ -702,4 +803,195 @@ TEST(decode_ue_nr_cap_container_ntn_test, captured_ntn_ue_capabilities_are_repor
   // maxHARQ-ProcessNumber-r17 is u32d32: 32 HARQ processes in both directions.
   ASSERT_EQ(band_caps.max_dl_harq_process_num, 32U);
   ASSERT_EQ(band_caps.max_ul_harq_process_num, 32U);
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, captured_capability_retains_identity_and_rlc_sn_support)
+{
+  auto summary = decode_ue_nr_cap_container(test_helpers::make_captured_redcap_nr_capability());
+  ASSERT_TRUE(summary.has_value());
+  EXPECT_TRUE(summary->is_redcap);
+  EXPECT_TRUE(summary->redcap_rlc_am_long_sn_supported);
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, malformed_nr_container_does_not_hide_a_later_valid_container)
+{
+  asn1::rrc_nr::ue_cap_rat_container_list_l list;
+  list.resize(3);
+  list[0].rat_type             = asn1::rrc_nr::rat_type_opts::nr;
+  list[0].ue_cap_rat_container = byte_buffer::create({0xff}).value();
+  list[1].rat_type             = asn1::rrc_nr::rat_type_opts::eutra;
+  list[1].ue_cap_rat_container = byte_buffer::create({0xff}).value();
+  list[2].rat_type             = asn1::rrc_nr::rat_type_opts::nr;
+  list[2].ue_cap_rat_container = test_helpers::make_captured_redcap_nr_capability();
+  byte_buffer   packed;
+  asn1::bit_ref writer{packed};
+  ASSERT_EQ(asn1::pack_dyn_seq_of(writer, list, 0, 8), asn1::OCUDUASN_SUCCESS);
+  ue_capability_manager manager{{}, ocudulog::fetch_basic_logger("DU-MNG")};
+  ASSERT_TRUE(manager.update(packed));
+  ASSERT_TRUE(manager.summary().has_value());
+  EXPECT_TRUE(manager.summary()->is_redcap);
+
+  list.resize(2);
+  byte_buffer   malformed;
+  asn1::bit_ref malformed_writer{malformed};
+  ASSERT_EQ(asn1::pack_dyn_seq_of(malformed_writer, list, 0, 8), asn1::OCUDUASN_SUCCESS);
+  EXPECT_FALSE(manager.update(malformed));
+  ASSERT_TRUE(manager.summary().has_value());
+  EXPECT_TRUE(manager.summary()->is_redcap);
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, rlc_long_sn_support_is_independent_of_pdcp_long_sn_support)
+{
+  auto                      encoded = test_helpers::make_captured_redcap_nr_capability();
+  asn1::rrc_nr::ue_nr_cap_s cap;
+  asn1::cbit_ref            reader{encoded};
+  ASSERT_EQ(asn1::unpack(cap, reader), asn1::OCUDUASN_SUCCESS);
+  for (bool pdcp_long_sn : {false, true}) {
+    for (bool rlc_long_sn : {false, true}) {
+      SCOPED_TRACE(fmt::format("pdcp_long_sn={} rlc_long_sn={}", pdcp_long_sn, rlc_long_sn));
+      cap.pdcp_params.long_sn_red_cap_r17_present        = pdcp_long_sn;
+      cap.rlc_params.am_with_long_sn_red_cap_r17_present = rlc_long_sn;
+      byte_buffer   packed;
+      asn1::bit_ref writer{packed};
+      ASSERT_EQ(asn1::pack(writer, cap), asn1::OCUDUASN_SUCCESS);
+      auto summary = decode_ue_nr_cap_container(packed);
+      ASSERT_TRUE(summary.has_value());
+      EXPECT_TRUE(summary->is_redcap);
+      EXPECT_EQ(summary->redcap_rlc_am_long_sn_supported, rlc_long_sn);
+    }
+  }
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, forwarded_handover_capabilities_retain_redcap_without_msg3)
+{
+  asn1::rrc_nr::ho_prep_info_s ho;
+  auto&                        list = ho.crit_exts.set_c1().set_ho_prep_info().ue_cap_rat_list;
+  list.resize(1);
+  list[0].rat_type             = asn1::rrc_nr::rat_type_opts::nr;
+  list[0].ue_cap_rat_container = test_helpers::make_captured_redcap_nr_capability();
+  byte_buffer   packed;
+  asn1::bit_ref writer{packed};
+  ASSERT_EQ(asn1::pack(writer, ho), asn1::OCUDUASN_SUCCESS);
+  ue_capability_manager manager({}, ocudulog::fetch_basic_logger("DU-MNG"));
+  ASSERT_TRUE(manager.update_from_ho_prep_info(packed));
+  ASSERT_TRUE(manager.summary().has_value());
+  EXPECT_TRUE(manager.summary()->is_redcap);
+  EXPECT_TRUE(manager.summary()->redcap_rlc_am_long_sn_supported);
+  auto previous = *manager.summary();
+  EXPECT_FALSE(manager.update(byte_buffer::create({0xff}).value()));
+  EXPECT_EQ(*manager.summary(), previous);
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, absent_rlc_parameters_keep_the_mandatory_short_sn_baseline)
+{
+  auto                      encoded = test_helpers::make_captured_redcap_nr_capability();
+  asn1::rrc_nr::ue_nr_cap_s cap;
+  asn1::cbit_ref            reader{encoded};
+  ASSERT_EQ(asn1::unpack(cap, reader), asn1::OCUDUASN_SUCCESS);
+  cap.rlc_params_present = false;
+  byte_buffer   packed;
+  asn1::bit_ref writer{packed};
+  ASSERT_EQ(asn1::pack(writer, cap), asn1::OCUDUASN_SUCCESS);
+  auto summary = decode_ue_nr_cap_container(packed);
+  ASSERT_TRUE(summary.has_value());
+  EXPECT_TRUE(summary->is_redcap);
+  EXPECT_FALSE(summary->redcap_rlc_am_long_sn_supported);
+}
+
+TEST(decode_ue_nr_cap_container_redcap_test, ordinary_capabilities_do_not_inherit_redcap_rlc_features)
+{
+  auto                      encoded = test_helpers::make_captured_redcap_nr_capability();
+  asn1::rrc_nr::ue_nr_cap_s cap;
+  asn1::cbit_ref            reader{encoded};
+  ASSERT_EQ(asn1::unpack(cap, reader), asn1::OCUDUASN_SUCCESS);
+  cap.non_crit_ext_present = false;
+  byte_buffer   packed;
+  asn1::bit_ref writer{packed};
+  ASSERT_EQ(asn1::pack(writer, cap), asn1::OCUDUASN_SUCCESS);
+  auto summary = decode_ue_nr_cap_container(packed);
+  ASSERT_TRUE(summary.has_value());
+  EXPECT_FALSE(summary->is_redcap);
+  EXPECT_FALSE(summary->redcap_rlc_am_long_sn_supported);
+}
+
+/// RACH-less handover capabilities used to build a UE-NR-Capability container for the NTN band n256.
+struct rach_less_ho_caps_builder_params {
+  /// Sets \e rach-LessHandoverDG-r18 for the band.
+  bool dynamic_grant = false;
+  /// Sets \e rach-LessHandoverCG-r18 for the band.
+  bool configured_grant = false;
+  /// Sets \e rach-LessHandoverInterFreq-r18 in \e MeasAndMobParametersCommon.
+  bool inter_freq = false;
+};
+
+/// Packs a Release 18 UE-NR-Capability container advertising band n256 with the given RACH-less handover capabilities.
+static byte_buffer pack_ue_cap_with_rach_less_ho_caps(const rach_less_ho_caps_builder_params& params)
+{
+  using namespace asn1::rrc_nr;
+
+  ue_nr_cap_s ue_cap;
+  ue_cap.access_stratum_release.value                    = access_stratum_release_opts::rel18;
+  ue_cap.pdcp_params.max_num_rohc_context_sessions.value = pdcp_params_s::max_num_rohc_context_sessions_opts::cs2;
+
+  band_nr_s band;
+  band.band_nr                     = 256;
+  band.rach_less_ho_dg_r18_present = params.dynamic_grant;
+  band.rach_less_ho_cg_r18_present = params.configured_grant;
+  ue_cap.rf_params.supported_band_list_nr.push_back(band);
+
+  if (params.inter_freq) {
+    ue_cap.meas_and_mob_params_present                                                        = true;
+    ue_cap.meas_and_mob_params.meas_and_mob_params_common_present                             = true;
+    ue_cap.meas_and_mob_params.meas_and_mob_params_common.rach_less_ho_inter_freq_r18_present = true;
+  }
+
+  byte_buffer   buf;
+  asn1::bit_ref bref{buf};
+  report_fatal_error_if_not(asn1::pack(bref, ue_cap) == asn1::OCUDUASN_SUCCESS, "Failed to pack UE NR capabilities");
+  return buf;
+}
+
+TEST(decode_ue_nr_cap_container_rach_less_ho_test, all_rach_less_ho_caps_reported)
+{
+  byte_buffer container =
+      pack_ue_cap_with_rach_less_ho_caps({.dynamic_grant = true, .configured_grant = true, .inter_freq = true});
+
+  expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+  ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+  ue_capability_summary expected_caps;
+  expected_caps.rach_less_ho_inter_freq_supported = true;
+  ue_capability_summary::supported_band band_caps;
+  band_caps.rach_less_ho_dg_supported = true;
+  band_caps.rach_less_ho_cg_supported = true;
+  expected_caps.bands.emplace(nr_band::n256, band_caps);
+
+  ASSERT_EQ(*caps, expected_caps);
+}
+
+TEST(decode_ue_nr_cap_container_rach_less_ho_test, dynamic_grant_cap_is_decoded_alone)
+{
+  // Dynamic grant only, intra-frequency only.
+  byte_buffer container = pack_ue_cap_with_rach_less_ho_caps({.dynamic_grant = true});
+
+  expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+  ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+  const ue_capability_summary::supported_band& band_caps = caps->bands.at(nr_band::n256);
+  ASSERT_TRUE(band_caps.rach_less_ho_dg_supported);
+  ASSERT_FALSE(band_caps.rach_less_ho_cg_supported);
+  ASSERT_FALSE(caps->rach_less_ho_inter_freq_supported);
+}
+
+TEST(decode_ue_nr_cap_container_rach_less_ho_test, absent_rach_less_ho_caps_yield_no_support)
+{
+  byte_buffer container = pack_ue_cap_with_rach_less_ho_caps({});
+
+  expected<ue_capability_summary, std::string> caps = decode_ue_nr_cap_container(container);
+  ASSERT_TRUE(caps.has_value()) << fmt::format("Failed to decode UE capabilities: {}", caps.error());
+
+  ue_capability_summary expected_caps;
+  expected_caps.bands.emplace(nr_band::n256, ue_capability_summary::supported_band{});
+
+  ASSERT_EQ(*caps, expected_caps);
 }

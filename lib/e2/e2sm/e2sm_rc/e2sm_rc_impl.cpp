@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "e2sm_rc_impl.h"
 #include "e2sm_rc_control_service_impl.h"
-#include "ocudu/asn1/asn1_utils.h"
-#include "ocudu/asn1/e2sm/e2sm_rc_ies.h"
+#include "ocudu/asn1/asn1_dispatch.h"
+#include "ocudu/asn1/e2sm/e2sm.h"
 #include "ocudu/e2/e2sm/e2sm.h"
 
 using namespace asn1::e2ap;

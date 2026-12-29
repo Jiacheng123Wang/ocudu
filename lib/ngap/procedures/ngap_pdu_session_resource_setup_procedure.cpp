@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -60,7 +61,13 @@ void ngap_pdu_session_resource_setup_procedure::operator()(coro_context<async_ta
   }
 
   if (!response.pdu_session_res_failed_to_setup_items.empty()) {
-    logger.log_warning("Some or all PDUSessionResourceSetupItems failed to setup");
+    if (has_only_eps_fallback_failures()) {
+      logger.log_info("PDUSessionResourceSetupItems rejected for the EPS fallback for IMS voice");
+    } else if (has_only_cancellation_failures()) {
+      logger.log_info("PDUSessionResourceSetupItems cancelled by another procedure");
+    } else {
+      logger.log_warning("Some or all PDUSessionResourceSetupItems failed to setup");
+    }
   }
 
   if (send_pdu_session_resource_setup_response()) {
@@ -70,6 +77,28 @@ void ngap_pdu_session_resource_setup_procedure::operator()(coro_context<async_ta
   }
 
   CORO_RETURN();
+}
+
+bool ngap_pdu_session_resource_setup_procedure::has_only_eps_fallback_failures() const
+{
+  const ngap_cause_t eps_fallback_cause = ngap_cause_radio_network_t::ims_voice_eps_fallback_or_rat_fallback_triggered;
+  for (const auto& failed_item : response.pdu_session_res_failed_to_setup_items) {
+    if (failed_item.unsuccessful_transfer.cause != eps_fallback_cause) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool ngap_pdu_session_resource_setup_procedure::has_only_cancellation_failures() const
+{
+  const ngap_cause_t cancellation_cause = ngap_cause_radio_network_t::interaction_with_other_proc;
+  for (const auto& failed_item : response.pdu_session_res_failed_to_setup_items) {
+    if (failed_item.unsuccessful_transfer.cause != cancellation_cause) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void ngap_pdu_session_resource_setup_procedure::combine_pdu_session_resource_setup_response()
@@ -111,12 +140,17 @@ bool ngap_pdu_session_resource_setup_procedure::send_pdu_session_resource_setup_
 
   // Notify metrics handler about successful PDU sessions.
   for (const auto& pdu_session : response.pdu_session_res_setup_response_items) {
-    metrics_handler.aggregate_successful_pdu_session_setup(pdu_session_id_to_snssai.at(pdu_session.pdu_session_id));
+    auto snssai_it = pdu_session_id_to_snssai.find(pdu_session.pdu_session_id);
+    if (snssai_it != pdu_session_id_to_snssai.end()) {
+      metrics_handler.aggregate_successful_pdu_session_setup(snssai_it->second);
+    }
   }
   // Notify metrics handler about failed PDU sessions.
   for (const auto& pdu_session : response.pdu_session_res_failed_to_setup_items) {
-    metrics_handler.aggregate_failed_pdu_session_setup(pdu_session_id_to_snssai.at(pdu_session.pdu_session_id),
-                                                       pdu_session.unsuccessful_transfer.cause);
+    auto snssai_it = pdu_session_id_to_snssai.find(pdu_session.pdu_session_id);
+    if (snssai_it != pdu_session_id_to_snssai.end()) {
+      metrics_handler.aggregate_failed_pdu_session_setup(snssai_it->second, pdu_session.unsuccessful_transfer.cause);
+    }
   }
 
   // Forward message to AMF.

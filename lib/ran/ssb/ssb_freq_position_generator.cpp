@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -39,15 +40,22 @@ compute_offset_to_pointA(double f_ssb_0_hz, double point_A_hz, subcarrier_spacin
 }
 
 // Compute the k_SSB, depending on the SCScommon.
-static ssb_subcarrier_offset
-compute_k_ssb(double f_ssb_0_hz, double point_A_hz, ssb_offset_to_pointA offset_to_pA, subcarrier_spacing scs_common)
+static ssb_subcarrier_offset compute_k_ssb(double               f_ssb_0_hz,
+                                           double               point_A_hz,
+                                           ssb_offset_to_pointA offset_to_pA,
+                                           subcarrier_spacing   scs_ssb,
+                                           subcarrier_spacing   scs_common)
 {
-  subcarrier_spacing scs_ref = band_helper::get_ssb_ref_scs(scs_common);
+  subcarrier_spacing scs_ref = band_helper::get_ssb_ref_scs(scs_ssb);
 
   const double f_crb_ssb_kHz = point_A_hz * band_helper::HZ_TO_KHZ +
                                static_cast<double>(NOF_SUBCARRIERS_PER_RB * scs_to_khz(scs_ref) * offset_to_pA.value());
 
-  return static_cast<uint64_t>(f_ssb_0_hz * band_helper::HZ_TO_KHZ - f_crb_ssb_kHz) / scs_to_khz(scs_ref);
+  // As per TS 38.211, Section 7.4.3.1, k_SSB is expressed in 15kHz subcarriers for FR1 and in SCScommon subcarriers for
+  // FR2, whereas N_CRB_SSB is expressed in units of the reference SCS.
+  const subcarrier_spacing k_ssb_scs = (scs_ref == subcarrier_spacing::kHz15) ? scs_ref : scs_common;
+
+  return static_cast<uint64_t>(f_ssb_0_hz * band_helper::HZ_TO_KHZ - f_crb_ssb_kHz) / scs_to_khz(k_ssb_scs);
 }
 
 ssb_freq_position_generator::ssb_freq_position_generator(arfcn_t            dl_arfcn_,
@@ -103,6 +111,12 @@ ssb_freq_position_generator::ssb_freq_position_generator(arfcn_t            dl_a
       while (get_ss_ref_hz(N_raster, 0) < ss_ref_l_bound_hz) {
         increase_N_raster();
       }
+    } else if (const auto fr2_ntn_raster = band_helper::get_fr2_ntn_gscn_raster(band, scs_ssb)) {
+      // FR2-NTN bands only allow every 12th or 24th GSCN, as per Table 5.4.3.3-2, TS 38.101-5.
+      N_raster = fr2_ntn_raster->first - band_helper::GSCN_LB_SYNC_RASTER_2;
+      while (get_ss_ref_hz(N_raster, 0) < ss_ref_l_bound_hz) {
+        increase_N_raster();
+      }
     } else {
       N_raster = static_cast<unsigned>(std::floor((ss_ref_l_bound_hz - band_helper::N_REF_OFFSET_3_GHZ_24_5_GHZ) /
                                                   band_helper::N_SIZE_SYNC_RASTER_2_HZ));
@@ -124,7 +138,7 @@ ssb_freq_position_generator::ssb_freq_position_generator(arfcn_t            dl_a
     max_ss0_idx = 13;
   }
 
-  // As per TS38.213, Section 4.1.
+  // As per TS 38.213, Section 4.1.
   switch (ssb_case) {
     case ssb_pattern_case::A:
     case ssb_pattern_case::invalid:
@@ -216,6 +230,8 @@ void ssb_freq_position_generator::increase_N_raster()
     N_raster += 16U;
   } else if (band == nr_band::n104) {
     N_raster += 7U;
+  } else if (const auto fr2_ntn_raster = band_helper::get_fr2_ntn_gscn_raster(band, scs_ssb)) {
+    N_raster += fr2_ntn_raster->second;
   } else {
     ++N_raster;
   }
@@ -270,7 +286,7 @@ ssb_freq_location ssb_freq_position_generator::get_next_ssb_location()
 
       if (is_multiple_of_scs) {
         ssb.offset_to_point_A = compute_offset_to_pointA(f_ssb_0_hz, point_A_hz, scs_common);
-        ssb.k_ssb             = compute_k_ssb(f_ssb_0_hz, point_A_hz, ssb.offset_to_point_A, scs_ssb);
+        ssb.k_ssb             = compute_k_ssb(f_ssb_0_hz, point_A_hz, ssb.offset_to_point_A, scs_ssb, scs_common);
         ssb.is_valid          = true;
         ssb.ss_ref            = f_ssb_N_M_hz;
         // Increment N_raster according to the band.
@@ -326,7 +342,7 @@ ssb_freq_location ssb_freq_position_generator::get_next_ssb_location_special_ras
 
       if (is_multiple_of_scs) {
         ssb.offset_to_point_A = compute_offset_to_pointA(f_ssb_0_hz, point_A_hz, scs_common);
-        ssb.k_ssb             = compute_k_ssb(f_ssb_0_hz, point_A_hz, ssb.offset_to_point_A, scs_ssb);
+        ssb.k_ssb             = compute_k_ssb(f_ssb_0_hz, point_A_hz, ssb.offset_to_point_A, scs_ssb, scs_common);
         ssb.is_valid          = true;
         ssb.ss_ref            = f_ssb_N_M_hz;
         // Increment N_raster according to the band.

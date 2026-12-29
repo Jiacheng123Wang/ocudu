@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
 #include "ntn_orbital_compute_module.h"
+#include "ocudu/adt/static_vector.h"
 #include "ocudu/ntn/ntn_configuration_manager.h"
 #include "ocudu/ntn/ntn_configuration_manager_config.h"
 #include "ocudu/ntn/ntn_configuration_manager_dependencies.h"
@@ -43,15 +45,23 @@ public:
   /// Doppler shift for PHY layer pre- and post-compensation for the feeder link.
   /// \param req NTN configuration update request containing one or more cell configurations.
   /// \return Result containing lists of successfully updated and failed cells.
-  ntn_config_update_result handle_ntn_config_update(const ntn_config_update_info& req) override;
+  async_task<ntn_config_update_result> handle_ntn_config_update(ntn_config_update_info req,
+                                                                task_executor&         continuation_exec) override;
 
   // See interface for documentation.
-  void start() override;
+  async_task<void> start(task_executor& continuation_exec) override;
 
   // See interface for documentation.
-  void stop() override;
+  async_task<void> stop(task_executor& continuation_exec) override;
 
 private:
+  /// Applies an NTN configuration update. Runs in the manager execution context.
+  ntn_config_update_result apply_ntn_config_update(const ntn_config_update_info& req);
+
+  /// Checks an NTN configuration update against the current state, before any of it is applied.
+  /// \return Empty if the update is valid, otherwise the first problem found.
+  std::string validate_config_update(const ntn_config_update_info& req) const;
+
   /// \brief Handle NTN configuration update for a single cell.
   ///
   /// \param cell_req NTN configuration update request for one cell.
@@ -75,11 +85,15 @@ private:
     std::optional<cached_result> last_result;
   };
 
-  /// Full cell config snapshot at a specific epoch time.
-  struct cell_config_snapshot {
-    time_point      epoch_time;
-    ntn_cell_config config;
+  /// Cell update waiting for its start time.
+  struct pending_cell_update {
+    time_point                  start_time;
+    std::optional<time_point>   end_time;
+    ntn_cell_config_update_info update;
   };
+
+  /// Maximum number of cell updates waiting for their start time, per cell.
+  static constexpr unsigned max_nof_pending_cell_updates = 8;
 
   /// Per-cell context holding cell-specific NTN assistance info.
   struct per_cell_context {
@@ -87,17 +101,17 @@ private:
     /// Common subcarrier spacing of the cell, used to resolve the mapping on the node timeline.
     subcarrier_spacing        common_scs = subcarrier_spacing::kHz15;
     std::optional<sib19_info> last_sib19;
-    /// Queue of full cell config snapshots ordered by epoch_time. Always non-empty (seeded at construction).
-    static_ring_buffer<cell_config_snapshot, 8> cell_cfg_queue;
+    /// Cell config in effect.
+    ntn_cell_config active;
+    /// Cell updates not yet in effect, ordered by start time, ties in arrival order.
+    static_vector<pending_cell_update, max_nof_pending_cell_updates> pending;
   };
 
-  /// \brief Returns the cell config applicable for the given epoch time.
+  /// \brief Brings the cell config in effect up to the time t and returns it.
   ///
-  /// Pops snapshots superseded by a newer applicable entry and returns a reference to the
-  /// most recent snapshot whose epoch_time <= t.
-  /// \param ctx Per-cell context.
-  /// \param t   SIB19 epoch time.
-  const ntn_cell_config& get_cell_config(per_cell_context& ctx, time_point t) const;
+  /// Applies, in time order, every pending update whose start time is not after t and the sat-switch promotion due at
+  /// t_service, so that the promotion is derived from the config in effect at that time.
+  const ntn_cell_config& advance_cell_config(per_cell_context& ctx, time_point t);
 
   /// \brief Runs one update for the given cell, if the node timeline already provides a slot mapping.
   void run_cell_update(const nr_cell_global_id_t& nr_cgi, per_cell_context& ctx);
@@ -144,8 +158,7 @@ private:
   task_executor&                                  executor;
   std::map<unsigned, per_satellite_context>       satellite_contexts;
   std::map<nr_cell_global_id_t, per_cell_context> cells;
-  /// Whether the periodic updates are currently armed. Makes \c start() and \c stop() idempotent and lets the manager
-  /// be restarted. Only touched from the thread driving the manager lifecycle.
+  /// Whether the periodic updates are armed. Only accessed from the manager execution context.
   bool running = false;
 };
 

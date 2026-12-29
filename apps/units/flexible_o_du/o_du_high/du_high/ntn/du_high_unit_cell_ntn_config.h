@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -114,6 +115,12 @@ struct du_high_unit_ntn_serving_cell_config {
   /// Lets a triggered Timing Advance Report raise a Scheduling Request when no UL grant is available
   /// (\c timingAdvanceSR). Requires the UE to support sr-TriggeredBy-TA-Report-r17.
   bool ta_report_sr_enabled = false;
+  /// \brief Whether each UE gets a Koffset derived from its reported T_TA, as per TS 38.321, Section 5.18.24.
+  ///
+  /// Requires \c ta_report_offset_threshold. Applies only to UEs indicating ue-specific-K-Offset-r17.
+  bool ue_specific_koffset_enabled = false;
+  /// Margin added to the reported T_TA. At least \c ta_report_offset_threshold.
+  std::chrono::milliseconds ue_specific_koffset_margin{2};
   /// Moving reference location for NTN Earth-moving cell (R18).
   std::optional<geodetic_coordinates_t> moving_ref_location;
   /// Satellite switch with resynchronization parameters (R18).

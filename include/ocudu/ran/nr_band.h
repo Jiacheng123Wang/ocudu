@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -93,7 +94,13 @@ enum class nr_band : uint16_t {
   n260 = 260,
   n261 = 261,
   n262 = 262,
-  n263 = 263
+  n263 = 263,
+  // FR2-NTN bands, as per Table 5.2.3-1, TS 38.101-5.
+  n508 = 508,
+  n509 = 509,
+  n510 = 510,
+  n511 = 511,
+  n512 = 512
 };
 
 } // namespace ocudu

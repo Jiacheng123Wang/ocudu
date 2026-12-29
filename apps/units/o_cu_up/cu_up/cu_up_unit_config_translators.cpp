@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -9,6 +10,30 @@
 
 using namespace ocudu;
 
+/// Returns the S-NSSAI each NG-U gateway is dedicated to, in the order the gateways are created.
+static std::vector<std::optional<s_nssai_t>> generate_ngu_gw_snssais(const cu_up_unit_ngu_config& config)
+{
+  // Without a core, the CU-UP runs a single gateway that serves every S-NSSAI.
+  if (config.no_core) {
+    return {};
+  }
+
+  std::vector<std::optional<s_nssai_t>> gw_snssais;
+  gw_snssais.reserve(config.ngu_socket_cfg.size());
+  for (const cu_up_unit_ngu_socket_config& sock : config.ngu_socket_cfg) {
+    if (not sock.sst.has_value()) {
+      gw_snssais.emplace_back(std::nullopt);
+      continue;
+    }
+    s_nssai_t snssai{slice_service_type{*sock.sst}};
+    if (sock.sd.has_value()) {
+      snssai.sd = slice_differentiator::create(*sock.sd).value();
+    }
+    gw_snssais.emplace_back(snssai);
+  }
+  return gw_snssais;
+}
+
 ocuup::cu_up_config ocudu::generate_cu_up_config(const cu_up_unit_config& config)
 {
   // JSON metrics are not supported at E1AP for now, so only enable if log metrics are enabled.
@@ -17,13 +42,17 @@ ocuup::cu_up_config ocudu::generate_cu_up_config(const cu_up_unit_config& config
       .ngu_cfg =
           ocuup::ngu_interface_config{
               .upf_port                  = GTPU_PORT,
+              .global_rate_limiter_bps   = config.ngu_cfg.gtpu_cfg.global_rate_limiter_bps <= 0
+                                               ? std::nullopt
+                                               : std::optional<uint64_t>(config.ngu_cfg.gtpu_cfg.global_rate_limiter_bps),
               .gtpu_reordering_timer     = std::chrono::milliseconds{config.ngu_cfg.gtpu_cfg.gtpu_reordering_timer_ms},
               .gtpu_rate_limiting_period = config.ngu_cfg.gtpu_cfg.rate_limiter_period,
               .gtpu_teid_release_linger_time = config.ngu_cfg.gtpu_cfg.gtpu_teid_release_linger_time,
               .gtpu_ignore_ue_ambr           = config.ngu_cfg.gtpu_cfg.ignore_ue_ambr,
               .gtpu_queue_size               = config.ngu_cfg.gtpu_cfg.gtpu_queue_size,
               .gtpu_batch_size               = config.ngu_cfg.gtpu_cfg.gtpu_batch_size,
-              .warn_on_drop                  = config.warn_on_drop},
+              .warn_on_drop                  = config.warn_on_drop,
+              .gw_snssais                    = generate_ngu_gw_snssais(config.ngu_cfg)},
       .xnu_cfg =
           ocuup::xnu_interface_config{
               .gtpu_reordering_timer     = std::chrono::milliseconds{config.xnu_cfg.gtpu_cfg.gtpu_reordering_timer_ms},
@@ -45,6 +74,7 @@ ocuup::cu_up_config ocudu::generate_cu_up_config(const cu_up_unit_config& config
       .gnb_id                = config.gnb_id,
       .cu_up_id              = config.gnb_cu_up_id,
       .max_nof_ues           = config.max_nof_ues,
+      .max_nof_drbs          = config.max_nof_drbs,
       .cu_up_name            = fmt::format("ocuup_{}", config.gnb_cu_up_id),
       .e1ap_json_log_enabled = config.loggers.e1ap_json_enabled,
       .e1ap_metrics_period =
@@ -63,7 +93,8 @@ std::map<five_qi_t, ocuup::cu_up_qos_config> ocudu::generate_cu_up_qos_config(co
         cu_up_config.warn_on_drop,
         timer_duration(cu_up_config.metrics.layers_cfg.enable_pdcp ? cu_up_config.metrics.cu_up_report_period
                                                                    : std::chrono::milliseconds(0)),
-        cu_up_config.test_mode_cfg.enabled);
+        cu_up_config.test_mode_cfg.enabled,
+        cu_up_config.pdcp_cfg.data_forwarding_timeout);
   }
 
   std::map<five_qi_t, ocuup::cu_up_qos_config> out_cfg;
@@ -78,9 +109,10 @@ std::map<five_qi_t, ocuup::cu_up_qos_config> ocudu::generate_cu_up_qos_config(co
     out_pdcp_custom.metrics_period =
         timer_duration(cu_up_config.metrics.layers_cfg.enable_pdcp ? cu_up_config.metrics.cu_up_report_period
                                                                    : std::chrono::milliseconds(0));
-    out_pdcp_custom.rx.warn_on_drop = cu_up_config.warn_on_drop;
-    out_pdcp_custom.tx.warn_on_drop = cu_up_config.warn_on_drop;
-    out_pdcp_custom.tx.test_mode    = cu_up_config.test_mode_cfg.enabled;
+    out_pdcp_custom.rx.warn_on_drop            = cu_up_config.warn_on_drop;
+    out_pdcp_custom.tx.warn_on_drop            = cu_up_config.warn_on_drop;
+    out_pdcp_custom.tx.test_mode               = cu_up_config.test_mode_cfg.enabled;
+    out_pdcp_custom.tx.data_forwarding_timeout = cu_up_config.pdcp_cfg.data_forwarding_timeout;
 
     // Convert F1-U config
     ocuup::f1u_config& f1u_cfg = out_cfg[qos.five_qi].f1u_cfg;
@@ -116,5 +148,8 @@ void ocudu::fill_cu_up_worker_manager_config(worker_manager_config& config, cons
   }
   if (unit_cfg.pcap_cfg.f1u.enabled) {
     pcap_cfg.is_f1u_enabled = true;
+  }
+  if (unit_cfg.pcap_cfg.xnu.enabled) {
+    pcap_cfg.is_xnu_enabled = true;
   }
 }

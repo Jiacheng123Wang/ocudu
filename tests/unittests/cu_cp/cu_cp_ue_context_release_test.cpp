@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -95,6 +96,39 @@ public:
       return false;
     }
     return true;
+  }
+
+  /// Triggers a release with redirection, completes it and decodes the RRCRelease that the CU-CP sends.
+  [[nodiscard]] bool release_with_redirection_and_get_rrc_release(const cu_cp_release_redirect_info& redirect_info,
+                                                                  asn1::rrc_nr::rrc_release_ies_s&   rrc_release)
+  {
+    if (!attach_ue()) {
+      return false;
+    }
+    get_cu_cp().get_command_handler().get_ue_release_command_handler().trigger_release(pci_t{0}, crnti, redirect_info);
+
+    // CU-CP sends NGAP UE Context Release Request to the AMF with cause=Redirection.
+    if (!this->wait_for_ngap_tx_pdu(ngap_pdu) || !test_helpers::is_valid_ue_context_release_request(ngap_pdu)) {
+      return false;
+    }
+
+    // AMF responds with NGAP UE Context Release Command; CU-CP sends F1AP UE Context Release Command with RRCRelease.
+    get_amf().push_tx_pdu(generate_valid_ue_context_release_command_with_amf_ue_ngap_id(ue_ctx->amf_ue_id.value()));
+    if (!this->wait_for_f1ap_tx_pdu(du_idx, f1ap_pdu) || !test_helpers::is_valid_ue_context_release_command(f1ap_pdu)) {
+      return false;
+    }
+
+    std::optional<asn1::rrc_nr::rrc_release_ies_s> decoded_rrc_release = decode_rrc_release(f1ap_pdu);
+    if (!decoded_rrc_release.has_value()) {
+      return false;
+    }
+    rrc_release = *decoded_rrc_release;
+
+    // DU confirms release; CU-CP sends NGAP UE Context Release Complete to the AMF and removes the UE.
+    if (!send_f1ap_ue_context_release_complete_and_await_ngap_ue_context_release_complete()) {
+      return false;
+    }
+    return get_cu_cp().get_metrics_handler().request_metrics_report().ues.empty();
   }
 
   [[nodiscard]] bool send_ngap_ue_context_release_command_and_await_f1ap_ue_context_release_command()
@@ -624,44 +658,89 @@ TEST_F(cu_cp_ue_context_release_test, when_pdu_session_setup_is_not_requested_th
 }
 
 //----------------------------------------------------------------------------------//
-// CU-CP initiated release with NR redirection                                      //
+// CU-CP initiated release with redirection                                         //
 //----------------------------------------------------------------------------------//
 
 TEST_F(cu_cp_ue_context_release_test,
        when_release_with_nr_redirection_triggered_then_rrc_release_has_redirected_carrier_info)
 {
-  // Attach UE.
-  ASSERT_TRUE(attach_ue());
-
   // Trigger RRC Release with NR redirection (arfcn=520000, SSB SCS 15kHz).
-  get_cu_cp().get_command_handler().get_ue_release_command_handler().trigger_release(
-      pci_t{0}, crnti, cu_cp_release_redirect_nr_info{520000, subcarrier_spacing::kHz15});
+  asn1::rrc_nr::rrc_release_ies_s rrc_release;
+  ASSERT_TRUE(release_with_redirection_and_get_rrc_release(
+      cu_cp_release_redirect_info{cu_cp_release_redirect_nr_info{520000, subcarrier_spacing::kHz15}}, rrc_release));
 
-  // CU-CP sends NGAP UE Context Release Request to the AMF with cause=Redirection.
-  ASSERT_TRUE(this->wait_for_ngap_tx_pdu(ngap_pdu)) << "Failed to receive NGAP UE Context Release Request";
-  ASSERT_TRUE(test_helpers::is_valid_ue_context_release_request(ngap_pdu)) << "Invalid NGAP UE Context Release Request";
-
-  // AMF responds with NGAP UE Context Release Command; CU-CP sends F1AP UE Context Release Command with RRCRelease.
-  get_amf().push_tx_pdu(generate_valid_ue_context_release_command_with_amf_ue_ngap_id(ue_ctx->amf_ue_id.value()));
-  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(du_idx, f1ap_pdu)) << "Failed to receive F1AP UE Context Release Command";
-  ASSERT_TRUE(test_helpers::is_valid_ue_context_release_command(f1ap_pdu)) << "Invalid F1AP UE Context Release Command";
-
-  // Decode the embedded RRC container and verify redirectedCarrierInfo.
-  const byte_buffer& rrc_container = test_helpers::get_rrc_container(f1ap_pdu);
-  byte_buffer        dl_dcch_bytes = test_helpers::extract_dl_dcch_msg(rrc_container);
-
-  asn1::cbit_ref              bref{dl_dcch_bytes};
-  asn1::rrc_nr::dl_dcch_msg_s dl_dcch;
-  ASSERT_EQ(dl_dcch.unpack(bref), asn1::OCUDUASN_SUCCESS);
-
-  const auto& rrc_release = dl_dcch.msg.c1().rrc_release().crit_exts.rrc_release();
   ASSERT_TRUE(rrc_release.redirected_carrier_info_present);
   ASSERT_EQ(rrc_release.redirected_carrier_info.type(), asn1::rrc_nr::redirected_carrier_info_c::types::nr);
   ASSERT_EQ(rrc_release.redirected_carrier_info.nr().carrier_freq, 520000U);
+  // The release carries no suspendConfig either, so it is an idle-state release.
+  ASSERT_FALSE(rrc_release.suspend_cfg_present);
+  ASSERT_EQ(
+      get_cu_cp().get_metrics_handler().request_metrics_report().dus[0].rrc_metrics.idle_state_rrc_release_messages, 1);
+}
 
-  // DU confirms release; CU-CP sends NGAP UE Context Release Complete to the AMF.
-  ASSERT_TRUE(send_f1ap_ue_context_release_complete_and_await_ngap_ue_context_release_complete());
+TEST_F(cu_cp_ue_context_release_test,
+       when_release_with_eutra_redirection_triggered_then_rrc_release_has_redirected_carrier_info)
+{
+  // Trigger RRC Release with E-UTRA redirection to an EPC carrier (earfcn=3350).
+  asn1::rrc_nr::rrc_release_ies_s rrc_release;
+  ASSERT_TRUE(release_with_redirection_and_get_rrc_release(
+      cu_cp_release_redirect_info{cu_cp_release_redirect_eutra_info{3350, cu_cp_eutra_cn_type::epc}}, rrc_release));
 
-  auto report = this->get_cu_cp().get_metrics_handler().request_metrics_report();
-  ASSERT_EQ(report.ues.size(), 0) << "UE should be removed";
+  ASSERT_TRUE(rrc_release.redirected_carrier_info_present);
+  ASSERT_EQ(rrc_release.redirected_carrier_info.type(), asn1::rrc_nr::redirected_carrier_info_c::types::eutra);
+  const auto& eutra_info = rrc_release.redirected_carrier_info.eutra();
+  ASSERT_EQ(eutra_info.eutra_freq, 3350U);
+  ASSERT_TRUE(eutra_info.cn_type_present);
+  ASSERT_EQ(eutra_info.cn_type, asn1::rrc_nr::redirected_carrier_info_eutra_s::cn_type_opts::epc);
+  ASSERT_FALSE(rrc_release.suspend_cfg_present);
+  ASSERT_EQ(
+      get_cu_cp().get_metrics_handler().request_metrics_report().dus[0].rrc_metrics.idle_state_rrc_release_messages, 1);
+}
+
+TEST_F(cu_cp_ue_context_release_test,
+       when_f1_removal_request_is_received_during_bearer_context_release_then_f1_removal_response_is_sent_at_once)
+{
+  // Attach UE and setup PDU session.
+  ASSERT_TRUE(setup_ue_pdu_session());
+
+  // Start the UE release. The CU-UP does not answer the Bearer Context Release Command.
+  ASSERT_TRUE(send_ngap_ue_context_release_command_and_await_bearer_context_release_command());
+
+  // Inject F1 Removal Request.
+  get_du(du_idx).push_ul_pdu(test_helpers::generate_f1_removal_request(0));
+
+  // The F1 Removal Response is sent before the E1AP procedure timeout.
+  const std::chrono::milliseconds max_response_time{100};
+  ASSERT_LT(max_response_time, get_cu_cp_cfg().e1ap.proc_timeout);
+  ASSERT_TRUE(this->wait_for_f1ap_tx_pdu(du_idx, f1ap_pdu, max_response_time)) << "F1 Removal Response not received";
+  ASSERT_EQ(f1ap_pdu.pdu.type().value, asn1::f1ap::f1ap_pdu_c::types_opts::successful_outcome);
+  ASSERT_EQ(f1ap_pdu.pdu.successful_outcome().value.type().value,
+            asn1::f1ap::f1ap_elem_procs_o::successful_outcome_c::types_opts::f1_removal_resp);
+
+  // The CU-UP answers late, and the UE is removed.
+  get_cu_up(cu_up_idx).push_tx_pdu(
+      generate_bearer_context_release_complete(ue_ctx->cu_cp_e1ap_id.value(), ue_ctx->cu_up_e1ap_id.value()));
+  ASSERT_TRUE(tick_until(std::chrono::milliseconds{100}, [this]() {
+    return this->get_cu_cp().get_metrics_handler().request_metrics_report().ues.empty();
+  })) << "UE was not removed";
+}
+
+TEST_F(cu_cp_ue_context_release_test,
+       when_f1_removal_request_is_received_during_bearer_context_release_then_ue_is_removed_without_cu_up_response)
+{
+  // Attach UE and setup PDU session.
+  ASSERT_TRUE(setup_ue_pdu_session());
+
+  // Start the UE release. The CU-UP does not answer the Bearer Context Release Command.
+  ASSERT_TRUE(send_ngap_ue_context_release_command_and_await_bearer_context_release_command());
+
+  // Inject F1 Removal Request.
+  get_du(du_idx).push_ul_pdu(test_helpers::generate_f1_removal_request(0));
+
+  // The UE is removed before the E1AP procedure timeout.
+  const std::chrono::milliseconds max_removal_time{100};
+  ASSERT_LT(max_removal_time, get_cu_cp_cfg().e1ap.proc_timeout);
+  ASSERT_TRUE(tick_until(max_removal_time, [this]() {
+    return this->get_cu_cp().get_metrics_handler().request_metrics_report().ues.empty();
+  })) << "UE was not removed";
 }

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -137,10 +138,12 @@ private:
   void precompute_msg3_pdus();
 
   /// \brief SS/PBCH block index associated with a preamble detected in the PRACH occasion
-  /// \c (prach_slot_rx, fd_occasion_idx), as per TS 38.213, Section 8.1.
+  /// \c (prach_slot_rx, td_occasion_idx, fd_occasion_idx), as per TS 38.213, Section 8.1.
   /// \return Nullopt if the PRACH occasion is associated with no SS/PBCH block index.
-  std::optional<ssb_id_t>
-  get_preamble_ssb_index(slot_point prach_slot_rx, unsigned fd_occasion_idx, unsigned preamble_id) const;
+  std::optional<ssb_id_t> get_preamble_ssb_index(slot_point prach_slot_rx,
+                                                 unsigned   td_occasion_idx,
+                                                 unsigned   fd_occasion_idx,
+                                                 unsigned   preamble_id) const;
 
   /// Handle a PRACH occasion carrying Msg1 (4-step RACH) preambles.
   void handle_msg1_occasion(const rach_indication_message::occasion&      occ,
@@ -178,7 +181,7 @@ private:
   void update_pending_rars(slot_point pdcch_slot);
 
   /// Determines whether the resource grid for the provided slot has the conditions for RAR scheduling.
-  bool is_slot_candidate_for_rar(const cell_slot_resource_allocator& slot_res_alloc);
+  bool is_slot_candidate_for_rar(cell_slot_resource_allocator& slot_res_alloc);
 
   /// Schedule pending RARs in the cell resource grid.
   void schedule_pending_rars(cell_resource_allocator& res_alloc);
@@ -242,7 +245,7 @@ private:
 
   /// \brief Computes the number of PRBs and TBS required for a MsgB PDSCH carrying a mix of fallbackRAR and
   /// successRAR subPDUs. Unlike \c get_nof_pdsch_prbs_required, this is not backed by a precomputed table, since a
-  /// successRAR subPDU (TS38.321, 6.1.5a/6.2.3a) is larger than a fallbackRAR subPDU, so the required size depends
+  /// successRAR subPDU (TS 38.321, 6.1.5a/6.2.3a) is larger than a fallbackRAR subPDU, so the required size depends
   /// on the split between the two, not just the total grant count.
   sch_prbs_tbs get_nof_msgb_pdsch_prbs_required(unsigned time_res_idx,
                                                 unsigned nof_fallback_grants,
@@ -286,7 +289,7 @@ private:
   const crb_interval ra_crb_lims;
   /// Duration of a single PRACH occasion in slots.
   const unsigned prach_occasion_duration_slots;
-  /// Backoff Indicator value included in the RAR, as per TS38.321 Table 7.2-1, mapped from
+  /// Backoff Indicator value included in the RAR, as per TS 38.321 Table 7.2-1, mapped from
   /// \c scheduler_ra_expert_config::backoff_indicator_duration.
   const uint8_t backoff_indicator_value;
   /// Bitmap of CRBs that might be used for PUCCH transmissions, to avoid scheduling MSG3-PUSCH over them.

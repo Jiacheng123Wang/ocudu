@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -57,8 +58,10 @@ void ngap_pdu_session_resource_modify_procedure::operator()(coro_context<async_t
   }
 
   if (send_pdu_session_resource_modify_response()) {
-    // Request UE release in case of a failure to cleanup CU-CP.
-    if (!response.pdu_session_res_failed_to_modify_list.empty()) {
+    // Request UE release in case of a failure to cleanup CU-CP. The UE release for the EPS fallback follows a response
+    // with an EPS fallback rejection. The CU-CP decides about the UE release after a cancelled modification.
+    if (!response.pdu_session_res_failed_to_modify_list.empty() and !has_eps_fallback_rejection() and
+        !has_only_cancellation_failures()) {
       ue_context_release_request = {
           ue_ids.ue_index, {}, ngap_cause_radio_network_t::release_due_to_ngran_generated_reason};
       CORO_AWAIT(ngap_ctrl_handler.handle_ue_context_release_request(ue_context_release_request));
@@ -70,6 +73,35 @@ void ngap_pdu_session_resource_modify_procedure::operator()(coro_context<async_t
   }
 
   CORO_RETURN();
+}
+
+bool ngap_pdu_session_resource_modify_procedure::has_eps_fallback_rejection() const
+{
+  const ngap_cause_t eps_fallback_cause = ngap_cause_radio_network_t::ims_voice_eps_fallback_or_rat_fallback_triggered;
+  for (const auto& failed_item : response.pdu_session_res_failed_to_modify_list) {
+    if (failed_item.unsuccessful_transfer.cause == eps_fallback_cause) {
+      return true;
+    }
+  }
+  for (const auto& modify_item : response.pdu_session_res_modify_list) {
+    for (const auto& failed_qos_flow : modify_item.transfer.qos_flow_failed_to_add_or_modify_list) {
+      if (failed_qos_flow.cause == eps_fallback_cause) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ngap_pdu_session_resource_modify_procedure::has_only_cancellation_failures() const
+{
+  const ngap_cause_t cancellation_cause = ngap_cause_radio_network_t::interaction_with_other_proc;
+  for (const auto& failed_item : response.pdu_session_res_failed_to_modify_list) {
+    if (failed_item.unsuccessful_transfer.cause != cancellation_cause) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void ngap_pdu_session_resource_modify_procedure::combine_pdu_session_resource_modify_response()

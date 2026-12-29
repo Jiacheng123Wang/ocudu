@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "test_helpers.h"
@@ -149,6 +150,12 @@ TEST_F(udp_pool_network_gateway_tester, when_config_valid_then_trx_succeeds)
   // No PDU expected
   expected<byte_buffer> rx_pdu = server_data_notifier.get_rx_pdu_blocking(std::chrono::milliseconds(200));
   ASSERT_FALSE(rx_pdu.has_value()); // should not have been received
+
+  // The PDU dropped due to pool depletion is counted.
+  udp_network_gateway_metrics m = server->get_metrics();
+  EXPECT_EQ(m.nof_rx_pdus, n_pdus);
+  EXPECT_EQ(m.nof_rx_bytes, n_pdus * 16);
+  EXPECT_GE(m.nof_rx_dropped_pdus, 1);
 }
 
 int main(int argc, char** argv)

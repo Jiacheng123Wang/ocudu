@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -7,7 +8,7 @@
 #include "f1ap_asn1_utils.h"
 #include "ocudu/adt/expected.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/asn1/asn1_utils.h"
+#include "ocudu/asn1/asn1_dispatch.h"
 #include "ocudu/asn1/f1ap/common.h"
 #include "ocudu/asn1/f1ap/f1ap_ies.h"
 #include "ocudu/asn1/f1ap/f1ap_pdu_contents.h"
@@ -37,7 +38,8 @@ static measurement_failure_t create_positioning_measurement_failure(const f1ap_c
 /// \param[in] asn1_resp The ASN.1 measurement response.
 /// \return The measurement response PDU.
 static measurement_response_t
-create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_s& asn1_resp);
+create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_s& asn1_resp,
+                                        ocudulog::basic_logger&                    logger);
 
 // ---- Positioning Measurement Procedure ----
 
@@ -97,8 +99,11 @@ expected<measurement_response_t, measurement_failure_t>
 f1ap_positioning_measurement_procedure::handle_procedure_outcome()
 {
   if (transaction.aborted()) {
-    // Timeout or cancellation case.
-    logger.warning("\"{}\" failed. Cause: Timeout or cancellation", name());
+    if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
+      logger.warning("\"{}\" failed. Cause: Timeout", name());
+    } else {
+      logger.info("\"{}\" cancelled", name());
+    }
     return make_unexpected(create_positioning_measurement_failure(f1ap_cause_radio_network_t::unspecified));
   }
 
@@ -111,7 +116,8 @@ f1ap_positioning_measurement_procedure::handle_procedure_outcome()
                    name(),
                    get_cause_str(du_pdu_response.error().value.positioning_meas_fail()->cause));
   } else {
-    procedure_outcome = create_positioning_measurement_response(du_pdu_response.value().value.positioning_meas_resp());
+    procedure_outcome =
+        create_positioning_measurement_response(du_pdu_response.value().value.positioning_meas_resp(), logger);
     logger.info("\"{}\" finished successfully", name());
   }
 
@@ -191,6 +197,20 @@ static inline trp_meas_quality_t asn1_to_trp_meas_quality(const asn1::f1ap::trp_
   return trp_meas_quality;
 }
 
+static zoa_t asn1_to_zoa(const asn1::f1ap::zo_a_info_s& asn1_zoa)
+{
+  zoa_t zoa;
+
+  zoa.zenith_aoa = asn1_zoa.zenith_ao_a;
+  if (asn1_zoa.lcs_to_gcs_translation_present) {
+    zoa.lcs_to_gcs_translation = {asn1_zoa.lcs_to_gcs_translation.alpha,
+                                  asn1_zoa.lcs_to_gcs_translation.beta,
+                                  asn1_zoa.lcs_to_gcs_translation.gamma};
+  }
+
+  return zoa;
+}
+
 static std::vector<multiple_ul_aoa_item_t>
 asn1_to_multiple_ul_aoa(const asn1::f1ap::multiple_ul_ao_a_s& asn1_multiple_aoa)
 {
@@ -213,17 +233,7 @@ asn1_to_multiple_ul_aoa(const asn1::f1ap::multiple_ul_ao_a_s& asn1_multiple_aoa)
 
       multiple_ul_aoa.push_back(aoa);
     } else {
-      const asn1::f1ap::zo_a_info_s& asn1_zoa = asn1_multiple_ul_aoa_item.ul_zo_a();
-      zoa_t                          zoa;
-
-      zoa.zenith_aoa = asn1_zoa.zenith_ao_a;
-      if (asn1_zoa.lcs_to_gcs_translation_present) {
-        zoa.lcs_to_gcs_translation = {asn1_zoa.lcs_to_gcs_translation.alpha,
-                                      asn1_zoa.lcs_to_gcs_translation.beta,
-                                      asn1_zoa.lcs_to_gcs_translation.gamma};
-      }
-
-      multiple_ul_aoa.push_back(zoa);
+      multiple_ul_aoa.push_back(asn1_to_zoa(asn1_multiple_ul_aoa_item.ul_zo_a()));
     }
   }
 
@@ -231,7 +241,8 @@ asn1_to_multiple_ul_aoa(const asn1::f1ap::multiple_ul_ao_a_s& asn1_multiple_aoa)
 }
 
 static measurement_response_t
-create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_s& asn1_resp)
+create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_s& asn1_resp,
+                                        ocudulog::basic_logger&                    logger)
 {
   measurement_response_t resp;
   resp.lmf_meas_id = uint_to_lmf_meas_id(asn1_resp->lmf_meas_id);
@@ -357,6 +368,15 @@ create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_
 
           pos_meas_result_item.measured_results_value = ul_rtoa;
 
+        } else if (asn1_pos_meas_result_item.measured_results_value.type() ==
+                   asn1::f1ap::measured_results_value_c::types_opts::options::choice_ext) {
+          const auto& asn1_ext = asn1_pos_meas_result_item.measured_results_value.choice_ext();
+          if (asn1_ext->type() != asn1::f1ap::measured_results_value_ext_ies_o::value_c::types_opts::zo_a_info) {
+            logger.warning("Positioning Measurement Response: ignoring unsupported measured results value {}",
+                           asn1_ext->type().to_string());
+            continue;
+          }
+          pos_meas_result_item.measured_results_value = asn1_to_zoa(asn1_ext->zo_a_info());
         } else {
           const asn1::f1ap::gnb_rx_tx_time_diff_s& asn1_rx_tx_time_diff =
               asn1_pos_meas_result_item.measured_results_value.gnb_rx_tx_time_diff();
@@ -525,14 +545,19 @@ create_positioning_measurement_response(const asn1::f1ap::positioning_meas_resp_
         trp_meas_resp_item.meas_result.push_back(pos_meas_result_item);
       }
 
+      // The TRP Measurement Result IE needs at least one item, as per TS 38.455 section 9.2.37.
+      if (trp_meas_resp_item.meas_result.empty()) {
+        continue;
+      }
+
       // Fill TRP ID.
       trp_meas_resp_item.trp_id = uint_to_trp_id(asn1_trp_meas_resp_item.trp_id);
 
-      for (const auto& asn1_ie_exts_container : asn1_trp_meas_resp_item.ie_exts) {
-        // Fill CGI NR.
-        if (asn1_ie_exts_container->type() ==
-            asn1::f1ap::pos_meas_result_list_item_ext_ies_o::ext_c::types_opts::options::nr_cgi) {
-          trp_meas_resp_item.cgi_nr = cgi_from_asn1(asn1_ie_exts_container->nr_cgi()).value();
+      // Fill CGI NR. An invalid NR-CGI, e.g. with a PLMN that is not BCD, is left out.
+      if (asn1_trp_meas_resp_item.ie_exts_present and asn1_trp_meas_resp_item.ie_exts.nr_cgi_present) {
+        auto cgi = cgi_from_asn1(asn1_trp_meas_resp_item.ie_exts.nr_cgi);
+        if (cgi.has_value()) {
+          trp_meas_resp_item.cgi_nr = cgi.value();
         }
       }
 
@@ -958,8 +983,8 @@ static void fill_asn1_positioning_measurement_request(asn1::f1ap::positioning_me
 
   // Fill SRS configuration.
   if (request.srs_config.has_value()) {
-    asn1_request->srs_configuration_present = true;
-    asn1_request->srs_configuration         = srs_configuration_to_asn1(request.srs_config.value());
+    asn1_request->srs_cfg_present = true;
+    asn1_request->srs_cfg         = srs_configuration_to_asn1(request.srs_config.value());
   }
 
   // Fill measurement beam info request.

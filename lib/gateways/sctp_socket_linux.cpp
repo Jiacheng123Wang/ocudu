@@ -329,7 +329,7 @@ std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
 int sctp_backend::receive_available(int fd, message_sink sink, void* user)
 {
   // One message per broker wake-up: the kernel delivers one event per peeled-off association fd.
-  std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
+  alignas(alignof(union sctp_notification)) std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
   struct sctp_sndrcvinfo sri       = {};
   int                    msg_flags = 0;
 
@@ -379,12 +379,13 @@ int sctp_backend::send_eof(int                    fd,
                            const struct sockaddr* dest_addr,
                            socklen_t              dest_addrlen,
                            uint32_t               ppid /* network byte order */,
-                           unsigned               stream_no)
+                           unsigned               stream_no,
+                           uint16_t               snd_flags)
 {
   struct sctp_sndinfo sndinfo{};
   sndinfo.snd_sid   = stream_no;
   sndinfo.snd_ppid  = ppid;
-  sndinfo.snd_flags = SCTP_EOF;
+  sndinfo.snd_flags = snd_flags;
 
   char control[CMSG_SPACE(sizeof(sndinfo))];
 

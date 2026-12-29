@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -26,6 +27,7 @@ class ra_scheduler;
 class scheduler_event_logger;
 class si_scheduler;
 class srs_scheduler;
+class configured_grant_scheduler;
 class ra_ue_repository;
 class uci_indication_selector;
 class ue_cell;
@@ -117,6 +119,7 @@ public:
   void handle_ul_ta_report_indication(const ul_ta_report_indication_message& ta_report) override;
   void handle_dl_mac_ce_indication(const dl_mac_ce_indication& ce) override;
   void handle_crnti_ce_received(du_ue_index_t ue_index) override;
+  void handle_cg_confirmation_message(const cg_confirmation_indication_message& cg_conf_ind) override;
 
   /// Enqueue a request to reconfigure the slices of the cell.
   void handle_slice_reconfiguration_request(const du_cell_slice_reconfig_request& req);

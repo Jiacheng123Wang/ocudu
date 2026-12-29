@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -132,7 +133,7 @@ bool ngap_path_switch_procedure::send_path_switch_request()
     if (!asn1_item.path_switch_request_transfer.resize(pdu.length())) {
       return false;
     }
-    std::copy(pdu.begin(), pdu.end(), asn1_item.path_switch_request_transfer.begin());
+    copy(pdu.begin(), pdu.end(), asn1_item.path_switch_request_transfer.begin());
 
     asn1_path_switch_request->pdu_session_res_to_be_switched_dl_list.push_back(asn1_item);
   }
@@ -154,7 +155,7 @@ bool ngap_path_switch_procedure::send_path_switch_request()
     if (!asn1_failed_item.path_switch_request_setup_failed_transfer.resize(pdu.length())) {
       return false;
     }
-    std::copy(pdu.begin(), pdu.end(), asn1_failed_item.path_switch_request_setup_failed_transfer.begin());
+    copy(pdu.begin(), pdu.end(), asn1_failed_item.path_switch_request_setup_failed_transfer.begin());
 
     asn1_path_switch_request->pdu_session_res_failed_to_setup_list_ps_req.push_back(asn1_failed_item);
   }
@@ -192,9 +193,17 @@ ngap_path_switch_procedure::handle_successful_outcome(const asn1::ngap::path_swi
   if (ue_ctxt == nullptr) {
     logger.log_debug("Skipping the update of the UE context. Cause: UE context not found");
   } else {
+    // Store the Allowed NSSAI of the UE.
+    ue_ctxt->allowed_nssai = request_ack.allowed_nssai;
+
     // Store Core Network Assist Info for Inactive if present.
     if (request_ack.core_network_assist_info_for_inactive.has_value()) {
       ue_ctxt->core_network_assist_info_for_inactive = request_ack.core_network_assist_info_for_inactive.value();
+    }
+
+    // Store Redirection for Voice EPS Fallback if present.
+    if (request_ack.redirection_voice_fallback.has_value()) {
+      ue_ctxt->redirection_voice_fallback = request_ack.redirection_voice_fallback;
     }
 
     // Store RRC inactive transition report request if present.
@@ -232,14 +241,18 @@ bool ngap_path_switch_procedure::asn1_to_path_switch_request_ack(
     // Unpack path_switch_request_ack_transfer.
     asn1::cbit_ref                     bref{asn1_switched_item.path_switch_request_ack_transfer};
     path_switch_request_ack_transfer_s path_switch_request_ack_transfer;
-    if (path_switch_request_ack_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(path_switch_request_ack_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       return false;
     }
 
     // Convert UL NGU UP TNL info if present.
     if (path_switch_request_ack_transfer.ul_ngu_up_tnl_info_present) {
-      switched_item.ul_ngu_up_tnl_info =
+      expected<up_transport_layer_info> ul_ngu_up_tnl_info =
           asn1_to_up_transport_layer_info(path_switch_request_ack_transfer.ul_ngu_up_tnl_info);
+      if (not ul_ngu_up_tnl_info.has_value()) {
+        return false;
+      }
+      switched_item.ul_ngu_up_tnl_info = ul_ngu_up_tnl_info.value();
     }
     // Convert Security Indication if present.
     if (path_switch_request_ack_transfer.security_ind_present) {
@@ -259,7 +272,7 @@ bool ngap_path_switch_procedure::asn1_to_path_switch_request_ack(
       // Unpack path_switch_request_unsuccessful_transfer to get the cause of release.
       asn1::cbit_ref                              bref{asn1_release_item.path_switch_request_unsuccessful_transfer};
       path_switch_request_unsuccessful_transfer_s path_switch_request_unsuccessful_transfer;
-      if (path_switch_request_unsuccessful_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+      if (asn1::unpack(path_switch_request_unsuccessful_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
         return false;
       }
 
@@ -275,14 +288,23 @@ bool ngap_path_switch_procedure::asn1_to_path_switch_request_ack(
 
   // Convert Core Network Assist Info for Inactive if present.
   if (asn1_response->core_network_assist_info_for_inactive_present) {
-    res.core_network_assist_info_for_inactive =
+    expected<cu_cp_core_network_assist_info_for_inactive> cn_assist_info =
         asn1_to_core_network_assist_info_for_inactive(asn1_response->core_network_assist_info_for_inactive);
+    if (!cn_assist_info.has_value()) {
+      return false;
+    }
+    res.core_network_assist_info_for_inactive = cn_assist_info.value();
   }
 
   // Convert RRC inactive transition report request if present.
   if (asn1_response->rrc_inactive_transition_report_request_present) {
     res.rrc_inactive_transition_report_request =
         asn1_to_rrc_inactive_transition_report_request(asn1_response->rrc_inactive_transition_report_request);
+  }
+
+  // Convert Redirection for Voice EPS Fallback if present.
+  if (asn1_response->redirection_voice_fallback_present) {
+    res.redirection_voice_fallback = asn1_to_redirection_voice_fallback(asn1_response->redirection_voice_fallback);
   }
 
   return true;
@@ -312,7 +334,7 @@ cu_cp_path_switch_request_failure ngap_path_switch_procedure::asn1_to_path_switc
     // Unpack path_switch_request_unsuccessful_transfer to get the cause of release.
     asn1::cbit_ref                              bref{asn1_release_item.path_switch_request_unsuccessful_transfer};
     path_switch_request_unsuccessful_transfer_s path_switch_request_unsuccessful_transfer;
-    if (path_switch_request_unsuccessful_transfer.unpack(bref) != asn1::OCUDUASN_SUCCESS) {
+    if (asn1::unpack(path_switch_request_unsuccessful_transfer, bref) != asn1::OCUDUASN_SUCCESS) {
       return fail;
     }
 

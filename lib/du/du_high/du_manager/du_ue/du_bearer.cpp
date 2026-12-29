@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -107,6 +108,10 @@ void du_ue_drb::stop()
     return;
   }
   stopped = true;
+  // > Detach the DRB from the F1-U GW first, so that no more DL PDUs are forwarded to it. This must happen in the UE
+  // execution context, which is the one consuming the F1-U DL PDUs, and before the DRB is destroyed, which may happen
+  // in a different execution context.
+  f1u_gw_bearer->stop();
   connector.disconnect();
   rlc_bearer->stop();
   drb_f1u->stop();
@@ -190,7 +195,8 @@ std::unique_ptr<du_ue_drb> ocudu::odu::create_drb(const drb_creation_info& drb_i
                                                                        *drb,
                                                                        drb_info.rlc_cfg,
                                                                        drb_info.du_params.services,
-                                                                       drb_info.rlc_rlf_notifier,
+                                                                       drb_info.rlc_tx_rlf_notifier,
+                                                                       drb_info.rlc_rx_rlf_notifier,
                                                                        drb_info.du_params.rlc,
                                                                        drb_info.du_mem_resources.rlc));
   if (drb->rlc_bearer == nullptr) {

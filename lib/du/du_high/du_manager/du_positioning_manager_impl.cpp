@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_positioning_manager_impl.h"
 #include "du_positioning_handler_factory.h"
 #include "procedures/du_positioning_measurement_procedure.h"
+#include "procedures/du_ue_e_cid_measurement_procedure.h"
 #include "procedures/du_ue_positioning_info_procedure.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ran/prs/prs_constants.h"
@@ -116,6 +118,12 @@ du_positioning_manager_impl::request_positioning_measurement(const du_positionin
   return launch_async<positioning_measurement_procedure>(req, cell_mng, ue_mng, du_params, trps);
 }
 
+async_task<du_e_cid_meas_response>
+du_positioning_manager_impl::request_e_cid_measurement(const du_e_cid_meas_request& req)
+{
+  return launch_async<du_ue_e_cid_measurement_procedure>(req, cell_mng, ue_mng, du_params);
+}
+
 void du_positioning_manager_impl::update_trp_info()
 {
   for (unsigned i = 0, e = cell_mng.nof_cells(); i != e; ++i) {
@@ -125,7 +133,8 @@ void du_positioning_manager_impl::update_trp_info()
     trp.trp_id = uint_to_trp_id(i + 1); // TRP IDs start from 1.
     trp.pci    = cell_cfg.ran.pci;
     trp.cgi    = cell_cfg.nr_cgi;
-    trp.arfcn  = cell_cfg.ran.ul_cfg_common.freq_info_ul.absolute_freq_point_a;
+    // Note: TS 38.455 does not specify if this is the ARFCN of the SSB or of the DL carrier.
+    trp.arfcn = cell_cfg.ran.dl_carrier.arfcn_f_ref;
     if (not cell_cfg.ran.prs_cfg.resource_sets.empty()) {
       trp.prs_cfg = make_trp_prs_config(cell_cfg);
     }

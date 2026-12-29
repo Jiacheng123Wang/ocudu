@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #pragma once
 
 #include "ocudu/gateways/network_gateway.h"
+#include "ocudu/gateways/udp_network_gateway_metrics.h"
 #include "ocudu/support/io/io_broker.h"
 #include <netdb.h>
 
@@ -68,6 +70,11 @@ public:
 
   /// \brief Register the UDP gateway in the IO broker for automatic handling of notifications.
   virtual bool subscribe_to(io_broker& broker) = 0;
+
+  /// \brief Return the traffic counters of the socket, counted since the gateway was created.
+  ///
+  /// Thread-safe: it may be called from any execution context while the gateway transmits and receives.
+  virtual udp_network_gateway_metrics get_metrics() const = 0;
 
   /// \brief Stop the UDP gateway.
   ///

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -84,21 +85,24 @@ void write_replace_warning_procedure::send_write_replace_warning_request()
 
 f1ap_write_replace_warning_response write_replace_warning_procedure::handle_procedure_result()
 {
-  response.success = false;
-
   if (not transaction.valid()) {
-    logger.debug("\"{}\" cancelled. Cause: Failed to allocate transaction", name());
+    logger.debug("\"{}\" failed. Cause: Failed to allocate transaction", name());
     return response;
   }
 
   if (transaction.aborted()) {
-    logger.debug("\"{}\" cancelled. Cause: Timeout reached", name());
+    if (transaction.failure_cause() == protocol_transaction_failure::timeout) {
+      logger.debug("\"{}\" failed. Cause: Timeout reached", name());
+    } else {
+      logger.debug("\"{}\" cancelled", name());
+    }
+    response.outcome = make_unexpected(transaction.failure_cause());
     return response;
   }
 
   if (transaction.has_response() and transaction.response().has_value()) {
     const auto& resp = transaction.response().value().value.write_replace_warning_resp();
-    response.success = true;
+    response.outcome = default_success_t{};
 
     if (resp->cells_broadcast_completed_list_present) {
       for (const auto& item : resp->cells_broadcast_completed_list) {

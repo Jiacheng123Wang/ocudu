@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_high_config_validator.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ran/antenna_topology.h"
+#include "ocudu/ran/configured_grant/cg_parameters.h"
 #include "ocudu/ran/duplex_mode.h"
 #include "ocudu/ran/frame_types.h"
 #include "ocudu/ran/nr_cell_identity.h"
@@ -20,6 +22,9 @@
 #include "ocudu/ran/ssb/ssb_mapping.h"
 #include "ocudu/ran/transform_precoding/transform_precoding_helpers.h"
 #include "ocudu/rlc/rlc_config.h"
+#include "ocudu/scheduler/config/srs_builder_params.h"
+#include "ocudu/scheduler/rrm/ue_capability_summary.h"
+#include "ocudu/scheduler/sched_consts.h"
 #include "ocudu/support/math/math_utils.h"
 #include <algorithm>
 #include <cmath>
@@ -149,6 +154,11 @@ static bool validate_rlc_am_unit_config(id_type id, const du_high_unit_rlc_am_co
     return false;
   }
 
+  if (config.rx.max_nof_stored_segments == 0) {
+    fmt::print("RLC AM RX max_nof_stored_segments cannot be 0. {}\n", id);
+    return false;
+  }
+
   return true;
 }
 
@@ -198,14 +208,10 @@ static bool validate_pdcch_unit_config(const du_high_unit_base_cell_config& base
                  fmt::underlying(base_cell.channel_bw_mhz));
       return false;
     }
-    // NOTE: The CORESET duration of 3 symbols is only permitted if the dmrs-typeA-Position information element has
-    // been set to 3. And, we use only pos2 or pos1.
+    // NOTE: A CORESET#0 duration of 3 symbols is allowed. make_default_ran_cell_config() then sets dmrs-TypeA-Position
+    // to pos3, as per TS 38.211, Section 7.3.2.2.
     const pdcch_type0_css_coreset_description desc = ocudu::pdcch_type0_css_coreset_get(
         band, base_cell.common_scs, base_cell.common_scs, cs0_idx, ssb_coreset0_freq_loc->k_ssb.value());
-    if (desc.pattern != PDCCH_TYPE0_CSS_CORESET_RESERVED.pattern and desc.nof_symb_coreset == 3) {
-      fmt::print("CORESET duration of 3 OFDM symbols corresponding to CORESET#0 index={} is not supported\n", cs0_idx);
-      return false;
-    }
     if (base_cell.pdcch_cfg.common.max_coreset0_duration.has_value() and
         desc.pattern != PDCCH_TYPE0_CSS_CORESET_RESERVED.pattern and
         desc.nof_symb_coreset > base_cell.pdcch_cfg.common.max_coreset0_duration.value()) {
@@ -292,6 +298,13 @@ static bool validate_pdsch_cell_unit_config(const du_high_unit_pdsch_config& con
     fmt::print("Invalid UE MCS range (i.e., [{}, {}]). The min UE MCS must be less than or equal to the max UE MCS.\n",
                config.min_ue_mcs,
                config.max_ue_mcs);
+    return false;
+  }
+
+  if (config.res_alloc != resource_allocation::type_1 and
+      config.interleaving_bundle_size != vrb_to_prb::mapping_type::non_interleaved) {
+    fmt::print("PDSCH resource allocation type 0 is not supported with interleaving. Set interleaving_bundle_size to 0 "
+               "or resource_allocation to type1.\n");
     return false;
   }
 
@@ -431,7 +444,7 @@ static bool validate_pusch_cell_unit_config(const du_high_unit_pusch_config& con
     return false;
   }
 
-  // Modulation and Code Scheme MCS ranges are given in TS38.214 Section 6.1.4.2.
+  // Modulation and Code Scheme MCS ranges are given in TS 38.214 Section 6.1.4.2.
   unsigned max_ue_mcs = 28;
   if ((config.mcs_table == pusch_mcs_table::qam256) || config.enable_transform_precoding) {
     max_ue_mcs = 27;
@@ -751,6 +764,35 @@ static bool validate_ntn_config(const du_high_unit_base_cell_config& cell_cfg, n
   if (not validate_ntn_sr_config(
           cell_cfg.mcg_cfg.sr_cfg, cell_cfg.pucch_cfg.sr_period_msec, serving.cell_specific_koffset)) {
     valid = false;
+  }
+
+  if (serving.ue_specific_koffset_enabled) {
+    if (not serving.ta_report_offset_threshold.has_value()) {
+      fmt::print("ntn.ue_specific_koffset_enabled requires ntn.ta_report_offset_threshold to be set.\n");
+      valid = false;
+    }
+    // The HARQ-ACK of its transport block is what tells the scheduler a UE applies a Differential Koffset, and a
+    // HARQ process with feedback disabled never sends one. The UE would apply a value the scheduler drops.
+    if (cell_cfg.pdsch_cfg.harq_feedback_disabled.any()) {
+      fmt::print("ntn.ue_specific_koffset_enabled cannot be combined with pdsch.harq_feedback_disabled.\n");
+      valid = false;
+    }
+    // Mode B reuses an uplink HARQ process before the round trip of its previous transmission has elapsed, and a
+    // Differential Koffset moves the uplink of a UE earlier still.
+    if (cell_cfg.pusch_cfg.harq_mode_b.any()) {
+      fmt::print("ntn.ue_specific_koffset_enabled cannot be combined with pusch.harq_mode_b.\n");
+      valid = false;
+    }
+    if (serving.ue_specific_koffset_margin >= serving.cell_specific_koffset) {
+      fmt::print("ntn.ue_specific_koffset_margin must be smaller than ntn.cell_specific_koffset.\n");
+      valid = false;
+    }
+    // T_TA grows by up to the reporting threshold before the UE reports again, and the margin has to cover it.
+    if (serving.ta_report_offset_threshold.has_value() and
+        static_cast<float>(serving.ue_specific_koffset_margin.count()) < serving.ta_report_offset_threshold.value()) {
+      fmt::print("ntn.ue_specific_koffset_margin must be at least ntn.ta_report_offset_threshold.\n");
+      valid = false;
+    }
   }
 
   if (serving.sat_switch_with_resync) {
@@ -1172,6 +1214,48 @@ static bool validate_srs_cell_unit_config(const du_high_unit_srs_config&        
     }
   }
 
+  if (config.srs_type_enabled == "periodic") {
+    // A fully-UL slot hosts SRS resources in its last max_nof_sym_per_slot symbols. A special slot hosts them in its UL
+    // symbols, up to the last 6 symbols of the slot, as per TS 38.211, Section 6.4.1.4.1.
+    static constexpr unsigned max_srs_symbols_per_slot = 6;
+    const unsigned            full_ul_slot_srs_symbols = config.max_nof_symbols_per_slot;
+    unsigned                  special_slot_srs_symbols = 0;
+    if (tdd_cfg.has_value()) {
+      const unsigned nof_ul_symbols =
+          std::max(tdd_cfg->pattern1.nof_ul_symbols, tdd_cfg->pattern2 ? tdd_cfg->pattern2->nof_ul_symbols : 0U);
+      special_slot_srs_symbols = std::min(nof_ul_symbols, max_srs_symbols_per_slot);
+    }
+    const unsigned max_nof_srs_symbols = std::max(full_ul_slot_srs_symbols, special_slot_srs_symbols);
+    // Count the resources of a symbol interval as the scheduler generates them, as a reuse factor that does not divide
+    // the number of cyclic shifts or sequence IDs gives more resources than the factor.
+    const unsigned max_nof_srs_res_per_slot =
+        (max_nof_srs_symbols / config.nof_symbols) *
+        get_srs_nof_res_per_symbol_interval(static_cast<tx_comb_size>(config.tx_comb),
+                                            static_cast<nof_cyclic_shifts>(config.cyclic_shift_reuse_factor),
+                                            config.sequence_id_reuse_factor);
+    if (max_nof_srs_res_per_slot > MAX_UE_SRS_PDUS_PER_SLOT) {
+      // Name the parameter that sets the number of SRS symbols, as lowering another one does not change the count.
+      const char* srs_symbols_source = "srs.max_nof_sym_per_slot";
+      if (special_slot_srs_symbols > full_ul_slot_srs_symbols) {
+        srs_symbols_source = "the UL symbols of the TDD special slot";
+      } else if (special_slot_srs_symbols == full_ul_slot_srs_symbols) {
+        srs_symbols_source = "srs.max_nof_sym_per_slot and the UL symbols of the TDD special slot";
+      }
+      fmt::print("Warning: the SRS parameters (srs.tx_comb={}, srs.cyclic_shift_reuse={}, srs.sequence_id_reuse={}, "
+                 "srs.nof_sym_per_resource={}) allow up to {} SRS resources in a slot with {} SRS symbols, set by {}, "
+                 "but only {} periodic SRS resources per slot are available to the cell's UEs. The resources beyond "
+                 "that are not used, so the cell serves fewer UEs than these parameters suggest.\n",
+                 config.tx_comb,
+                 config.cyclic_shift_reuse_factor,
+                 config.sequence_id_reuse_factor,
+                 config.nof_symbols,
+                 max_nof_srs_res_per_slot,
+                 max_nof_srs_symbols,
+                 srs_symbols_source,
+                 MAX_UE_SRS_PDUS_PER_SLOT);
+    }
+  }
+
   return true;
 }
 
@@ -1424,20 +1508,32 @@ static bool validate_tdd_ul_dl_unit_config(const du_high_unit_tdd_ul_dl_config& 
   return true;
 }
 
-/// Validates that the beams assigned to the transmitted SSB candidates fit the antenna topology and are distinct.
-/// Validates that the beams of a cell fit its antenna topology and are distinct.
-static bool validate_ref_beams(const std::vector<du_high_unit_ref_beam_config>& beams,
-                               unsigned                                         nof_antennas_dl,
-                               antenna_topology                                 topology)
+/// Validates that the cell has a downlink antenna topology and that its number of ports matches the number of downlink
+/// antennas.
+static bool validate_tx_antenna_topology(const std::optional<antenna_topology>& topology, unsigned nof_antennas_dl)
 {
-  // The topology is derived from the number of downlink antennas. It keeps its default value if no topology is
-  // defined for that number, so the two disagree.
-  if (get_total_nof_ports(topology) != nof_antennas_dl) {
-    fmt::print("Number of DL antennas {} does not define an antenna topology. Valid values are 1, 2, 4 and 8.\n",
+  if (!topology.has_value()) {
+    fmt::print("Number of DL antennas {} does not define a default antenna topology. Valid values are 1, 2, 4 and 8, "
+               "otherwise set tx_ant_topology.\n",
                nof_antennas_dl);
     return false;
   }
 
+  unsigned nof_ports = get_total_nof_ports(*topology);
+  if (nof_ports != nof_antennas_dl) {
+    fmt::print("Antenna topology {} has {} ports, but the number of DL antennas is {}.\n",
+               to_string(*topology),
+               nof_ports,
+               nof_antennas_dl);
+    return false;
+  }
+
+  return true;
+}
+
+/// Validates that the beams assigned to the transmitted SSB candidates fit the antenna topology and are distinct.
+static bool validate_ref_beams(const std::vector<du_high_unit_ref_beam_config>& beams, antenna_topology topology)
+{
   const unsigned nof_panels   = get_nof_antenna_panels(topology);
   const unsigned nof_pol      = get_nof_antenna_polarizations(topology);
   const unsigned nof_beams_d1 = get_nof_beams_dim1(topology);
@@ -1804,7 +1900,7 @@ static bool validate_cell_sib_config(const du_high_unit_base_cell_config& cell_c
   }
 
   // SI messages scheduled by schedulingInfoList and/or posSchedulingInfoList do not overlap
-  // with SI messages scheduled by schedulingInfoList2. See TS38.331 \c si-WindowPosition.
+  // with SI messages scheduled by schedulingInfoList2. See TS 38.331 \c si-WindowPosition.
   if (!si_window_positions.empty() && (si_window_positions[0] <= n_sched_info_list_messages)) {
     fmt::print("Any SI element in schedulingInfoList2 must be scheduled after any SI "
                "in schedulingInfoList ({}<={})\n",
@@ -1890,8 +1986,11 @@ static bool validate_ntn_tn_cell_config(const du_high_unit_cell_ntn_config& ntn,
   return validate_ntn_neighbor_cells(ntn);
 }
 
-static bool validate_cell_cg_config(const du_high_configured_grants& cg_cfg, unsigned nof_crbs, unsigned max_nof_harqs)
+static bool validate_cell_cg_config(const du_high_unit_base_cell_config& config, unsigned nof_crbs, bool is_tdd)
 {
+  const du_high_configured_grants& cg_cfg        = config.cg_cfg;
+  const unsigned                   max_nof_harqs = config.pusch_cfg.nof_harqs;
+
   if (cg_cfg.max_nof_cell_cg_rbs > nof_crbs) {
     fmt::print("Max number of RBs {} for configured grant exceeds the number of BWP RBs {}.\n",
                cg_cfg.max_nof_cell_cg_rbs,
@@ -1905,6 +2004,43 @@ static bool validate_cell_cg_config(const du_high_configured_grants& cg_cfg, uns
                cg_cfg.nof_harq_processes,
                max_nof_harqs);
     return false;
+  }
+
+  // The CG HARQ timeout is configured_grant_timer CG periods, so it only expires before the next CG occasion of the
+  // same HARQ process if there are at least that many CG HARQ processes.
+  if (cg_cfg.nof_harq_processes < CG_TIMER) {
+    fmt::print("The number of UE HARQ processes {} reserved for configured grant (CG) must be at least {}, the "
+               "configured grant timer, so that the CG HARQ timeout expires before the HARQ process is used again.\n",
+               cg_cfg.nof_harq_processes,
+               CG_TIMER);
+    return false;
+  }
+
+  // [Implementation-defined] The CG PUSCH waveform follows msg3-transformPrecoder, which is set from the PUSCH
+  // transform precoding, and the CG scheduler only supports CP-OFDM.
+  if (config.pusch_cfg.enable_transform_precoding) {
+    fmt::print("Configured grants are not supported with PUSCH transform precoding enabled.\n");
+    return false;
+  }
+
+  // The scheduler needs some full UL slots without a CG occasion to allocate the dynamic PUSCHs, which the RRC
+  // reconfiguration that sets up the CG requires.
+  if (is_tdd and config.tdd_ul_dl_cfg.has_value()) {
+    const du_high_unit_tdd_ul_dl_config& tdd = config.tdd_ul_dl_cfg.value();
+    const unsigned                       period_slots =
+        tdd.pattern1.dl_ul_period_slots + (tdd.pattern2.has_value() ? tdd.pattern2->dl_ul_period_slots : 0U);
+    const unsigned full_ul_slots =
+        tdd.pattern1.nof_ul_slots + (tdd.pattern2.has_value() ? tdd.pattern2->nof_ul_slots : 0U);
+    const unsigned cg_period = cg_cfg.periodicity_slots.value();
+    if (cg_period < period_slots or (cg_period == period_slots and full_ul_slots <= 1U)) {
+      fmt::print("Configured grant periodicity of {} slots is not compatible with the TDD period of {} slots and {} "
+                 "full UL slots. It must be longer than the TDD period, or equal to it with more than one full UL "
+                 "slot.\n",
+                 cg_period,
+                 period_slots,
+                 full_ul_slots);
+      return false;
+    }
   }
 
   return true;
@@ -1949,6 +2085,39 @@ static bool validate_additional_tacs(const du_high_unit_base_cell_config& config
     }
   }
 
+  return true;
+}
+
+/// Validates the additional PLMNs broadcast by a cell in SIB1 PLMN-IdentityList (maxPLMN, TS 38.331). The F1 Setup
+/// carries them in Served PLMNs and Extended Served PLMNs List, which hold up to 12 PLMNs together (TS 38.473 section
+/// 9.3.1.10).
+static bool validate_additional_plmns(const du_high_unit_base_cell_config& config)
+{
+  static constexpr unsigned max_nof_plmns = 12;
+  // plmn takes the first of the PLMNs.
+  if (config.additional_plmns.size() + 1 > max_nof_plmns) {
+    fmt::print("A cell can broadcast at most {} PLMNs, but {} are configured.\n",
+               max_nof_plmns,
+               config.additional_plmns.size() + 1);
+    return false;
+  }
+  return true;
+}
+
+static bool validate_redcap_config(const du_high_unit_base_cell_config& config, nr_band band)
+{
+  if (not config.redcap_cfg.enabled) {
+    return true;
+  }
+  if (band_helper::get_freq_range(band) != frequency_range::FR1 or
+      config.channel_bw_mhz > bs_channel_bandwidth::MHz20) {
+    fmt::print("RedCap requires FR1 cells with at most 20 MHz bandwidth.\n");
+    return false;
+  }
+  if (band_helper::is_ntn_band(band) or config.ntn_cfg.has_value() or config.cg_cfg.periodicity_slots.has_value()) {
+    fmt::print("RedCap does not support NTN or configured grants.\n");
+    return false;
+  }
   return true;
 }
 
@@ -2013,7 +2182,11 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
     return false;
   }
 
-  if (!validate_ref_beams(config.ref_beams, config.nof_antennas_dl, config.tx_ant_topology)) {
+  if (!validate_tx_antenna_topology(config.tx_ant_topology, config.nof_antennas_dl)) {
+    return false;
+  }
+
+  if (!validate_ref_beams(config.ref_beams, *config.tx_ant_topology)) {
     return false;
   }
 
@@ -2026,6 +2199,9 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
 
   const bool is_ntn_band = band_helper::is_ntn_band(band);
   if (!validate_additional_tacs(config, is_ntn_band)) {
+    return false;
+  }
+  if (!validate_additional_plmns(config)) {
     return false;
   }
   if (config.ntn_cfg) {
@@ -2106,11 +2282,29 @@ static bool validate_base_cell_unit_config(const du_high_unit_base_cell_config& 
   }
 
   if (config.cg_cfg.periodicity_slots.has_value() and
-      !validate_cell_cg_config(config.cg_cfg, nof_crbs, config.pusch_cfg.nof_harqs)) {
+      !validate_cell_cg_config(config, nof_crbs, band_helper::get_duplex_mode(band) == duplex_mode::TDD)) {
     return false;
   }
 
-  return true;
+  // A Type 2 CG is activated by a DCI format 0_1 scrambled with the CS-RNTI, which needs a UE-specific SearchSpace
+  // monitored with that format.
+  if (config.cg_cfg.periodicity_slots.has_value() and config.cg_cfg.type2 and
+      (config.pdcch_cfg.dedicated.ss2_type == search_space_configuration::type_t::common or
+       not config.pdcch_cfg.dedicated.dci_format_0_1_and_1_1)) {
+    fmt::print("Configured grants Type 2 require SearchSpace#2 to be UE-specific and monitored with DCI format 0_1.\n");
+    return false;
+  }
+
+  // [Implementation-defined] Configured Grants is not supported in NTN cells.
+  // NOTE: a TN cell may carry an NTN config listing only NTN neighbor cells, which does not make it an NTN cell.
+  const bool is_ntn_cell =
+      band_helper::is_ntn_band(band) or (config.ntn_cfg.has_value() and config.ntn_cfg->serving.has_value());
+  if (config.cg_cfg.periodicity_slots.has_value() and is_ntn_cell) {
+    fmt::print("Configured grants are not supported in NTN cells.\n");
+    return false;
+  }
+
+  return validate_redcap_config(config, band);
 }
 
 static bool validate_cell_unit_config(const du_high_unit_cell_config& config)
@@ -2121,13 +2315,20 @@ static bool validate_cell_unit_config(const du_high_unit_cell_config& config)
 /// Validates the given list of cell application configuration. Returns true on success, otherwise false.
 static bool validate_cells_unit_config(span<const du_high_unit_cell_config> config, const gnb_id_t& gnb_id)
 {
-  tac_t tac = config[0].cell.tac;
+  tac_t          tac                      = config[0].cell.tac;
+  const unsigned nof_prach_guardbands_rbs = config[0].cell.prach_cfg.nof_prach_guardbands_rbs;
   for (const auto& cell : config) {
     if (!validate_cell_unit_config(cell)) {
       return false;
     }
     if (cell.cell.tac != tac) {
       fmt::print("The TAC must be the same for all cells\n");
+      return false;
+    }
+
+    if (cell.cell.prach_cfg.nof_prach_guardbands_rbs != nof_prach_guardbands_rbs) {
+      fmt::print("The PRACH guardband (nof_prach_guardbands_rbs={}) must be the same for all cells\n",
+                 cell.cell.prach_cfg.nof_prach_guardbands_rbs);
       return false;
     }
 
@@ -2193,6 +2394,15 @@ static bool validate_cells_unit_config(span<const du_high_unit_cell_config> conf
 
 static bool validate_test_mode_unit_config(const du_high_unit_config& config)
 {
+  const unsigned last_test_rnti = static_cast<unsigned>(config.test_mode_cfg.test_ue.rnti) +
+                                  config.test_mode_cfg.test_ue.nof_ues * config.cells_cfg.size() - 1;
+  if (last_test_rnti > static_cast<unsigned>(rnti_t::MAX_CRNTI)) {
+    fmt::print("For test mode, the RNTI of the last test UE exceeds the maximum C-RNTI ({:#x} > {:#x})\n",
+               last_test_rnti,
+               static_cast<unsigned>(rnti_t::MAX_CRNTI));
+    return false;
+  }
+
   if ((config.test_mode_cfg.test_ue.ri > 1) and
       not config.cells_cfg.front().cell.pdcch_cfg.dedicated.dci_format_0_1_and_1_1) {
     fmt::print("For test mode, RI shall not be set if UE is configured to use DCI format 1_0\n");
@@ -2322,6 +2532,11 @@ static bool validate_rlc_am_appconfig(id_type id, const du_high_unit_rlc_am_conf
     return false;
   }
 
+  if (config.rx.max_nof_stored_segments == 0) {
+    fmt::print("RLC AM RX max_nof_stored_segments cannot be 0. {}\n", id);
+    return false;
+  }
+
   return true;
 }
 
@@ -2357,6 +2572,12 @@ static bool validate_rlc_um_appconfig(five_qi_t five_qi, const du_high_unit_rlc_
                " ms180, ms190, ms200\n");
     return false;
   }
+
+  if (config.rx.max_nof_stored_segments == 0) {
+    fmt::print("RLC UM RX max_nof_stored_segments cannot be 0. {}\n", five_qi);
+    return false;
+  }
+
   return true;
 }
 
@@ -2465,6 +2686,10 @@ static bool validate_rlc_config(const du_high_unit_rlc_config& config)
     fmt::print("Invalid RLC configuration: srb_tx_window_seg_pool_size must be greater than 0\n");
     return false;
   }
+  if (config.pdu_recycler_size == 0) {
+    fmt::print("Invalid RLC configuration: pdu_recycler_size must be greater than 0\n");
+    return false;
+  }
   return true;
 }
 
@@ -2481,6 +2706,120 @@ static bool validate_qos_config(span<const du_high_unit_qos_config> config)
                  qos.mac.triggered_ul_grant->delay,
                  SCHEDULER_MAX_TRIG_UL_DELAY);
       return false;
+    }
+  }
+  return true;
+}
+
+/// Collects the DL HARQ feedback the configuration asks for, over the 5QIs.
+static void collect_dl_harq_feedback(const du_high_unit_config& config, std::vector<dl_harq_feedback>& feedbacks)
+{
+  for (const auto& qos : config.qos_cfg) {
+    if (not qos.mac.dl_harq_feedback.has_value()) {
+      continue;
+    }
+    feedbacks.push_back(*qos.mac.dl_harq_feedback == "enabled" ? dl_harq_feedback::enabled
+                                                               : dl_harq_feedback::disabled);
+  }
+}
+
+/// Checks that every cell has a DL HARQ process carrying each feedback the configuration needs: the ones the 5QIs ask
+/// for, plus enabled feedback for the SRBs. A logical channel restricted to a feedback no process carries would never
+/// be multiplexed into a transport block.
+static bool validate_dl_harq_feedback_config(const du_high_unit_config& config)
+{
+  std::vector<dl_harq_feedback> feedbacks;
+  collect_dl_harq_feedback(config, feedbacks);
+
+  for (const auto& cell : config.cells_cfg) {
+    const auto& pdsch = cell.cell.pdsch_cfg;
+    // A UE is given the processes of the cell capped to what it supports.
+    const unsigned nof_harqs = std::min(pdsch.nof_harqs, ue_capability_summary::default_max_harq_process_num);
+
+    // [Implementation-defined] The scheduler always serves the SRBs on a process with feedback, so at least one has to
+    // keep it, even when no logical channel asks for a feedback.
+    if (pdsch.harq_feedback_disabled.any() and
+        not is_dl_harq_feedback_available(pdsch.harq_feedback_disabled, nof_harqs, dl_harq_feedback::enabled)) {
+      fmt::print("None of the first {} DL HARQ processes of cell pci={} carries HARQ feedback. A UE is given more "
+                 "only when it reports support for them, and the SRBs are served on a process with feedback, so "
+                 "harq_feedback_disabled must leave at least one of them out\n",
+                 nof_harqs,
+                 cell.cell.pci);
+      return false;
+    }
+
+    for (dl_harq_feedback feedback : feedbacks) {
+      if (not is_dl_harq_feedback_available(pdsch.harq_feedback_disabled, nof_harqs, feedback)) {
+        fmt::print("dl_harq_feedback={} cannot be met: none of the first {} DL HARQ processes of cell pci={} carries "
+                   "it. Fix harq_feedback_disabled so one of them does\n",
+                   feedback,
+                   nof_harqs,
+                   cell.cell.pci);
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/// Collects the UL HARQ modes the configuration asks for, over the 5QIs.
+static void collect_allowed_harq_modes(const du_high_unit_config& config, std::vector<ul_harq_mode>& modes)
+{
+  for (const auto& qos : config.qos_cfg) {
+    if (not qos.mac.allowed_harq_mode.has_value()) {
+      continue;
+    }
+    modes.push_back(*qos.mac.allowed_harq_mode == "mode_a" ? ul_harq_mode::mode_a : ul_harq_mode::mode_b);
+  }
+}
+
+/// Checks that every cell has a UL HARQ process in each mode the configuration needs: the ones the 5QIs ask for, plus
+/// mode A for the SRBs. A logical channel restricted to a mode no process carries would never be multiplexed into a
+/// grant.
+static bool validate_allowed_harq_mode_config(const du_high_unit_config& config)
+{
+  std::vector<ul_harq_mode> modes;
+  collect_allowed_harq_modes(config, modes);
+
+  for (const auto& cell : config.cells_cfg) {
+    const auto& pusch = cell.cell.pusch_cfg;
+    // A bit set in harq_mode_b identifies a process in mode B, the inverse of the uplinkHARQ-mode mask of TS 38.331.
+    const harq_ul_mode_mask mode_mask = ~pusch.harq_mode_b;
+    // A UE is given the processes of the cell capped to what it supports.
+    const unsigned nof_harqs = std::min(pusch.nof_harqs, ue_capability_summary::default_max_harq_process_num);
+
+    // [Implementation-defined] The scheduler always serves the SRBs on a mode A process, so at least one has to stay
+    // in mode A, even when no logical channel asks for a mode.
+    if (pusch.harq_mode_b.any() and not is_ul_harq_mode_available(mode_mask, nof_harqs, ul_harq_mode::mode_a)) {
+      fmt::print("None of the first {} UL HARQ processes of cell pci={} operates in UL HARQ mode A. A UE is given "
+                 "more only when it reports support for them, and the SRBs are served in mode A, so harq_mode_b must "
+                 "leave at least one of them out\n",
+                 nof_harqs,
+                 cell.cell.pci);
+      return false;
+    }
+
+    if (modes.empty()) {
+      continue;
+    }
+
+    // [Implementation-defined] A configured grant takes the HARQ process its periodicity lands on, so the scheduler
+    // cannot steer it to the mode a restricted logical channel allows.
+    if (cell.cell.cg_cfg.periodicity_slots.has_value()) {
+      fmt::print("allowed_harq_mode is not supported together with configured grants, configured for cell pci={}\n",
+                 cell.cell.pci);
+      return false;
+    }
+
+    for (ul_harq_mode mode : modes) {
+      if (not is_ul_harq_mode_available(mode_mask, nof_harqs, mode)) {
+        fmt::print("allowed_harq_mode={} cannot be met: none of the first {} UL HARQ processes of cell pci={} is "
+                   "configured in that mode. Fix harq_mode_b so one of them is\n",
+                   mode,
+                   nof_harqs,
+                   cell.cell.pci);
+        return false;
+      }
     }
   }
   return true;
@@ -2509,6 +2848,14 @@ bool ocudu::validate_du_high_config(const du_high_unit_config& config)
   }
 
   if (!validate_qos_config(config.qos_cfg)) {
+    return false;
+  }
+
+  if (!validate_dl_harq_feedback_config(config)) {
+    return false;
+  }
+
+  if (!validate_allowed_harq_mode_config(config)) {
     return false;
   }
 

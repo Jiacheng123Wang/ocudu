@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "test_helpers.h"
@@ -27,10 +28,7 @@ protected:
     // flush logger after each test
     ocudulog::flush();
 
-    stop_token.store(true, std::memory_order_relaxed);
-    if (rx_thread.joinable()) {
-      rx_thread.join();
-    }
+    stop_receive_thread();
   }
 
   void set_config(udp_network_gateway_config server_config, udp_network_gateway_config client_config)
@@ -55,6 +53,14 @@ protected:
         std::this_thread::sleep_for(std::chrono::microseconds(100));
       }
     });
+  }
+
+  void stop_receive_thread()
+  {
+    stop_token.store(true, std::memory_order_relaxed);
+    if (rx_thread.joinable()) {
+      rx_thread.join();
+    }
   }
 
   void run_client_receive() { client->receive(); }
@@ -123,6 +129,98 @@ TEST_F(udp_network_gateway_tester, when_binding_on_bogus_v6_address_then_bind_fa
   config.reuse_addr   = true;
   set_config(config, config);
   ASSERT_FALSE(server->create_and_bind());
+}
+
+TEST_F(udp_network_gateway_tester, when_binding_on_invalid_interface_then_bind_fails)
+{
+  udp_network_gateway_config valid_config;
+  valid_config.bind_address   = "127.0.0.1";
+  valid_config.bind_port      = 0;
+  valid_config.bind_interface = "lo";
+
+  udp_network_gateway_config invalid_config = valid_config;
+  invalid_config.bind_interface             = "invalid";
+
+  set_config(valid_config, invalid_config);
+
+  ASSERT_TRUE(server->create_and_bind());
+  std::optional<uint16_t> server_port = server->get_bind_port();
+  ASSERT_TRUE(server_port.has_value());
+  ASSERT_NE(server_port.value(), 0);
+
+  ASSERT_FALSE(client->create_and_bind());
+  EXPECT_EQ(client->get_socket_fd(), -1);
+  EXPECT_FALSE(client->get_bind_port().has_value());
+
+  std::string client_address = "sentinel";
+  EXPECT_FALSE(client->get_bind_address(client_address));
+  EXPECT_EQ(client_address, "no address");
+}
+
+TEST_F(udp_network_gateway_tester, when_binding_with_an_empty_address_then_bind_fails)
+{
+  udp_network_gateway_config valid_config;
+  valid_config.bind_address = "127.0.0.1";
+  valid_config.bind_port    = 0;
+
+  udp_network_gateway_config invalid_config = valid_config;
+  invalid_config.bind_address               = "";
+
+  set_config(valid_config, invalid_config);
+
+  ASSERT_TRUE(server->create_and_bind());
+  EXPECT_TRUE(server->get_bind_port().has_value());
+
+  ASSERT_FALSE(client->create_and_bind());
+  EXPECT_EQ(client->get_socket_fd(), -1);
+  EXPECT_FALSE(client->get_bind_port().has_value());
+}
+
+TEST_F(udp_network_gateway_tester, when_binding_to_a_port_already_in_use_then_bind_fails)
+{
+  udp_network_gateway_config server_config;
+  server_config.bind_address = "127.0.0.1";
+  server_config.bind_port    = 0;
+
+  server = create_udp_network_gateway({server_config, server_data_notifier, io_tx_executor, io_tx_executor});
+  ASSERT_NE(server, nullptr);
+  ASSERT_TRUE(server->create_and_bind());
+
+  std::optional<uint16_t> server_port = server->get_bind_port();
+  ASSERT_TRUE(server_port.has_value());
+  ASSERT_NE(server_port.value(), 0);
+
+  udp_network_gateway_config conflicting_config = server_config;
+  conflicting_config.bind_port                  = server_port.value();
+
+  client = create_udp_network_gateway({conflicting_config, client_data_notifier, io_tx_executor, io_tx_executor});
+  ASSERT_NE(client, nullptr);
+
+  ASSERT_FALSE(client->create_and_bind());
+  EXPECT_EQ(client->get_socket_fd(), -1);
+  EXPECT_FALSE(client->get_bind_port().has_value());
+  EXPECT_EQ(server->get_bind_port(), server_port);
+}
+
+TEST_F(udp_network_gateway_tester, when_socket_not_initialized_then_getters_report_unavailable)
+{
+  udp_network_gateway_config config;
+  config.bind_address = "127.0.0.1";
+  config.bind_port    = 0;
+
+  set_config(config, config);
+
+  EXPECT_FALSE(server->get_bind_port().has_value());
+
+  std::string address = "sentinel";
+  EXPECT_FALSE(server->get_bind_address(address));
+  EXPECT_EQ(address, "no address");
+
+  ASSERT_TRUE(server->create_and_bind());
+  EXPECT_TRUE(server->get_bind_port().has_value());
+
+  EXPECT_TRUE(server->get_bind_address(address));
+  EXPECT_EQ(address, "127.0.0.1");
 }
 
 TEST_F(udp_network_gateway_tester, when_binding_on_localhost_then_bind_succeeds)
@@ -204,6 +302,60 @@ TEST_F(udp_network_gateway_tester, when_config_valid_then_trx_succeeds)
   }
   // oversized PDU not expected to be received
   ASSERT_TRUE(server_data_notifier.empty());
+}
+
+TEST_F(udp_network_gateway_tester, when_pdus_are_transmitted_and_received_then_they_are_counted)
+{
+  udp_network_gateway_config server_config;
+  server_config.bind_address      = server_address_v4;
+  server_config.bind_port         = 0;
+  server_config.non_blocking_mode = true;
+
+  udp_network_gateway_config client_config;
+  client_config.bind_address      = client_address_v4;
+  client_config.bind_port         = 0;
+  client_config.non_blocking_mode = true;
+
+  set_config(server_config, client_config);
+
+  ASSERT_TRUE(server->create_and_bind());
+  ASSERT_TRUE(client->create_and_bind());
+  start_receive_thread();
+
+  std::optional<uint16_t> server_port = server->get_bind_port();
+  ASSERT_TRUE(server_port.has_value());
+  byte_buffer pdu_small(make_small_tx_byte_buffer());
+  send_to_server(pdu_small.copy(), server_address_v4, server_port.value());
+  byte_buffer pdu_large(make_large_tx_byte_buffer());
+  send_to_server(pdu_large.copy(), server_address_v4, server_port.value());
+  byte_buffer pdu_oversized(make_oversized_tx_byte_buffer());
+  send_to_server(pdu_oversized.copy(), server_address_v4, server_port.value());
+
+  ASSERT_TRUE(server_data_notifier.get_rx_pdu_blocking().has_value());
+  ASSERT_TRUE(server_data_notifier.get_rx_pdu_blocking().has_value());
+  // Stop receiving, so that the RX counters are no longer being updated.
+  stop_receive_thread();
+
+  const uint64_t expected_bytes = pdu_small.length() + pdu_large.length();
+
+  // The oversized PDU is dropped by the client before being written to the socket.
+  udp_network_gateway_metrics client_m = client->get_metrics();
+  EXPECT_EQ(client_m.nof_tx_pdus, 2);
+  EXPECT_EQ(client_m.nof_tx_bytes, expected_bytes);
+  EXPECT_EQ(client_m.nof_tx_dropped_pdus, 1);
+  EXPECT_EQ(client_m.nof_rx_pdus, 0);
+
+  udp_network_gateway_metrics server_m = server->get_metrics();
+  EXPECT_EQ(server_m.nof_tx_pdus, 0);
+  EXPECT_EQ(server_m.nof_rx_pdus, 2);
+  EXPECT_EQ(server_m.nof_rx_bytes, expected_bytes);
+  EXPECT_EQ(server_m.nof_rx_dropped_pdus, 0);
+
+  // The counters keep counting from where they were.
+  send_to_server(pdu_small.copy(), server_address_v4, server_port.value());
+  client_m = client->get_metrics();
+  EXPECT_EQ(client_m.nof_tx_pdus, 3);
+  EXPECT_EQ(client_m.nof_tx_bytes, expected_bytes + pdu_small.length());
 }
 
 TEST_F(udp_network_gateway_tester, when_v6_config_valid_then_trx_succeeds)

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -39,19 +40,21 @@ async_task<void> f1ap_stop_procedure::handle_transaction_info_loss()
   ev.ues_lost.reserve(ue_ctxt_list.size());
 
   // Add DU UEs to the list of UEs with transaction information lost.
-  ev.ues_lost.reserve(ue_ctxt_list.size());
+  std::vector<gnb_cu_ue_f1ap_id_t> cu_ue_ids;
+  cu_ue_ids.reserve(ue_ctxt_list.size());
   for (auto& ue : ue_ctxt_list) {
-    ev.ues_lost.push_back(ue.second.ue_ids.ue_index);
+    cu_ue_ids.push_back(ue.first);
+    // Add each UE once. A UE context that an RRC Resume replaced has the UE index of the current UE context.
+    if (not ue_ctxt_list.is_replaced(ue.first)) {
+      ev.ues_lost.push_back(ue.second.ue_ids.ue_index);
+    }
   }
 
   // After receiving an F1 Removal Request, no more F1AP Rx PDUs are expected. Cancel running UE F1AP transactions.
   // Note: size of ue_list may change during this operation (e.g. if a concurrent UE context release was being
-  // processed and got cancelled). Therefore, we leverage the list ev.ues_lost for the iteration.
-  for (cu_cp_ue_index_t ue_idx : ev.ues_lost) {
-    auto* u = ue_ctxt_list.find(ue_idx);
-    if (u != nullptr) {
-      u->ev_mng.cancel_all();
-    }
+  // processed and got cancelled). Therefore, we leverage the list cu_ue_ids for the iteration.
+  for (gnb_cu_ue_f1ap_id_t cu_ue_id : cu_ue_ids) {
+    ue_ctxt_list.cancel_ue_transactions(cu_ue_id);
   }
   ev.ues_lost.erase(std::remove_if(ev.ues_lost.begin(),
                                    ev.ues_lost.end(),

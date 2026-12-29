@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -47,6 +48,7 @@ private:
   cu_cp_ue* target_ue = nullptr; // Pointer to UE in the target DU
 
   rrc_ue_transfer_context source_rrc_context;
+  byte_buffer             source_cell_group_cfg; // cellGroupConfig of the UE at the source DU
 
   f1ap_ue_context_manager& source_du_f1ap_ue_ctxt_mng; // to trigger UE context modification at source DU
   f1ap_ue_context_manager& target_du_f1ap_ue_ctxt_mng; // to trigger UE context creation at target DU
@@ -62,7 +64,6 @@ private:
   rrc_reconfiguration_procedure_request    rrc_reconfig_args;
   e1ap_bearer_context_modification_request bearer_context_modification_request;
   f1ap_ue_context_release_command          ue_context_release_cmd; // If HO fails target UE context needs to be removed.
-  cu_cp_ue_context_release_command ue_context_release_command;     // After succesfull HO source UE needs to be removed.
 
   // (sub-)routine results
   cu_cp_intra_cu_handover_response      response_msg;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -18,7 +19,7 @@ static void configure_cli11_feeder_link(CLI::App& app, feeder_link_info_t& feede
   add_option(app,
              "--enable_doppler_compensation",
              feeder_link_info.enable_doppler_compensation,
-             "Enable/disable Feeder Link Doppler compensation.")
+             "Enable Feeder Link Doppler compensation")
       ->capture_default_str();
   add_option(app, "--dl_freq", feeder_link_info.dl_freq, "Downlink feeder link carrier frequency (gnb->sat) [Hz]")
       ->capture_default_str()
@@ -77,13 +78,13 @@ static void configure_cli11_ntn_neighbor_cell_args(CLI::App& app, du_high_unit_n
   add_option(app,
              "--has_feeder_link",
              ncell.has_feeder_link,
-             "Whether this neighbour has a feeder link (transparent payload); if so, its ta-Info is broadcast in "
-             "SIB19");
+             "The neighbour has a feeder link (transparent payload). If true, its ta-Info is broadcast in SIB19");
 
   add_option(app,
              "--use_state_vector",
              ncell.use_state_vector,
-             "Whether to broadcast EphemerisInfo as ECEF state vectors (if true) or ECI Orbital parameters (if false)");
+             "Broadcast EphemerisInfo as ECEF state vectors (true) or ECI orbital parameters (false). If not set, "
+             "derived from the configured ephemeris type");
 }
 
 static void configure_cli11_sat_switch_with_resync(CLI::App& app, du_high_unit_sat_switch_config& sat_switch_config)
@@ -106,7 +107,7 @@ static void configure_cli11_sat_switch_with_resync(CLI::App& app, du_high_unit_s
   add_option(app,
              "--ntn_ul_sync_validity_dur",
              sat_switch_config.ntn_ul_sync_validity_dur,
-             "UL sync validity duration after switch. If not set, the serving cell value is used")
+             "UL sync validity duration [s] after switch. If not set, the serving cell value is used")
       ->enum_values({5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 180, 240, 900});
 
   add_option_function<unsigned>(
@@ -143,8 +144,8 @@ static void configure_cli11_sat_switch_with_resync(CLI::App& app, du_high_unit_s
   add_option(app,
              "--use_state_vector",
              sat_switch_config.use_state_vector,
-             "Whether to broadcast EphemerisInfo as ECEF state vectors (if true) or ECI Orbital parameters (if "
-             "false) after switch");
+             "Broadcast EphemerisInfo as ECEF state vectors (true) or ECI orbital parameters (false) after switch. If "
+             "not set, derived from the configured ephemeris type");
 
   add_option(app,
              "--promote_to_serving",
@@ -166,7 +167,7 @@ static void configure_cli11_ntn_args(CLI::App&                             app,
   add_option(app,
              "--cell_specific_koffset",
              serv_cell_ntn_config.cell_specific_koffset,
-             "Cell-specific k-offset to be used for NTN [ms].")
+             "Cell-specific k-offset to be used for NTN [ms]")
       ->capture_default_str()
       ->range(1, 1023);
 
@@ -174,11 +175,11 @@ static void configure_cli11_ntn_args(CLI::App&                             app,
       app,
       "--k_mac",
       [&serv_cell_ntn_config](unsigned value) { serv_cell_ntn_config.k_mac = std::chrono::milliseconds(value); },
-      "Scheduling offset [ms] used when DL and UL frame timing are not aligned at the gNB. Range: [1..512].")
+      "Scheduling offset [ms] used when DL and UL frame timing are not aligned at the gNB")
       ->range(1U, 512U);
 
   add_option(
-      app, "--ntn_ul_sync_validity_dur", serv_cell_ntn_config.ntn_ul_sync_validity_dur, "An UL sync validity duration")
+      app, "--ntn_ul_sync_validity_dur", serv_cell_ntn_config.ntn_ul_sync_validity_dur, "UL sync validity duration [s]")
       ->capture_default_str()
       ->enum_values({5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 180, 240, 900});
 
@@ -190,24 +191,21 @@ static void configure_cli11_ntn_args(CLI::App&                             app,
       app,
       "--distance_threshold",
       serv_cell_ntn_config.distance_threshold,
-      "Distance from the serving cell reference location and is used in location-based measurement. Unit is meters.")
+      "Distance from the serving cell reference location used in location-based measurement [m]. Encoded in 50 m "
+      "steps, rounded down")
       ->capture_default_str()
       ->range(0, 3276250);
 
   // T-Service.
-  add_ntn_timestamp_option(
-      app,
-      "--t_service",
-      serv_cell_ntn_config.t_service,
-      "Indicates end of service for the current cell, in ms unit of Unix time or as UTC time string "
-      "(YYYY-MM-DDTHH:MM:SS[.mmm])")
+  add_ntn_timestamp_option(app,
+                           "--t_service",
+                           serv_cell_ntn_config.t_service,
+                           "End of service of the current cell, as Unix time in ms or as UTC time string "
+                           "(YYYY-MM-DDTHH:MM:SS[.mmm])")
       ->capture_default_str();
 
   // TA-report.
-  add_option(app,
-             "--ta_report",
-             serv_cell_ntn_config.ta_report,
-             " When this field is included in SIB19, it indicates reporting of timing advanced is enabled")
+  add_option(app, "--ta_report", serv_cell_ntn_config.ta_report, "Enable timing advance reporting, signalled in SIB19")
       ->capture_default_str();
 
   // TA reporting on T_TA variation (tar-Config).
@@ -220,15 +218,33 @@ static void configure_cli11_ntn_args(CLI::App&                             app,
   add_option(app,
              "--ta_report_sr_enabled",
              serv_cell_ntn_config.ta_report_sr_enabled,
-             "Whether a triggered Timing Advance Report may issue a Scheduling Request")
+             "Allow a triggered Timing Advance Report to issue a Scheduling Request")
+      ->capture_default_str();
+
+  // UE-specific Koffset derived from the reported timing advance.
+  add_option(
+      app,
+      "--ue_specific_koffset_enabled",
+      serv_cell_ntn_config.ue_specific_koffset_enabled,
+      "Enable a per-UE Koffset derived from the timing advance the UE reports. Requires ta_report_offset_threshold")
+      ->capture_default_str();
+  add_option_function<unsigned>(
+      app,
+      "--ue_specific_koffset_margin",
+      [&serv_cell_ntn_config](unsigned value) {
+        serv_cell_ntn_config.ue_specific_koffset_margin = std::chrono::milliseconds(value);
+      },
+      "Margin [ms] added to the reported T_TA when deriving a UE Koffset. Must be at least "
+      "ta_report_offset_threshold")
+      ->range(0U, 63U)
       ->capture_default_str();
 
   // Broadcast Ephemeris Info type in SIB19.
   add_option(app,
              "--use_state_vector",
              serv_cell_ntn_config.use_state_vector,
-             "Whether to broadcast EphemerisInfo as ECEF state vectors (if true) or ECI Orbital parameters (if false)")
-      ->capture_default_str();
+             "Broadcast EphemerisInfo as ECEF state vectors (true) or ECI orbital parameters (false). If not set, "
+             "derived from the configured ephemeris type");
 
   // Feeder link info.
   static feeder_link_info_t feeder_link_info;
@@ -255,9 +271,7 @@ static void configure_cli11_ntn_args(CLI::App&                             app,
   // NTN antenna polarization.
   static ntn_polarization_t ntn_polarization;
   CLI::App*                 ntn_polarization_subcmd = add_subcommand(
-      app,
-      "polarization",
-      "If present, it indicates polarization information for downlink/uplink transmission on service link.");
+      app, "polarization", "Polarization information for downlink/uplink transmission on the service link");
   configure_cli11_ntn_polarization(*ntn_polarization_subcmd, ntn_polarization);
   ntn_polarization_subcmd->parse_complete_callback([&]() {
     if (app.get_subcommand("polarization")->count() != 0) {

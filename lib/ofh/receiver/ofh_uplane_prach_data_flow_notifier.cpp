@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ofh_uplane_prach_data_flow_notifier.h"
@@ -9,7 +10,7 @@ using namespace ofh;
 
 void uplane_prach_data_flow_notifier::notify_prach(slot_point slot)
 {
-  expected<prach_context::prach_context_information> context =
+  expected<prach_slot_context::prach_context_information> context =
       prach_context_repo->try_popping_complete_prach_buffer(slot);
 
   if (!context) {

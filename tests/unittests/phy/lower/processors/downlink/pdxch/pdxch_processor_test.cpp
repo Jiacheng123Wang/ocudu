@@ -1,41 +1,32 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "../../../../support/resource_grid_test_doubles.h"
-#include "../../../amplitude_control/amplitude_controller_test_doubles.h"
 #include "../../../modulation/ofdm_modulator_test_doubles.h"
+#include "compare_sequences.h"
 #include "pdxch_processor_notifier_test_doubles.h"
+#include "task_executor_test_doubles.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_dynamic.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/antenna_ports.h"
-#include "ocudu/phy/lower/processors/downlink/downlink_processor_baseband.h"
 #include "ocudu/phy/lower/processors/downlink/downlink_processor_factories.h"
 #include "ocudu/phy/lower/processors/downlink/pdxch/pdxch_processor_baseband.h"
 #include "ocudu/phy/lower/processors/downlink/pdxch/pdxch_processor_request_handler.h"
 #include "ocudu/support/executors/manual_task_worker.h"
+#include "ocudu/support/math/math_utils.h"
+#include "ocudu/support/synchronization/sync_event.h"
 #include "fmt/ostream.h"
+#include <atomic>
 #include <gtest/gtest.h>
 #include <random>
+#include <thread>
 
 using namespace ocudu;
 
 namespace ocudu {
-
-bool operator==(const lower_phy_baseband_metrics& left, const lower_phy_baseband_metrics& right)
-{
-  if (left.avg_power != right.avg_power) {
-    return false;
-  }
-  if (left.peak_power != right.peak_power) {
-    return false;
-  }
-  if (left.clipping != right.clipping) {
-    return false;
-  }
-  return true;
-}
 
 std::ostream& operator<<(std::ostream& os, antenna_topology ant_topology)
 {
@@ -121,6 +112,9 @@ using LowerPhyDownlinkProcessorParams = std::tuple<antenna_topology, sampling_ra
 
 namespace {
 
+/// Baseband gain back-off in decibels.
+constexpr float gain_backoff_dB = 12.0F;
+
 class LowerPhyDownlinkProcessorFixture : public ::testing::TestWithParam<LowerPhyDownlinkProcessorParams>
 {
 protected:
@@ -132,10 +126,7 @@ protected:
       ofdm_mod_factory_spy = std::make_shared<ofdm_modulator_factory_spy>();
       ASSERT_NE(ofdm_mod_factory_spy, nullptr);
 
-      amplitude_control_factory = std::make_shared<amplitude_controller_factory_spy>();
-      ASSERT_NE(amplitude_control_factory, nullptr);
-
-      pdxch_proc_factory = create_pdxch_processor_factory_sw(ofdm_mod_factory_spy, amplitude_control_factory);
+      pdxch_proc_factory = create_pdxch_processor_factory_sw(ofdm_mod_factory_spy, gain_backoff_dB);
       ASSERT_NE(pdxch_proc_factory, nullptr);
     }
   }
@@ -166,12 +157,12 @@ protected:
     center_freq_Hz = dist_center_freq_Hz(rgen);
 
     // Prepare configurations.
-    pdxch_processor_configuration config = {.cp              = cp,
-                                            .scs             = scs,
-                                            .srate           = srate,
-                                            .bandwidth_rb    = bandwidth_rb,
-                                            .center_freq_Hz  = center_freq_Hz,
-                                            .tx_ant_topology = tx_ant_topology};
+    config = {.cp              = cp,
+              .scs             = scs,
+              .srate           = srate,
+              .bandwidth_rb    = bandwidth_rb,
+              .center_freq_Hz  = center_freq_Hz,
+              .tx_ant_topology = tx_ant_topology};
 
     // Create processor.
     pdxch_proc = pdxch_proc_factory->create(config, modulation_executor);
@@ -201,16 +192,15 @@ protected:
     return shared_rg_spy.get_grid();
   }
 
-  static constexpr unsigned                                nof_frames_test    = 3;
-  static constexpr unsigned                                initial_slot_index = 0;
-  static std::mt19937                                      rgen;
-  static std::uniform_int_distribution<unsigned>           dist_sector_id;
-  static std::uniform_int_distribution<unsigned>           dist_bandwidth_prb;
-  static std::uniform_real_distribution<double>            dist_center_freq_Hz;
-  static std::uniform_real_distribution<float>             dist_sample;
-  static std::shared_ptr<ofdm_modulator_factory_spy>       ofdm_mod_factory_spy;
-  static std::shared_ptr<amplitude_controller_factory_spy> amplitude_control_factory;
-  static std::shared_ptr<pdxch_processor_factory>          pdxch_proc_factory;
+  static constexpr unsigned                          nof_frames_test    = 3;
+  static constexpr unsigned                          initial_slot_index = 0;
+  static std::mt19937                                rgen;
+  static std::uniform_int_distribution<unsigned>     dist_sector_id;
+  static std::uniform_int_distribution<unsigned>     dist_bandwidth_prb;
+  static std::uniform_real_distribution<double>      dist_center_freq_Hz;
+  static std::uniform_real_distribution<float>       dist_sample;
+  static std::shared_ptr<ofdm_modulator_factory_spy> ofdm_mod_factory_spy;
+  static std::shared_ptr<pdxch_processor_factory>    pdxch_proc_factory;
 
   resource_grid_reader_spy rg_reader_spy;
   resource_grid_writer_spy rg_writer_spy;
@@ -227,29 +217,33 @@ protected:
   unsigned           nof_slots_per_subframe;
   unsigned           nof_slots_per_frame;
 
+  pdxch_processor_configuration    config;
   std::unique_ptr<pdxch_processor> pdxch_proc   = nullptr;
   ofdm_symbol_modulator_spy*       ofdm_mod_spy = nullptr;
   manual_task_worker               modulation_executor;
 };
 
-std::mt19937                                      LowerPhyDownlinkProcessorFixture::rgen(0);
-std::uniform_int_distribution<unsigned>           LowerPhyDownlinkProcessorFixture::dist_sector_id(0, 16);
-std::uniform_int_distribution<unsigned>           LowerPhyDownlinkProcessorFixture::dist_bandwidth_prb(1, MAX_NOF_PRBS);
-std::uniform_real_distribution<double>            LowerPhyDownlinkProcessorFixture::dist_center_freq_Hz(1e8, 6e9);
-std::uniform_real_distribution<float>             LowerPhyDownlinkProcessorFixture::dist_sample(-1, 1);
-std::shared_ptr<ofdm_modulator_factory_spy>       LowerPhyDownlinkProcessorFixture::ofdm_mod_factory_spy      = nullptr;
-std::shared_ptr<amplitude_controller_factory_spy> LowerPhyDownlinkProcessorFixture::amplitude_control_factory = nullptr;
-std::shared_ptr<pdxch_processor_factory>          LowerPhyDownlinkProcessorFixture::pdxch_proc_factory        = nullptr;
+std::mt19937                                LowerPhyDownlinkProcessorFixture::rgen(0);
+std::uniform_int_distribution<unsigned>     LowerPhyDownlinkProcessorFixture::dist_sector_id(0, 16);
+std::uniform_int_distribution<unsigned>     LowerPhyDownlinkProcessorFixture::dist_bandwidth_prb(1, MAX_NOF_PRBS);
+std::uniform_real_distribution<double>      LowerPhyDownlinkProcessorFixture::dist_center_freq_Hz(1e8, 6e9);
+std::uniform_real_distribution<float>       LowerPhyDownlinkProcessorFixture::dist_sample(-1, 1);
+std::shared_ptr<ofdm_modulator_factory_spy> LowerPhyDownlinkProcessorFixture::ofdm_mod_factory_spy = nullptr;
+std::shared_ptr<pdxch_processor_factory>    LowerPhyDownlinkProcessorFixture::pdxch_proc_factory   = nullptr;
 
 } // namespace
 
 TEST_P(LowerPhyDownlinkProcessorFixture, ModulatorConfiguration)
 {
+  // The modulator scale normalizes the signal power according to the number of subcarriers and applies the back-off.
+  float expected_scale = convert_dB_to_amplitude(
+      -convert_power_to_dB(static_cast<float>(bandwidth_rb * NOF_SUBCARRIERS_PER_RB)) - gain_backoff_dB);
+
   ofdm_modulator_configuration expected_mod_config = {.numerology     = to_numerology_value(scs),
                                                       .bw_rb          = bandwidth_rb,
                                                       .dft_size       = srate.get_dft_size(scs),
                                                       .cp             = cp,
-                                                      .scale          = 1.0F,
+                                                      .scale          = expected_scale,
                                                       .center_freq_Hz = center_freq_Hz};
 
   ASSERT_EQ(ofdm_mod_spy->get_configuration(), expected_mod_config);
@@ -274,11 +268,10 @@ TEST_P(LowerPhyDownlinkProcessorFixture, FlowNoRequest)
     pdxch_processor_baseband::slot_context context = {.slot = slot, .sector = dist_sector_id(rgen)};
 
     // Process baseband.
-    auto slot_result = pdxch_proc->get_baseband().process_slot(context);
+    baseband_gateway_buffer_ptr buffer = pdxch_proc->get_baseband().process_slot(context);
 
-    // Verify result.
-    ASSERT_EQ(slot_result.metrics, lower_phy_baseband_metrics{});
-    ASSERT_EQ(slot_result.buffer, nullptr);
+    // Verify buffer pointer.
+    ASSERT_EQ(buffer, nullptr);
 
     // Assert OFDM modulator is not called.
     ASSERT_TRUE(ofdm_mod_spy->get_modulate_entries().empty());
@@ -350,6 +343,19 @@ TEST_P(LowerPhyDownlinkProcessorFixture, FlowFloodRequest)
     // Process baseband.
     auto result = pdxch_proc->get_baseband().process_slot(proc_context);
 
+    // Assert the baseband buffer contains the OFDM modulator output without further processing.
+    ASSERT_TRUE(result);
+    for (unsigned i_port = 0; i_port != nof_tx_ports; ++i_port) {
+      span<const ci16_t> channel = result->get_reader().get_channel_buffer(i_port);
+      for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+        span<const ci16_t> expected = ofdm_mod_entries[i_symbol * nof_tx_ports + i_port].output;
+        ASSERT_GE(channel.size(), expected.size());
+        error_type<std::string> compare_result = compare_sequences(channel.first(expected.size()), expected);
+        ASSERT_TRUE(compare_result.has_value()) << compare_result.error();
+        channel = channel.last(channel.size() - expected.size());
+      }
+    }
+
     // Assert notification.
     ASSERT_EQ(pdxch_proc_notifier_spy.get_request_late().size(), 0);
   }
@@ -409,13 +415,13 @@ TEST_P(LowerPhyDownlinkProcessorFixture, LateRequest)
     pdxch_processor_baseband::slot_context proc_context = {.slot = slot, .sector = sector_id};
 
     // Process baseband.
-    pdxch_processor_baseband::slot_result slot_result = pdxch_proc->get_baseband().process_slot(proc_context);
+    baseband_gateway_buffer_ptr buffer = pdxch_proc->get_baseband().process_slot(proc_context);
 
     // Assert results. Only two of the three request must have been processed.
     if ((slot == initial_rg_context.slot) || (slot == next_rg_context.slot)) {
-      ASSERT_NE(slot_result.buffer, nullptr);
+      ASSERT_NE(buffer, nullptr);
     } else {
-      ASSERT_EQ(slot_result.buffer, nullptr);
+      ASSERT_EQ(buffer, nullptr);
     }
   }
 
@@ -503,18 +509,99 @@ TEST_P(LowerPhyDownlinkProcessorFixture, OverflowWithRequest)
     pdxch_processor_baseband::slot_context proc_context = {.slot = slot, .sector = sector_id};
 
     // Process baseband.
-    pdxch_processor_baseband::slot_result slot_result = pdxch_proc->get_baseband().process_slot(proc_context);
+    baseband_gateway_buffer_ptr tx_buffer = pdxch_proc->get_baseband().process_slot(proc_context);
 
     // Process baseband.
     if (static_cast<unsigned>(slot - slot_begin) < max_nof_concurrent_requests) {
-      ASSERT_NE(slot_result.buffer, nullptr);
+      ASSERT_NE(tx_buffer, nullptr);
     } else {
-      ASSERT_EQ(slot_result.buffer, nullptr);
+      ASSERT_EQ(tx_buffer, nullptr);
     }
 
     // Assert notifications.
     ASSERT_EQ(pdxch_proc_notifier_spy.get_request_late().size(), 0);
   }
+}
+
+TEST_P(LowerPhyDownlinkProcessorFixture, StopDiscardsRequests)
+{
+  unsigned   sector_id = dist_sector_id(rgen);
+  slot_point slot(to_numerology_value(scs), initial_slot_index);
+
+  // Create notifiers and connect.
+  pdxch_processor_notifier_spy pdxch_proc_notifier_spy;
+  pdxch_proc->connect(pdxch_proc_notifier_spy);
+
+  // Stop the processor without pending requests.
+  pdxch_proc->stop();
+
+  // Request the modulation of a slot after the stop.
+  ofdm_mod_spy->clear_modulate_entries();
+  pdxch_proc->get_request_handler().handle_request(get_shared_grid(), {.slot = slot, .sector = sector_id});
+
+  // The request is discarded without enqueuing any modulation task.
+  ASSERT_FALSE(modulation_executor.try_run_next());
+  ASSERT_TRUE(ofdm_mod_spy->get_modulate_entries().empty());
+
+  // There is no result for the slot.
+  ASSERT_EQ(pdxch_proc->get_baseband().process_slot({.slot = slot, .sector = sector_id}), nullptr);
+  ASSERT_EQ(pdxch_proc_notifier_spy.get_nof_notifications(), 0);
+}
+
+TEST_P(LowerPhyDownlinkProcessorFixture, StopWaitsPendingTasks)
+{
+  unsigned   nof_tx_ports = get_total_nof_ports(tx_ant_topology);
+  unsigned   sector_id    = dist_sector_id(rgen);
+  slot_point slot(to_numerology_value(scs), initial_slot_index);
+
+  // Create a processor whose modulation tasks run when the test selects.
+  manual_task_executor_unordered   modulation_executor_spy;
+  std::unique_ptr<pdxch_processor> processor = pdxch_proc_factory->create(config, modulation_executor_spy);
+  ASSERT_NE(processor, nullptr);
+  pdxch_processor_notifier_spy notifier_spy;
+  processor->connect(notifier_spy);
+
+  // Request the modulation of a slot without running any modulation task.
+  processor->get_request_handler().handle_request(get_shared_grid(), {.slot = slot, .sector = sector_id});
+  ASSERT_EQ(modulation_executor_spy.get_nof_pending_tasks(), nof_symbols_per_slot * nof_tx_ports);
+
+  // Synchronization event.
+  sync_event sync_ev;
+
+  // Stop the processor from a different thread.
+  std::atomic<bool> stopped = false;
+  std::thread       stop_thread([&processor, &stopped, tk = sync_ev.get_token()]() mutable {
+    // Signal that the stop thread already started.
+    tk.reset();
+    processor->stop();
+    stopped = true;
+  });
+
+  // Wait for the stopping thread to start.
+  //
+  // Note: the stop thread signals right before calling stop(). If the stop thread is preempted between the two, the
+  // tasks can complete before the processor requests the stop, and a stop() that does not wait for pending tasks
+  // passes. Closing this window requires a hook inside the processor implementation.
+  sync_ev.wait();
+
+  // The stop blocks while there are pending modulation tasks.
+  EXPECT_FALSE(stopped);
+
+  // Run all the pending modulation tasks. The stop completes afterwards.
+  while (modulation_executor_spy.run_oldest()) {
+  }
+
+  // Wait for the processor to be stopped.
+  stop_thread.join();
+  ASSERT_TRUE(stopped);
+
+  // The modulation result is released by the stop.
+  ASSERT_EQ(processor->get_baseband().process_slot({.slot = slot, .sector = sector_id}), nullptr);
+  ASSERT_EQ(notifier_spy.get_nof_notifications(), 0);
+
+  // Further requests are discarded.
+  processor->get_request_handler().handle_request(get_shared_grid(), {.slot = slot + 1, .sector = sector_id});
+  ASSERT_EQ(modulation_executor_spy.get_nof_pending_tasks(), 0);
 }
 
 // Creates test suite that combines all possible parameters.

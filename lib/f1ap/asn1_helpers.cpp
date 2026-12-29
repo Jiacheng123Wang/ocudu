@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -32,7 +33,8 @@ f1ap_cause_t ocudu::asn1_to_cause(asn1::f1ap::cause_c asn1_cause)
       cause = static_cast<cause_misc_t>(asn1_cause.misc().value);
       break;
     default:
-      report_fatal_error("Cannot convert F1AP ASN.1 cause {} to common type", fmt::underlying(asn1_cause.type().value));
+      // The ASN.1 defines no Cause extension. Use the unspecified cause for an unknown extension.
+      cause = cause_misc_t::unspecified;
   }
 
   return cause;
@@ -132,24 +134,32 @@ static void fill_drb_setup_mod_common(ASN1Type& asn1obj, const f1ap_drb_setupmod
   }
 }
 
-static std::vector<up_transport_layer_info>
+static expected<std::vector<up_transport_layer_info>>
 make_ul_up_tnl_info_list(const asn1::f1ap::ul_up_tnl_info_to_be_setup_list_l& asn1_list)
 {
   std::vector<up_transport_layer_info> uluptnl_info_list;
   uluptnl_info_list.reserve(asn1_list.size());
   for (const auto& tnl_info : asn1_list) {
-    uluptnl_info_list.push_back(asn1_to_up_transport_layer_info(tnl_info.ul_up_tnl_info));
+    expected<up_transport_layer_info> uluptnl_info = asn1_to_up_transport_layer_info(tnl_info.ul_up_tnl_info);
+    if (not uluptnl_info.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    uluptnl_info_list.push_back(uluptnl_info.value());
   }
   return uluptnl_info_list;
 }
 
-static std::vector<up_transport_layer_info>
+static expected<std::vector<up_transport_layer_info>>
 make_dl_up_tnl_info_list(const asn1::f1ap::dl_up_tnl_info_to_be_setup_list_l& asn1_list)
 {
   std::vector<up_transport_layer_info> uptnl_info_list;
   uptnl_info_list.reserve(asn1_list.size());
   for (const auto& tnl_info : asn1_list) {
-    uptnl_info_list.push_back(asn1_to_up_transport_layer_info(tnl_info.dl_up_tnl_info));
+    expected<up_transport_layer_info> uptnl_info = asn1_to_up_transport_layer_info(tnl_info.dl_up_tnl_info);
+    if (not uptnl_info.has_value()) {
+      return make_unexpected(default_error_t{});
+    }
+    uptnl_info_list.push_back(uptnl_info.value());
   }
   return uptnl_info_list;
 }
@@ -213,7 +223,7 @@ static f1ap_drb_info drb_info_from_f1ap_asn1(const asn1::f1ap::qos_info_c& asn1_
   out.drb_qos.qos_desc                             = non_dyn_5qi_descriptor{};
   non_dyn_5qi_descriptor& nondyn_5qi               = out.drb_qos.qos_desc.get_nondyn_5qi();
   nondyn_5qi.five_qi                               = uint_to_five_qi(asn1_non_dyn_5qi.five_qi);
-  out.drb_qos.alloc_retention_prio.prio_level_arp  = asn1_drb_info.drb_qos.ngra_nalloc_retention_prio.prio_level;
+  out.drb_qos.alloc_retention_prio.prio_level_arp  = asn1_drb_info.drb_qos.ngran_alloc_retention_prio.prio_level;
   out.s_nssai.sst                                  = slice_service_type{(uint8_t)asn1_drb_info.snssai.sst.to_number()};
   if (asn1_drb_info.snssai.sd_present) {
     out.s_nssai.sd = slice_differentiator::create(asn1_drb_info.snssai.sd.to_number()).value();
@@ -329,12 +339,12 @@ qos_flow_level_qos_params_to_f1ap_asn1(const qos_flow_level_qos_parameters& qos_
   asn1_qos_params.qos_characteristics = qos_characteristics_to_f1ap_asn1(qos_params.qos_desc);
 
   // Fill alloc and retention prio.
-  asn1_qos_params.ngra_nalloc_retention_prio.prio_level = qos_params.alloc_retention_prio.prio_level_arp.value();
-  asn1_qos_params.ngra_nalloc_retention_prio.pre_emption_cap.value =
+  asn1_qos_params.ngran_alloc_retention_prio.prio_level = qos_params.alloc_retention_prio.prio_level_arp.value();
+  asn1_qos_params.ngran_alloc_retention_prio.pre_emption_cap.value =
       qos_params.alloc_retention_prio.may_trigger_preemption
           ? asn1::f1ap::pre_emption_cap_opts::may_trigger_pre_emption
           : asn1::f1ap::pre_emption_cap_opts::shall_not_trigger_pre_emption;
-  asn1_qos_params.ngra_nalloc_retention_prio.pre_emption_vulnerability.value =
+  asn1_qos_params.ngran_alloc_retention_prio.pre_emption_vulnerability.value =
       qos_params.alloc_retention_prio.is_preemptable ? asn1::f1ap::pre_emption_vulnerability_opts::pre_emptable
                                                      : asn1::f1ap::pre_emption_vulnerability_opts::not_pre_emptable;
 
@@ -469,28 +479,38 @@ f1ap_srb_failed_to_setup ocudu::make_srb_failed_to_setupmod(const srbs_failed_to
 
 // Helper method common to DRBs-toBeSetup-Item and DRBs-toBeSetupMod-Item.
 template <typename T, typename ASN1Type>
-static void fill_drb_setup_common_fields(T& drb_obj, const ASN1Type& asn1_type)
+static bool fill_drb_setup_common_fields(T& drb_obj, const ASN1Type& asn1_type)
 {
+  expected<std::vector<up_transport_layer_info>> uluptnl_info_list =
+      make_ul_up_tnl_info_list(asn1_type.ul_up_tnl_info_to_be_setup_list);
+  if (not uluptnl_info_list.has_value()) {
+    return false;
+  }
   drb_obj.drb_id            = uint_to_drb_id(asn1_type.drb_id);
   drb_obj.mode              = get_rlc_mode(asn1_type.rlc_mode);
-  drb_obj.uluptnl_info_list = make_ul_up_tnl_info_list(asn1_type.ul_up_tnl_info_to_be_setup_list);
+  drb_obj.uluptnl_info_list = std::move(uluptnl_info_list.value());
   drb_obj.qos_info          = drb_info_from_f1ap_asn1(asn1_type.qos_info);
+  return true;
 }
 
-f1ap_drb_to_setup ocudu::make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_item_s& drb_item)
+expected<f1ap_drb_to_setup> ocudu::make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_item_s& drb_item)
 {
   f1ap_drb_to_setup drb_obj;
-  fill_drb_setup_common_fields(drb_obj, drb_item);
+  if (not fill_drb_setup_common_fields(drb_obj, drb_item)) {
+    return make_unexpected(default_error_t{});
+  }
   if (drb_item.ie_exts_present) {
     drb_obj.pdcp_sn_len = pdcp_sn_size_from_f1ap_asn1(drb_item.ie_exts.dl_pdcp_sn_len);
   }
   return drb_obj;
 }
 
-f1ap_drb_to_setup ocudu::make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_mod_item_s& drb_item)
+expected<f1ap_drb_to_setup> ocudu::make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_mod_item_s& drb_item)
 {
   f1ap_drb_to_setup drb_obj;
-  fill_drb_setup_common_fields(drb_obj, drb_item);
+  if (not fill_drb_setup_common_fields(drb_obj, drb_item)) {
+    return make_unexpected(default_error_t{});
+  }
   if (drb_item.ie_exts_present) {
     if (drb_item.ie_exts.dl_pdcp_sn_len_present) {
       drb_obj.pdcp_sn_len = pdcp_sn_size_from_f1ap_asn1(drb_item.ie_exts.dl_pdcp_sn_len);
@@ -499,11 +519,16 @@ f1ap_drb_to_setup ocudu::make_drb_to_setup(const asn1::f1ap::drbs_to_be_setup_mo
   return drb_obj;
 }
 
-f1ap_drb_to_modify ocudu::make_drb_to_modify(const asn1::f1ap::drbs_to_be_modified_item_s& drb_item)
+expected<f1ap_drb_to_modify> ocudu::make_drb_to_modify(const asn1::f1ap::drbs_to_be_modified_item_s& drb_item)
 {
+  expected<std::vector<up_transport_layer_info>> uluptnl_info_list =
+      make_ul_up_tnl_info_list(drb_item.ul_up_tnl_info_to_be_setup_list);
+  if (not uluptnl_info_list.has_value()) {
+    return make_unexpected(default_error_t{});
+  }
   f1ap_drb_to_modify drb_obj;
   drb_obj.drb_id            = uint_to_drb_id(drb_item.drb_id);
-  drb_obj.uluptnl_info_list = make_ul_up_tnl_info_list(drb_item.ul_up_tnl_info_to_be_setup_list);
+  drb_obj.uluptnl_info_list = std::move(uluptnl_info_list.value());
   return drb_obj;
 }
 
@@ -605,35 +630,36 @@ asn1::f1ap::drbs_modified_list_l ocudu::make_drbs_modified_list(span<const f1ap_
   return list;
 }
 
-template <typename T, typename ASN1Type>
-void fill_common_drb_setup(T& out, const ASN1Type& asn1type)
+template <typename ASN1Type>
+static expected<f1ap_drb_setupmod> make_common_drb_setup(const ASN1Type& asn1type)
 {
+  expected<std::vector<up_transport_layer_info>> dluptnl_info_list =
+      make_dl_up_tnl_info_list(asn1type.dl_up_tnl_info_to_be_setup_list);
+  if (not dluptnl_info_list.has_value()) {
+    return make_unexpected(default_error_t{});
+  }
+  f1ap_drb_setupmod out;
   out.drb_id = uint_to_drb_id(asn1type.drb_id);
   if (asn1type.lcid_present) {
     out.lcid = uint_to_lcid(asn1type.lcid);
   }
-  out.dluptnl_info_list = make_dl_up_tnl_info_list(asn1type.dl_up_tnl_info_to_be_setup_list);
+  out.dluptnl_info_list = std::move(dluptnl_info_list.value());
+  return out;
 }
 
-f1ap_drb_setupmod ocudu::make_drb_setupmod(const asn1::f1ap::drbs_setup_item_s& drb)
+expected<f1ap_drb_setupmod> ocudu::make_drb_setupmod(const asn1::f1ap::drbs_setup_item_s& drb)
 {
-  f1ap_drb_setupmod drb_obj;
-  fill_common_drb_setup(drb_obj, drb);
-  return drb_obj;
+  return make_common_drb_setup(drb);
 }
 
-f1ap_drb_setupmod ocudu::make_drb_setupmod(const asn1::f1ap::drbs_setup_mod_item_s& drb)
+expected<f1ap_drb_setupmod> ocudu::make_drb_setupmod(const asn1::f1ap::drbs_setup_mod_item_s& drb)
 {
-  f1ap_drb_setupmod drb_obj;
-  fill_common_drb_setup(drb_obj, drb);
-  return drb_obj;
+  return make_common_drb_setup(drb);
 }
 
-f1ap_drb_setupmod ocudu::make_drb_setupmod(const asn1::f1ap::drbs_modified_item_s& drb)
+expected<f1ap_drb_setupmod> ocudu::make_drb_setupmod(const asn1::f1ap::drbs_modified_item_s& drb)
 {
-  f1ap_drb_setupmod drb_obj;
-  fill_common_drb_setup(drb_obj, drb);
-  return drb_obj;
+  return make_common_drb_setup(drb);
 }
 
 template <typename ASN1Type>
@@ -866,6 +892,60 @@ static asn1::f1ap::prs_cfg_s prs_cfg_to_asn1(const prs_cfg_t& prs_cfg)
   return asn1_prs_cfg;
 }
 
+/// Convert the LCS to GCS Translation to ASN.1, as per TS 38.473 section 9.3.1.241.
+static lcs_to_gcs_translation_s lcs_to_gcs_translation_to_asn1(const lcs_to_gcs_translation_t& translation)
+{
+  lcs_to_gcs_translation_s asn1out;
+  asn1out.alpha = translation.alpha;
+  asn1out.beta  = translation.beta;
+  asn1out.gamma = translation.gamma;
+  return asn1out;
+}
+
+asn1::f1ap::ul_ao_a_s ocudu::ul_aoa_to_asn1(const odu::pos_meas_result_ul_aoa& aoa)
+{
+  ul_ao_a_s asn1out;
+  asn1out.azimuth_ao_a = aoa.azimuth_aoa;
+  if (aoa.zenith_aoa.has_value()) {
+    asn1out.zenith_ao_a_present = true;
+    asn1out.zenith_ao_a         = aoa.zenith_aoa.value();
+  }
+  if (aoa.lcs_to_gcs_translation.has_value()) {
+    asn1out.lcs_to_gcs_translation_present = true;
+    asn1out.lcs_to_gcs_translation         = lcs_to_gcs_translation_to_asn1(aoa.lcs_to_gcs_translation.value());
+  }
+  return asn1out;
+}
+
+asn1::f1ap::zo_a_info_s ocudu::zoa_to_asn1(const odu::pos_meas_result_zoa& zoa)
+{
+  zo_a_info_s asn1out;
+  asn1out.zenith_ao_a = zoa.zenith_aoa;
+  if (zoa.lcs_to_gcs_translation.has_value()) {
+    asn1out.lcs_to_gcs_translation_present = true;
+    asn1out.lcs_to_gcs_translation         = lcs_to_gcs_translation_to_asn1(zoa.lcs_to_gcs_translation.value());
+  }
+  return asn1out;
+}
+
+asn1::f1ap::geographical_coordinates_s ocudu::geographical_coordinates_to_asn1(const geographical_coordinates_t& geo)
+{
+  geographical_coordinates_s asn1out;
+
+  const auto& direct = std::get<trp_position_direct_t>(geo.trp_position_definition_type);
+
+  trp_position_direct_s& asn1_direct = asn1out.trp_position_definition_type.set_direct();
+  if (std::holds_alternative<ng_ran_access_point_position_t>(direct.accuracy)) {
+    asn1_direct.accuracy.set_trp_position() =
+        access_point_position_to_asn1(std::get<ng_ran_access_point_position_t>(direct.accuracy));
+  } else {
+    asn1_direct.accuracy.set_trph_aposition() =
+        ha_access_point_position_to_asn1(std::get<ng_ran_high_accuracy_access_point_position_t>(direct.accuracy));
+  }
+
+  return asn1out;
+}
+
 asn1::f1ap::trp_info_s ocudu::trp_info_to_asn1(const odu::du_trp_info& trp)
 {
   trp_info_s asn1out;
@@ -893,17 +973,8 @@ asn1::f1ap::trp_info_s ocudu::trp_info_to_asn1(const odu::du_trp_info& trp)
     asn1out.trp_info_type_resp_list.push_back(item);
   }
   if (trp.geo_coords.has_value()) {
-    const auto& direct = std::get<trp_position_direct_t>(trp.geo_coords.value().trp_position_definition_type);
-
     trp_info_type_resp_item_c item;
-    trp_position_direct_s& asn1_direct = item.set_geographical_coordinates().trp_position_definition_type.set_direct();
-    if (std::holds_alternative<ng_ran_access_point_position_t>(direct.accuracy)) {
-      asn1_direct.accuracy.set_trp_position() =
-          access_point_position_to_asn1(std::get<ng_ran_access_point_position_t>(direct.accuracy));
-    } else {
-      asn1_direct.accuracy.set_trph_aposition() =
-          ha_access_point_position_to_asn1(std::get<ng_ran_high_accuracy_access_point_position_t>(direct.accuracy));
-    }
+    item.set_geographical_coordinates() = ocudu::geographical_coordinates_to_asn1(trp.geo_coords.value());
     asn1out.trp_info_type_resp_list.push_back(item);
   }
 

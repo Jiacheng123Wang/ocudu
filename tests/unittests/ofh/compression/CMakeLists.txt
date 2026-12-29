@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
@@ -16,3 +17,12 @@ gtest_discover_tests(compression_validator_test)
 add_executable(ofh_iq_compression_bfp_test ofh_iq_compression_bfp_test.cpp)
 target_link_libraries(ofh_iq_compression_bfp_test ocudu_ofh_compression ocudulog GTest::gtest GTest::gtest_main)
 gtest_discover_tests(ofh_iq_compression_bfp_test)
+
+add_executable(ofh_iq_compression_fs_offset_test ofh_iq_compression_fs_offset_test.cpp)
+target_link_libraries(ofh_iq_compression_fs_offset_test ocudu_ofh_compression ocudulog GTest::gtest GTest::gtest_main)
+gtest_discover_tests(ofh_iq_compression_fs_offset_test)
+
+add_executable(ofh_iq_compression_test ofh_iq_compression_test.cpp)
+target_link_libraries(ofh_iq_compression_test ocudu_ofh_compression ocudulog GTest::gtest GTest::gtest_main)
+target_include_directories(ofh_iq_compression_test PRIVATE ${CMAKE_SOURCE_DIR}/tests/test_doubles/utils)
+gtest_discover_tests(ofh_iq_compression_test)

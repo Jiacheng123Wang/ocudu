@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
 
+#include "ocudu/adt/byte_buffer_recycler.h"
 #include "ocudu/rlc/rlc_window_seg_pool_factory.h"
 #include "ocudu/rlc/rlc_window_seg_pools.h"
 #include <memory>
@@ -16,11 +18,13 @@ struct du_manager_mem_resources {
     rlc_resources(std::unique_ptr<rlc_drb_rx_window_seg_pool, rlc_pool_deleter>              drb_rx_window_seg_pool_,
                   std::vector<std::unique_ptr<rlc_drb_tx_window_seg_pool, rlc_pool_deleter>> drb_tx_window_seg_pools_,
                   std::unique_ptr<rlc_srb_rx_window_seg_pool, rlc_pool_deleter>              srb_rx_window_seg_pool_,
-                  std::vector<std::unique_ptr<rlc_srb_tx_window_seg_pool, rlc_pool_deleter>> srb_tx_window_seg_pools_) :
+                  std::vector<std::unique_ptr<rlc_srb_tx_window_seg_pool, rlc_pool_deleter>> srb_tx_window_seg_pools_,
+                  std::vector<std::unique_ptr<byte_buffer_recycler>>                         pdu_recyclers_) :
       drb_rx_window_seg_pool(std::move(drb_rx_window_seg_pool_)),
       drb_tx_window_seg_pools(std::move(drb_tx_window_seg_pools_)),
       srb_rx_window_seg_pool(std::move(srb_rx_window_seg_pool_)),
-      srb_tx_window_seg_pools(std::move(srb_tx_window_seg_pools_))
+      srb_tx_window_seg_pools(std::move(srb_tx_window_seg_pools_)),
+      pdu_recyclers(std::move(pdu_recyclers_))
     {
     }
 
@@ -32,6 +36,8 @@ struct du_manager_mem_resources {
     std::unique_ptr<rlc_srb_rx_window_seg_pool, rlc_pool_deleter> srb_rx_window_seg_pool;
     /// Vector of SRB TX window segment pools. One pool per cell due to concurrency. Shared across all UEs of one cell.
     std::vector<std::unique_ptr<rlc_srb_tx_window_seg_pool, rlc_pool_deleter>> srb_tx_window_seg_pools;
+    /// PDU recyclers for deferred byte_buffer destruction off the RT path. One per cell due to concurrency.
+    std::vector<std::unique_ptr<byte_buffer_recycler>> pdu_recyclers;
   };
 
   rlc_resources rlc;

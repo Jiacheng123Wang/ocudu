@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "../../../../lib/ofh/transmitter/ofh_data_flow_cplane_scheduling_commands_impl.h"
@@ -298,7 +299,8 @@ TEST_F(data_flow_cplane_scheduling_commands_impl_fixture,
                                                        ocudu::prach_subcarrier_spacing::kHz1_25,
                                                        0,
                                                        72,
-                                                       3};
+                                                       3,
+                                                       {0, 1}};
 
   data_flow.enqueue_section_type_3_prach_message(context);
 
@@ -335,7 +337,8 @@ TEST_F(data_flow_cplane_scheduling_commands_impl_fixture, calling_enqueue_sectio
                                                        ocudu::prach_subcarrier_spacing::kHz1_25,
                                                        0,
                                                        72,
-                                                       3};
+                                                       3,
+                                                       {0, 1}};
 
   data_flow.enqueue_section_type_3_prach_message(context);
 
@@ -358,8 +361,7 @@ TEST_F(data_flow_cplane_scheduling_commands_impl_fixture, calling_enqueue_sectio
 
   // Check common section 0/1/3/5 fields.
   const cplane_common_section_0_1_3_5_fields& common_fields = cplane_params.section_fields.common_fields;
-  // Always use section identifier 0.
-  ASSERT_EQ(common_fields.section_id, 0);
+  ASSERT_EQ(common_fields.section_id, context.section_id);
   // Always start at PRB 0.
   ASSERT_EQ(common_fields.prb_start, 0);
   ASSERT_EQ(common_fields.nof_prb, context.prach_nof_rb);
@@ -390,7 +392,8 @@ TEST_F(data_flow_cplane_scheduling_commands_impl_fixture,
                                                        ocudu::prach_subcarrier_spacing::kHz1_25,
                                                        0,
                                                        72,
-                                                       3};
+                                                       3,
+                                                       {0, 1}};
 
   data_flow.enqueue_section_type_3_prach_message(context);
 
@@ -412,4 +415,37 @@ TEST_F(data_flow_cplane_scheduling_commands_impl_fixture,
 
     ASSERT_TRUE(i < ctxt.start_symbol + ctxt.nof_symbols);
   }
+}
+
+TEST_F(data_flow_cplane_scheduling_commands_impl_fixture,
+       prach_message_of_an_occasion_stores_the_uplane_symbols_of_the_slot)
+{
+  // The last of three occasions from symbol 3: the message starts at symbol 7 and the U-Plane symbols are [3, 9).
+  data_flow_cplane_scheduling_prach_context context = {.slot            = {0, 0, 1},
+                                                       .eaxc            = 2,
+                                                       .filter_type     = filter_index_type::ul_prach_preamble_short,
+                                                       .start_symbol    = 7,
+                                                       .nof_repetitions = 2,
+                                                       .scs             = ocudu::subcarrier_spacing::kHz30,
+                                                       .prach_scs       = ocudu::prach_subcarrier_spacing::kHz30,
+                                                       .prach_start_re  = 0,
+                                                       .prach_nof_rb    = 12,
+                                                       .time_offset     = 4,
+                                                       .uplane_symbols  = {3, 9},
+                                                       .section_id      = 5};
+
+  data_flow.enqueue_section_type_3_prach_message(context);
+
+  // The message describes the PRACH Symbols of its own occasion.
+  ASSERT_TRUE(cplane_builder->has_build_prach_mixed_numerology_message_function_been_called());
+  const cplane_section_type3_parameters& cplane_params = cplane_builder->get_type3_param();
+  ASSERT_EQ(cplane_params.radio_hdr.start_symbol, 7);
+  ASSERT_EQ(cplane_params.section_fields.common_fields.nof_symbols, 2);
+  ASSERT_EQ(cplane_params.section_fields.common_fields.section_id, 5);
+
+  // The repository entry covers every occasion of the slot.
+  auto repo_context = prach_cplane_context_repo->get(context.slot, context.eaxc);
+  ASSERT_EQ(repo_context.start_symbol, 3);
+  ASSERT_EQ(repo_context.nof_symbols, 6);
+  ASSERT_EQ(repo_context.nof_prb, context.prach_nof_rb);
 }

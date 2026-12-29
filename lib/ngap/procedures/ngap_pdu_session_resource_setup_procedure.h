@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -28,6 +29,11 @@ public:
   static const char* name() { return "PDU Session Resource Setup Procedure"; }
 
 private:
+  /// Returns true if all failed PDU sessions of the response are rejected for the EPS fallback.
+  bool has_only_eps_fallback_failures() const;
+  /// Returns true if another procedure cancelled all failed PDU sessions of the response.
+  bool has_only_cancellation_failures() const;
+
   void combine_pdu_session_resource_setup_response();
 
   // Result senders.

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -41,5 +42,8 @@ struct time_alignment_group {
   bool operator==(const time_alignment_group& rhs) const { return tag_id == rhs.tag_id && ta_timer == rhs.ta_timer; }
   bool operator!=(const time_alignment_group& rhs) const { return !(rhs == *this); }
 };
+
+/// ID of the only TAG that the DU configures. All the cells of a UE belong to it.
+constexpr time_alignment_group::id_t DEFAULT_TAG_ID{0};
 
 } // namespace ocudu

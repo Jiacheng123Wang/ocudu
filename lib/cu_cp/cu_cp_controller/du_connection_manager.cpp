@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "du_connection_manager.h"
 #include "../du_processor/du_processor_repository.h"
-#include "ocudu/adt/format.h"
 #include "ocudu/f1ap/f1ap_message.h"
-#include <thread>
 
 using namespace ocudu;
 using namespace ocucp;
@@ -22,11 +21,28 @@ public:
   shared_du_connection_context& operator=(shared_du_connection_context&&)      = delete;
   ~shared_du_connection_context() { disconnect(); }
 
-  /// Assign a DU repository index to the context. This is called when the DU repository is actually created.
-  void connect_du(cu_cp_du_index_t du_idx_)
+  /// \brief Assign a DU repository index to the context. This is called when the DU repository is actually created.
+  /// \param[in] tx_notifier_ Notifier of the F1AP messages sent to the DU, owned by the DU processor.
+  void connect_du(cu_cp_du_index_t du_idx_, f1ap_message_notifier& tx_notifier_)
   {
     du_idx      = du_idx_;
     msg_handler = &parent.dus.get_du_processor(du_idx).get_f1ap_handler();
+    tx_notifier = &tx_notifier_;
+
+    // A connection that does not complete the F1 Setup in time is closed, so that it does not hold a DU connection
+    // slot.
+    f1_setup_timer = parent.timers.create_unique_timer(parent.cu_cp_exec);
+    f1_setup_timer.set(parent.f1_setup_timeout, [this]() {
+      if (connected() and parent.dus.get_du_processor(du_idx).get_context() == nullptr) {
+        parent.logger.warning("Closing TNL connection to DU {}. Cause: No F1 Setup completed within {}ms",
+                              du_idx,
+                              parent.f1_setup_timeout.count());
+        // Abort the connection, so that the slot is freed even if the DU does not agree to close it.
+        tx_notifier->abort_connection();
+        disconnect();
+      }
+    });
+    f1_setup_timer.run();
   }
 
   /// Determines whether a DU repository has been created for this connection.
@@ -35,6 +51,10 @@ public:
   /// Deletes the associated DU repository, if it exists.
   void disconnect()
   {
+    // Release the F1 Setup timer while the CU-CP and its timers are still running: the context itself may only be
+    // destroyed later, from the F1-C GW. A timer may release itself from its own callback.
+    f1_setup_timer.reset();
+
     if (!connected()) {
       // DU was never allocated or was already removed.
       return;
@@ -45,6 +65,7 @@ public:
 
     du_idx      = cu_cp_du_index_t::invalid;
     msg_handler = nullptr;
+    tx_notifier = nullptr;
   }
 
   /// Handle F1AP message coming from the DU.
@@ -52,6 +73,7 @@ public:
   {
     if (!connected()) {
       parent.logger.warning("Discarding DU F1AP message. Cause: DU connection has been closed.");
+      return;
     }
 
     // Forward message.
@@ -62,6 +84,8 @@ private:
   du_connection_manager& parent;
   cu_cp_du_index_t       du_idx      = cu_cp_du_index_t::invalid;
   f1ap_message_handler*  msg_handler = nullptr;
+  f1ap_message_notifier* tx_notifier = nullptr;
+  unique_timer           f1_setup_timer;
 };
 
 /// Notifier used to forward Rx F1AP messages from the F1-C GW to CU-CP in a thread safe manner.
@@ -93,7 +117,8 @@ public:
   void on_new_message(const f1ap_message& msg) override
   {
     // Dispatch the F1AP Rx message handling to the CU-CP executor.
-    while (!parent.cu_cp_exec.execute([this, msg]() { ctxt->handle_message(msg); })) {
+    // Note: The F1-C GW may destroy this adapter before the task runs, so the task holds the context itself.
+    while (!parent.cu_cp_exec.execute([ctxt_cpy = ctxt, msg]() { ctxt_cpy->handle_message(msg); })) {
       parent.logger.error("Failed to dispatch F1AP message to CU-CP. Retrying...");
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -107,8 +132,10 @@ private:
 du_connection_manager::du_connection_manager(const du_connection_manager_config&       cfg,
                                              const du_connection_manager_dependencies& dependencies) :
   max_nof_dus(cfg.max_nof_dus),
+  f1_setup_timeout(cfg.f1_setup_timeout),
   dus(dependencies.dus),
   cu_cp_exec(dependencies.cu_cp_exec),
+  timers(dependencies.timers),
   common_task_sched(dependencies.common_task_sched),
   logger(dependencies.logger)
 {
@@ -139,15 +166,16 @@ du_connection_manager::handle_new_du_connection(std::unique_ptr<f1ap_message_not
 
   // We dispatch the task to allocate a DU processor and "attach" it to the notifier.
   while (!cu_cp_exec.execute([this, shared_ctxt, sender_notifier = std::move(f1ap_tx_pdu_notifier)]() mutable {
-    // Create a new DU processor.
-    cu_cp_du_index_t du_index = dus.add_du(std::move(sender_notifier));
+    // Create a new DU processor, which takes ownership of the Tx notifier.
+    f1ap_message_notifier& tx_notifier = *sender_notifier;
+    cu_cp_du_index_t       du_index    = dus.add_du(std::move(sender_notifier));
     if (du_index == cu_cp_du_index_t::invalid) {
       logger.warning("Rejecting new DU connection. Cause: Failed to create a new DU");
       return;
     }
 
     // Register the allocated DU processor index in the DU connection context.
-    shared_ctxt->connect_du(du_index);
+    shared_ctxt->connect_du(du_index, tx_notifier);
 
     if (!du_connections.insert(std::make_pair(du_index, std::move(shared_ctxt))).second) {
       logger.error("Failed to store new DU connection {}", du_index);

@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 include:
@@ -22,6 +23,7 @@ include:
     ENABLE_UHD: "" # Empty for cmake default
     ENABLE_DPDK: "" # Empty for cmake default
     ENABLE_ZEROMQ: "" # Empty for cmake default
+    ENABLE_CUDA: "" # Empty for cmake default
     ENABLE_ASAN: "" # Empty for cmake default
     ENABLE_TSAN: "" # Empty for cmake default
     ENABLE_GCOV: "" # Empty for cmake default
@@ -31,6 +33,7 @@ include:
     ENABLE_SCHEDTRACE: "" # Empty for cmake default
     ENABLE_WERROR: "" # Empty for cmake default
     ENABLE_SPLIT_DWARF: "" # Empty for cmake default
+    CMAKE_CUDA_ARCHITECTURES: "" # Empty to derive it from the GPU the runner provides
     TEST_GDB_PRINTERS: "" # Empty for cmake default
     FORCE_DEBUG_INFO: "" # Empty for cmake default
     OCUDU_TEST_REQUIREMENT_REPORTS: "" # Empty for cmake default
@@ -59,14 +62,23 @@ include:
     - ${OCUDU_RUNNER_TAG}-amd64
   before_script:
     - |
+      # Reading the architecture from the GPU if it's not set
+      if [ -n "${ENABLE_CUDA}" ] && [ "${ENABLE_CUDA}" != "False" ] && [ -z "${CMAKE_CUDA_ARCHITECTURES}" ]; then
+        CMAKE_CUDA_ARCHITECTURES=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '. ')
+        if [ -z "${CMAKE_CUDA_ARCHITECTURES}" ]; then
+          echo "Could not query the CUDA compute capability from nvidia-smi" >&2
+          exit 1
+        fi
+      fi
+    - |
       for var in \
         CMAKE_BUILD_TYPE LINKER \
         ASSERT_LEVEL ENABLE_EXPORT ENABLE_BACKWARD \
         ENABLE_FFTW ENABLE_MKL ENABLE_ARMPL \
-        ENABLE_UHD ENABLE_DPDK ENABLE_ZEROMQ \
+        ENABLE_UHD ENABLE_DPDK ENABLE_ZEROMQ ENABLE_CUDA \
         ENABLE_ASAN ENABLE_TSAN ENABLE_GCOV \
         ENABLE_UBSAN ENABLE_UBSAN_MIN ENABLE_RTSAN \
-        ENABLE_SCHEDTRACE \
+        ENABLE_SCHEDTRACE CMAKE_CUDA_ARCHITECTURES \
         ENABLE_WERROR ENABLE_SPLIT_DWARF TEST_GDB_PRINTERS \
         FORCE_DEBUG_INFO OCUDU_TEST_REQUIREMENT_REPORTS MARCH MTUNE MCPU \
       ; do
@@ -79,18 +91,15 @@ include:
       fi
 
       BUILD_CMD="${BUILD_ARGS}"
-      export LD_LIBRARY_PATH=/opt/rohc/lib:${LD_LIBRARY_PATH}
       if [ -n "${DPDK_VERSION}" ]; then
         BUILD_CMD="-d ${DPDK_VERSION} ${BUILD_CMD}"
-        export LD_LIBRARY_PATH=/opt/dpdk/${DPDK_VERSION}/lib/x86_64-linux-gnu/:/opt/dpdk/${DPDK_VERSION}/lib/aarch64-linux-gnu/:${LD_LIBRARY_PATH}
       fi
       if [ -n "${UHD_VERSION}" ]; then
         BUILD_CMD="-u ${UHD_VERSION} ${BUILD_CMD}"
-        export LD_LIBRARY_PATH=/opt/uhd/${UHD_VERSION}/lib:${LD_LIBRARY_PATH}
       fi
       if [ -n "${ENABLE_ARMPL}" ]; then
         if ARMPL_DIR=$(ls -d /opt/arm/armpl_* 2>/dev/null); then
-            export LD_LIBRARY_PATH=${ARMPL_DIR}/lib:${LD_LIBRARY_PATH}
+            export ARMPL_DIR
         fi
       fi
       if [ -n "${COMPILER}" ]; then
@@ -143,6 +152,13 @@ include:
       }
     - |
       launch_tests_ocudu() {
+        # Deferred until here: OCUDU_DIR may be populated in script, after before_script.
+        if ! runtime_paths_helper="$(command -v dependency_runtime_paths.sh)"; then
+          runtime_paths_helper="${OCUDU_DIR}/docker/scripts/dependency_runtime_paths.sh"
+        fi
+        source "${runtime_paths_helper}"
+        setup_dependency_runtime_paths /opt/rohc "${UHD_VERSION:+/opt/uhd/${UHD_VERSION}}" \
+          "${DPDK_VERSION:+/opt/dpdk/${DPDK_VERSION}}" "${ARMPL_DIR:-}"
         cd ${OCUDU_DIR}/${OCUDU_BUILD_DIR}
         echo "Using LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
         if [ -n "${OCUDU_TEST_REQUIREMENT_REPORTS}" ]; then

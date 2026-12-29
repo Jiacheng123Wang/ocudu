@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -30,7 +31,7 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
       fl_node["enable_doppler_compensation"] = serving.feeder_link_info->enable_doppler_compensation;
       fl_node["dl_freq"]                     = serving.feeder_link_info->dl_freq;
       fl_node["ul_freq"]                     = serving.feeder_link_info->ul_freq;
-      ntn_node["feeder_link_info"]           = fl_node;
+      ntn_node["feeder_link"]                = fl_node;
     }
 
     if (serving.use_state_vector) {
@@ -45,6 +46,11 @@ void ocudu::fill_ntn_config_in_yaml_schema(YAML::Node& node, const du_high_unit_
     if (serving.ta_report_offset_threshold) {
       ntn_node["ta_report_offset_threshold"] = *serving.ta_report_offset_threshold;
       ntn_node["ta_report_sr_enabled"]       = serving.ta_report_sr_enabled;
+    }
+
+    ntn_node["ue_specific_koffset_enabled"] = serving.ue_specific_koffset_enabled;
+    if (serving.ue_specific_koffset_enabled) {
+      ntn_node["ue_specific_koffset_margin"] = static_cast<unsigned>(serving.ue_specific_koffset_margin.count());
     }
 
     if (serving.reference_location) {

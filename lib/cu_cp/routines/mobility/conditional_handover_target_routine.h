@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -55,7 +56,8 @@ private:
 
   ocudulog::basic_logger& logger;
 
-  bool reconf_result = false;
+  error_type<protocol_transaction_failure> reconf_result;
+  bool                                     ue_context_moved = false;
 
   e1ap_bearer_context_modification_request  bearer_ctx_mod_request;
   e1ap_bearer_context_modification_response bearer_ctx_mod_response;

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -68,9 +69,9 @@ public:
   }
   virtual ~sub_scheduler_test_environment() = default;
 
-  slot_point          last_slot_tx() const { return next_slot.without_hyper_sfn() - 1; }
-  slot_point          next_slot_rx() const { return next_slot.without_hyper_sfn() - delay_tx_rx_slots; }
-  const sched_result& last_sched_result() const { return res_grid[0].result; }
+  slot_point               last_slot_tx() const { return next_slot.without_hyper_sfn() - 1; }
+  slot_point               next_slot_rx() const { return next_slot.without_hyper_sfn() - delay_tx_rx_slots; }
+  sched_slot_result_reader last_sched_result() const { return res_grid[0].result_reader(); }
 
   void run_slot();
 

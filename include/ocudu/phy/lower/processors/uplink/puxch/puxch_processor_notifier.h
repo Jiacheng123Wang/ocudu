@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #pragma once
+
+#include "ocudu/phy/lower/lower_phy_error_notifier.h"
 
 namespace ocudu {
 
@@ -25,6 +28,14 @@ public:
   /// See \ref lower_phy_error_notifier::on_puxch_request_late for more information.
   /// \param[in] context PUxCH context.
   virtual void on_puxch_request_late(const resource_grid_context& context) = 0;
+
+  /// \brief Notifies a discarded PUxCH request.
+  ///
+  /// See \ref lower_phy_error_notifier::on_puxch_request_discarded for more information.
+  /// \param[in] context PUxCH context.
+  /// \param[in] reason  Reason for discarding the request.
+  virtual void on_puxch_request_discarded(const resource_grid_context& context,
+                                          puxch_request_discard_reason reason) = 0;
 
   /// \brief Notifies the completion of the PUxCH request processing.
   ///

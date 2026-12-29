@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -48,7 +49,8 @@ public:
   virtual ~lower_phy_uplink_processor_factory() = default;
 
   /// Creates a lower PHY uplink processor.
-  virtual std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config) = 0;
+  virtual std::unique_ptr<lower_phy_uplink_processor> create(const uplink_processor_configuration& config,
+                                                             task_executor& demodulation_executor) = 0;
 };
 
 /// Creates a software based uplink processor factory.

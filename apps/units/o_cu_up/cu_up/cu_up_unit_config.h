@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -17,13 +18,20 @@ namespace ocudu {
 
 /// Configuration to enable/disable metrics per layer.
 struct cu_up_unit_metrics_layer_config {
-  bool enable_e1ap         = false;
-  bool enable_pdcp         = false;
-  bool enable_nrup         = false;
+  bool enable_e1ap = false;
+  bool enable_pdcp = false;
+  bool enable_nrup = false;
+  /// Enable the UDP traffic metrics of the NG-U sockets.
+  bool enable_udp_ngu = false;
+  /// Enable the UDP traffic metrics of the F1-U sockets (CU-UP side). Only applies to a split F1-U.
+  bool enable_udp_f1u      = false;
   bool skip_cu_up_executor = true;
 
   /// Returns true if one or more layers are enabled, false otherwise.
-  bool are_metrics_enabled() const { return enable_pdcp || enable_nrup || enable_e1ap; }
+  bool are_metrics_enabled() const
+  {
+    return enable_pdcp || enable_nrup || enable_e1ap || enable_udp_ngu || enable_udp_f1u;
+  }
 };
 
 /// Metrics configuration.
@@ -39,10 +47,15 @@ struct cu_up_unit_trace_config {
 };
 
 struct cu_up_unit_ngu_socket_config {
-  std::string   bind_addr      = "127.0.0.1";
-  std::string   bind_interface = "auto";
-  std::string   ext_addr       = "auto";
-  udp_appconfig udp_config     = {};
+  std::string bind_addr      = "127.0.0.1";
+  std::string bind_interface = "auto";
+  std::string ext_addr       = "auto";
+  /// SST of the S-NSSAI the socket is dedicated to. Without it, the socket serves every S-NSSAI that has no dedicated
+  /// socket.
+  std::optional<uint8_t> sst;
+  /// SD of the S-NSSAI the socket is dedicated to. Without it, the socket serves the S-NSSAI that has no SD.
+  std::optional<uint32_t> sd;
+  udp_appconfig           udp_config = {};
 };
 
 /// GPTU parameters.
@@ -50,6 +63,7 @@ struct cu_up_unit_ngu_gtpu_config {
   unsigned                  gtpu_queue_size          = 2046;
   unsigned                  gtpu_batch_size          = 256;
   unsigned                  gtpu_reordering_timer_ms = 0;
+  int64_t                   global_rate_limiter_bps  = -1;
   std::chrono::milliseconds rate_limiter_period{100};
   std::chrono::milliseconds gtpu_teid_release_linger_time{100};
   bool                      ignore_ue_ambr = true;
@@ -102,6 +116,11 @@ struct cu_up_unit_test_mode_config {
   uint32_t                  nof_ues          = 1;
 };
 
+/// PDCP configuration.
+struct cu_up_unit_pdcp_config {
+  std::chrono::milliseconds data_forwarding_timeout{1000};
+};
+
 struct cu_up_unit_execution_config {
   uint32_t dl_ue_executor_queue_size   = 8192;
   uint32_t ul_ue_executor_queue_size   = 8192;
@@ -116,7 +135,9 @@ struct cu_up_unit_config {
   /// CU-UP identifier.
   gnb_cu_up_id_t gnb_cu_up_id = gnb_cu_up_id_t::min;
   /// CU-UP maximum number of bearer contexts allowed by the CU-UP.
-  uint32_t max_nof_ues = 16384;
+  uint32_t max_nof_ues = 4096;
+  /// Maximum number of DRBs of all bearer contexts of the CU-UP.
+  uint32_t max_nof_drbs = 4096;
   /// CU-UP warn if PDUs are dropped.
   bool warn_on_drop = false;
   /// NG-U configuration.
@@ -137,6 +158,8 @@ struct cu_up_unit_config {
   std::vector<cu_up_unit_qos_config> qos_cfg;
   /// Supported PLMN IDs (up to 12 PLMNs).
   std::vector<std::string> plmn_list;
+  /// PDCP configuration.
+  cu_up_unit_pdcp_config pdcp_cfg;
   /// Test mode.
   cu_up_unit_test_mode_config test_mode_cfg;
 };

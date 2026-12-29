@@ -1,21 +1,28 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "../../../../support/resource_grid_test_doubles.h"
 #include "../../../modulation/ofdm_demodulator_test_doubles.h"
+#include "compare_sequences.h"
 #include "puxch_processor_notifier_test_doubles.h"
-#include "support/compare_sequences.h"
+#include "task_executor_test_doubles.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_dynamic.h"
+#include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_ptr_view.h"
 #include "ocudu/ocuduvec/conversion.h"
+#include "ocudu/ocuduvec/copy.h"
+#include "ocudu/phy/antenna_ports.h"
 #include "ocudu/phy/lower/lower_phy_rx_symbol_context.h"
 #include "ocudu/phy/lower/processors/uplink/puxch/puxch_processor_baseband.h"
 #include "ocudu/phy/lower/processors/uplink/puxch/puxch_processor_request_handler.h"
 #include "ocudu/phy/lower/processors/uplink/uplink_processor_baseband.h"
 #include "ocudu/phy/lower/processors/uplink/uplink_processor_factories.h"
+#include "ocudu/support/executors/manual_task_worker.h"
+#include "ocudu/support/executors/task_worker_pool.h"
 #include "fmt/ostream.h"
 #include <gtest/gtest.h>
+#include <mutex>
 #include <random>
 
 using namespace ocudu;
@@ -102,6 +109,37 @@ using LowerPhyUplinkProcessorParams = std::tuple<unsigned, sampling_rate, subcar
 
 namespace {
 
+/// PUxCH processor notifier spy that serializes the notifications from several threads.
+class puxch_processor_notifier_concurrent_spy : public puxch_processor_notifier
+{
+public:
+  void on_puxch_request_late(const resource_grid_context& context) override
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    spy.on_puxch_request_late(context);
+  }
+
+  void on_puxch_request_discarded(const resource_grid_context& context, puxch_request_discard_reason reason) override
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    spy.on_puxch_request_discarded(context, reason);
+  }
+
+  void
+  on_rx_symbol(const shared_resource_grid& grid, const lower_phy_rx_symbol_context& context, bool is_valid) override
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    spy.on_rx_symbol(grid, context, is_valid);
+  }
+
+  /// Gets the notifications. It must be called when no other thread is notifying.
+  const puxch_processor_notifier_spy& get_spy() const { return spy; }
+
+private:
+  std::mutex                   mutex;
+  puxch_processor_notifier_spy spy;
+};
+
 class LowerPhyUplinkProcessorFixture : public ::testing::TestWithParam<LowerPhyUplinkProcessorParams>
 {
 protected:
@@ -118,7 +156,13 @@ protected:
     }
   }
 
-  LowerPhyUplinkProcessorFixture() : rg_spy(rg_reader_spy, rg_writer_spy), shared_rg_spy(rg_spy) {}
+  LowerPhyUplinkProcessorFixture() :
+    rg_writer_spy(std::get<0>(GetParam())),
+    rg_spy(rg_reader_spy, rg_writer_spy),
+    shared_rg_spy(rg_spy),
+    demodulation_executor(MAX_NSYMB_PER_SLOT * MAX_PORTS)
+  {
+  }
 
   void SetUp() override
   {
@@ -140,7 +184,7 @@ protected:
     config.nof_rx_ports      = nof_rx_ports;
 
     // Create processor.
-    puxch_proc = puxch_proc_factory->create(config);
+    puxch_proc = puxch_proc_factory->create(config, demodulation_executor);
     ASSERT_NE(puxch_proc, nullptr);
 
     // Select OFDM demodulator processor spy.
@@ -163,6 +207,7 @@ protected:
   resource_grid_writer_spy         rg_writer_spy;
   resource_grid_spy                rg_spy;
   shared_resource_grid_spy         shared_rg_spy;
+  manual_task_worker               demodulation_executor;
   std::unique_ptr<puxch_processor> puxch_proc = nullptr;
 };
 
@@ -196,29 +241,6 @@ TEST_P(LowerPhyUplinkProcessorFixture, DemodulatorConfiguration)
   ASSERT_EQ(ofdm_demod_spy->get_configuration(), expected_demod_config);
 }
 
-TEST_P(LowerPhyUplinkProcessorFixture, StopReleasesTheGridsTheProcessorStillHolds)
-{
-  // The processor stores a COPY of every uplink slot's grid in its request ring and one more for the slot being
-  // received, and each copy keeps the grid alive -- which is what holds the upper PHY's stop token (only the LAST
-  // owner notifies the pool: uplink_resource_grid_controller::notify_release_scope). Setting a flag at stop and
-  // keeping the copies made every shutdown after uplink traffic wait for tokens that this object would only release
-  // when DESTROYED, i.e. after the waiter: measured 2026-10-16, "o_du stop: lower_phy" never returned, the
-  // 30-second termination alarm fired and the gNB was SIGKILLed. An idle gNB allocates no grid at all, which is why
-  // the same shutdown took 19 ms there. This asserts the release happens AT THE STOP.
-  const subcarrier_spacing scs   = std::get<2>(GetParam());
-  resource_grid_context    context = {.slot = slot_point(to_numerology_value(scs), 0), .sector = 0};
-  shared_resource_grid     shared_rg = shared_rg_spy.get_grid();
-  puxch_proc->get_request_handler().handle_request(shared_rg.copy(), context);
-  ASSERT_EQ(shared_rg_spy.get_ref_count(), 2) << "the processor must hold the grid it was asked to fill";
-
-  puxch_proc->stop();
-  EXPECT_EQ(shared_rg_spy.get_ref_count(), 1) << "the stop did not release the grid the processor was holding";
-
-  // The caller's own scope still owns the grid; releasing it brings the count to zero as usual.
-  shared_rg.release();
-  EXPECT_EQ(shared_rg_spy.get_ref_count(), 0);
-}
-
 TEST_P(LowerPhyUplinkProcessorFixture, FlowNoRequest)
 {
   unsigned           nof_rx_ports = std::get<0>(GetParam());
@@ -228,7 +250,8 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowNoRequest)
 
   unsigned base_symbol_size = srate.get_dft_size(scs);
 
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_ptr  buffer = buffer_pool.get();
 
   unsigned nof_symbols_per_slot   = get_nsymb_per_slot(cp);
   unsigned nof_slots_per_subframe = get_nof_slots_per_subframe(scs);
@@ -244,11 +267,11 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowNoRequest)
         for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol, ++i_symbol_subframe) {
           unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
           // Setup buffer.
-          buffer.resize(cp_size + base_symbol_size);
+          buffer->resize(cp_size + base_symbol_size);
 
           // Fill buffer.
           for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-            span<ci16_t> port_buffer = buffer[i_port];
+            span<ci16_t> port_buffer = (*buffer)[i_port];
             std::generate(port_buffer.begin(), port_buffer.end(), []() {
               return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
             });
@@ -265,8 +288,8 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowNoRequest)
           puxch_context.nof_symbols = i_symbol_subframe;
 
           // Process baseband.
-          unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-          puxch_proc->get_baseband().process_symbol(buffer.get_reader(), puxch_context, buffer_index, nullptr);
+          puxch_proc->get_baseband().process_symbol(
+              baseband_gateway_buffer_ptr_view(buffer.clone(), 0, buffer->get_nof_samples()), puxch_context);
 
           // Assert OFDM demodulator call.
           auto& ofdm_demod_entries = ofdm_demod_spy->get_demodulate_entries();
@@ -289,7 +312,8 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowFloodRequest)
 
   unsigned base_symbol_size = srate.get_dft_size(scs);
 
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_ptr  buffer = buffer_pool.get();
 
   unsigned nof_symbols_per_slot   = get_nsymb_per_slot(cp);
   unsigned nof_slots_per_subframe = get_nof_slots_per_subframe(scs);
@@ -314,12 +338,12 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowFloodRequest)
         for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol, ++i_symbol_subframe) {
           unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
           // Setup buffer.
-          buffer.resize(cp_size + base_symbol_size);
+          buffer->resize(cp_size + base_symbol_size);
           ci16_buffer.resize(cp_size + base_symbol_size);
 
           // Fill buffer.
           for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-            span<ci16_t> port_buffer = buffer[i_port];
+            span<ci16_t> port_buffer = (*buffer)[i_port];
             std::generate(port_buffer.begin(), port_buffer.end(), []() {
               return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
             });
@@ -336,8 +360,14 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowFloodRequest)
           puxch_context.nof_symbols = i_symbol;
 
           // Process baseband.
-          unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-          puxch_proc->get_baseband().process_symbol(buffer.get_reader(), puxch_context, buffer_index, nullptr);
+          puxch_proc->get_baseband().process_symbol(
+              baseband_gateway_buffer_ptr_view(buffer.clone(), 0, buffer->get_nof_samples()), puxch_context);
+
+          // Demodulate.
+          unsigned count = 0;
+          for (; demodulation_executor.try_run_next(); ++count) {
+          }
+          ASSERT_EQ(count, nof_rx_ports);
 
           // Assert OFDM demodulator call.
           const auto& ofdm_demod_entries = ofdm_demod_spy->get_demodulate_entries();
@@ -347,7 +377,7 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowFloodRequest)
 
             {
               error_type<std::string> compare_result =
-                  compare_sequences(span<const ci16_t>(ofdm_demod_entry.input), span<const ci16_t>(buffer[i_port]));
+                  compare_sequences(span<const ci16_t>(ofdm_demod_entry.input), span<const ci16_t>((*buffer)[i_port]));
               ASSERT_TRUE(compare_result.has_value()) << compare_result.error();
             }
             ASSERT_EQ(static_cast<const void*>(ofdm_demod_entry.grid), static_cast<const void*>(&rg_writer_spy));
@@ -364,313 +394,6 @@ TEST_P(LowerPhyUplinkProcessorFixture, FlowFloodRequest)
   }
 }
 
-TEST_P(LowerPhyUplinkProcessorFixture, FlowPipelinedNotificationPerSymbol)
-{
-  const unsigned     nof_rx_ports = std::get<0>(GetParam());
-  sampling_rate      srate        = std::get<1>(GetParam());
-  subcarrier_spacing scs          = std::get<2>(GetParam());
-  cyclic_prefix      cp           = std::get<3>(GetParam());
-
-  const unsigned base_symbol_size = srate.get_dft_size(scs);
-  const unsigned nof_symbols_per_slot   = get_nsymb_per_slot(cp);
-  const unsigned nof_slots_per_subframe = get_nof_slots_per_subframe(scs);
-
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
-
-  // Run the demodulator in pipelined mode and connect the notifier. Every notification is
-  // snapshotted together with the number of ports of that symbol that are already in the grid.
-  ofdm_demod_spy->pipeline_depth = 2;
-
-  struct notification_snapshot {
-    unsigned symbol_index;
-    unsigned finished_ports;
-  };
-  std::vector<notification_snapshot> notifications;
-
-  puxch_processor_notifier_spy puxch_proc_notifier_spy;
-  puxch_proc_notifier_spy.on_rx_symbol_hook = [&](const lower_phy_rx_symbol_context& context) {
-    notifications.push_back({context.nof_symbols, ofdm_demod_spy->nof_finished_ports(context.nof_symbols)});
-  };
-  puxch_proc->connect(puxch_proc_notifier_spy);
-
-  slot_point slot(to_numerology_value(scs), 0);
-  for (unsigned i_frame = 0; i_frame != nof_frames_test; ++i_frame) {
-    for (unsigned i_subframe = 0; i_subframe != NOF_SUBFRAMES_PER_FRAME; ++i_subframe) {
-      for (unsigned i_slot = 0, i_symbol_subframe = 0; i_slot != nof_slots_per_subframe; ++i_slot, ++slot) {
-        resource_grid_context rg_context;
-        rg_context.slot   = slot;
-        rg_context.sector = dist_sector_id(rgen);
-
-        puxch_proc->get_request_handler().handle_request(shared_rg_spy.get_grid(), rg_context);
-        ofdm_demod_spy->clear_pipeline();
-        notifications.clear();
-
-        for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol, ++i_symbol_subframe) {
-          const unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
-          buffer.resize(cp_size + base_symbol_size);
-          for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-            span<ci16_t> port_buffer = buffer[i_port];
-            std::generate(port_buffer.begin(), port_buffer.end(), []() {
-              return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
-            });
-          }
-
-          lower_phy_rx_symbol_context puxch_context;
-          puxch_context.slot        = rg_context.slot;
-          puxch_context.sector      = rg_context.sector;
-          puxch_context.nof_symbols = i_symbol;
-
-          unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-          puxch_proc->get_baseband().process_symbol(buffer.get_reader(), puxch_context, buffer_index, nullptr);
-        }
-
-        // Exactly one notification per OFDM symbol of the slot, in order (never one per port).
-        ASSERT_EQ(notifications.size(), nof_symbols_per_slot);
-        for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
-          ASSERT_EQ(notifications[i_symbol].symbol_index, i_symbol)
-              << "the symbols of a slot must be reported once each, in order";
-          // ... and the symbol must be complete in the grid when it is reported.
-          ASSERT_EQ(notifications[i_symbol].finished_ports, nof_rx_ports)
-              << "symbol " << i_symbol << " was reported with a port still missing";
-        }
-        ASSERT_EQ(ofdm_demod_spy->get_demodulate_entries().size(), 0)
-            << "the pipelined path must not demodulate synchronously";
-      }
-    }
-  }
-}
-
-TEST_P(LowerPhyUplinkProcessorFixture, SymbolBuffersAreNotReusedWhileRead)
-{
-  const unsigned     nof_rx_ports = std::get<0>(GetParam());
-  sampling_rate      srate        = std::get<1>(GetParam());
-  subcarrier_spacing scs          = std::get<2>(GetParam());
-  cyclic_prefix      cp           = std::get<3>(GetParam());
-
-  const unsigned base_symbol_size     = srate.get_dft_size(scs);
-  const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
-
-  // The deepest pipeline there is: with a single receive port the buffers (one per symbol) and the
-  // in-flight transforms are the same size, so every buffer gets wrapped around and the release
-  // condition has to be exactly right. With more ports the pipeline holds fewer symbols per slot and
-  // the same check is less tight, though still valid.
-  ofdm_demod_spy->pipeline_depth = 8;
-
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
-
-  puxch_processor_notifier_spy puxch_proc_notifier_spy;
-  puxch_proc->connect(puxch_proc_notifier_spy);
-
-  const unsigned nof_symbol_buffers = puxch_proc->get_baseband().get_nof_symbol_buffers();
-
-  // Symbol assembled in each buffer, or -1 when the buffer holds no symbol whose transform is in
-  // flight. A symbol counts as in flight until every one of its ports has been finished - which is
-  // what the demodulator spy counts, independently of when the processor releases the buffer.
-  std::vector<int> symbol_of_buffer(nof_symbol_buffers, -1);
-
-  // Drops the buffers of the symbols whose ports have all been finished. Called after every call that
-  // may finish a transform (acquiring a buffer does, and so does processing a symbol).
-  auto release_finished_buffers = [&]() {
-    for (unsigned i_buffer = 0; i_buffer != nof_symbol_buffers; ++i_buffer) {
-      if ((symbol_of_buffer[i_buffer] >= 0) &&
-          (ofdm_demod_spy->nof_finished_ports(symbol_of_buffer[i_buffer]) == nof_rx_ports)) {
-        symbol_of_buffer[i_buffer] = -1;
-      }
-    }
-  };
-
-  slot_point slot(to_numerology_value(scs), 0);
-  for (unsigned i_slot = 0; i_slot != 2; ++i_slot, ++slot) {
-    resource_grid_context rg_context;
-    rg_context.slot   = slot;
-    rg_context.sector = dist_sector_id(rgen);
-    puxch_proc->get_request_handler().handle_request(shared_rg_spy.get_grid(), rg_context);
-    ofdm_demod_spy->clear_pipeline();
-
-    for (unsigned i_symbol = 0, i_symbol_subframe = 0; i_symbol != nof_symbols_per_slot;
-         ++i_symbol, ++i_symbol_subframe) {
-      const unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
-      buffer.resize(cp_size + base_symbol_size);
-      for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-        span<ci16_t> port_buffer = buffer[i_port];
-        std::generate(port_buffer.begin(), port_buffer.end(), []() {
-          return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
-        });
-      }
-
-      lower_phy_rx_symbol_context puxch_context;
-      puxch_context.slot        = rg_context.slot;
-      puxch_context.sector      = rg_context.sector;
-      puxch_context.nof_symbols = i_symbol;
-
-      unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-
-      // Acquiring may have finished the oldest transform - that is how a buffer becomes free - so the
-      // mirror is brought up to date before the buffer is checked.
-      release_finished_buffers();
-
-      // The buffer must not hold a symbol that is still being transformed: reading the samples of
-      // such a symbol is exactly what a transform does.
-      ASSERT_EQ(symbol_of_buffer[buffer_index], -1)
-          << "symbol buffer " << buffer_index << " was handed out for symbol " << i_symbol << " of slot "
-          << slot.count() << " while the transform of symbol " << symbol_of_buffer[buffer_index]
-          << " still reads it";
-      symbol_of_buffer[buffer_index] = static_cast<int>(i_symbol);
-
-      puxch_proc->get_baseband().process_symbol(buffer.get_reader(), puxch_context, buffer_index, nullptr);
-
-      release_finished_buffers();
-    }
-  }
-}
-
-/// \brief The samples of a symbol stay alive until the transform reading them is finished.
-///
-/// The radio hands a receive buffer over and waits for it to come back (it keeps receiving into the
-/// buffers it has, and a pool of four is what the SDR configuration gives it). The pipeline therefore
-/// holds a reference per in-flight transform - the contract that lets the transform read the radio's
-/// samples where they are instead of copying them per symbol (see rx_buffer_handle). The check is
-/// two-sided on purpose: a pipeline that keeps NO reference would let the radio overwrite the samples
-/// under a running transform, and one that keeps the reference after finishing would starve the pool.
-TEST_P(LowerPhyUplinkProcessorFixture, SymbolSamplesAreKeptAliveUntilTheirTransformIsFinished)
-{
-  const unsigned     nof_rx_ports = std::get<0>(GetParam());
-  sampling_rate      srate        = std::get<1>(GetParam());
-  subcarrier_spacing scs          = std::get<2>(GetParam());
-  cyclic_prefix      cp           = std::get<3>(GetParam());
-
-  const unsigned base_symbol_size     = srate.get_dft_size(scs);
-  const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
-
-  // Depth two keeps a symbol in flight across the next submission, which is when a buffer released
-  // too early would be reused; deeper pipelines behave the same way, only later.
-  ofdm_demod_spy->pipeline_depth = 2;
-
-  puxch_processor_notifier_spy puxch_proc_notifier_spy;
-  puxch_proc->connect(puxch_proc_notifier_spy);
-
-  resource_grid_context rg_context;
-  rg_context.slot   = slot_point(to_numerology_value(scs), 0);
-  rg_context.sector = dist_sector_id(rgen);
-  puxch_proc->get_request_handler().handle_request(shared_rg_spy.get_grid(), rg_context);
-  ofdm_demod_spy->clear_pipeline();
-
-  std::vector<std::shared_ptr<baseband_gateway_buffer_dynamic_aligned>> owners;
-  unsigned                                                              nof_kept_alive = 0;
-  for (unsigned i_symbol = 0, i_symbol_subframe = 0; i_symbol != nof_symbols_per_slot;
-       ++i_symbol, ++i_symbol_subframe) {
-    const unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
-
-    // One receive buffer per symbol, as the radio delivers them.
-    auto owner = std::make_shared<baseband_gateway_buffer_dynamic_aligned>(nof_rx_ports, 2 * base_symbol_size);
-    owner->resize(cp_size + base_symbol_size);
-    for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-      span<ci16_t> port_buffer = (*owner)[i_port];
-      std::generate(port_buffer.begin(), port_buffer.end(), []() {
-        return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
-      });
-    }
-
-    lower_phy_rx_symbol_context puxch_context;
-    puxch_context.slot        = rg_context.slot;
-    puxch_context.sector      = rg_context.sector;
-    puxch_context.nof_symbols = i_symbol;
-
-    unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-    puxch_proc->get_baseband().process_symbol(owner->get_reader(), puxch_context, buffer_index, owner);
-
-    if (owner.use_count() > 1) {
-      ++nof_kept_alive;
-    }
-    owners.push_back(std::move(owner));
-  }
-
-  // The pipeline held the samples of every symbol it had not finished yet...
-  ASSERT_GT(nof_kept_alive, 0) << "the pipeline kept no reference at all: nothing was protected";
-  // ... and dropped all of them when the slot's last symbol drained it: the radio owns the buffers
-  // again, which is what keeps its pool from starving.
-  for (unsigned i_symbol = 0; i_symbol != owners.size(); ++i_symbol) {
-    ASSERT_EQ(owners[i_symbol].use_count(), 1)
-        << "the samples of finished symbol " << i_symbol << " are still held by the pipeline";
-  }
-}
-
-/// \brief The same contract when the backend runs its transforms LATER than finish_symbol() (D1, 5.9.7).
-///
-/// A backend that defers - the fused lane's single submission does - cannot rely on the pipeline's own
-/// references: those are dropped when the slot drains, and the transforms have not run yet. The samples then
-/// have to be held by the BACKEND and given back when its block completes. This is the guard the air leg
-/// lacked: without it the transforms read samples the radio had already overwritten, measured as
-/// `crc=KO 942 / OK 46` at `sinr=37.6 dB` (design document 5.9.7).
-///
-/// Two-sided on purpose, like the test above: samples held for too short corrupt the transform, and samples
-/// held for too long starve the radio's pool of four.
-TEST_P(LowerPhyUplinkProcessorFixture, DeferredTransformsKeepTheirSamplesUntilTheirBlockCompletes)
-{
-  const unsigned     nof_rx_ports = std::get<0>(GetParam());
-  sampling_rate      srate        = std::get<1>(GetParam());
-  subcarrier_spacing scs          = std::get<2>(GetParam());
-  cyclic_prefix      cp           = std::get<3>(GetParam());
-
-  const unsigned base_symbol_size     = srate.get_dft_size(scs);
-  const unsigned nof_symbols_per_slot = get_nsymb_per_slot(cp);
-
-  ofdm_demod_spy->pipeline_depth   = 2;
-  ofdm_demod_spy->defers_execution = true;
-
-  puxch_processor_notifier_spy puxch_proc_notifier_spy;
-  puxch_proc->connect(puxch_proc_notifier_spy);
-
-  resource_grid_context rg_context;
-  rg_context.slot   = slot_point(to_numerology_value(scs), 0);
-  rg_context.sector = dist_sector_id(rgen);
-  puxch_proc->get_request_handler().handle_request(shared_rg_spy.get_grid(), rg_context);
-  ofdm_demod_spy->clear_pipeline();
-
-  std::vector<std::shared_ptr<baseband_gateway_buffer_dynamic_aligned>> owners;
-  for (unsigned i_symbol = 0, i_symbol_subframe = 0; i_symbol != nof_symbols_per_slot;
-       ++i_symbol, ++i_symbol_subframe) {
-    const unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
-
-    auto owner = std::make_shared<baseband_gateway_buffer_dynamic_aligned>(nof_rx_ports, 2 * base_symbol_size);
-    owner->resize(cp_size + base_symbol_size);
-    for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-      span<ci16_t> port_buffer = (*owner)[i_port];
-      std::generate(port_buffer.begin(), port_buffer.end(), []() {
-        return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
-      });
-    }
-
-    lower_phy_rx_symbol_context puxch_context;
-    puxch_context.slot        = rg_context.slot;
-    puxch_context.sector      = rg_context.sector;
-    puxch_context.nof_symbols = i_symbol;
-
-    unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-    puxch_proc->get_baseband().process_symbol(owner->get_reader(), puxch_context, buffer_index, owner);
-
-    owners.push_back(std::move(owner));
-  }
-
-  // The backend was handed one token per transform, and it is holding every symbol's samples: the slot has
-  // drained, so nothing else does.
-  ASSERT_EQ(ofdm_demod_spy->nof_retained(), nof_symbols_per_slot * nof_rx_ports)
-      << "the backend that defers was not handed a token per transform";
-  for (unsigned i_symbol = 0; i_symbol != owners.size(); ++i_symbol) {
-    ASSERT_GT(owners[i_symbol].use_count(), 1)
-        << "the samples of symbol " << i_symbol << " were let go at the slot's end, while the deferred "
-           "transforms that read them had not run yet";
-  }
-
-  // The block completes: the samples go back to the radio, all of them.
-  ofdm_demod_spy->complete_deferred_block();
-  EXPECT_FALSE(ofdm_demod_spy->has_retained()) << "the backend still holds a token after its block completed";
-  for (unsigned i_symbol = 0; i_symbol != owners.size(); ++i_symbol) {
-    ASSERT_EQ(owners[i_symbol].use_count(), 1)
-        << "the samples of symbol " << i_symbol << " are still held after the deferred block completed";
-  }
-}
-
 TEST_P(LowerPhyUplinkProcessorFixture, LateRequest)
 {
   unsigned           sector_id    = dist_sector_id(rgen);
@@ -681,8 +404,9 @@ TEST_P(LowerPhyUplinkProcessorFixture, LateRequest)
 
   unsigned base_symbol_size = srate.get_dft_size(scs);
 
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
-  std::vector<ci16_t>             ci16_buffer;
+  baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_ptr  buffer = buffer_pool.get();
+  std::vector<ci16_t>          ci16_buffer;
 
   unsigned nof_symbols_per_slot   = get_nsymb_per_slot(cp);
   unsigned nof_slots_per_subframe = get_nof_slots_per_subframe(scs);
@@ -721,12 +445,12 @@ TEST_P(LowerPhyUplinkProcessorFixture, LateRequest)
       for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol, ++i_symbol_subframe) {
         unsigned cp_size = cp.get_length(i_symbol_subframe, scs).to_samples(srate.to_Hz());
         // Setup buffer.
-        buffer.resize(cp_size + base_symbol_size);
+        buffer->resize(cp_size + base_symbol_size);
         ci16_buffer.resize(cp_size + base_symbol_size);
 
         // Fill buffer.
         for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
-          span<ci16_t> port_buffer = buffer[i_port];
+          span<ci16_t> port_buffer = (*buffer)[i_port];
           std::generate(port_buffer.begin(), port_buffer.end(), []() {
             return to_ci16(cf_t(dist_sample(rgen) * INT16_MAX, dist_sample(rgen) * INT16_MAX));
           });
@@ -743,8 +467,8 @@ TEST_P(LowerPhyUplinkProcessorFixture, LateRequest)
         puxch_context.nof_symbols = i_symbol;
 
         // Process baseband.
-        unsigned buffer_index = puxch_proc->get_baseband().acquire_symbol_buffer();
-        puxch_proc->get_baseband().process_symbol(buffer.get_reader(), puxch_context, buffer_index, nullptr);
+        puxch_proc->get_baseband().process_symbol(
+            baseband_gateway_buffer_ptr_view(buffer.clone(), 0, buffer->get_nof_samples()), puxch_context);
 
         // Assert OFDM demodulator call only for initial and next slot.
         const auto& ofdm_demod_entries = ofdm_demod_spy->get_demodulate_entries();
@@ -756,7 +480,7 @@ TEST_P(LowerPhyUplinkProcessorFixture, LateRequest)
 
             {
               error_type<std::string> compare_result =
-                  compare_sequences(span<const ci16_t>(ofdm_demod_entry.input), span<const ci16_t>(buffer[i_port]));
+                  compare_sequences(span<const ci16_t>(ofdm_demod_entry.input), span<const ci16_t>((*buffer)[i_port]));
               ASSERT_TRUE(compare_result.has_value()) << compare_result.error();
             }
             ASSERT_EQ(static_cast<const void*>(ofdm_demod_entry.grid), static_cast<const void*>(rg_spy_ptr));
@@ -794,7 +518,8 @@ TEST_P(LowerPhyUplinkProcessorFixture, OverflowRequest)
 
   unsigned base_symbol_size = srate.get_dft_size(scs);
 
-  baseband_gateway_buffer_dynamic buffer(nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, 2 * base_symbol_size);
+  baseband_gateway_buffer_ptr  buffer = buffer_pool.get();
 
   // Create notifiers and connect.
   puxch_processor_notifier_spy puxch_proc_notifier_spy;
@@ -814,6 +539,357 @@ TEST_P(LowerPhyUplinkProcessorFixture, OverflowRequest)
     ASSERT_EQ(puxch_proc_notifier_spy.get_rx_symbol().size(), 0);
     ASSERT_EQ(puxch_proc_notifier_spy.get_request_late().size(), nof_expected_late);
   }
+}
+
+TEST_P(LowerPhyUplinkProcessorFixture, OutOfOrderDemodulation)
+{
+  unsigned           nof_rx_ports = std::get<0>(GetParam());
+  sampling_rate      srate        = std::get<1>(GetParam());
+  subcarrier_spacing scs          = std::get<2>(GetParam());
+  cyclic_prefix      cp           = std::get<3>(GetParam());
+
+  unsigned   base_symbol_size     = srate.get_dft_size(scs);
+  unsigned   nof_symbols_per_slot = get_nsymb_per_slot(cp);
+  unsigned   sector_id            = dist_sector_id(rgen);
+  slot_point slot(to_numerology_value(scs), 0);
+
+  // Create a processor whose demodulation tasks run in the order selected by the test.
+  manual_task_executor_unordered   demodulation_executor_spy;
+  std::unique_ptr<puxch_processor> processor = puxch_proc_factory->create(config, demodulation_executor_spy);
+  ofdm_symbol_demodulator_spy&     demod_spy = *ofdm_demod_factory_spy->get_demodulators().back();
+  puxch_processor_notifier_spy     notifier_spy;
+  processor->connect(notifier_spy);
+
+  // One buffer per OFDM symbol, so the pool is exhausted if the demodulator keeps all the symbol buffers.
+  baseband_gateway_buffer_pool buffer_pool(nof_symbols_per_slot, nof_rx_ports, 2 * base_symbol_size);
+
+  // Request the demodulation of the slot.
+  processor->get_request_handler().handle_request(shared_rg_spy.get_grid(), {.slot = slot, .sector = sector_id});
+
+  // Receive all the OFDM symbols of the slot without running any demodulation task.
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+    unsigned symbol_size = cp.get_length(i_symbol, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+
+    baseband_gateway_buffer_ptr buffer = buffer_pool.get();
+    ASSERT_TRUE(buffer);
+    buffer->resize(symbol_size);
+
+    lower_phy_rx_symbol_context context = {
+        .slot = slot, .sector = sector_id, .nof_symbols = i_symbol, .is_valid = true};
+    ASSERT_TRUE(processor->get_baseband().process_symbol(
+        baseband_gateway_buffer_ptr_view(std::move(buffer), 0, symbol_size), context));
+  }
+
+  // The demodulator keeps the buffers of all the OFDM symbols and nothing is notified yet.
+  ASSERT_FALSE(buffer_pool.get());
+  ASSERT_EQ(demodulation_executor_spy.get_nof_pending_tasks(), nof_symbols_per_slot * nof_rx_ports);
+  ASSERT_EQ(notifier_spy.get_nof_notifications(), 0);
+
+  // Run the tasks from the newest to the oldest, except the tasks of the first OFDM symbol.
+  for (unsigned i_task = 0, i_task_end = (nof_symbols_per_slot - 1) * nof_rx_ports; i_task != i_task_end; ++i_task) {
+    ASSERT_TRUE(demodulation_executor_spy.run_newest());
+  }
+
+  // No symbol is notified while the first OFDM symbol is not demodulated.
+  ASSERT_EQ(notifier_spy.get_nof_notifications(), 0);
+
+  // Run the tasks of the first OFDM symbol.
+  for (unsigned i_task = 0, i_task_end = nof_rx_ports; i_task != i_task_end; ++i_task) {
+    ASSERT_TRUE(demodulation_executor_spy.run_newest());
+  }
+
+  // All symbols are demodulated.
+  ASSERT_EQ(demod_spy.get_demodulate_entries().size(), nof_symbols_per_slot * nof_rx_ports);
+
+  // All symbols are notified in ascending order.
+  const auto& rx_symbols = notifier_spy.get_rx_symbol();
+  ASSERT_EQ(rx_symbols.size(), nof_symbols_per_slot);
+
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+    ASSERT_EQ(rx_symbols[i_symbol].context.slot, slot);
+    ASSERT_EQ(rx_symbols[i_symbol].context.nof_symbols, i_symbol);
+    ASSERT_TRUE(rx_symbols[i_symbol].context.is_valid);
+  }
+
+  // The symbol buffers are released after the demodulation.
+  ASSERT_TRUE(buffer_pool.get());
+}
+
+TEST_P(LowerPhyUplinkProcessorFixture, ConcurrentSlots)
+{
+  static constexpr unsigned nof_concurrent_slots = puxch_processor::max_nof_concurrent_slots;
+  static constexpr unsigned nof_total_slots      = nof_concurrent_slots + 1;
+
+  unsigned           nof_rx_ports = std::get<0>(GetParam());
+  sampling_rate      srate        = std::get<1>(GetParam());
+  subcarrier_spacing scs          = std::get<2>(GetParam());
+  cyclic_prefix      cp           = std::get<3>(GetParam());
+
+  unsigned   base_symbol_size     = srate.get_dft_size(scs);
+  unsigned   nof_symbols_per_slot = get_nsymb_per_slot(cp);
+  unsigned   sector_id            = dist_sector_id(rgen);
+  slot_point first_slot(to_numerology_value(scs), 0);
+
+  // Create a processor whose demodulation tasks run in the order selected by the test.
+  manual_task_executor_unordered   demodulation_executor_spy;
+  std::unique_ptr<puxch_processor> processor = puxch_proc_factory->create(config, demodulation_executor_spy);
+  puxch_processor_notifier_spy     notifier_spy;
+  processor->connect(notifier_spy);
+
+  // Create the pool of baseband buffers.
+  baseband_gateway_buffer_pool buffer_pool(nof_total_slots * nof_symbols_per_slot, nof_rx_ports, 2 * base_symbol_size);
+
+  // Request the demodulation of one slot more than the maximum number of concurrent slots.
+  shared_resource_grid shared_rg = shared_rg_spy.get_grid();
+  for (unsigned i_slot = 0; i_slot != nof_total_slots; ++i_slot) {
+    processor->get_request_handler().handle_request(shared_rg.copy(),
+                                                    {.slot = first_slot + i_slot, .sector = sector_id});
+  }
+
+  // Receive all the OFDM symbols of the concurrent slots without running any demodulation task.
+  for (unsigned i_slot = 0; i_slot != nof_concurrent_slots; ++i_slot) {
+    slot_point slot = first_slot + i_slot;
+
+    for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+      unsigned i_symbol_sf = i_symbol + slot.subframe_slot_index() * nof_symbols_per_slot;
+      unsigned symbol_size = cp.get_length(i_symbol_sf, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+
+      baseband_gateway_buffer_ptr buffer = buffer_pool.get();
+      ASSERT_TRUE(buffer);
+      buffer->resize(symbol_size);
+
+      lower_phy_rx_symbol_context context = {
+          .slot = slot, .sector = sector_id, .nof_symbols = i_symbol, .is_valid = true};
+      ASSERT_TRUE(processor->get_baseband().process_symbol(
+          baseband_gateway_buffer_ptr_view(std::move(buffer), 0, symbol_size), context));
+    }
+  }
+
+  // All the concurrent slots are under demodulation and nothing is notified yet.
+  ASSERT_EQ(demodulation_executor_spy.get_nof_pending_tasks(),
+            nof_concurrent_slots * nof_symbols_per_slot * nof_rx_ports);
+  ASSERT_EQ(notifier_spy.get_nof_notifications(), 0);
+
+  // The next slot uses the demodulator of the first slot, which is still busy. Its request is discarded.
+  {
+    slot_point slot        = first_slot + nof_concurrent_slots;
+    unsigned   i_symbol_sf = slot.subframe_slot_index() * nof_symbols_per_slot;
+    unsigned   symbol_size = cp.get_length(i_symbol_sf, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+
+    baseband_gateway_buffer_ptr buffer = buffer_pool.get();
+    ASSERT_TRUE(buffer);
+    buffer->resize(symbol_size);
+
+    lower_phy_rx_symbol_context context = {.slot = slot, .sector = sector_id, .nof_symbols = 0, .is_valid = true};
+    ASSERT_FALSE(processor->get_baseband().process_symbol(
+        baseband_gateway_buffer_ptr_view(std::move(buffer), 0, symbol_size), context));
+
+    ASSERT_TRUE(notifier_spy.get_request_late().empty());
+    const auto& discarded = notifier_spy.get_request_discarded();
+    ASSERT_EQ(discarded.size(), 1);
+    ASSERT_EQ(discarded.front().slot, slot);
+    ASSERT_EQ(discarded.front().sector, sector_id);
+    ASSERT_EQ(demodulation_executor_spy.get_nof_pending_tasks(),
+              nof_concurrent_slots * nof_symbols_per_slot * nof_rx_ports);
+  }
+
+  // Run all the demodulation tasks.
+  for (unsigned i_task = 0, i_task_end = nof_concurrent_slots * nof_symbols_per_slot * nof_rx_ports;
+       i_task != i_task_end;
+       ++i_task) {
+    ASSERT_TRUE(demodulation_executor_spy.run_oldest());
+  }
+
+  const auto& rx_symbols = notifier_spy.get_rx_symbol();
+  ASSERT_EQ(rx_symbols.size(), nof_concurrent_slots * nof_symbols_per_slot);
+
+  for (unsigned i_slot = 0; i_slot != nof_concurrent_slots; ++i_slot) {
+    for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+      const auto& rx_symbol = rx_symbols[i_slot * nof_symbols_per_slot + i_symbol];
+
+      ASSERT_EQ(rx_symbol.context.slot, first_slot + i_slot);
+      ASSERT_EQ(rx_symbol.context.nof_symbols, i_symbol);
+      ASSERT_TRUE(rx_symbol.context.is_valid);
+    }
+  }
+}
+
+TEST_P(LowerPhyUplinkProcessorFixture, MissingSymbols)
+{
+  unsigned           nof_rx_ports = std::get<0>(GetParam());
+  sampling_rate      srate        = std::get<1>(GetParam());
+  subcarrier_spacing scs          = std::get<2>(GetParam());
+  cyclic_prefix      cp           = std::get<3>(GetParam());
+
+  unsigned   base_symbol_size     = srate.get_dft_size(scs);
+  unsigned   nof_symbols_per_slot = get_nsymb_per_slot(cp);
+  unsigned   nof_rx_symbols       = nof_symbols_per_slot / 2;
+  unsigned   sector_id            = dist_sector_id(rgen);
+  slot_point slot(to_numerology_value(scs), 0);
+
+  // Create a processor whose demodulation tasks run in the order selected by the test.
+  manual_task_executor_unordered   demodulation_executor_spy;
+  std::unique_ptr<puxch_processor> processor = puxch_proc_factory->create(config, demodulation_executor_spy);
+  puxch_processor_notifier_spy     notifier_spy;
+  processor->connect(notifier_spy);
+
+  baseband_gateway_buffer_pool buffer_pool(nof_rx_symbols + 1, nof_rx_ports, 2 * base_symbol_size);
+
+  // Request the demodulation of the slot.
+  processor->get_request_handler().handle_request(shared_rg_spy.get_grid(), {.slot = slot, .sector = sector_id});
+
+  // Receive only the first half of the OFDM symbols of the slot, and the first OFDM symbol of the next slot. The next
+  // slot closes the current slot, and its symbol is not demodulated -  the processor only was requested to handle
+  // "slot".
+  for (unsigned i_symbol = 0; i_symbol != nof_rx_symbols + 1; ++i_symbol) {
+    lower_phy_rx_symbol_context context = {
+        .slot = slot, .sector = sector_id, .nof_symbols = i_symbol, .is_valid = true};
+    if (i_symbol == nof_rx_symbols) {
+      context.slot        = slot + 1;
+      context.nof_symbols = 0;
+    }
+
+    unsigned i_symbol_sf = context.nof_symbols + context.slot.subframe_slot_index() * nof_symbols_per_slot;
+    unsigned symbol_size = cp.get_length(i_symbol_sf, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+
+    baseband_gateway_buffer_ptr buffer = buffer_pool.get();
+    ASSERT_TRUE(buffer);
+    buffer->resize(symbol_size);
+
+    processor->get_baseband().process_symbol(baseband_gateway_buffer_ptr_view(std::move(buffer), 0, symbol_size),
+                                             context);
+  }
+
+  // Nothing is notified while the received OFDM symbols are not demodulated.
+  ASSERT_EQ(demodulation_executor_spy.get_nof_pending_tasks(), nof_rx_symbols * nof_rx_ports);
+  ASSERT_EQ(notifier_spy.get_nof_notifications(), 0);
+
+  // Run all the demodulation tasks.
+  for (unsigned i_task = 0, i_task_end = nof_rx_symbols * nof_rx_ports; i_task != i_task_end; ++i_task) {
+    ASSERT_TRUE(demodulation_executor_spy.run_newest());
+  }
+
+  // The received OFDM symbols are notified as valid and the missing ones as invalid, all of them in order.
+  const auto& rx_symbols = notifier_spy.get_rx_symbol();
+  ASSERT_EQ(rx_symbols.size(), nof_symbols_per_slot);
+
+  for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+    ASSERT_EQ(rx_symbols[i_symbol].context.slot, slot);
+    ASSERT_EQ(rx_symbols[i_symbol].context.nof_symbols, i_symbol);
+    ASSERT_EQ(rx_symbols[i_symbol].context.is_valid, i_symbol < nof_rx_symbols);
+  }
+}
+
+TEST_P(LowerPhyUplinkProcessorFixture, MultithreadedDemodulation)
+{
+  static constexpr unsigned nof_workers = 4;
+  static constexpr unsigned nof_slots   = puxch_processor::max_nof_concurrent_slots;
+
+  unsigned           nof_rx_ports = std::get<0>(GetParam());
+  sampling_rate      srate        = std::get<1>(GetParam());
+  subcarrier_spacing scs          = std::get<2>(GetParam());
+  cyclic_prefix      cp           = std::get<3>(GetParam());
+
+  unsigned   base_symbol_size         = srate.get_dft_size(scs);
+  unsigned   nof_symbols_per_slot     = get_nsymb_per_slot(cp);
+  unsigned   nof_symbols_per_subframe = nof_symbols_per_slot * get_nof_slots_per_subframe(scs);
+  unsigned   sector_id                = dist_sector_id(rgen);
+  slot_point first_slot(to_numerology_value(scs), 0);
+
+  // Create a worker pool and task executor using multiple threads.
+  task_worker_pool<concurrent_queue_policy::locking_mpmc> worker_pool(
+      "demod", nof_workers, nof_slots * MAX_NSYMB_PER_SLOT * MAX_PORTS);
+  task_worker_pool_executor<concurrent_queue_policy::locking_mpmc> executor(worker_pool);
+
+  // Create a pool of PUxCH processors with a pool of OFDM demodulators.
+  std::shared_ptr<ofdm_demodulator_factory_spy> demod_factory_spy = std::make_shared<ofdm_demodulator_factory_spy>();
+  std::unique_ptr<puxch_processor>              processor =
+      create_puxch_processor_factory_sw(create_ofdm_demodulator_pool_factory(demod_factory_spy, nof_workers))
+          ->create(config, executor);
+  ASSERT_NE(processor, nullptr);
+
+  // Connect the notifier.
+  puxch_processor_notifier_concurrent_spy notifier_spy;
+  processor->connect(notifier_spy);
+
+  // Scaling factor to convert between float-based complex to 16-bit integer.
+  static constexpr int16_t cf_to_int16_scaling = std::numeric_limits<int16_t>::max();
+
+  // Create sequences of random samples for each OFDM symbol and port.
+  std::vector<std::vector<ci16_t>> expected_samples;
+  for (unsigned i_symbol_sf = 0; i_symbol_sf != nof_symbols_per_subframe; ++i_symbol_sf) {
+    unsigned symbol_size = cp.get_length(i_symbol_sf, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+    for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
+      std::vector<ci16_t>& expected = expected_samples.emplace_back(symbol_size);
+      std::generate(expected.begin(), expected.end(), []() {
+        return to_ci16(cf_t(dist_sample(rgen) * cf_to_int16_scaling, dist_sample(rgen) * cf_to_int16_scaling));
+      });
+    }
+  }
+
+  // Create a pool of baseband buffers.
+  baseband_gateway_buffer_pool buffer_pool(nof_slots * nof_symbols_per_slot, nof_rx_ports, 2 * base_symbol_size);
+
+  // Process all OFDM symbols of all slots.
+  shared_resource_grid shared_rg = shared_rg_spy.get_grid();
+  for (unsigned i_slot = 0; i_slot != nof_slots; ++i_slot) {
+    slot_point slot = first_slot + i_slot;
+    processor->get_request_handler().handle_request(shared_rg.copy(), {.slot = slot, .sector = sector_id});
+
+    for (unsigned i_symbol = 0; i_symbol != nof_symbols_per_slot; ++i_symbol) {
+      unsigned i_symbol_sf = i_symbol + slot.subframe_slot_index() * nof_symbols_per_slot;
+      unsigned symbol_size = cp.get_length(i_symbol_sf, scs).to_samples(srate.to_Hz()) + base_symbol_size;
+
+      baseband_gateway_buffer_ptr buffer = buffer_pool.get();
+      ASSERT_TRUE(buffer);
+      buffer->resize(symbol_size);
+      for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
+        ocuduvec::copy((*buffer)[i_port], expected_samples[i_symbol_sf * nof_rx_ports + i_port]);
+      }
+
+      lower_phy_rx_symbol_context context = {
+          .slot = slot, .sector = sector_id, .nof_symbols = i_symbol, .is_valid = true};
+      ASSERT_TRUE(processor->get_baseband().process_symbol(
+          baseband_gateway_buffer_ptr_view(std::move(buffer), 0, symbol_size), context));
+    }
+  }
+
+  // Wait for the completion of all the demodulation tasks.
+  worker_pool.wait_pending_tasks();
+  worker_pool.stop();
+
+  // The buffers are released after the demodulation.
+  ASSERT_TRUE(buffer_pool.get());
+
+  // No request is late or discarded.
+  const puxch_processor_notifier_spy& notifications = notifier_spy.get_spy();
+  ASSERT_TRUE(notifications.get_request_late().empty());
+  ASSERT_TRUE(notifications.get_request_discarded().empty());
+
+  // The OFDM symbols of each slot are notified in ascending order.
+  std::vector<unsigned> nof_notified_symbols(nof_slots, 0);
+  for (const auto& rx_symbol : notifications.get_rx_symbol()) {
+    unsigned i_slot = rx_symbol.context.slot - first_slot;
+    ASSERT_LT(i_slot, nof_slots);
+    ASSERT_EQ(rx_symbol.context.nof_symbols, nof_notified_symbols[i_slot]);
+    ASSERT_TRUE(rx_symbol.context.is_valid);
+    ++nof_notified_symbols[i_slot];
+  }
+  for (unsigned i_slot = 0; i_slot != nof_slots; ++i_slot) {
+    ASSERT_EQ(nof_notified_symbols[i_slot], nof_symbols_per_slot);
+  }
+
+  // Each demodulation receives the samples of its OFDM symbol and port.
+  unsigned nof_demodulations = 0;
+  for (const ofdm_symbol_demodulator_spy* demod_spy : demod_factory_spy->get_demodulators()) {
+    for (const auto& entry : demod_spy->get_demodulate_entries()) {
+      span<const ci16_t>      expected(expected_samples[entry.symbol_index * nof_rx_ports + entry.port_index]);
+      error_type<std::string> compare_result = compare_sequences(span<const ci16_t>(entry.input), expected);
+      ASSERT_TRUE(compare_result.has_value()) << compare_result.error();
+      ++nof_demodulations;
+    }
+  }
+  ASSERT_EQ(nof_demodulations, nof_slots * nof_symbols_per_slot * nof_rx_ports);
 }
 
 // Creates test suite that combines all possible parameters.

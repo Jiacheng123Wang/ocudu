@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -10,6 +11,7 @@
 #include "ocudu/f1ap/cu_cp/cu_cp_f1c_handler.h"
 #include "ocudu/f1ap/f1ap_message.h"
 #include "ocudu/support/error_handling.h"
+#include <atomic>
 #include <future>
 #include <unordered_map>
 
@@ -37,6 +39,8 @@ public:
   }
 
   bool connected() const { return tx_pdu_notifier != nullptr; }
+
+  bool connection_aborted() const override { return aborted.load(std::memory_order_relaxed); }
 
   void push_ul_pdu(const f1ap_message& msg) override
   {
@@ -125,6 +129,8 @@ private:
 
     void on_new_message(const f1ap_message& msg) override { parent.handle_rx_pdu(msg); }
 
+    void abort_connection() override { parent.aborted.store(true, std::memory_order_relaxed); }
+
   private:
     synchronized_mock_du& parent;
     std::promise<void>    rx_pdu_dtor_signal;
@@ -146,6 +152,8 @@ private:
   std::future<void>                                   rx_pdu_notifier_destroyed;
   std::unique_ptr<f1ap_message_notifier>              tx_pdu_notifier;
   std::unordered_map<gnb_du_ue_f1ap_id_t, ue_context> ue_contexts;
+  // Set when the CU-CP aborts the connection.
+  std::atomic<bool> aborted{false};
 
   concurrent_queue<f1ap_message,
                    ocudu::concurrent_queue_policy::locking_mpmc,

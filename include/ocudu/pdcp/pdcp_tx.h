@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -45,6 +46,25 @@ public:
 
   virtual void on_new_pdu(byte_buffer pdu, bool is_retx) = 0; ///< Pass PDCP PDU to the lower layers.
   virtual void on_discard_pdu(uint32_t pdcp_sn)          = 0; ///< Order lower layers to discard PDU
+};
+
+/// This interface represents the data exit point of the PDCP TX entity to a forwarding tunnel.
+/// It is used during handover to forward SDUs from source to target.
+class pdcp_tx_forward_notifier
+{
+public:
+  pdcp_tx_forward_notifier()                                           = default;
+  virtual ~pdcp_tx_forward_notifier()                                  = default;
+  pdcp_tx_forward_notifier(const pdcp_tx_forward_notifier&)            = delete;
+  pdcp_tx_forward_notifier& operator=(const pdcp_tx_forward_notifier&) = delete;
+  pdcp_tx_forward_notifier(pdcp_tx_forward_notifier&&)                 = delete;
+  pdcp_tx_forward_notifier& operator=(pdcp_tx_forward_notifier&&)      = delete;
+
+  /// Forward DL PDCP SDU to GTP-U tunnel, along the sequence number.
+  virtual void on_new_pdu(byte_buffer pdu, std::optional<uint32_t> pdcp_sn) = 0;
+
+  /// Notify the GTP-U that forwarding is stopped and the end-marker must be sent to the target.
+  virtual void on_forwarding_stopped() = 0;
 };
 
 /// This interface represents the notification entry point of the transmitting side of a PDCP entity.
@@ -123,6 +143,15 @@ public:
 
   /// Handle the incoming SDU.
   virtual void handle_sdu(byte_buffer sdu) = 0;
+
+  /// Handle a forwarded SDU with our without a SN.
+  virtual void handle_forwarded_sdu(byte_buffer sdu, std::optional<uint32_t> sn = std::nullopt) = 0;
+
+  /// Handle the reception of the end-marker on upper-layers and stop the forwarding.
+  virtual void stop_source_dl_forwarding() = 0;
+
+  /// Interface to notify that DL forwarding has stopped and any subsequent forwarded SDUs should be dropped.
+  virtual void stop_target_dl_forwarding() = 0;
 };
 
 /// This interface represents the control SAP of the transmitting side of a PDCP entity.
@@ -159,11 +188,20 @@ public:
   virtual bool suspend() = 0;
   virtual bool resume()  = 0;
 
+  /// Get the TX SN size.
+  virtual pdcp_rlc_mode get_rlc_mode() const = 0;
+
+  /// Get the TX SN size.
+  virtual pdcp_sn_size get_sn_size() const = 0;
+
   /// Get the TX count for status transfer
   virtual pdcp_count_info get_count() const = 0;
 
   /// Set the TX count for status transfer
   virtual void set_count(pdcp_count_info count_info) = 0;
+
+  /// Reset the TX COUNT to 0 and discard all stored PDCP SDUs and PDUs.
+  virtual void reset_count() = 0;
 
   /// Tell the PDCP entity to notify when it is finished with processing
   /// the currently in-flight PDUs. No further PDUs should be push after calling
@@ -174,6 +212,15 @@ public:
   /// have in-flight PDUs again. Should not be called without previously calling
   /// `notify_pdu_processing_stopped()`
   virtual void restart_pdu_processing() = 0;
+
+  /// Start DL forwarding to the GTP-U forwarding tunnel.
+  ///
+  /// When using AM, this will forward all un-acked SDUs to the target. Any SDU that reaches the PDCP after calling this
+  /// function, will also be forwarded to the tunnel.
+  virtual void start_source_dl_forwarding(pdcp_tx_forward_notifier* tx_forward) = 0;
+
+  /// Start DL forwarding at the target DRB from the GTP-U forwarding tunnel.
+  virtual void start_target_dl_forwarding() = 0;
 };
 
 /// This interface represents the control upper layer that the

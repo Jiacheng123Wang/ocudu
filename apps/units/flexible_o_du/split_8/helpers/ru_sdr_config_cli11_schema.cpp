@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -19,9 +20,6 @@ static void configure_cli11_amplitude_control_args(CLI::App& app, amplitude_cont
              amplitude_params.gain_backoff_dB,
              "Gain back-off to accommodate the signal PAPR in decibels")
       ->capture_default_str();
-  add_option(app, "--enable_clipping", amplitude_params.enable_clipping, "Signal clipping")->capture_default_str();
-  add_option(app, "--ceiling", amplitude_params.power_ceiling_dBFS, "Clipping ceiling referenced to full scale")
-      ->capture_default_str();
 }
 
 static void configure_cli11_ru_sdr_expert_args(CLI::App& app, ru_sdr_unit_expert_config& config)
@@ -37,8 +35,8 @@ static void configure_cli11_ru_sdr_expert_args(CLI::App& app, ru_sdr_unit_expert
              "--low_phy_dl_throttling",
              config.lphy_dl_throttling,
              "System time-based throttling.\n"
-             "Determines a minimum baseband processor period time between downlink packets. It is expressed as a \n"
-             "fraction of the time equivalent to the number of samples in the baseband buffer. Set to 0.9 to ensure \n"
+             "Determines a minimum baseband processor period time between downlink packets. It is expressed as a\n"
+             "fraction of the time equivalent to the number of samples in the baseband buffer. Set to 0.9 to ensure\n"
              "that the downlink packets are processed with a minimum period of 90% of the buffer duration.\n"
              "Set to zero to disable this feature.")
       ->capture_default_str();
@@ -55,7 +53,7 @@ static void configure_cli11_ru_sdr_expert_args(CLI::App& app, ru_sdr_unit_expert
   add_option(app,
              "--power_ramping_time_us",
              config.power_ramping_time_us,
-             "Specifies the power ramping time in microseconds, it proactively initiates the transmission and \n"
+             "Specifies the power ramping time in microseconds, it proactively initiates the transmission and\n"
              "mitigates transient effects.")
       ->capture_default_str();
 }
@@ -66,13 +64,19 @@ static void configure_cli11_ru_sdr_args(CLI::App& app, ru_sdr_unit_config& confi
 
   add_option(app, "--srate", config.srate_MHz, "Sample rate in MHz")->capture_default_str();
   add_option(app, "--device_driver", config.device_driver, "Device driver name")->capture_default_str();
-  add_option(app, "--device_args", config.device_arguments, "Optional device arguments")->capture_default_str();
+  add_option(app, "--device_args", config.device_arguments, "Arguments passed to the RF device driver")
+      ->capture_default_str();
   add_option(app, "--tx_gain", config.tx_gain_dB, "Transmit gain in decibels")->capture_default_str();
   add_option(app, "--rx_gain", config.rx_gain_dB, "Receive gain in decibels")->capture_default_str();
   add_option(app, "--freq_offset", config.center_freq_offset_Hz, "Center frequency offset in hertz")
       ->capture_default_str();
   add_option(app, "--clock_ppm", config.calibrate_clock_ppm, "Clock calibration in PPM.")->capture_default_str();
-  add_option(app, "--lo_offset", config.lo_offset_MHz, "LO frequency offset in MHz")->capture_default_str();
+  add_option(app,
+             "--lo_offset",
+             config.lo_offset_MHz,
+             "LO frequency offset from the carrier center frequency in MHz, e.g. to move the LO leakage out of the "
+             "channel")
+      ->capture_default_str();
   add_option(app, "--clock", config.clock_source, "Clock source")->capture_default_str();
   add_option(app, "--sync", config.synch_source, "Time synchronization source")->capture_default_str();
   add_option(app, "--otw_format", config.otw_format, "Over-the-wire format")->capture_default_str();
@@ -123,8 +127,7 @@ static void configure_cli11_ru_sdr_args(CLI::App& app, ru_sdr_unit_config& confi
 
         config.start_time.emplace(std::chrono::system_clock::from_time_t(std::mktime(&tm)));
       },
-      "Optional radio start time.\n"
-      "The time must be with format %Y-%m-%d %H:%M:%S.")
+      "Radio start time in the format %Y-%m-%d %H:%M:%S. If not set, the radio starts immediately")
       ->check([](std::string value) -> std::string {
         // Try parsing the time.
         std::tm            tm;
@@ -144,14 +147,34 @@ static void configure_cli11_ru_sdr_args(CLI::App& app, ru_sdr_unit_config& confi
   add_option(app,
              "--dl_freq_Hz",
              config.dl_freq_override_Hz,
-             "Downlink frequency in Hz. If present, it overrides the one derived by DL ARFCN and NR Band.")
-      ->capture_default_str();
+             "Downlink center frequency in Hz. If present, it overrides the one derived from the DL ARFCN for\n"
+             "both the radio and the OFDM phase compensation.")
+      ->capture_default_str()
+      ->check(CLI::PositiveNumber);
 
   add_option(app,
              "--ul_freq_Hz",
              config.ul_freq_override_Hz,
-             "Uplink frequency in Hz. If present, it overrides the one derived by UL ARFCN and NR Band.")
-      ->capture_default_str();
+             "Uplink center frequency in Hz. If present, it overrides the one derived from the UL ARFCN for\n"
+             "both the radio and the OFDM phase compensation.")
+      ->capture_default_str()
+      ->check(CLI::PositiveNumber);
+
+  add_option(app,
+             "--dl_if_freq_Hz",
+             config.dl_if_freq_Hz,
+             "Downlink intermediate frequency in Hz. If present, the radio transmits at this frequency and the\n"
+             "OFDM phase compensation keeps using the downlink center frequency.")
+      ->capture_default_str()
+      ->check(CLI::PositiveNumber);
+
+  add_option(app,
+             "--ul_if_freq_Hz",
+             config.ul_if_freq_Hz,
+             "Uplink intermediate frequency in Hz. If present, the radio receives at this frequency and the\n"
+             "OFDM phase compensation keeps using the uplink center frequency.")
+      ->capture_default_str()
+      ->check(CLI::PositiveNumber);
 
   // Amplitude control configuration.
   CLI::App* amplitude_control_subcmd = add_subcommand(app, "amplitude_control", "Amplitude control parameters");
@@ -174,7 +197,7 @@ static void configure_cli11_cell_affinity_args(CLI::App& app, ru_sdr_unit_cpu_af
       app,
       "--ru_cpus",
       [&config](const std::string& value) { parse_affinity_mask(config.ru_cpu_cfg.mask, value, "ru_cpus"); },
-      "Number of CPUs used for the Radio Unit tasks");
+      "CPU cores used for the Radio Unit tasks, as comma-separated CPU IDs or ranges (e.g. 0-3,5)");
 
   add_option_function<std::string>(
       app,
@@ -242,12 +265,11 @@ static void configure_cli11_expert_execution_args(CLI::App& app, ru_sdr_unit_exp
   configure_cli11_lower_phy_threads_args(*lower_phy_threads_subcmd, config.threads.execution_profile);
 
   // Cell affinity section.
-  add_option_object_list<ru_sdr_unit_cpu_affinities_cell_config>(
-      app,
-      "--cell_affinities",
-      config.cell_affinities,
-      configure_cli11_cell_affinity_args,
-      "Sets the cell CPU affinities configuration on a per cell basis");
+  add_option_object_list<ru_sdr_unit_cpu_affinities_cell_config>(app,
+                                                                 "--cell_affinities",
+                                                                 config.cell_affinities,
+                                                                 configure_cli11_cell_affinity_args,
+                                                                 "Per-cell CPU affinities configuration");
 }
 
 static void configure_cli11_metrics_args(CLI::App& app, ru_sdr_unit_metrics_config& config)
@@ -303,7 +325,10 @@ void ocudu::autoderive_ru_sdr_parameters_after_parsing(CLI::App&           app,
     if (lower_phy_subcmd->get_option("--execution_profile")->count() == 0) {
       parsed_cfg.expert_execution_cfg.threads.execution_profile = lower_phy_thread_profile::blocking;
     }
+  }
 
+  // Both are network-based transports carrying digital samples.
+  if (parsed_cfg.device_driver == "zmq" || parsed_cfg.device_driver == "difi") {
     // Default TX/RX gains to 0 dB for ZMQ if not explicitly configured. The non-zero defaults are tuned for USRP
     // hardware and cause clipping with ZMQ.
     CLI::App* ru_sdr_subcmd = app.get_subcommand("ru_sdr");

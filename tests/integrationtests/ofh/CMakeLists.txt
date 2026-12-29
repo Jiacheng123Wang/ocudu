@@ -1,3 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+set_directory_properties(PROPERTIES LABELS "ofh;MVP-ARCH-INTF-4")
+
 # The OFH integration test drives a real Ethernet controller through Linux AF_PACKET sockets
 # (linux/if_packet.h), which are not available on macOS.
 if (NOT APPLE)
@@ -6,7 +12,7 @@ if (NOT APPLE)
             ofh_integration_test_config.cpp
             ofh_integration_test_non_rt_ru_factory.cpp
             ofh_integration_test_helpers_cat_b.cpp)
-    target_include_directories(ofh_integration_test PRIVATE ${CMAKE_SOURCE_DIR}/lib/ofh ${CMAKE_SOURCE_DIR}/lib/ru/ofh)
+    target_include_directories(ofh_integration_test PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/lib/ofh ${CMAKE_SOURCE_DIR}/lib/ru/ofh)
     target_link_libraries(ofh_integration_test
             ocudulog
             ocudu_ru_ofh

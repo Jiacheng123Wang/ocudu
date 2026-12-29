@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
@@ -93,12 +94,16 @@ static void fill_ru_sdr_section(YAML::Node node, const ru_sdr_unit_config& confi
   if (config.ul_freq_override_Hz.has_value()) {
     node["ul_freq_Hz"] = *config.ul_freq_override_Hz;
   }
+  if (config.dl_if_freq_Hz.has_value()) {
+    node["dl_if_freq_Hz"] = *config.dl_if_freq_Hz;
+  }
+  if (config.ul_if_freq_Hz.has_value()) {
+    node["ul_if_freq_Hz"] = *config.ul_if_freq_Hz;
+  }
 
   {
     YAML::Node amp_crtl_node         = node["amplitude_control"];
     amp_crtl_node["tx_gain_backoff"] = config.amplitude_cfg.gain_backoff_dB;
-    amp_crtl_node["enable_clipping"] = config.amplitude_cfg.enable_clipping;
-    amp_crtl_node["ceiling"]         = config.amplitude_cfg.power_ceiling_dBFS;
   }
 
   {
