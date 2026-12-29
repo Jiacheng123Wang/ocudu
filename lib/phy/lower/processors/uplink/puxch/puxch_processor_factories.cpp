@@ -46,21 +46,8 @@ public:
     puxch_processor_impl::configuration proc_config = {
         .cp = config.cp, .nof_rx_ports = config.nof_rx_ports, .dft_size = demodulator_config.dft_size};
 
-    // A pipelined demodulator (the Metal fused lane) keeps per-slot pipeline state, so each concurrent slot
-    // needs its own instance. A non-pipelined demodulator (the CPU path) is shared by all slots and drives the
-    // upstream async demodulation tasks.
-    std::vector<std::unique_ptr<ofdm_symbol_demodulator>> demodulators;
-    demodulators.emplace_back(ofdm_factory->create_ofdm_symbol_demodulator(demodulator_config));
-    ocudu_assert(demodulators.front(), "Failed to create the OFDM demodulator.");
-
-    if (demodulators.front()->get_pipeline_depth() > 1) {
-      for (unsigned i_demodulator = 1; i_demodulator != puxch_processor::max_nof_concurrent_slots; ++i_demodulator) {
-        demodulators.emplace_back(ofdm_factory->create_ofdm_symbol_demodulator(demodulator_config));
-        ocudu_assert(demodulators.back(), "Failed to create the OFDM demodulator.");
-      }
-    }
-
-    return std::make_unique<puxch_processor_impl>(std::move(demodulators), demodulation_executor, proc_config);
+    return std::make_unique<puxch_processor_impl>(
+        ofdm_factory->create_ofdm_symbol_demodulator(demodulator_config), demodulation_executor, proc_config);
   }
 
 private:

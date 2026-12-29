@@ -943,10 +943,8 @@ protected:
     puxch_proc->connect(notifier);
 
     demod_spies = demod_factory->get_demodulators();
-    ASSERT_EQ(demod_spies.size(), puxch_processor::max_nof_concurrent_slots);
-    for (ofdm_symbol_demodulator_spy* spy : demod_spies) {
-      ASSERT_EQ(spy->get_pipeline_depth(), pipeline_depth);
-    }
+    ASSERT_EQ(demod_spies.size(), 1);
+    ASSERT_EQ(demod_spies.front()->get_pipeline_depth(), pipeline_depth);
 
     buffer = buffer_pool.get();
     ASSERT_TRUE(buffer);
@@ -966,10 +964,7 @@ protected:
     }
   }
 
-  ofdm_symbol_demodulator_spy& selected_demodulator()
-  {
-    return *demod_spies[slot.system_slot() % demod_spies.size()];
-  }
+  ofdm_symbol_demodulator_spy& selected_demodulator() { return *demod_spies.front(); }
 
   void TearDown() override
   {

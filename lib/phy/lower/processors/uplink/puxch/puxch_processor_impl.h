@@ -38,30 +38,21 @@ public:
     unsigned      dft_size;
   };
 
-  puxch_processor_impl(std::vector<std::unique_ptr<ofdm_symbol_demodulator>> ofdm_demodulators_,
-                       task_executor&                                        executor,
-                       const configuration&                                  config) :
+  puxch_processor_impl(std::unique_ptr<ofdm_symbol_demodulator> demodulator_,
+                       task_executor&                           executor,
+                       const configuration&                     config) :
     nof_symbols_per_slot(get_nsymb_per_slot(config.cp)),
-    ofdm_demodulators(std::move(ofdm_demodulators_)),
+    common_ofdm_demodulator(std::move(demodulator_)),
     demodulators(max_nof_concurrent_slots)
   {
-    ocudu_assert(not ofdm_demodulators.empty(), "Invalid demodulator.");
-    ocudu_assert((ofdm_demodulators.size() == 1) || (ofdm_demodulators.size() == max_nof_concurrent_slots),
-                 "Invalid number of OFDM demodulators ({}), expected 1 or {}.",
-                 ofdm_demodulators.size(),
-                 max_nof_concurrent_slots);
+    ocudu_assert(common_ofdm_demodulator, "Invalid demodulator.");
 
-    // When the factory produces a pipelined demodulator (the Metal fused lane), each concurrent slot gets its
-    // own pipeline state. Otherwise a single demodulator is shared by all slots, as in the upstream async path.
-    bool shared_demodulator = (ofdm_demodulators.size() == 1);
-
-    // Generate baseband demodulators.
-    for (unsigned i_demodulator = 0; i_demodulator != demodulators.size(); ++i_demodulator) {
-      ofdm_symbol_demodulator& demodulator = shared_demodulator ? *ofdm_demodulators.front()
-                                                                : *ofdm_demodulators[i_demodulator];
-      demodulators[i_demodulator] = std::make_unique<puxch_baseband_demodulator>(
-          config.cp, config.nof_rx_ports, executor, demodulator, *this);
-    }
+    // Generate baseband demodulators. Only one slot is open at a time; the async CPU path shares the
+    // thread-safe demodulator pool, while the fused lane drains its slot pipeline before the next slot starts.
+    std::generate(demodulators.begin(), demodulators.end(), [this, &config, &executor]() {
+      return std::make_unique<puxch_baseband_demodulator>(
+          config.cp, config.nof_rx_ports, executor, *common_ofdm_demodulator, *this);
+    });
   }
 
   // See interface for documentation.
@@ -120,8 +111,8 @@ private:
   unsigned nof_symbols_per_slot;
   /// Physical channel baseband processor event notifier.
   puxch_processor_notifier* notifier = nullptr;
-  /// OFDM symbol demodulators. Either one shared demodulator (async path) or one per concurrent slot (fused lane).
-  std::vector<std::unique_ptr<ofdm_symbol_demodulator>> ofdm_demodulators;
+  /// Common OFDM symbol demodulator.
+  std::unique_ptr<ofdm_symbol_demodulator> common_ofdm_demodulator;
   /// Uplink physical channel baseband demodulators.
   std::vector<std::unique_ptr<puxch_baseband_demodulator>> demodulators;
   /// \brief Points to a PUxCH demodulator for processing the current slot receiving samples.
