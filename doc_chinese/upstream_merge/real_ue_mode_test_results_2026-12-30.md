@@ -1,0 +1,206 @@
+# 真实商用 UE 空中接入 / 流量测试记录
+
+- 日期：2026-12-30
+- 分支：`sync/main-20261229-followups`
+- 二进制：`build/apps/gnb/gnb`，启动日志显示 commit `d80ac105be`
+- 配置：`configs/pinned_mcs27.yml`（B210、n78、20 MHz、ARFCN 627264、PLMN 00101、TAC 7；
+  AMF `192.168.0.106`，gNB bind `192.168.0.231`）
+- 操作方式：操作员手动让商用手机完成空中接入；Ubuntu 核心侧发起
+  `ping -p 5a3cdfd -i 0.005 -s 381 10.45.0.2`（UE IP 以当轮实际分配为准）；gNB 侧运行
+  `sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml` 及对应模式参数，按 Ctrl-C 停止并取
+  shutdown contract。
+- 当前阶段：**功能性测试**。性能异常先记录，暂不做原因结论。
+- 命令行/合法组合说明见 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)。
+- 原始 ocudu 日志已保存在 `doc_chinese/work_tmp/` 下（不提交到 Git），见 §6。
+
+## 0. 当前结论
+
+- 已完成 4 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+  CE MMSE Metal offload。
+- 四轮均成功完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 均有正常回包。
+- 四轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
+  这是跨模式共有的待修问题，不是某一轮模式切换失败。
+- `cpu_gpu` 空模块参数是 CPU 等价控制臂；因为没有 CE offload，当前契约会把
+  `ce device estimates` 判为 FAILED。`ce device estimates` 只在 CE 实际走 device 时通过。
+- 后续每个模式的测试结果追加到本文件的 §2 / §3。
+
+## 1. 汇总
+
+| 轮次 | 模式 / arm | 实际生效 backend | UE RNTI | ping 丢包 | RTT avg / max (ms) | PUSCH hop | CRC OK / KO | RF underflow | contract |
+|---:|---|---|---|---:|---:|---:|---:|---:|---|
+| 1 | CPU（无模式参数，auto→CPU） | 全 CPU | `0x4602` | 0.0564% | 66.481 / 341.026 | 22,261 | 21,983 / 278 | 46 | 1/3 FAILED |
+| 2 | `cpu_gpu`（无模块参数） | 全 CPU（控制臂） | `0x4601` | 0.0150% | 67.598 / 358.811 | 18,601 | 18,321 / 280 | 114 | 2/3 FAILED |
+| 3 | `cpu_gpu` + DFT Metal | DFT Metal；CE/EQ CPU | `0x4601` | 0.0271% | 67.549 / 316.353 | 7,774 | 7,579 / 195 | 6 | 2/4 FAILED |
+| 4 | `cpu_gpu` + CE `metal_mmse` | CE Metal；DFT/EQ CPU | `0x4656` | 0.0293% | 65.612 / 208.824 | 9,249 | 9,041 / 208 | 14 | 1/4 FAILED |
+
+说明：
+
+- 四轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
+- RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
+- RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
+- 四轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
+  `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
+
+## 2. 分轮详情
+
+### 2.1 CPU 模式（第 1 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml
+```
+
+实际解析：`mode=cpu fused=no device_grid=no`；`dft=channel_estimator=equalizer=demapper=cpu`，
+`ldpc_decoder=auto`，`receiver=classic`。没有写 `--phy_pipeline` 时 `auto` 解析为 CPU。
+
+- UE：RNTI `0x4602`，gNB 日志出现 UE Context Setup / RRC Reconfiguration 完成；AMF 侧
+  IMSI `001010123456789` 已注册。
+- ping：31,934 transmitted，31,916 received，+38 duplicates，0.0563663% loss，time 320638 ms；
+  RTT min/avg/max/mdev = 11.518/66.481/341.026/53.564 ms，pipe 34。
+- PUSCH：22,261 hops；21,983 `crc=OK`、278 `crc=KO`（98.75% OK）；46 条
+  `Real-time failure in RF: underflow`。
+- Contract（mode=cpu，1/3 FAILED）：
+  - `ce device estimates: 0 device, 267117 host -> OK`；
+  - `host sample assembly: 12651412 of 13624590 ... 973179 copied -> FAILED`；
+  - `cfo compensation -> OK`；
+  - `dft radio inputs` / zero-copy / lane host participation 不适用。
+- 备注：`[ul_pipeline]`、`[ul_dft_wait]` 等 probe 无样本记录。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu/gnb.log`。
+
+### 2.2 `cpu_gpu` 空模块参数控制臂（第 2 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu_gpu
+```
+
+实际解析：`mode=cpu_gpu fused=no device_grid=no`；但
+`dft=channel_estimator=equalizer=demapper=cpu`、`ldpc_decoder=auto`，是 CPU 等价控制臂；没有发生
+模块 GPU offload。
+
+- UE：RNTI `0x4601`。
+- ping：26,740 transmitted，26,736 received，+32 duplicates，0.0149589% loss，time 268496 ms；
+  RTT min/avg/max/mdev = 12.752/67.598/358.811/54.675 ms，pipe 36。
+- PUSCH：18,601 hops；18,321 `crc=OK`、280 `crc=KO`（98.49% OK）；114 条 RF underflow。
+- Contract（mode=cpu_gpu，2/3 FAILED）：
+  - `ce device estimates: 0 device, 223206 host -> FAILED`：当前检查在非 CPU mode 下要求
+    至少一次 device CE；该轮 CE 没有 offload，因此失败，这是 mode/契约语义而不是数据面异常；
+  - `host sample assembly: 9327188 of 10044664 ... 717477 copied -> FAILED`（最终日志口径
+    9327325/10044804、717480 copied，约 7.14%）；
+  - `cfo compensation -> OK`。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu_gpu_control/gnb.log`。
+
+### 2.3 DFT / FFT Metal offload（第 3 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_dft_type metal
+```
+
+实际解析：`mode=cpu_gpu`；`dft=metal`；CE/EQ/demapper 为 CPU，LDPC `auto`，receiver classic。
+
+- UE：RNTI `0x4601`。
+- ping：11,066 transmitted，11,063 received，+14 duplicates，0.0271101% loss，time 111130 ms；
+  RTT min/avg/max/mdev = 13.819/67.549/316.353/53.970 ms，pipe 32。
+- PUSCH：7,774 hops；7,579 `crc=OK`、195 `crc=KO`（97.49% OK）；6 条 RF underflow。
+- Contract（mode=cpu_gpu，2/4 FAILED）：
+  - `dft radio inputs: 531209 transform(s) ... plain route 531209; 0 buffer wrap -> OK`；
+    日志显式有 `dft=metal`，`metal_stats dft` 显示 350,511 commits / 531,209 transforms；
+  - `ce device estimates: 0 device, 93284 host -> FAILED`（CE 未 offload，当前契约规则）；
+  - `host sample assembly: 3679489 of 3962527 ... 283038 copied -> FAILED`（最终日志口径
+    3679631/3962672、283042 copied，约 7.14%）；
+  - `cfo compensation -> OK`。
+- 备注：DFT Metal 实际运行且 DFT 检查通过；但本轮 CRC-KO 率（2.51%）高于 CPU/控制臂，且
+  SINR 中位数约 19.5 dB 并不低。该差异记入待分析项，暂不用于性能结论。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_dft_metal/gnb.log`。
+
+### 2.4 CE MMSE Metal offload（第 4 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_channel_estimator_algo metal_mmse
+```
+
+实际解析：`mode=cpu_gpu`；`dft=cpu`；`channel_estimator=metal_mmse`；equalizer/demapper 为 CPU；
+LDPC `auto`，receiver classic。
+
+- UE：RNTI `0x4656`。
+- ping：10,222 transmitted，10,219 received，+12 duplicates，0.0293485% loss，time 101744 ms；
+  RTT min/avg/max/mdev = 12.274/65.612/208.824/51.796 ms，pipe 21。
+- PUSCH：9,249 hops；9,041 `crc=OK`、208 `crc=KO`（97.75% OK）；最终日志 14 条 RF underflow。
+- Contract（mode=cpu_gpu，1/4 FAILED，是目前最干净的一条）：
+  - `ce device estimates: 110891 device, 0 host -> OK`；
+  - `zero-copy wraps: 46011 hits, 6249 creates, 0 failures, 0 misaligned -> OK`；
+  - `host sample assembly: 5754593 of 6197254 ... 442662 copied -> FAILED`（约 7.14%）；
+  - `cfo compensation -> OK`；
+  - `host device data crossings` 在 `cpu_gpu` 下不适用；日志同时显示每 hop 仍存在 CE 的
+    cfo/pilots power/sigma2 三次 host scalar 读取。
+  - `[mmse_time_sum]`：9,249 次 GPU CE，mean total 597.9 us，gpu_path 596.7 us（gpu_wait
+    294.6 us）；`hops_gpu=9249`、`hops_no_gpu=0`，没有 CPU fallback。
+- 备注：这一轮手机侧日志的 SINR 中位数约 5.7 dB（此前约 18–19 dB），调制几乎全是 QPSK，
+  且 `epre=-inf`；PUSCH `t` 均值约 1.1 ms（此前约 60 us）。这些性能/测量异常按当前约定先记录，
+  暂不结论；需要确认手机/RF 条件是否变化。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_ce_metal/gnb.log`。
+
+## 3. 跨轮观察与待分析项
+
+功能方面：
+
+- 四轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
+- CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
+- DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过；两个 arm 都没有
+  CPU fallback。
+- 四轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
+
+性能/测量记录（当前先不做结论）：
+
+- DFT Metal：CRC-KO 率 2.51%，高于 CPU 的 1.25% 和控制的 1.50%；SINR/其他条件需要对齐后再判断。
+- CE Metal：PUSCH `t` 从约 60 us 升到约 1.1 ms，且 SINR/EPRE 显著异常；需要确认 RF 条件并进一步
+  分析 CE MMSE 的测量与延迟。
+- 四轮的 RF underflow 数分别为 46、114、6、14；ping RTT 平均约 65–68 ms，最大值和时延尾分布
+  有差异，暂不做模式性能结论。
+- probe 采样：四轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
+
+## 4. 后续待测模式
+
+按 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md) 继续：
+
+- `cpu_gpu` + EQ/demapper Metal：`--expert_phy.pusch_channel_equalizer_backend metal`；
+- `cpu_gpu` + LDPC Metal：`--expert_phy.pusch_ldpc_decoder_type metal`；
+- `cpu_gpu` 多模块组合 / 全模块组合；
+- fused GPU：`--expert_phy.phy_pipeline gpu`（可选 `--expert_phy.pusch_dft_type metal`）；
+- depth-3 AI：`--expert_phy.phy_pipeline npu`，检查 `AI ARM ACTIVE`、模型覆盖和
+  `reference amplitude` 等日志；
+- 最后根据结果决定 `host sample assembly` 修复及其他性能异常的处理顺序。
+
+## 5. 追加模板
+
+后续每轮按这个格式追加到 §2：
+
+````markdown
+### 2.x <模式/arm>（第 N 轮）
+
+```bash
+<完整启动命令>
+```
+
+- 实际解析：`mode=...`、`dft=...`、CE/EQ/demapper/LDPC、receiver。
+- UE：RNTI。
+- ping：packets、loss、time、RTT min/avg/max/mdev、pipe。
+- PUSCH：hops、crc=OK/KO、RF underflow。
+- Contract：适用检查数、失败项、CE/DFT/zero-copy/host assembly 数据。
+- 备注与原始日志路径。
+````
+
+## 6. 原始日志位置
+
+以下文件位于被 Git 忽略的 `doc_chinese/work_tmp/`，用于保留完整证据：
+
+- `real_ue_20261230_cpu/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_cpu_gpu_control/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_dft_metal/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_ce_metal/gnb.log`、`ping_stats.txt`
+
+其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
+数值和终端输出为准。

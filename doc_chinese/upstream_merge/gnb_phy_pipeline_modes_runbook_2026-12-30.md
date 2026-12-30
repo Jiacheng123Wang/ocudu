@@ -4,6 +4,7 @@
 - 分支：`sync/main-20261229-followups`
 - 适用目标：在真实商用 UE 上手动完成空中接入、ping/iperf、PUSCH CRC-OK 和四种 PHY 模式的验收
 - 相关记录：
+  - [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)（本机真实 UE 测试结果记录）
   - [`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
   - [`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 

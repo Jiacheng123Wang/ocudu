@@ -46,7 +46,8 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 
 ### 2.1 `expert_phy` 模式帮助与合法组合（2026-12-30）
 
-手动运行手册：[`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)。
+手动运行手册：[`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)；
+真实 UE 测试结果记录：[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。
 
 检查编译产物的 `gnb --help` / `gnb expert_phy --help` 时发现帮助文本滞后于 resolver：
 `--phy_pipeline` 的描述只列到 `gpu`，漏掉了 `npu`；`--pusch_receiver_backend` 仍把已退役的
@@ -101,9 +102,11 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 - `[pusch_receiver] backend=ai: AI ARM ACTIVE ...`（depth-3）；
 - 真实 UE 的 RACH/attach 和 PUSCH `crc=OK`。
 
-2026-12-30 已用真实商用 UE 跑通 CPU 模式（UE 附着、ping/回包、PUSCH CRC-OK）；该次 CPU 运行发现
-`host sample assembly` contract 失败（详见运行手册 §8，待修）。`cpu_gpu`、fused GPU 和 depth-3
-`npu` 三种模式的真实 UE 结果仍待补入本报告。
+2026-12-30 已用真实商用 UE 完成 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal 四轮
+功能测试（UE 附着、ping、PUSCH CRC-OK 均成功；逐轮结果见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)）。CPU 轮发现
+`host sample assembly` contract 失败（详见运行手册 §8，待修）；完整的 `cpu_gpu` offload、fused GPU
+和 depth-3 `npu` 真实 UE 结果仍待补入。
 
 
 ## 3. 全量测试基线
@@ -290,7 +293,8 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
 - 未完成/待确认：
-  - `cpu_gpu`、fused GPU、depth-3 `npu` 的真实 UE/radio CRC-OK 腿；CPU 模式已跑通但
-    `host sample assembly` contract 失败待查（运行手册 §8）；
+  - 完整的 `cpu_gpu` offload、fused GPU、depth-3 `npu` 的真实 UE/radio CRC-OK 腿；CPU 及
+    `cpu_gpu` 的 DFT/CE 单模块 arm 已测（见测试记录），但 `host sample assembly` contract 仍失败
+    （运行手册 §8）；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
