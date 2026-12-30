@@ -28,7 +28,8 @@ public:
                                              unsigned                                          mmse_block_prb_,
                                              std::string                                       helena_model_path_,
                                              std::string                                       helena_model_path_52_,
-                                             std::string                                       helena_model_path_106_) :
+                                             std::string                                       helena_model_path_106_,
+                                             bool                                              host_scalars_required_) :
     ta_estimator_factory(std::move(ta_estimator_factory_)),
     algo(algo_),
     mmse_tau_rms_s(mmse_tau_rms_s_),
@@ -36,7 +37,8 @@ public:
     mmse_block_prb(mmse_block_prb_),
     helena_model_path(std::move(helena_model_path_)),
     helena_model_path_52(std::move(helena_model_path_52_)),
-    helena_model_path_106(std::move(helena_model_path_106_))
+    helena_model_path_106(std::move(helena_model_path_106_)),
+    host_scalars_required(host_scalars_required_)
   {
     ocudu_assert(ta_estimator_factory, "Invalid TA estimator factory.");
 #if !defined(OCUDU_METAL_CHEST)
@@ -67,7 +69,9 @@ public:
           std::make_shared<channel_statistics_estimator_fixed>(mmse_tau_rms_s, mmse_fd_hz),
           mmse_block_prb,
           compensate_cfo,
-          algo == port_channel_estimator_algorithm::metal_nn_mmse);
+          algo == port_channel_estimator_algorithm::metal_nn_mmse,
+          /*force_cpu_path=*/false,
+          host_scalars_required);
 #else
       return nullptr;
 #endif
@@ -104,6 +108,7 @@ private:
   [[maybe_unused]] std::string helena_model_path;
   [[maybe_unused]] std::string helena_model_path_52;
   [[maybe_unused]] std::string helena_model_path_106;
+  [[maybe_unused]] bool        host_scalars_required;
 };
 
 } // namespace
@@ -116,7 +121,8 @@ ocudu::create_port_channel_estimator_factory_sw(std::shared_ptr<time_alignment_e
                                                 unsigned                                          mmse_block_prb,
                                                 const std::string&                                helena_model_path,
                                                 const std::string&                                helena_model_path_52,
-                                                const std::string&                                helena_model_path_106)
+                                                const std::string&                                helena_model_path_106,
+                                                bool                                              host_scalars_required)
 {
   return std::make_shared<port_channel_estimator_factory_sw>(std::move(ta_estimator_factory),
                                                              algo,
@@ -125,5 +131,6 @@ ocudu::create_port_channel_estimator_factory_sw(std::shared_ptr<time_alignment_e
                                                              mmse_block_prb,
                                                              helena_model_path,
                                                              helena_model_path_52,
-                                                             helena_model_path_106);
+                                                             helena_model_path_106,
+                                                             host_scalars_required);
 }

@@ -99,13 +99,17 @@ public:
   ///                            CPU reference loop handles every block (used by the
   ///                            head-to-head benchmark; production code leaves it false
   ///                            and selects the CPU estimator via the factory instead).
+  /// \param[in] host_scalars_required Whether a host consumer needs the device-reduced scalars (CFO,
+  ///                            noise variance, pilots' power sum). The fused lane, which consumes the
+  ///                            estimates on the device, passes false.
   port_channel_estimator_metal_mmse_impl(std::unique_ptr<interpolator>                       interp,
                                          std::unique_ptr<time_alignment_estimator>           ta_estimator_,
                                          std::shared_ptr<const channel_statistics_estimator> stats_estimator_,
                                          unsigned                                            block_prb_,
                                          bool                                                compensate_cfo_    = true,
                                          bool                                                use_matrix_engine_ = false,
-                                         bool                                                force_cpu_path = false);
+                                         bool                                                force_cpu_path     = false,
+                                         bool host_scalars_required_                                            = true);
 
   /// Destructor (releases the aligned GPU staging buffers).
   ~port_channel_estimator_metal_mmse_impl() override;
@@ -788,6 +792,13 @@ private:
   /// false).
   void materialize_host_grid() const;
 
+  /// \brief Whether this estimator reads the device-reduced scalars for a host consumer.
+  ///
+  /// The factory sets \c host_scalars_required from the consuming pipeline: false for the fused lane,
+  /// which consumes the estimates on the device, true for the AI arm and the mixed path whose equalizer
+  /// runs on the CPU. OCUDU_CE_HOST_SCALARS=0 or 1 overrides the requirement for an A/B leg.
+  bool host_reads_device_scalars() const;
+
   /// Descriptors of the last hop's device batches, and whether their non-DM-RS symbols are still
   /// waiting for a host consumer (see materialize_host_grid()).
   mutable std::array<pending_unpack, max_pending_unpacks> host_unpacks{};
@@ -877,6 +888,10 @@ private:
   /// unavailable (stale metallib); the CPU path remains the fallback for that case.
   bool use_matrix_engine = false;
   bool matrix_ready      = false;
+
+  /// Whether a host consumer needs the device-reduced scalars; set by the factory (see
+  /// host_reads_device_scalars()).
+  bool host_scalars_required = true;
 
   /// Whether the last fd/td estimation stage engaged the simdgroup 8x8 kernels
   /// (diagnostics/A-B observability; see nn_engaged_last()).

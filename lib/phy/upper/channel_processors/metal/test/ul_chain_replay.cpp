@@ -1205,9 +1205,19 @@ int main(int argc, char** argv)
   report("created ta_factory");
 
   // Channel estimator: the Metal MMSE or the classical one.
+  // The fused lane consumes the estimates on the device; a replay of that mode must not make the host
+  // scalar reads the live chain does not make either.
+  const bool                                      ce_host_scalars = (pipeline_mode != "gpu");
   std::shared_ptr<port_channel_estimator_factory> port_estimator_factory =
-      use_metal_ce ? create_port_channel_estimator_factory_sw(
-                         ta_factory, port_channel_estimator_algorithm::metal_mmse, 370e-9F, 0.0F)
+      use_metal_ce ? create_port_channel_estimator_factory_sw(ta_factory,
+                                                              port_channel_estimator_algorithm::metal_mmse,
+                                                              370e-9F,
+                                                              0.0F,
+                                                              /*mmse_block_prb=*/3,
+                                                              /*helena_model_path=*/{},
+                                                              /*helena_model_path_52=*/{},
+                                                              /*helena_model_path_106=*/{},
+                                                              ce_host_scalars)
                    : create_port_channel_estimator_factory_sw(ta_factory);
   check(port_estimator_factory, "port_estimator_factory");
   report("created port_estimator_factory");

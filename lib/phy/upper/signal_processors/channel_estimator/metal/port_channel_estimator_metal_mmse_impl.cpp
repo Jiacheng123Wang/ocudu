@@ -523,18 +523,19 @@ bool k0a_ratio_from_device_enabled()
   return value;
 }
 
-/// \brief The host <-> device data crossing this estimator used to make (OCUDU_CE_HOST_SCALARS).
+/// \brief The host <-> device crossing this estimator makes for device-reduced scalars
+/// (OCUDU_CE_HOST_SCALARS).
 ///
-/// Unset or non-zero: the host reads the hop's CFO, noise variance and pilots' power sum out of the
-/// command buffer the extraction wrote, exactly as it always has. This is now the ESCAPE HATCH, kept
-/// because it is the reference the default is judged against and because it isolates a device
-/// regression to one side.
+/// The factory sets the per-estimator requirement from the consuming path: the fused lane consumes the
+/// estimates on the device and has no host consumer (false), while the AI arm and the mixed path whose
+/// equalizer runs on the CPU need the host copies (true). OCUDU_CE_HOST_SCALARS is the explicit A/B
+/// override: unset follows the factory, 0 disables the reads, and any non-zero value enables them.
 ///
-/// Zero (THE DEFAULT, and what this line ships): it does not, and those three scalars are taken from
-/// the device or recomputed on the host instead. These reads were the whole of the crossing the `gpu`
-/// pipeline mode forbids - they are what phy_pipeline_crossings counts, and on air they measured 3.00
-/// per device hop against a requirement of 0. The reason they can go is that the device no longer
-/// needs what the host computes from them:
+/// When the reads are disabled, those three scalars are taken from the device or recomputed on the host
+/// instead. These reads were the whole of the crossing the `gpu` pipeline mode forbids - they are what
+/// phy_pipeline_crossings counts, and on air they measured 3.00 per device hop against a requirement of
+/// 0. The reason the fused lane can go without is that the device no longer needs what the host computes
+/// from them:
 ///
 ///   * the correlation kernel loads A's diagonal from the DEVICE's own quotient whenever
 ///     corr_stage::sigma2_dev is set (ocudu_mmse_corr.metal: `(p.sigma2_from_device != 0u) ?
@@ -544,8 +545,8 @@ bool k0a_ratio_from_device_enabled()
 ///     value only feeds statistics and the host-route kernel parameter.
 ///
 /// What was left was the possibility that some route still consumed the host's copies. That was
-/// measured, not argued, before this default was flipped: with the device building the merged edge
-/// block too (the TAIL_DEV default), OCUDU_CE_HOST_SCALARS=0 against the reading route is
+/// measured, not argued, in the A/B: with the device building the merged edge block too (the TAIL_DEV
+/// default), OCUDU_CE_HOST_SCALARS=0 against the reading route is
 /// _llr.bin 0 bytes and _h.bin 0 bytes over all 27 corpus captures, with the whole difference 409
 /// bytes of _ce.txt naming exactly the three scalars this flag stops reading (noise_variance and the
 /// snr derived from it move, cfo_hz becomes na, while rsrp, epre and ta_us do not). The published LLR
@@ -626,27 +627,27 @@ bool edge_build_on_device()
   return value;
 }
 
-/// \brief Whether the host may read the scalars the device reduced (noise variance, RSRP, timing, CFO).
+/// \brief Explicit override of the per-estimator host-scalar requirement (OCUDU_CE_HOST_SCALARS).
 ///
-/// ON BY DEFAULT, and that is the correction of a defect rather than a preference. These values are
-/// produced by the device inside the extraction's command buffer. Reading them costs one synchronisation,
-/// which is why a switch exists to take the host copy out of an A/B leg.
+/// A consumer that reads the device-reduced scalars off the host cannot do without them: the AI arm,
+/// whose network takes the channel estimate as an input and therefore sits on the host side already, and
+/// the mixed path whose equaliser runs on the CPU. The code that published them answers with a hard ZERO
+/// when the switch is off, and zero noise variance divides the signal-to-noise into infinity and poisons
+/// whatever asked. Found the expensive way (2026-11-01): one reception in four decoded to a failed block
+/// on one machine and none on another, with nothing to distinguish them but a NaN where the noise
+/// variance should have been. The consumer requirement therefore stays on for those paths; only the fused
+/// lane, which never asks the host for these values, turns it off.
 ///
-/// But a consumer that reads them off the host cannot do without them: the AI arm, whose network takes the
-/// channel estimate as an input and therefore sits on the host side already, and the mixed path whose
-/// equaliser runs on the CPU. The code that published them answered with a hard ZERO when the switch was
-/// off, and zero noise variance divides the signal-to-noise into infinity and poisons whatever asked.
-///
-/// Found the expensive way (2026-11-01): one reception in four decoded to a failed block on one machine and
-/// none on another, with nothing to distinguish them but a NaN where the noise variance should have been.
-/// The switch's default produced the zero, so the default is what changed. \c OCUDU_CE_HOST_SCALARS=0 still
-/// selects the old behaviour for the A/B legs that wanted the host copy out of the measurement - but that
-/// arm now has to be asked for instead of being what every run gets.
-bool host_reads_device_scalars()
+/// Unset: follow the requirement the factory passed. Zero: disable the reads for an A/B leg. Non-zero:
+/// force the reference arm even on the fused lane. The value is cached: it is a process-level A/B switch.
+std::optional<bool> host_scalars_env_override()
 {
-  static const bool value = []() {
+  static const std::optional<bool> value = []() -> std::optional<bool> {
     const char* env = std::getenv("OCUDU_CE_HOST_SCALARS");
-    return (env == nullptr) || (std::strtoul(env, nullptr, 10) != 0);
+    if (env == nullptr) {
+      return std::nullopt;
+    }
+    return std::strtoul(env, nullptr, 10) != 0;
   }();
   return value;
 }
@@ -875,6 +876,11 @@ bool host_clears_y_pads()
 
 } // namespace
 
+bool port_channel_estimator_metal_mmse_impl::host_reads_device_scalars() const
+{
+  return host_scalars_env_override().value_or(host_scalars_required);
+}
+
 port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
     std::unique_ptr<interpolator>                       interp,
     std::unique_ptr<time_alignment_estimator>           ta_estimator_,
@@ -882,7 +888,8 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
     unsigned                                            block_prb_,
     bool                                                compensate_cfo_,
     bool                                                use_matrix_engine_,
-    bool                                                force_cpu_path) :
+    bool                                                force_cpu_path,
+    bool                                                host_scalars_required_) :
   port_channel_estimator_average_impl(std::move(interp),
                                       std::move(ta_estimator_),
                                       port_channel_estimator_fd_smoothing_strategy::none,
@@ -891,6 +898,7 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
                                       port_channel_estimator_td_interpolation_strategy::interpolate,
                                       compensate_cfo_),
   use_matrix_engine(use_matrix_engine_),
+  host_scalars_required(host_scalars_required_),
   max_blocks(divide_ceil(MAX_NOF_PRBS, std::min(std::max(block_prb_, 1U), MAX_BLOCK_PRB))),
   stats_estimator(std::move(stats_estimator_)),
   block_prb(std::min(std::max(block_prb_, 1U), MAX_BLOCK_PRB))

@@ -363,6 +363,13 @@ struct upper_phy_factory_configuration {
   /// - \c metal_nn_mmse: same MMSE math on the GPU hardware matrix unit
   ///   (simdgroup_matrix 8x8; A/B twin of metal_mmse, Apple Silicon only).
   std::string pusch_channel_estimator_algo = "cpu";
+  /// \brief Whether a host consumer needs the PUSCH channel estimator's device-reduced scalars.
+  ///
+  /// The Metal estimator can publish the hop's CFO, noise variance and pilots' power sum by reading them
+  /// back from the device. The fused lane (phy_pipeline gpu) consumes the channel estimates on the device
+  /// and must not make that host-device crossing; the AI arm and the mixed path whose equalizer runs on the
+  /// CPU do need the values. False for the fused lane, true otherwise.
+  bool pusch_channel_estimator_host_scalars = true;
   /// \brief Which receiver computes the PUSCH depth-3 unit.
   ///
   /// The depth-3 unit is channel estimation + equalization + demapping taken together: the three are
