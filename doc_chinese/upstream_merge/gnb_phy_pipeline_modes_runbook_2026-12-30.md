@@ -450,15 +450,16 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 - **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）；
   此前 test-mode 预检因没有真实上行参考幅度而产生 PURE 拒绝。当前保存的日志缺少 AI 逐 reception
   的接受/拒绝计数。
-- **探针采样与接收统计（已补回，待真实 UE 复验 CRC-OK 序列）**：原来 CPU 模式的
-  `[ul_pipeline]` 等 probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植
-  （已补），以及 `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、
-  接收等待、slot/timing 序列、`lane_grid` feed/report 和 `td_capture`；`a95fafd42d` 又恢复
-  `[ul_rx]`、`[ul_rx_timing]`、接收 no_data 计数和 `radio sample continuity` 检查。无射频 test-mode
-  已验证 `[ul_rx_wait]`/`[ul_rx_wait_hop]`、`lane_grid`、`[ul_rx]`、continuity（0 gaps）和
-  contract `4 of 7 applicable`；真实 UE 的 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新
-  7-check contract 仍需复验。`ENABLE_FLOW_PROBES` 关闭时 flow-probe series 会按设计为空，
-  但 `radio sample continuity`/`[ul_rx]` 不受该开关影响。
+- **探针采样与接收统计（已补回并经第 13 轮真实 UE 验证）**：原来 CPU 模式的 `[ul_pipeline]`
+  等 probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植（已补），以及
+  `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、接收等待、
+  slot/timing 序列、`lane_grid` feed/report 和 `td_capture`；`a95fafd42d` 又恢复 `[ul_rx]`、
+  `[ul_rx_timing]`、接收 no_data 计数和 `radio sample continuity` 检查。第 13 轮真实 UE
+  （`a95fafd42d`）已验证：`[ul_pipeline] samples=7374`（= CRC-OK）、`[ul_ldpc_decode] samples=7326`、
+  phase 三段各 7,326、`[ul_rx_wait] samples=340160`、continuity 0 gaps/340,183 blocks、contract
+  `4 of 7 applicable`。CPU 模式下 `[ul_dft_wait]`、`[ul_by_size] iq2llr`、`[ul_gpu_lane]` 无样本/
+  paired 告警属模式预期；`[ul_rx_wait_hop]` 计数差异留作后续 probe 分析。`ENABLE_FLOW_PROBES`
+  关闭时 flow-probe series 会按设计为空，但 `radio sample continuity`/`[ul_rx]` 不受该开关影响。
 - **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
   `pusch_receiver_model_qpsk/16qam/64qam/256qam` 可逐调制指定，未覆盖的调制会退化到 classical。
 - **帮助和模式名**：已修正在 `e8fd0a0289`；旧帮助中的 `gpu + ai` 组合已退役，depth-3 用 `npu`。

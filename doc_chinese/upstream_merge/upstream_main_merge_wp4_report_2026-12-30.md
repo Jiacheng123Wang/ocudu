@@ -311,6 +311,7 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   - CE 契约复验、CE host-scalar crossing 决策、性能异常分析及当前代码 tip 的全量 macOS/Ubuntu
     构建测试；
   - WP1b 的接收侧 probe/lane_grid/`td_capture`/rx stats/continuity 已补（`75710a50bd`、
-    `a95fafd42d`）并有 test-mode 验证；真实 UE 的 `[ul_pipeline]`/CRC-OK 序列和新 7-check
-    contract 复验，以及 `metrics_enabled`/baseband metrics probe 的恢复归属仍待确认。
+    `a95fafd42d`）并有 test-mode 和第 13 轮真实 UE 验证（`[ul_pipeline] samples=7374`、
+    continuity 0 gaps、contract 4/7）；残余 probe 计数差异、`metrics_enabled`/baseband metrics
+    probe 的恢复归属和当前 tip 全量测试仍待确认。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。

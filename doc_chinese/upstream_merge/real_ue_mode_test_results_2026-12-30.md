@@ -15,11 +15,12 @@
 
 ## 0. 当前结论
 
-- 已完成 12 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+- 已完成 13 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
   CE MMSE Metal offload、EQ/demapper Metal offload、LDPC Metal offload、全模块 Metal + grid on、
   fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）、显式 CPU + vDSP-off（generic）、
-  含 host sample assembly 修复的 CPU 复验。
-- 十二轮均完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 有回包（全模块轮的丢包/时延异常见 §2.7）。
+  含 host sample assembly 修复的 CPU 复验、接收侧 probe 回归复验。
+- 十三轮均完成 UE 接入并产生 PUSCH `crc=OK`；ping 有流量（第 13 轮未提供 ping 统计，全模块轮的
+  丢包/时延异常见 §2.7）。
 - 第 1–11 轮均存在 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   第 12 轮经 `a3a82b86df` 修复后通过：4,516,568/4,516,568 symbols 原地读取、0 复制，contract MET。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；第 2、3、5、6 轮因 CE 仍为 CPU 而出现
@@ -28,9 +29,10 @@
 - 第 12 轮日志中 `[ul_pipeline]` 等探针无样本的根因已定位并补回：接收侧 probe 钩子未移植，
   且 `pusch_decoder::configuration.slot` 未赋值导致 LDPC/phase 序列无法配对（`75710a50bd`）；
   随后又补回 `ul_rx_stats`/`[ul_rx_timing]`/`radio sample continuity` 检查（`a95fafd42d`）。
-  无射频 test-mode 已验证 `[ul_rx_wait]`、`[ul_rx_wait_hop]`、`[lane_grid]`、`td_capture`、
-  `[ul_rx]`/`[ul_rx_timing]` 和 continuity check（0 gaps）；真实 UE 的 `[ul_pipeline]`/CRC-OK
-  序列仍需复验，见 §7 ISS-10。
+  第 13 轮真实 UE 复验通过：`[ul_pipeline] samples=7374`（与 7,374 个 CRC-OK 相等）、
+  `[ul_ldpc_decode] samples=7326`、phase 三段各 7,326、`[ul_rx_wait] samples=340160`、
+  `radio sample continuity` 0 gaps，`contract MET (4 of 7 checks applicable)`；详见 §2.13。
+  仍有少量 probe 计数差异和非 CPU 模式专属序列，作为残余观测记录。
 - 后续每个模式的测试结果追加到本文件的 §2 / §3。
 - 真实 UE 测试中发现的功能/契约/性能问题及处理状态见 §7。
 
@@ -50,17 +52,19 @@
 | 10 | depth-3 AI（`--phy_pipeline npu`） | 全 PHY CPU/DSP；AI receiver ANE | `0x4601` | 0.1426% | 68.639 / 306.448 | 7,312 | 7,114 / 198 | 11 | 1/2 FAILED |
 | 11 | 显式 CPU + `OCUDU_DFT_BACKEND=generic` | 全 CPU；CPU DFT 实际为 fftw（vDSP 关闭） | `0x4601` | 0.1812% | 63.803 / 203.510 | 7,326 | 7,221 / 105 | 11 | 1/3 FAILED |
 | 12 | 显式 CPU + host assembly 修复复验 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 0.0291% | 64.724 / 207.683 | 7,235 | 7,062 / 173 | 14 | MET（3/6 applicable） |
+| 13 | 显式 CPU + 接收侧 probe/continuity 回归 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 未提供 | 未提供 | 7,665 | 7,374 / 291 | 32 | MET（4/7 applicable） |
 
 说明：
 
-- 十二轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
+- 各轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较；
+  第 13 轮用户报告已跑 ping 流量但未提供统计，表中留空。
 - RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
-- 十二轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
-  `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
+- 第 1–12 轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
+  `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。第 13 轮已恢复出数。
 - 第 1–12 轮使用恢复前的 6-check contract 输出；`a95fafd42d` 恢复了 `radio sample continuity`
   检查后，新运行的 contract 总数为 7（CPU/真实 UE 预期 4 个 applicable：ce、cfo、host sample
-  assembly、radio continuity）。历史轮次的 contract 计数不能与新轮次直接比较。
+  assembly、radio continuity）。第 13 轮实测为 `4/7`；历史轮次的 contract 计数不能与新轮次直接比较。
 
 ## 2. 分轮详情
 
@@ -429,13 +433,55 @@ receiver classic；CPU 实现为 vdsp。
   - 日志中没有 `Unable to align the uplink receive stream to slot boundaries` 警告。
 - 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu_host_assembly_fix/gnb.log`。
 
+### 2.13 接收侧 probe / lane-grid / continuity 回归 / 显式 CPU（第 13 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu
+```
+
+构建版本：`a95fafd42d`。日志时间 2026-12-30 14:05:09–14:08:02（约 173 s）；`mode=cpu`，
+CPU DFT 为 vdsp。用户报告已完成真实手机接入并运行 ping 流量，但本条消息没有附 ping 统计。
+
+- UE：RNTI `0x4601`。
+- PUSCH：7,665 hops；7,374 `crc=OK`、291 `crc=KO`（96.2% OK）；32 条 `Real-time failure in RF:
+  underflow`，45 条 `late`。
+- Contract（mode=cpu，`MET (4 of 7 checks applicable)`）：
+  - `radio sample continuity: 0 gaps over 340183 blocks ... 7 timestamp-0 blocks, 0 radio receive
+    overflow(s) -> OK`；
+  - `host sample assembly: 4762534 of 4762534 symbols ... 0 copied -> OK`；
+  - `ce device estimates: 0 device, 91972 host -> OK`；`cfo compensation -> OK`；
+  - 其余检查不适用。
+- 探针（shutdown stderr）：
+  - `[ul_pipeline] samples=7374 mean=625.8us median=603.0us min=247.0us max=2473.0us p95=742.0us
+    p99=820.0us`，`stale=0`；样本数恰好等于本轮 CRC-OK 数 7,374；
+  - `[ul_time_frequency] samples=7326 mean=544.0us median=521.2us`；
+  - `[ul_channel_estimation] samples=7326 mean=20.0us median=18.5us`；
+  - `[ul_equalization_demod] samples=7326 mean=29.5us median=27.2us`；
+  - `[ul_ldpc_decode] samples=7326 mean=31.8us median=24.0us`；`[ul_fapi_mac] samples=7374`；
+  - `[ul_rx_wait] samples=340160 mean=497.1us median=473.2us`，startup 样本
+    101,257.3 us 单独排除；`[ul_rx_wait_hop] samples=4777`；
+  - `[ul_rx] blocks=340183 samples=3918827513 gaps=0 gap_samples=0 ts0_blocks=7
+    rx_overflows=0 rx_lates=0 rx_other=0 rx_no_data=0`；
+  - `[ul_rx_timing] calls=340183 recv(max=101257us over 1ms=22 over 5ms=6)
+    loop(max=660us over 1ms=0 over 5ms=0) slip(max=12909us over 1ms=18) load1(max=3.59)`；
+  - CPU 模式下按设计无样本/不适用：`[ul_dft_wait]` 无样本、`[ul_by_size]` 的 `iq2llr_*` 为
+    `nan`（仅 fused lane 记录）、`[ul_gpu_lane]` 无 lane（其 paired/phase 的 `MISMATCH` 是 CPU
+    无 GPU lane 时的配对观测，不是 contract 失败）。
+  - 残余探针计数差异：`[ul_rx_wait_hop]` 4,777 条，而 pipeline/hops 为 7,374/7,665；
+    `[ul_ldpc_decode]`/phase 三段为 7,326，少 48 条。功能契约通过，但这些差异留作后续 probe/性能
+    分析时核对。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/gnb.log`；
+  用户提供的 shutdown stdout/stderr 摘要在同目录 `probe_shutdown_1408.txt`。
+
 ## 3. 跨轮观察与待分析项
 
 > 详细问题清单见 §7；本节保留跨轮观察。
 
 功能方面：
 
-- 十二轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
+- 十三轮均完成手机接入；前 12 轮记录到 ping 回包，第 13 轮只报告跑过 ping 流量、未附统计；
+  PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
 - DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
   zero-copy 契约也通过；LDPC Metal 轮有 LDPC GPU 统计；全模块轮的 DFT/CE/zero-copy/lane host
@@ -445,7 +491,7 @@ receiver classic；CPU 实现为 vdsp。
   depth-3 npu 的 AI arm 绑定/覆盖正常，host device data crossings 不适用，但 depth3 读取了
   116,997 次输入网格。
 - 第 1–11 轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题；
-  第 12 轮在修复后 0 复制、contract MET，已通过真实 UE 复验。
+  第 12 轮在修复后 0 复制、contract MET，已通过真实 UE 复验；第 13 轮再次 100% in-place。
 
 性能/测量记录（当前先不做结论）：
 
@@ -469,12 +515,12 @@ receiver classic；CPU 实现为 vdsp。
   仍失败，DFT/CE/zero-copy/lane participation/cfo 全部通过。
 - depth-3 npu：ping 丢包 0.1426%、平均 RTT 68.6 ms；PUSCH `t` 均值约 1.21 ms；AI arm 绑定
   4 个调制，PUSCH CRC-OK 7,114/7,312；AI 相关 contract 没有独立通过/失败项。
-- 十二轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14；ping RTT 平均约
-  64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
-- probe 采样：十二轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
-  十二轮之后已补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`），以及
-  `ul_rx_stats`/`radio sample continuity` 检查（`a95fafd42d`），无射频 test-mode 验证见 §7 ISS-10；
-  `[ul_pipeline]` 等依赖 CRC-OK 的序列待真实 UE 复验。
+- 十三轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14、32；各轮 ping
+  RTT 平均约 64–189 ms（第 13 轮未提供统计），最大值和时延尾分布有差异，暂不做模式性能结论。
+- probe 采样：第 1–12 轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK
+  正常。补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`）以及
+  `ul_rx_stats`/continuity 检查（`a95fafd42d`）后，第 13 轮真实 UE 已输出 `[ul_pipeline] samples=7374`
+  等全套数据；残余计数差异见 §2.13 和 ISS-10。
 
 ## 4. 测试覆盖检查与后续项
 
@@ -519,10 +565,10 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - CPU FFT A/B 已完成（vDSP 默认 + vDSP-off/generic→fftw）；后续可选补 CE 算法、LDPC 变体和
   depth-3 参数。
 - lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；WP1b 接收侧 probe/timing、
-  lane-grid、`td_capture` 和 `ul_rx_stats`/continuity 已补回（`75710a50bd`、`a95fafd42d`）并用
-  无射频 test-mode 验证，待真实 UE 复验 `[ul_pipeline]`/CRC-OK 序列；性能异常分析、CE
-  host-scalar crossing / CE 契约复验、`metrics_enabled` probe 和原 lower PHY 测试文件的恢复决策、
-  以及当前代码 tip 的 macOS/Ubuntu 全量构建测试仍是后续项。
+  lane-grid、`td_capture` 和 `ul_rx_stats`/continuity 已补回（`75710a50bd`、`a95fafd42d`），并在
+  第 13 轮真实 UE 上验证出数；性能异常分析、CE host-scalar crossing / CE 契约复验、
+  `metrics_enabled` probe 和原 lower PHY 测试文件的恢复决策、以及当前代码 tip 的
+  macOS/Ubuntu 全量构建测试仍是后续项。
 
 ## 5. 追加模板
 
@@ -566,7 +612,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 
 ## 7. 真实 UE 测试发现的问题汇总（含处理状态）
 
-> 本节归集 2026-12-30 第 1–12 轮真实商用 UE 接入/流量测试中观察到的功能、契约、性能和观测问题；
+> 本节归集 2026-12-30 第 1–13 轮真实商用 UE 接入/流量测试中观察到的功能、契约、性能和观测问题；
 > 每个问题的处理状态写在该项中；性能条目的原因按要求留待后续分析，当前不做结论。逐轮数据见
 > §2，覆盖检查见 §4，原始日志见 §6。表中的“轮次”指 §1 的轮次编号。
 
@@ -583,7 +629,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 待分析 |
 | ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 待定位 |
 | ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
-| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–12 | 接收侧 probe/lane-grid/td_capture/continuity 已补；待真实 UE 复验 CRC-OK 序列 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–13 | 接收侧 probe/lane-grid/td_capture/continuity 已补并经第 13 轮验证；残余计数差异与 AI 统计待后续 |
 
 ### ISS-01 lower PHY `host sample assembly` 失败
 
@@ -706,7 +752,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 ### ISS-10 性能 probe 与日志留档缺口
 
 - **现象**：性能 probe 没有按预期采样；启动/停止时的一些 stdout/stderr 信息未保存到持久日志。
-- **数据**：12 轮的 `[ul_pipeline]` 都打印 `no CRC-OK samples recorded`；`[ul_time_frequency]`、
+- **数据**：第 1–12 轮的 `[ul_pipeline]` 都打印 `no CRC-OK samples recorded`；`[ul_time_frequency]`、
   `[ul_channel_estimation]`、`[ul_equalization_demod]`、`[ul_rx_wait]`、`[ul_rx_wait_hop]` 等
   在多数轮为 `no samples`。部分 Metal DFT 轮（如第 7 轮）的 `[ul_dft_wait]` 有样本，说明并非
   所有 probe 都完全关闭，但采样覆盖不稳定。保存的 `gnb.log` 不含启动 stdout/stderr 中的
@@ -729,8 +775,11 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   rx_error 分类）、`[ul_rx_timing]`（receive/loop/slip、overflow context、load）以及
   `radio sample continuity` contract 检查。因而 contract 总数从 6 增至 7；CPU/测试模式预期
   4 个 applicable（CE、CFO、host sample assembly、radio continuity）。
-- **验证**：无射频 `realtime_loopback` + test-mode（合成 PUSCH 流量，CRC 全 KO）运行 10 s，
-  构建 `a95fafd42d`：
+- **真实 UE 验证（第 13 轮，`a95fafd42d`）**：`[ul_pipeline] samples=7374`、`[ul_ldpc_decode]
+  samples=7326`、phase 三段各 7,326、`[ul_rx_wait] samples=340160`、`[ul_rx_wait_hop]
+  samples=4777`、`[ul_rx] blocks=340183 gaps=0`、`radio sample continuity -> OK`、`contract MET
+  (4 of 7 checks applicable)`；`host sample assembly` 4,762,534/4,762,534。
+- **无射频 test-mode 验证（`a95fafd42d`）**：运行 10 s，合成 PUSCH 流量，CRC 全 KO：
   - `[ul_rx_wait] samples=17014 mean=497.2us median=497.3us ...`，startup 样本被单独排除；
   - `[ul_rx_wait_hop] samples=5093 mean=497.2us`；
   - `[ul_rx] blocks=17026 ... gaps=0 ...`；`radio sample continuity: 0 gaps ... -> OK`，
@@ -740,14 +789,18 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   - `[ul_pipeline]` 仍打印 `no CRC-OK samples recorded`，这是因为该 test-mode 的 PUSCH 全部
     `crc=KO`，没有 CRC-OK 完成端；需用真实 UE 验证 `[ul_pipeline]`、`[ul_ldpc_decode]` 和
     phase 序列。
-  - 证据在 `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`（`summary.txt`、test-mode
-    输出、`_td.txt/bin`）。
-- **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复，
-  依赖 CRC-OK 的时延序列待真实 UE 验证；新 contract 检查会改变历史 6-check 计数口径。
-- **后续**：真实 UE CPU 复验 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新
-  `radio sample continuity` 检查；`metrics_enabled`/baseband metrics probe 及原 lower PHY 测试
-  文件的恢复归属仍待确认；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
-- **状态**：代码已补并通过无射频 test-mode 验证；待真实 UE 复验 CRC-OK 序列和新 contract 计数。
+  - 证据在 `doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/` 和
+    `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`。
+- **第 13 轮残余观测**：CPU 模式下 `[ul_dft_wait]` 无样本、`[ul_by_size] iq2llr_*` 为 `nan`、
+  `[ul_gpu_lane]` 无 lane（paired/phase 的 `MISMATCH` 是 CPU 无 GPU lane 时的观测），均属模式
+  预期；`[ul_rx_wait_hop]` 4,777 vs 7,374 个 CRC-OK 与 `[ul_ldpc_decode]`/phase 7,326（少 48）
+  是仍需后续核对的探针计数差异，不影响数据面和 contract。
+- **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复；
+  新 contract 检查改变了历史 6-check 计数口径。
+- **后续**：核对上述 probe 计数差异（尤其 `[ul_rx_wait_hop]` 的 bounded map 计数）；确认
+  `metrics_enabled`/baseband metrics probe 及原 lower PHY 测试文件的恢复归属；保存完整
+  stdout/stderr；增加 AI reception 统计的持久化。
+- **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证；残余 probe 计数差异和 AI 统计留作后续。
 
 ### 7.2 非本轮问题 / 备注
 

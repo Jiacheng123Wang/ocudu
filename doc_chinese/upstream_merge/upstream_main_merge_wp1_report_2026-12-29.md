@@ -116,8 +116,9 @@ device-grid 路径”的方向。实现结果如下。
 ## 4. 下一步
 
 按计划继续 WP2（radio `no_data` 语义对齐），然后 WP3、WP4。WP1b 的接收侧 probe、
-lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回（§5）；其余
-`metrics_enabled`/baseband metrics probe 和备份测试文件归属仍需确认。
+lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回并经第 13 轮真实 UE 验证
+（§5）；其余 `metrics_enabled`/baseband metrics probe、残余 probe 计数差异和备份测试文件归属
+仍需确认。
 
 ## 5. 2026-12-30 WP1b：接收侧 probe/lane_grid/`td_capture` 补移植
 
@@ -144,7 +145,12 @@ lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回（§5
   `grid armed from 17026 hop(s)`；`OCUDU_UL_DUMP_TD` 写出 `_td.txt/_td.bin`。证据在
   `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`。
 - 该 test-mode 的 PUSCH 全部 `crc=KO`，`[ul_pipeline]` 仍会打印 `no CRC-OK samples recorded`；
-  真实 UE 上 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新 7-check contract 的复验尚未完成。
+  随后第 13 轮真实 UE 验证了 CRC-OK 序列：`[ul_pipeline] samples=7374`、`[ul_ldpc_decode]
+  samples=7326`、phase 三段各 7,326、`[ul_rx_wait] samples=340160`、`[ul_rx_wait_hop]
+  samples=4777`、`radio sample continuity` 0 gaps/340,183 blocks、`contract MET (4 of 7
+  applicable)`。CPU 模式下 `[ul_dft_wait]`、`[ul_by_size] iq2llr` 和 `[ul_gpu_lane]` 的
+  无样本/MISMATCH 属模式预期；`[ul_rx_wait_hop]` 计数低于 pipeline（7,374）和 LDPC/phase 少
+  48 条的差异留作后续 probe/性能分析核对。证据：`doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/`。
 
-仍待确认：`metrics_enabled`/baseband metrics 探针及备份分支 lower PHY 测试文件是否恢复；
-它们不影响本次接收侧 probe/continuity 的补回。
+仍待确认：`metrics_enabled`/baseband metrics 探针、残余 probe 计数差异及备份分支 lower PHY
+测试文件是否恢复；它们不影响本次接收侧 probe/continuity 的补回。
