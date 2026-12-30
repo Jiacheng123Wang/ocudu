@@ -66,6 +66,8 @@ device-grid 路径”的方向。实现结果如下。
     `record_rx_wait`、`record_slot_*` 等）以及 `compat::lane_grid` 接收侧报告；它们依赖已被上游
     lower PHY 替换的自定义接收策略。
   - `td_capture` 调试捕获（`OCUDU_UL_DUMP_TD`）。
+  - 接收统计与连续性：`ul_rx_stats`/`[ul_rx_timing]`/`radio sample continuity` 检查
+    （2026-12-30 由 `a95fafd42d` 恢复）。
 
 ### 1.5 测试
 
@@ -104,16 +106,18 @@ device-grid 路径”的方向。实现结果如下。
    （本 WP 增加了等价测试，而不是原样恢复备份分支的测试文件）。
 4. **接收侧 Apple probe / lane grid / `td_capture`。** 2026-12-30 已按上游 receive 策略补回
    （`75710a50bd`，见 §5）：接收侧 probe/timing、lane_grid feed/report、`td_capture` 和
-   `pusch_decoder::configuration.slot` 配对修复。无射频 test-mode 已验证接收等待/hop/lane_grid/
-   `td_capture`；真实 UE 的 `[ul_pipeline]`/CRC-OK 序列待复验。原 `ul_rx_stats`/metrics probe 和
-   备份测试文件是否恢复仍待确认。
+   `pusch_decoder::configuration.slot` 配对修复。`a95fafd42d` 又恢复了 `ul_rx_stats`/
+   `[ul_rx_timing]` 和 `radio sample continuity` 检查。无射频 test-mode 已验证接收等待/hop/
+   lane_grid/`td_capture`/rx stats/continuity；真实 UE 的 `[ul_pipeline]`/CRC-OK 序列待复验。
+   `metrics_enabled`/baseband metrics probe 和备份测试文件是否恢复仍待确认。
 5. **WP3 第 4 项状态变化。** `baseband_cfo_processor` 的探针字段现在被 host stats 使用，
    清理决策可以据此重新评估；`has_cfo()` 仍是 `applies_compensation()` 的别名。
 
 ## 4. 下一步
 
-按计划继续 WP2（radio `no_data` 语义对齐），然后 WP3、WP4。WP1b 的接收侧 probe 已在
-2026-12-30 补回（§5）；其余 `ul_rx_stats`/metrics probe 和备份测试文件归属仍需确认。
+按计划继续 WP2（radio `no_data` 语义对齐），然后 WP3、WP4。WP1b 的接收侧 probe、
+lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回（§5）；其余
+`metrics_enabled`/baseband metrics probe 和备份测试文件归属仍需确认。
 
 ## 5. 2026-12-30 WP1b：接收侧 probe/lane_grid/`td_capture` 补移植
 
@@ -126,18 +130,21 @@ device-grid 路径”的方向。实现结果如下。
 - `OCUDU_UL_DUMP_TD` 的 `td_capture`。
 - `pusch_decoder::configuration.slot = pdu.slot`。该字段此前遗漏，导致 LDPC 起点全部记录为
   slot 0，`[ul_ldpc_decode]` 和 phase-segment 探针无法配对。
+- `a95fafd42d` 恢复 `ul_rx_stats`/`[ul_rx_timing]` 和 `radio sample continuity` contract 检查，
+  覆盖正常与 discard receive 路径；contract 检查总数由 6 增至 7。
 
 验证：
 
 - `lower_phy_test`、`puxch_processor_test`、`ul_pipeline_probe_test`、
   `pusch_decoder_unittest`、`pusch_processor_unittest` 共 20/20 通过；probe-on 与 probe-off
   的 gNB 构建均通过。
-- 无射频 `realtime_loopback` + test-mode 10 s（`75710a50bd`）：`[ul_rx_wait] samples=16532`、
-  `[ul_rx_wait_hop] samples=4949`；`OCUDU_UL_LANE_GRID=1` 时 `[lane_grid]` 输出
-  `grid armed from 16543 hop(s)`；`OCUDU_UL_DUMP_TD` 写出 `_td.txt/_td.bin`。证据在
+- 无射频 `realtime_loopback` + test-mode 10 s（`a95fafd42d`）：`[ul_rx_wait] samples=17014`、
+  `[ul_rx_wait_hop] samples=5093`；`[ul_rx] blocks=17026 gaps=0`、`radio sample continuity -> OK`、
+  `contract MET (4 of 7 applicable)`；`OCUDU_UL_LANE_GRID=1` 时 `[lane_grid]` 输出
+  `grid armed from 17026 hop(s)`；`OCUDU_UL_DUMP_TD` 写出 `_td.txt/_td.bin`。证据在
   `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`。
 - 该 test-mode 的 PUSCH 全部 `crc=KO`，`[ul_pipeline]` 仍会打印 `no CRC-OK samples recorded`；
-  真实 UE 上 `[ul_pipeline]`、`[ul_ldpc_decode]` 和 phase 序列的复验尚未完成。
+  真实 UE 上 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新 7-check contract 的复验尚未完成。
 
-仍待确认：原 Apple `ul_rx_stats`/接收连续性、`metrics_enabled`/baseband metrics 探针和备份分支
-lower PHY 测试文件是否恢复；它们不影响本次接收侧 probe 的补回。
+仍待确认：`metrics_enabled`/baseband metrics 探针及备份分支 lower PHY 测试文件是否恢复；
+它们不影响本次接收侧 probe/continuity 的补回。

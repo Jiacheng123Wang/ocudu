@@ -26,9 +26,11 @@
   `ce device estimates` FAILED。该判定已改为按有效 CE backend 判断（`846a5290d0`，单测通过），
   但该代码尚未在重新链接后的真实 UE 运行中复验。
 - 第 12 轮日志中 `[ul_pipeline]` 等探针无样本的根因已定位并补回：接收侧 probe 钩子未移植，
-  且 `pusch_decoder::configuration.slot` 未赋值导致 LDPC/phase 序列无法配对（`75710a50bd`）。
-  无射频 test-mode 已看到 `[ul_rx_wait]`、`[ul_rx_wait_hop]`、`[lane_grid]` 和 `td_capture`；
-  真实 UE 的 `[ul_pipeline]`/CRC-OK 序列仍需复验，见 §7 ISS-10。
+  且 `pusch_decoder::configuration.slot` 未赋值导致 LDPC/phase 序列无法配对（`75710a50bd`）；
+  随后又补回 `ul_rx_stats`/`[ul_rx_timing]`/`radio sample continuity` 检查（`a95fafd42d`）。
+  无射频 test-mode 已验证 `[ul_rx_wait]`、`[ul_rx_wait_hop]`、`[lane_grid]`、`td_capture`、
+  `[ul_rx]`/`[ul_rx_timing]` 和 continuity check（0 gaps）；真实 UE 的 `[ul_pipeline]`/CRC-OK
+  序列仍需复验，见 §7 ISS-10。
 - 后续每个模式的测试结果追加到本文件的 §2 / §3。
 - 真实 UE 测试中发现的功能/契约/性能问题及处理状态见 §7。
 
@@ -56,6 +58,9 @@
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
 - 十二轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
   `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
+- 第 1–12 轮使用恢复前的 6-check contract 输出；`a95fafd42d` 恢复了 `radio sample continuity`
+  检查后，新运行的 contract 总数为 7（CPU/真实 UE 预期 4 个 applicable：ce、cfo、host sample
+  assembly、radio continuity）。历史轮次的 contract 计数不能与新轮次直接比较。
 
 ## 2. 分轮详情
 
@@ -467,8 +472,9 @@ receiver classic；CPU 实现为 vdsp。
 - 十二轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14；ping RTT 平均约
   64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
 - probe 采样：十二轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
-  十二轮之后已补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`），无射频 test-mode
-  验证见 §7 ISS-10；`[ul_pipeline]` 等依赖 CRC-OK 的序列待真实 UE 复验。
+  十二轮之后已补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`），以及
+  `ul_rx_stats`/`radio sample continuity` 检查（`a95fafd42d`），无射频 test-mode 验证见 §7 ISS-10；
+  `[ul_pipeline]` 等依赖 CRC-OK 的序列待真实 UE 复验。
 
 ## 4. 测试覆盖检查与后续项
 
@@ -513,10 +519,10 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - CPU FFT A/B 已完成（vDSP 默认 + vDSP-off/generic→fftw）；后续可选补 CE 算法、LDPC 变体和
   depth-3 参数。
 - lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；WP1b 接收侧 probe/timing、
-  lane-grid 和 `td_capture` 已补回（`75710a50bd`）并用无射频 test-mode 验证，待真实 UE 复验
-  `[ul_pipeline]`/CRC-OK 序列；性能异常分析、CE host-scalar crossing / CE 契约复验、原
-  `ul_rx_stats`/metrics probe 和测试恢复决策、以及当前代码 tip 的 macOS/Ubuntu 全量构建测试
-  仍是后续项。
+  lane-grid、`td_capture` 和 `ul_rx_stats`/continuity 已补回（`75710a50bd`、`a95fafd42d`）并用
+  无射频 test-mode 验证，待真实 UE 复验 `[ul_pipeline]`/CRC-OK 序列；性能异常分析、CE
+  host-scalar crossing / CE 契约复验、`metrics_enabled` probe 和原 lower PHY 测试文件的恢复决策、
+  以及当前代码 tip 的 macOS/Ubuntu 全量构建测试仍是后续项。
 
 ## 5. 追加模板
 
@@ -577,7 +583,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 待分析 |
 | ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 待定位 |
 | ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
-| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–12 | 接收侧 probe/lane-grid/td_capture 已补；待真实 UE 复验 CRC-OK 序列 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–12 | 接收侧 probe/lane-grid/td_capture/continuity 已补；待真实 UE 复验 CRC-OK 序列 |
 
 ### ISS-01 lower PHY `host sample assembly` 失败
 
@@ -719,22 +725,29 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   `record_thread_cpu_boundary`、`record_rx_wait`、`record_slot_samples_complete`、
   `record_slot_rx_wait`；恢复 `compat::lane_grid` 接收侧 feed 与 P0 报告注册；恢复
   `OCUDU_UL_DUMP_TD` 的 `td_capture`。
-- **验证**：无射频 `realtime_loopback` + test-mode（合成 PUSCH 流量，CRC 全 KO）运行 10 s：
-  - `[ul_rx_wait] samples=16532 mean=497.0us median=497.2us ...`，并且 startup 样本被单独排除；
-  - `[ul_rx_wait_hop] samples=4949 mean=497.2us`；
-  - `OCUDU_UL_LANE_GRID=1` 时 `[lane_grid]` 已显示 `grid armed from 16543 hop(s)`；
+- **接收统计与连续性（`a95fafd42d`）**：恢复 `[ul_rx]`（blocks、samples、gaps、ts0、radio
+  rx_error 分类）、`[ul_rx_timing]`（receive/loop/slip、overflow context、load）以及
+  `radio sample continuity` contract 检查。因而 contract 总数从 6 增至 7；CPU/测试模式预期
+  4 个 applicable（CE、CFO、host sample assembly、radio continuity）。
+- **验证**：无射频 `realtime_loopback` + test-mode（合成 PUSCH 流量，CRC 全 KO）运行 10 s，
+  构建 `a95fafd42d`：
+  - `[ul_rx_wait] samples=17014 mean=497.2us median=497.3us ...`，startup 样本被单独排除；
+  - `[ul_rx_wait_hop] samples=5093 mean=497.2us`；
+  - `[ul_rx] blocks=17026 ... gaps=0 ...`；`radio sample continuity: 0 gaps ... -> OK`，
+    `contract MET (4 of 7 checks applicable)`；
+  - `OCUDU_UL_LANE_GRID=1` 时 `[lane_grid]` 显示 `grid armed from 17026 hop(s)`；
   - `OCUDU_UL_DUMP_TD` 已写出 `_td.txt` 与 45 KB `_td.bin`（slot=227 等）；
   - `[ul_pipeline]` 仍打印 `no CRC-OK samples recorded`，这是因为该 test-mode 的 PUSCH 全部
     `crc=KO`，没有 CRC-OK 完成端；需用真实 UE 验证 `[ul_pipeline]`、`[ul_ldpc_decode]` 和
     phase 序列。
   - 证据在 `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`（`summary.txt`、test-mode
     输出、`_td.txt/bin`）。
-- **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待与 hop 配对、lane-grid 已恢复采样，
-  依赖 CRC-OK 的时延序列待真实 UE 验证。
-- **后续**：真实 UE CPU 复验 `[ul_pipeline]`、`[ul_ldpc_decode]` 和 phase 序列；原
-  `ul_rx_stats`/接收连续性与 `metrics_enabled` probe 的恢复归属仍待确认；保存完整 stdout/stderr；
-  增加 AI reception 统计的持久化。
-- **状态**：代码已补并通过无射频 test-mode 验证；待真实 UE 复验 CRC-OK 序列。
+- **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复，
+  依赖 CRC-OK 的时延序列待真实 UE 验证；新 contract 检查会改变历史 6-check 计数口径。
+- **后续**：真实 UE CPU 复验 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新
+  `radio sample continuity` 检查；`metrics_enabled`/baseband metrics probe 及原 lower PHY 测试
+  文件的恢复归属仍待确认；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
+- **状态**：代码已补并通过无射频 test-mode 验证；待真实 UE 复验 CRC-OK 序列和新 contract 计数。
 
 ### 7.2 非本轮问题 / 备注
 

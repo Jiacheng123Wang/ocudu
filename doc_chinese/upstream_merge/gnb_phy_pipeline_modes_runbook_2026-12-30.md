@@ -433,6 +433,11 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 
 ## 8. 当前已知问题和验证状态（2026-12-30）
 
+> 2026-12-30 的 lower PHY 补移植（`75710a50bd`、`a95fafd42d`）恢复了接收侧 probe、lane-grid、
+> `td_capture` 和 `ul_rx_stats`，其中 `radio sample continuity` 使 contract 总数从 6 增至 7。CPU 模式
+> 的正常运行应看到 `4 of 7 checks applicable`；历史 §3/§4 记录的 `3 of 6`、`4 of 7` 等计数是
+> 恢复前的输出，不能与新一轮计数直接对比。
+
 - **CPU 模式功能已由真实商用 UE 验证**：UE attach、ping（31,934/31,916，0.056% loss、avg
   66.5 ms）和 PUSCH CRC-OK（21,983 次 CRC-OK、278 次 CRC-KO）均有结果。
 - **`host sample assembly` 契约已修复并经真实 UE 验证（`a3a82b86df`）**：
@@ -445,12 +450,15 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 - **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）；
   此前 test-mode 预检因没有真实上行参考幅度而产生 PURE 拒绝。当前保存的日志缺少 AI 逐 reception
   的接受/拒绝计数。
-- **探针采样（已补回，待真实 UE 复验 CRC-OK 序列）**：原来 CPU 模式的 `[ul_pipeline]` 等
-  probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植（已补），以及
-  `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、接收等待、
-  slot/timing 序列、`lane_grid` feed/report 和 `td_capture`。无射频 test-mode 已验证
-  `[ul_rx_wait]`/`[ul_rx_wait_hop]` 和 `lane_grid` 出数；真实 UE 的 `[ul_pipeline]`、`[ul_ldpc_decode]`
-  和 phase 序列仍需复验。`ENABLE_FLOW_PROBES` 关闭时这些 series 会按设计为空。
+- **探针采样与接收统计（已补回，待真实 UE 复验 CRC-OK 序列）**：原来 CPU 模式的
+  `[ul_pipeline]` 等 probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植
+  （已补），以及 `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、
+  接收等待、slot/timing 序列、`lane_grid` feed/report 和 `td_capture`；`a95fafd42d` 又恢复
+  `[ul_rx]`、`[ul_rx_timing]`、接收 no_data 计数和 `radio sample continuity` 检查。无射频 test-mode
+  已验证 `[ul_rx_wait]`/`[ul_rx_wait_hop]`、`lane_grid`、`[ul_rx]`、continuity（0 gaps）和
+  contract `4 of 7 applicable`；真实 UE 的 `[ul_pipeline]`、`[ul_ldpc_decode]`、phase 序列和新
+  7-check contract 仍需复验。`ENABLE_FLOW_PROBES` 关闭时 flow-probe series 会按设计为空，
+  但 `radio sample continuity`/`[ul_rx]` 不受该开关影响。
 - **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
   `pusch_receiver_model_qpsk/16qam/64qam/256qam` 可逐调制指定，未覆盖的调制会退化到 classical。
 - **帮助和模式名**：已修正在 `e8fd0a0289`；旧帮助中的 `gpu + ai` 组合已退役，depth-3 用 `npu`。
@@ -467,6 +475,8 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 | `npu` 中出现 `reference amplitude is not usable` | 检查 UE 上行是否有有效 DMRS；合成 test-mode 没有真实上行，不能据此判定真实 UE |
 | `host sample assembly ... FAILED` | 先确认二进制包含 `a3a82b86df`；修复后应在第 12 轮基线为 0 copied，仍失败则查 lower PHY 接收相位 |
 | `host device data crossings ... FAILED`（GPU） | 当前默认 CE host scalar 已知现象，见 §5.2 |
+| `radio sample continuity ... FAILED` | 检查 `[ul_rx]` 的 gaps/ts0/rx_overflows 和 `[ul_rx_timing]`、UHD 日志；这是 radio/USB 样本连续性问题，不是 pipeline 模式选错 |
+| `contract MET (4 of 7 applicable)` 缺失 continuity 行 | 确认二进制含 `a95fafd42d`；旧二进制只有 6 个 check |
 | UE 不接入 | 先查手机频段/PLMN、RF、NG Setup/AMF 和天线，不要先改 pipeline 模式 |
 | `no samples recorded` | 旧二进制/未开 `ENABLE_FLOW_PROBES` 或 probe hook 缺失；确认二进制含 `75710a50bd`，再用 `samples=` 与 PUSCH `crc=OK` 对照，不要误判没有业务 |
 | 用 `run_leg.sh` 起 `npu` | 当前脚本未接受 `npu`；用直接 gNB 命令，或先扩展脚本 |
