@@ -968,8 +968,9 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
   // kRatioSlot, which is the same float as long as ocudu_mmse_pilots.metal keeps -fno-fast-math.
   gpu_ls_sigma2   = alloc_aligned<float>(kSigma2Blocks * kSigma2Slots);
   // K5 (batch 5a): the hop's per-layer rsrp, reduced on the device. Rotating blocks for the same
-  // reason as the sigma2 block above.
-  gpu_rsrp        = alloc_aligned<float>(kRsrpBlocks * kRsrpSlots);
+  // reason as the sigma2 block above. The ring is exported through the process-wide zero-copy cache,
+  // whose mapping rounds the length up to a whole page, so the allocation owns whole pages.
+  gpu_rsrp        = alloc_aligned_pages<float>(kRsrpBlocks * kRsrpSlots);
   // K7+K6 (batch 5b): the hop's time alignment, produced on the device. ONE PAGE PER SLOT, because
   // the engine binds the destination with a zero-copy wrap and a wrap needs a page-aligned base - a
   // slot at a float offset would be refused (see the member's note).
@@ -1045,6 +1046,10 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
     // completes. Reserved for the same reason as the two above: the wrap cache is pointer-keyed and a
     // request larger than its cached entry re-maps it.
     (void)engine->reserve_shared_buffer(gpu_ls_epre, kEpreSlots * sizeof(float));
+    // K5's per-hop RSRP regions are exported to the shared cache. Reserve the whole ring at capacity
+    // so the first wrap of the base is the allocation mapping, not a too-short request over a
+    // page-rounded allocation.
+    (void)engine->reserve_shared_buffer(gpu_rsrp, kRsrpBlocks * kRsrpSlots * sizeof(float));
   }
 
   // The matrix kernels need their own warm-up (JIT + zero-copy cache entry sized
