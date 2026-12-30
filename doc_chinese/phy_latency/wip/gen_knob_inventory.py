@@ -9,14 +9,17 @@
 # before flying a leg - the DEFAULT each one resolves to (read off its guard expression, not off prose),
 # where it is read, how many sites read it, and HOW MANY LEGS HAVE ACTUALLY FLOWN IT.
 #
-# WHY IT EXISTS. The tree had accumulated ~110 knobs with no single list: the record names them one at a
+# WHY IT EXISTS. The tree keeps accumulating knobs without a single list: the record names them one at a
 # time, in the section that introduced each, and two questions kept being asked by hand - "is this switch
 # part of the delivery shape (default ON) or a measurement arm?" and "has anyone ever flown this?".
-# Both are mechanical, so they are generated. The last column is the load-bearing one: a knob that no leg
-# has ever carried is either a new instrument or a retired one, and the two look identical in the source.
+# Both are mechanical, so they are generated. The leg column is the load-bearing one when leg logs exist: a
+# knob that no leg has ever carried is either a new instrument or a retired one, and the two look identical
+# in the source.
 #
 # The classification is a HEURISTIC on the guard, and it says so per row (`?` = read the comment). It is
-# generated output: regenerate rather than edit, and put curated prose in the .md, not here.
+# generated output: regenerate rather than edit. Curated prose for sections 1-2 lives in this generator;
+# the longer appendix (current semantics, removed knobs, build controls) is maintained in the .md after the
+# generated part.
 #
 # 2026-10-01 REPAIR (four defects, each found by comparing the output against the source):
 #   * SELF-REFERENCE: doc_mentions() walked doc_chinese/** including THIS SCRIPT'S OUTPUT, and the inventory
@@ -63,6 +66,76 @@ SELF = os.path.join(ROOT, "doc_chinese", "ocudu_env_knobs_inventory_and_leg_whit
 SRC_EXT = (".cpp", ".h", ".mm", ".metal")
 
 READ_RX = re.compile(r'getenv\(\s*"(OCUDU_[A-Z0-9_]+)"\s*\)')
+# Not every read is a literal getenv("OCUDU_*'): several helpers take the name as an argument.  Missing these
+# made the old inventory claim "every OCUDU_* knob" while omitting the CE compute-unit tier, the paced-commit
+# timings, the stage-repeat probes and the handoff/probe test harness knobs.  The helper names below are the
+# complete set of such calls in this tree (checked by diffing every OCUDU_ string literal against the table).
+HELPER_RX = re.compile(r'(?:env_us|env_unsigned|stage_repeat|compute_units_from_env)\(\s*"(OCUDU_[A-Z0-9_]+)"')
+
+# Effective defaults that the guard-expression heuristic cannot read correctly.  Each value below was checked
+# against the current code, not inferred from history.  The generated table calls these out instead of printing a
+# misleading OFF or ? for a knob whose real default is a value, a mode, or a consumer-dependent policy.
+DEFAULT_OVERRIDES = {
+    # Consumer-dependent tri-state: unset follows the factory's path requirement (the fused gpu lane needs no host
+    # copies; the AI arm and CPU-equalizer paths do); OCUDU_CE_HOST_SCALARS=0/1 is an explicit override.
+    "OCUDU_CE_HOST_SCALARS": "AUTO",
+    # Returned when the env is unset; this is a string default, not a boolean.
+    "OCUDU_CE_LANE_ORDER": '= "merged"',
+    # Depth-3: effective defaults imposed by the receiver / npu translator / input-plane helper.
+    "OCUDU_DEPTH3_BUCKETS": "AUTO",
+    "OCUDU_DEPTH3_COMPUTE_UNITS": '= "cpu_ne"',
+    "OCUDU_DEPTH3_DOMAIN_GATE": '= "none"',
+    "OCUDU_DEPTH3_FALLBACK": "AUTO",
+    "OCUDU_DEPTH3_FAST_LLR_THRESHOLD": "= 6",
+    "OCUDU_DEPTH3_FAST_MODEL": "OFF",
+    "OCUDU_DEPTH3_GATE_REPORT": "OFF",
+    "OCUDU_DEPTH3_IGNORE_REPORTING_HEADS": "OFF",
+    "OCUDU_DEPTH3_MIN_PRB": "= 1",
+    "OCUDU_DEPTH3_NARROW_MAX_PRB": "= 8",
+    "OCUDU_DEPTH3_NARROW_MODEL": "OFF",
+    "OCUDU_DEPTH3_PREPARE_FULL_PLANE": "OFF",
+    "OCUDU_DEPTH3_PREPARE_ON_SYMBOL": "OFF",
+    "OCUDU_DEPTH3_SHARED_SINR_CAL": "AUTO",
+    "OCUDU_DEPTH3_SINR": "OFF",
+    "OCUDU_DEPTH3_TIMING": "OFF",
+    # Depth-4: unset model leaves every codeblock on the classical decoder; sample=1 and units=all are the defaults
+    # the helper logs and the code uses.  Current code dumps interesting calls to /tmp/depth4_dump when the env does
+    # not name a directory (the source comment in pusch_depth4_decoder.cpp is stale on that point).
+    "OCUDU_DEPTH4_COMPUTE_UNITS": '= "all"',
+    "OCUDU_DEPTH4_DUMP_DIR": '= "/tmp/depth4_dump"',
+    "OCUDU_DEPTH4_MODEL": "OFF",
+    "OCUDU_DEPTH4_SAMPLE": "= 1",
+    # Capture: LLR capture is off unless selected; RV unset means all redundancy versions, not OFF.
+    "OCUDU_UL_DUMP_LLR": "OFF",
+    "OCUDU_UL_DUMP_RV": "ALL",
+    # Knobs read through helpers, not a literal getenv("...").  Values are the helpers' fallbacks; stage_repeat()
+    # returns 1 and clamps [1,64], Core ML's helper defaults to all, and the paced wait is half the period.
+    "OCUDU_CE_COMPUTE_UNITS": '= "all"',
+    "OCUDU_CE_CORR_REPEAT": "= 1",
+    "OCUDU_CE_INV_REPEAT": "= 1",
+    "OCUDU_CE_W_REPEAT": "= 1",
+    "OCUDU_CE_REFORMAT_REPEAT": "= 1",
+    "OCUDU_CE_LSE_REPEAT": "= 1",
+    "OCUDU_CE_CFO_REPEAT": "= 1",
+    "OCUDU_CE_SMOOTH_REPEAT": "= 1",
+    "OCUDU_CE_SIGMA2_REPEAT": "= 1",
+    "OCUDU_CE_POWER_REPEAT": "= 1",
+    "OCUDU_CE_EPRE_REPEAT": "= 1",
+    "OCUDU_UL_PACED_THREADS": "= 1",
+    "OCUDU_UL_PACED_COMMIT_LEAD_US": "= 0",
+    "OCUDU_UL_PACED_COMMIT_WAIT_US": "AUTO",
+    "OCUDU_UL_PACED_COMMIT_THREADS": "= 1",
+    "OCUDU_UL_LANE_GRID_LEAD_US": "= 200",
+    "OCUDU_HANDOFF_RE": "= 204",
+    "OCUDU_HANDOFF_SYMBOLS": "= 12",
+    "OCUDU_HANDOFF_THREADS": "= 1",
+    "OCUDU_HANDOFF_ROUNDS": "= 3",
+    "OCUDU_PROBE_SYMBOLS": "= 14",
+    "OCUDU_PROBE_K": "= 7",
+    "OCUDU_PROBE_ITERS": "= 20",
+    "OCUDU_PROBE_LAYERS": "= 1",
+    "OCUDU_PROBE_PORTS": "= 1",
+}
 
 
 def tracked_files():
@@ -159,18 +232,23 @@ def classify_default(window):
     # scheduling knobs use. Placed before the value rules it would have read OCUDU_DFT_BACKEND's
     # `(name == nullptr) || (strcmp(name, "vdsp") == 0)` as OFF and hidden its real default; the first attempt did
     # exactly that, which is why the rule lives here (2026-10-01, with the three OCUDU_SCHED_* knobs).
-    # The `return` has to be the VOID one: OCUDU_UL_RX_POOL_DROP's `return (v == nullptr) || (atoi(v) != 0);` is
-    # the same shape syntactically and means the OPPOSITE (unset = ON), so a rule that fired on any `return` would
-    # have replaced its honest `?` with a wrong OFF. Both were tried while adding these knobs.
+    # The `return` has to be the VOID one: the old OCUDU_UL_RX_POOL_DROP shape (`return (v == nullptr) || (atoi(v) != 0);`,
+    # removed from the tree) meant the OPPOSITE (unset = ON), so a rule that fired on any `return` would have replaced
+    # its honest `?` with a wrong OFF. Both were tried while adding these knobs.
     if re.search(r"==\s*nullptr\s*\)\s*\|\|", w) and re.search(r"\breturn\s*;", w):
         return "OFF"
     return "?"
 
 
-def default_of(sites):
+def default_of(sites, knob=None):
     """The first site whose guard this script recognises. Sites are not equal: the first read of a knob is
     often a predicate helper (`return getenv("X") != nullptr;`) rather than the guard that decides the
-    default, and either one answers the question - so the first RECOGNISED shape wins."""
+    default, and either one answers the question - so the first RECOGNISED shape wins.
+
+    A small set of current knobs have defaults that are values, modes or consumer-dependent policies; those are
+    listed in DEFAULT_OVERRIDES above and win over the heuristic."""
+    if (knob is not None) and (knob in DEFAULT_OVERRIDES):
+        return DEFAULT_OVERRIDES[knob]
     for _, _, win in sites:
         d = classify_default(win)
         if d != "?":
@@ -246,6 +324,17 @@ def legs_per_knob():
     return counts, values
 
 
+def leg_log_count():
+    """How many `.log.stderr` leg headers are available in the configured log roots. Zero means the leg column
+    and section 3.1's 'never seen' split cannot be interpreted as evidence about the code; the generator says so
+    rather than letting missing logs masquerade as retired knobs."""
+    total = 0
+    for logdir in LOGDIRS:
+        if os.path.isdir(logdir):
+            total += sum(1 for name in os.listdir(logdir) if name.endswith(".log.stderr"))
+    return total
+
+
 def main():
     hits = collections.defaultdict(list)
     for path in tracked_files():
@@ -257,41 +346,58 @@ def main():
         for i, line in enumerate(lines):
             for m in READ_RX.finditer(line):
                 hits[m.group(1)].append((path, i + 1, lines[i:i + 10]))
+            for m in HELPER_RX.finditer(line):
+                hits[m.group(1)].append((path, i + 1, lines[i:i + 10]))
+    # A few production knobs are also read by tests whose path sorts earlier.  "First read site" is meant to
+    # tell the reader where the live behaviour is read; prefer a production site over a test site when both exist.
+    for rows in hits.values():
+        rows.sort(key=lambda row: 0 if scope_of(row[0]) != "test" else 1)
     leg_counts, leg_values = legs_per_knob()
+    leg_logs = leg_log_count()
     doc_counts, doc_files = doc_mentions()
 
     head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=10", "HEAD"],
                           capture_output=True, text=True).stdout.strip()
 
     print("# OCUDU_* 环境旋钮清单 + 验收腿白名单（**生成物** + 人工判读）\n")
-    print("> 范围是**整棵树**（`lib/`、`apps/`、`include/`、`tests/` 里的 `getenv(\"OCUDU_*\")`），不限于某一条工作线。")
+    print("> 范围是**整棵树**（`lib/`、`apps/`、`include/`、`tests/`、`utils/`）：直接 `getenv(\"OCUDU_*\")`，以及通过 `env_us`、"
+          "`env_unsigned`、`stage_repeat`、`compute_units_from_env` 等 helper 传入变量名的读取。")
     print("> 2026-10-01 从 `phy_latency/knob_inventory.md` 上移到本目录并改名（旧路径只作历史）。")
     print()
     print("> 生成方式：`python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`")
     print(f"> 本次生成：commit `{head}`。**不要手改正文**——改生成器或改人工判读小节。")
+    print("> ⚠ 这条重定向命令只输出 §1–§3；§4–§8 是人工判读节，重新生成后必须从旧文件接回，切勿让重定向直接覆盖。")
     print("> （生成器把**生成那一刻的 HEAD**写进这一行；要把这一行也追平 HEAD，就重跑生成器再提交一次——那一次是纯文档差异。）")
     print(">")
+    print("> **读取点**默认取交付代码中的首个读取点；若同一旋钮同时被 test 与交付代码读取，显示交付代码的那一处。")
     print("> **默认值**是**从守卫表达式读出来的**（`ON` = 不设或非 0 都开；`OFF` = 必须显式置 1；`AUTO` = 由别处推导；"
           "`= 14` / `= \"vdsp\"` = 默认是一个**值**而不是开关，腿不设它时用的就是这个值；`?` = 需要读注释）。")
     print("> 生成器只认**本旋钮自己那次读取**的守卫（窗口在下一个旋钮的读取处截断），并且只认几种写法："
           "`?` 里绝大多数是「置位即开」的探针/实验选择器（`static const bool x = (std::getenv(\"X\") != nullptr);`），"
           "生成器**故意不把它们判成 `ON`** —— §1 是验收腿白名单，**宁可漏，不可错**。")
-    print("> **飞过的腿数**来自**两个日志根**（`phy_pipeline_gpu/wip/logs` 与 `macos_thread_priority/wip/logs`，"
-          "2026-10-05 起）里 `*.log.stderr` 顶部的 `knob : NAME=VALUE` 登记行 —— 这是**唯一能区分「新仪器」与「已退役」的一列**，"
+    print("> 少数默认值是值/模式或消费方决定的（如 `OCUDU_CE_HOST_SCALARS`、depth-3 的 gate/compute-units/fallback、depth-4 的 model/sample），"
+          "生成器用 `AUTO`/具体值覆盖；覆盖清单是 `gen_knob_inventory.py` 的 `DEFAULT_OVERRIDES`，每项都按当前代码核对。")
+    print("> 「记录提及」统计的是**其它文档**的引用，**不含本文件自身**（避免清单列出后自我证明）；因此人工判读节中的补充说明不会改变该列。")
+    print("> **飞过的腿数**来自所有工作流日志根（`doc_chinese/*/wip/logs`，含最初的 `phy_pipeline_gpu/wip/logs` 与 `macos_thread_priority/wip/logs`）里 `*.log.stderr` 顶部的 `knob : NAME=VALUE` 登记行 —— 这是**唯一能区分「新仪器」与「已退役」的一列**，"
           "源码里两者长得一样；只扫一个根会把另一条工作线飞过的旋钮报成「从没飞过」✗。"
           "**什么叫一条 leg**（本表这一列的计量单位）：**一次空口运行 + 一份配置** = 一个 arm、一对日志、一份 `.protocol.txt`，"
           "是本工作流的**证据原子**（要么可引用、要么作废重飞）；词源是飞行试验里的一个航段 —— 定义见 `run_leg.sh` 头部与计划文档 11.102 ✓。")
+    if leg_logs == 0:
+        print("> ⚠ **本次生成时所有 leg 日志根里都没有 `*.log.stderr`**（扫描 `doc_chinese/*/wip/logs`）："
+              "下面「飞过的腿」全为 0，§3.1 的「没有腿登记行」只说明没有可核对的日志，**不能据此判定退役**；"
+              "历史腿计数见早先提交，恢复日志后重跑生成器即可恢复该列。")
     print()
     n_leg = sum(1 for k in hits if leg_counts.get(k))
     n_doc = sum(1 for k in hits if doc_counts.get(k) and not leg_counts.get(k))
     n_none = sum(1 for k in hits if not leg_counts.get(k) and not doc_counts.get(k))
-    n_on = sum(1 for k in hits if default_of(hits[k]) == "ON")
+    n_on = sum(1 for k in hits if default_of(hits[k], k) == "ON")
     n_test = sum(1 for k in hits if scope_of(hits[k][0][0]) == "test")
     print(f"合计 **{len(hits)}** 个旋钮：**{n_on}** 个默认 `ON`"
           f"（`OCUDU_DFT_RELEASE_TOKENS_EARLY` 于 2026-09-28 由 OFF 改为 ON：**理由 = 输入保持**，"
           f"见开发文档 6.157；6.156 当初写的\"吃掉接收尾巴 60-70×\"**已被 6.157 撤回**）"
           f"（= 交付形态的一部分）；"
-          f"**{n_leg}** 个有腿登记行、**{n_doc}** 个只在记录里出现过、**{n_none}** 个两处都没有；其中 **{n_test}** 个的首个读取点在 `test/`（离线臂）。")
+          f"**{n_leg}** 个有腿登记行、**{n_doc}** 个只在记录里出现过、**{n_none}** 个两处都没有；其中 **{n_test}** 个的首个读取点在 `test/`（离线臂）。"
+          f"（本次可扫描 leg 日志 {leg_logs} 个。）")
     print()
 
     # ---- the curated part: what a reader needs before flying -----------------------------------------
@@ -300,6 +406,25 @@ def main():
     print("| 旋钮 | 默认 | 读取点 | 飞过的腿 | 说明 |")
     print("|---|---|---|---|---|")
     notes_on = {
+        "OCUDU_CE_CFO_FUSED": "CE：CFO 估计与应用合并为一条派发（`=0` 回退拆分路径）",
+        "OCUDU_CE_CORR_DEV": "CE：相关矩阵在设备端构造（`=0` 回退主机构造）",
+        "OCUDU_CE_CORR_FENCED": "CE：相关前缀走带 fence 的路径，避免 K1 读到半写矩阵",
+        "OCUDU_CE_CORR_MERGED": "CE：A 与 R_hp 合并到一次派发",
+        "OCUDU_CE_CORR_PAIR": "CE：fenced 路径上两组相关矩阵合并构造",
+        "OCUDU_CE_DEV_SIGMA2": "CE：噪声方差在设备端计算",
+        "OCUDU_CE_DEV_STATS": "CE：设备端计算统计量（RSRP/EPRE 等）",
+        "OCUDU_CE_DEV_TA": "CE：定时提前量在设备端计算",
+        "OCUDU_CE_DEV_Y": "CE：设备端写出 pilot y 向量，省主机拷贝",
+        "OCUDU_CE_EDGE_FUSE": "CE：edge 相关组并入融合 command buffer",
+        "OCUDU_CE_GPU_INVERT": "CE：相关矩阵求逆在 GPU/Metal 上执行",
+        "OCUDU_CE_HOLD_EXTRACTION": "CE：提取阶段 command buffer 为 weights 阶段保持打开，合并提交",
+        "OCUDU_CE_K0A_RATIO_DEV": "CE：K0/A 比值在设备端计算",
+        "OCUDU_CE_SIGMA2_EPRE": "CE：噪声方差与 EPRE 求和合并为一条派发",
+        "OCUDU_CE_TAIL_DEV": "CE：edge/tail 相关矩阵在设备端构造",
+        "OCUDU_EQ_DEFER_ENCODE": "均衡：批量延迟编码（`=0` 回退逐符号）",
+        "OCUDU_EQ_DEV_TABLES": "均衡：gather 表在设备端构造",
+        "OCUDU_EQ_GATHER": "均衡：符号数据在设备端 gather（`=0` 回退主机 gather）",
+        "OCUDU_LANE_FUSE_EQDEMOD": "PUSCH lane：均衡与解映射合并到同一 route/提交（`=0` 回退）",
         "OCUDU_DFT_OPEN_BLOCK": "前端一个时隙的变换合成一条派发（P2-B′，V1 −38.7% 的那一刀）",
         "OCUDU_DFT_RELEASE_BLOCK": "D1 交棒：前端块**不提交**就交给车道（融合车道的定义之一，5.9.49 起默认开）",
         "OCUDU_EQ_DIRECT_GRID": "均衡直接读网格（`y_gather` 消失，派发 10→6/跳）",
@@ -308,7 +433,7 @@ def main():
         "OCUDU_DFT_RELEASE_TOKENS_EARLY": "P2-E：输入令牌在\"最后一个读输入的派发\"之后释放（默认开的理由 = 去掉输入保持；"
                                           "**不是接收尾巴的修复** —— 见开发文档 6.157）",
     }
-    on_list = [k for k in sorted(hits) if default_of(hits[k]) == "ON"]
+    on_list = [k for k in sorted(hits) if default_of(hits[k], k) == "ON"]
     for knob in on_list:
         rows = hits[knob]
         site = f"{rows[0][0]}:{rows[0][1]}"
@@ -319,6 +444,7 @@ def main():
     print("| 旋钮 | 默认 | 读取点 | 飞过的腿 | 说明 |")
     print("|---|---|---|---|---|")
     curated_new = {
+        "OCUDU_CE_HOST_SCALARS": "**CE host-scalar 显式 A/B/回退（非交付默认）**：不设时跟随工厂的消费方要求——融合 gpu lane 不读 host 副本（交付读取 0/hop），AI arm 与 CPU-equalizer 混合路径需要副本；`=0` 关闭，任何非 0 强制打开。2026-12-30 第 15 轮真实 UE 的 gpu 腿在这个默认下 contract MET；`=1` 是 A/B 而不是交付形状，**不在白名单**。",
         "OCUDU_LANE_ABLATE": "消去法总开关：各阶段的绑定换成 `lane_ablate_noop`（只换 kernel，网格/屏障/提交结构不变）",
         "OCUDU_LANE_ABLATE_EVERY": "**修饰符**（默认 1 = 每跳都消去；只在 `OCUDU_LANE_ABLATE=1` 时有意义）：`=8` = 每 8 跳消去 1 跳，全消去手机接不进来（p79）",
         "OCUDU_LANE_ABLATE_STAGE": "**修饰符**（只在 `OCUDU_LANE_ABLATE=1` 时有意义）：只消去哪一**阶段族**——`front_end`/`ce`/`eq`/`demap`（`|` 或 `,` 组合），不设 = `all` = 历史行为；拼错的名字按 `all` 处理并打 WARNING。族级账单靠它，覆盖度看报告里的 `Q9-F5 ablation coverage`（开发文档 6.162）",
@@ -356,7 +482,7 @@ def main():
     for knob, note in curated_new.items():
         rows = hits.get(knob, [])
         site = f"{rows[0][0]}:{rows[0][1]}" if rows else "—"
-        dflt = default_of(rows) if rows else "?"
+        dflt = default_of(rows, knob) if rows else "?"
         print(f"| `{knob}` | {dflt} | `{site}` | {leg_counts.get(knob, 0)} | {note} |")
     print()
     print("> ⚠ **验收腿的旋钮白名单**（`milestone_audit.sh` 的 `kNOB_ANY`/`kNOB_EQ` 与 `leg_gate.sh` 的 `KNOB_ANY`/`KNOB_EQ` **就是它**，两边逐字一致）。")
@@ -389,7 +515,6 @@ def main():
     print("> `OCUDU_SCHED_POSIX_RT`（改 macOS 调度）与 `OCUDU_SCHED_ATTR_QOS` 同样**故意不**在白名单里（臂，fail-closed）；"
           "`OCUDU_DFT_BACKEND=generic` **故意不**在白名单里：那是一条 A/B **臂**——臂可以满足其余所有判据（p84 就是这样），闸门拦的就是它。")
     print("> 6.215 起交付车道的网格由 **host** 写，所以 `OCUDU_DFT_BATCH_SYMBOLS`/`OCUDU_DFT_OPEN_BLOCK`/`OCUDU_DFT_RELEASE_BLOCK` 对交付腿是 **MOOT**（那个引擎根本不在路上）；**最有力的交付腿是一个旋钮都不设**，白名单只是给「已经设了」的腿留出等于默认的写法。")
-    print("> `OCUDU_UL_RX_SYMBOLS` 也不在白名单里，但它的**默认值就是 `= 1`**（每符号一跳）——交付腿不设它即得交付形态，设 `=7`/`=14` 才是改形状。")
     print()
 
     # ---- the generated part ---------------------------------------------------------------------------
@@ -399,7 +524,7 @@ def main():
     print("|---|---|---|---|---|---|---|---|---|")
     for knob in sorted(hits):
         path, lineno, window = hits[knob][0]
-        dflt = default_of(hits[knob])
+        dflt = default_of(hits[knob], knob)
         n = len(hits[knob])
         vals = ",".join(sorted(leg_values.get(knob, []))[:6]) or "—"
         print(f"| `{knob}` | {dflt} | {scope_of(path)} | `{path}:{lineno}` | {n} | `{module_of(path)}` | {leg_counts.get(knob, 0)} | {doc_counts.get(knob, 0)}/{doc_files.get(knob, 0)} | {vals} |")
@@ -407,7 +532,10 @@ def main():
     never = sorted(k for k in hits if not leg_counts.get(k) and not doc_counts.get(k))
     never_delivery = [k for k in never if scope_of(hits[k][0][0]) != "test"]
     never_test = [k for k in never if scope_of(hits[k][0][0]) == "test"]
-    print(f"### 3.1 既没有腿登记行、也从未在记录里出现过：{len(never)} 个")
+    if leg_logs == 0:
+        print(f"### 3.1 没有腿登记行、也没有记录提及：{len(never)} 个（本次无 leg 日志，不能据此判退役）")
+    else:
+        print(f"### 3.1 既没有腿登记行、也从未在记录里出现过：{len(never)} 个")
     print()
     print(f"* **离线/测试臂 {len(never_test)} 个**（首个读取点在 `test/`）——它们本来就不上空口，没有腿、没有记录是**正常**的：")
     print()
@@ -416,7 +544,10 @@ def main():
         print(k)
     print("```")
     print()
-    print(f"* ★ **落在交付代码里的 {len(never_delivery)} 个 = 真正的退役候选**（源码里分不出「新仪器」与「已死」，要读注释再决定）：")
+    if leg_logs == 0:
+        print(f"* ★ **落在交付代码里的 {len(never_delivery)} 个 = 本次无日志、也未被记录提及（可能是新仪器，不能判退役；读注释/历史提交）**：")
+    else:
+        print(f"* ★ **落在交付代码里的 {len(never_delivery)} 个 = 真正的退役候选**（源码里分不出「新仪器」与「已死」，要读注释再决定）：")
     print()
     print("```")
     for k in never_delivery:
