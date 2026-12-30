@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Recover ground truth for failed first transmissions from a later retransmission of the same block.
 
 WHY. An uplink transport block is chosen by the phone, so the receiver knows its bits only if it decodes it: a first

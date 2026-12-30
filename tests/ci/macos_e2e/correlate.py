@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Correlate gnb probe log (tx channel) with UE-side pcap DL requests, per round.
 
 For each DL request:

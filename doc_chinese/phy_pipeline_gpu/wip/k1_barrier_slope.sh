@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # K1's barrier slope, measured ON AIR: two legs, one with OCUDU_CE_INV_BARRIERS=8 and one without.
 #
 # Why on air: the offline machine shares its GPU with the host's own GUI (design document 5.8.20), so the

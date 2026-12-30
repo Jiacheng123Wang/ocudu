@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Evaluate a trained refiner against the chain, with one NMSE definition and no shortcuts.
 
 The point of a separate script is that the metric gets written once. While this work was being

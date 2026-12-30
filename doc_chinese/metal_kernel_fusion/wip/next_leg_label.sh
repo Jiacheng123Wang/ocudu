@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THE NEXT LEG LABEL — the workstream's monotonic sequence number, computed instead of remembered.
 #
 # WHY (user, 2026-10-06): legs flown weeks apart are found by their LABEL, and this workstream's first seven

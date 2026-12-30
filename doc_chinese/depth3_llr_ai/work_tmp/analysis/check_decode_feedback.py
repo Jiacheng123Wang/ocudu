@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """What does the decoder-feedback channel actually carry? Three checks on a real sample.
 
 Run on a machine that has TensorFlow and the training corpus:

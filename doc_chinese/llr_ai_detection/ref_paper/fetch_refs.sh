@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Download the reference papers cited by doc_chinese/llr_ai_detection/ into
 # doc_chinese/llr_ai_detection/ref_paper/, naming each file by the paper's own title
 # (fetched from the arXiv API, not typed by hand, so the name cannot drift from the paper).

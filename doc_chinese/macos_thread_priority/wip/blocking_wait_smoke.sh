@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Offline smoke test of OCUDU_PHY_BLOCKING_WAIT (condition-variable wait for the lower-PHY workers) and of the
 # hand-off probe, on the LOOPBACK bench - no radio, no sudo, no UE.
 #

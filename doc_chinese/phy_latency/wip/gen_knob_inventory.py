@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 #
 # WHAT THIS IS (2026-09-27): the OCUDU_* environment knobs this tree reads, with the facts a reader needs
 # before flying a leg - the DEFAULT each one resolves to (read off its guard expression, not off prose),

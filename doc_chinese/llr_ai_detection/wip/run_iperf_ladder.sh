@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # IPERF UPLINK LADDER: offer a series of rates and let the grant width follow.
 #
 # WHY A LADDER RATHER THAN ONE RATE. Measured 2026-10-29 on leg w2_harq_mcs06_ping_1029: the median grant goes 43, 46, 50, 51, 51 PRBs as

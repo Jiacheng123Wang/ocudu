@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """What `net` actually publishes, against what the classical chain publishes on the SAME reception.
 
 Why this exists. R6's acceptance has two halves, and only one of them is throughput. The other is accuracy: under

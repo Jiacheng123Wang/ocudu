@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The decoder-feedback second pass (architecture_levers section 93, item 2), first training-side arm.
 #
 # WHAT IT IS. `code_loss.tf_decode_feedback` turns the first pass's LLRs into the LDPC decoder's EXTRINSIC

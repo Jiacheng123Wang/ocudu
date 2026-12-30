@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # PRE-FLIGHT: is this machine fit to fly a leg right now?
 #
 # WHY (dev doc macos_thread_priority 10.34). Three legs in a row lost radio samples - p195_0703 gaps=1,

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Architecture -> ANE latency, before paying for a training run.
 #
 # Every variant is exported with `train_depth3.py --probe-graph` (RANDOM WEIGHTS: a measurement artifact that

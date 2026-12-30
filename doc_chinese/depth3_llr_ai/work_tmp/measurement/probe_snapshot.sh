@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Measure ONE training snapshot on a slice of the ruler -- export, compile, calibrate, replay and score all on
 # THIS Mac, in one command.
 #

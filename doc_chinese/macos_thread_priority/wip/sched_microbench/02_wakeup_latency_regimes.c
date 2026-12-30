@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Does a Mach time constraint actually protect a periodic thread from CPU interference,
 // and what budget does it need?  Reverse arms (baseline/QoS) are built in: if TC == QoS == baseline,
 // the mechanism does nothing measurable on this machine and P4 is dead.

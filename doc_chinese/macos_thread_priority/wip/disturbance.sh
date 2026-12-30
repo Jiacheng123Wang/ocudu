@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # CONTROLLED DISTURBANCE for the P4 arm experiment (dev doc macos_thread_priority 10.40).
 #
 # WHY: the arm's tail advantage showed 2-6x in one pair, 2-2.6x in the next, and REVERSED in the third

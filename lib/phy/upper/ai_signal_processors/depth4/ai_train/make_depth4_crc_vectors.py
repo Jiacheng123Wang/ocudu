@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """M1: build known-codeword vectors for depth4_crc_check.
 
 The vector is a valid BG1 Z=96 codeword whose systematic bits carry a CB CRC (CRC16/CRC24A), a noisy copy

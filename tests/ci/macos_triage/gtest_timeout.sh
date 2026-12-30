@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Run a gtest filter with a hard timeout; on timeout, sample the stacks and kill.
 # Usage: gtest_timeout.sh <binary> <filter> [secs]
 set -u

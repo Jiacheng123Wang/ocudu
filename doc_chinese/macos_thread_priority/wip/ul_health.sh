@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # UPLINK HEALTH of a leg, from its own PHY log - the gate that was missing.
 #
 # WHY (dev doc 11.59). Three pairs in a row were declared "not comparable" by pair_check on a PAYLOAD criterion

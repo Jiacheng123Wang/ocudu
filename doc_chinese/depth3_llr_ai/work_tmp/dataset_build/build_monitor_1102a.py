@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build a held-out monitor set from the 1102a evaluation corpus, excluding the probe and ruler units.
 
 WHY. `datasets_monitor_w2` is 37% overlapping with the training set (270 of its 730 samples appear in w2v3c), so the

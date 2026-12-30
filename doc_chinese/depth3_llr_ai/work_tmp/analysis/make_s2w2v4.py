@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build datasets_s2w2v4: the s2w2v1 pool re-extracted with 176-bin quotas.
 
 176 bins = 4 mod x 4 width x 11 SNR (`<0 / 0-6 / 6-10 / 10-14 / 14-18 / 18-20 /

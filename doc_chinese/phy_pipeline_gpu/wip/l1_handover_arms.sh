@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # L1 offline harness for the D1 hand-over (design document 5.9.37): the A/B and its falsification arms.
 #
 # The question this answers WITHOUT a radio, a UE or a capture: does handing a slot's block over

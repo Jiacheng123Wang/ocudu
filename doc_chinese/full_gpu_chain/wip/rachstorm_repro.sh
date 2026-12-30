@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Reproduce the multi-second ping/iperf spikes, and judge whether a leg shows their mechanism.
 #
 # ---- The mechanism (established from the logs, see the design document) ------------------------

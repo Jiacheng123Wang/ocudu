@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Drop rows from an s2w2-style dataset directory, in place.
 
 WHY. A dataset row whose SNR sidecar is missing must be removed, not trained on: one NaN reached

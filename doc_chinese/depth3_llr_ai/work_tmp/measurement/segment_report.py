@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """The standard report for a model: delivered bits split by what the classical chain did with the block.
 
 WHY FOUR SEGMENTS. A single total hides the only thing that matters: where the difference comes from. The chain either

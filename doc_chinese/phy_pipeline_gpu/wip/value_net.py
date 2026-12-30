@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """
 The VALUE net: what replaces "byte-identical" as the gate on a change that is allowed to move values.
 

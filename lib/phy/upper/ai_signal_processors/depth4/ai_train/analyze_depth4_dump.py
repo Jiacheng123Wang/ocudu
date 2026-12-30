@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Analyze one depth4 dump written by depth4_decode_bits.
 
 The dump is produced when the Core ML model returns all-zero on a non-zero input (degenerate) or fails

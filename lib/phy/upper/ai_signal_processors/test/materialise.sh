@@ -1,4 +1,9 @@
 #!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Rebuild the 10,000 capture files of ruler_s2_amc_5000 from a corpus directory.
 #
 #   ./materialise.sh /Users/jiachengwang/ai_depth3/corpus/s2_amc_ping_1102a

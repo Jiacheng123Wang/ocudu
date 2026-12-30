@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 
 # ★★★ GENERATED VARIANT -- READ THIS BEFORE EDITING.
 # This file pins uplink MCS to 18 (min_ue_mcs = max_ue_mcs = 18) so that a capture leg has ONE

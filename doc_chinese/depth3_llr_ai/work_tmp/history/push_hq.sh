@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEND THE ELEVEN 64QAM AND 256QAM LEGS, THEN BUILD THEM -- AFTER THE ARCHIVE HAS FREED THE DISK.
 #
 # Eleven, not six: five 64QAM (three from the twenty-ninth, two replacements from the thirtieth), five 256QAM (three ping and two iperf), and the one

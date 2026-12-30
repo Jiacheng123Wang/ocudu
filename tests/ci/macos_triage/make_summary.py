@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Generate tests/ci/macos_triage/SUMMARY.md from results.json plus curated triage metadata.
 
 The per-case "does not run on macOS" reasons live in postrun_summary.py (single source of truth); the curated

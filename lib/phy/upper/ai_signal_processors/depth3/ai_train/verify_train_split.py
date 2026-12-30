@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Check a drawn subset against the mother set it came from, without trusting the draw's own manifest.
 
 WHY IT EXISTS. A sampler that reports what it drew is checking itself. This re-derives every bin from the OUTPUT arrays

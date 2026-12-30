@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER D ON TOP OF THE BATCH-16 LLR-POSTFILTER ARM. Same recipe as the clean llrp_b16 run on 126 (batch 16, seed
 # 20261105, 40 epochs) plus one training-only head that regresses the transmitted QAM symbol at every data RE.
 #

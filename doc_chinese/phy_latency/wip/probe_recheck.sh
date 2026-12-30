@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The four readings the post-probe-change leg pair owes, each JUDGED against what was pre-registered
 # before the legs were flown (dev doc 6.147 (4)), next to the p86 baseline they are compared with.
 #

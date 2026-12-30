@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """depth4 P0 / S2: unit tests for the code-word assembly and the grouped-layered layer.
 
 These are the tests that must pass BEFORE any ANE or export work.  They are

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Compute several EMA variants in ONE pass over the checkpoints.
 
 WHY ONE PASS. Each checkpoint load costs a second or two and 187k parameters; loading the same 40 checkpoints once per

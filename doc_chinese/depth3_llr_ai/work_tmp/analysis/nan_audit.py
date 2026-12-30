@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Full NaN/Inf audit of a depth3 dataset (run BEFORE training, not after).
 
 The s2w2v4 NaN incident (2026-12-06) was found only after a 40-epoch run: two rows had a NaN

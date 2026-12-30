@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build datasets_s2w2v2 = a proportional 1/4 subsample of datasets_s2w2v1.
 
 The strata are (PRB, SNR band, qm, iterations band), so every cell keeps its

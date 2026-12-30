@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THIRD SEED (20261107) AT BATCH 16 -- the batch s1 and s2 used. Batch size changes the effective learning rate, so a
 # seed comparison run at batch 8 would mix two effects; this one is queued to start only when the card is free.
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")

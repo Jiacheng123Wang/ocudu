@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Pause or resume the running dump without losing work.
 #
 #   pause_dump.sh stop    SIGSTOP the dump tree (the loop plus every replay child)

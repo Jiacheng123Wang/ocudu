@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // =====================================================================================================
 // K2-LSE (lever C of dev doc 6.61, S-7f-5y): h = W . y with the pilot rows read straight out of the

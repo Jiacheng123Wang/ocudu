@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The fused lane's own A/B: the SAME binary, over the three lane ORDERS of the estimator's deferred hop
 # (OCUDU_CE_LANE_ORDER, see ce_lane_order in ocudu_metal_mmse_engine.h):
 #

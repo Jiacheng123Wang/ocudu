@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 // Standalone check of the K1 inversion variants against a CPU reference.
 //
 // Two modes:

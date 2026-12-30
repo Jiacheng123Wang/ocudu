@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Synthesize PUSCH captures NARROWER than one estimation block (1 and 2 PRB), from a 3 PRB one.
 
 ---- Why this exists (S13-P1's air leg found the gap it covers) ----

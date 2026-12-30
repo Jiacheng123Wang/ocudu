@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Leg census: where the UL chain stopped, from a leg's ocudulog file.
 
 This is the LATENCY phase's workbench tool (doc_chinese/phy_latency/wip/, see its README): it PRINTS, it

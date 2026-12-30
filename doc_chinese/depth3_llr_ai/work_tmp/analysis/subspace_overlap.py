@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Compare two depth3 checkpoints at the SUBSPACE level, not the tensor level.
 
 WHY. `compare_weights.py` shows that two seeds of one recipe can have orthogonal weights (cosine 0.05) while

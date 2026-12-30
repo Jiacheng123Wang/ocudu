@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
-
 
 # "phy" is not decoration: this is THE pipeline-mode resolver test (phy_pipeline_mode cpu/cpu_gpu/gpu,
 # metal_mmse, device_grid, and the mode-vs-knob conflict rules), and the milestone gate is

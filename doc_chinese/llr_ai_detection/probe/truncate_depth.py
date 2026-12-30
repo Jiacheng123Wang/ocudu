@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Depth truncation of the DEPLOYED conditioned model: architecture -> capability, with NO training.
 
 Why this exists (user's request, 2026-10-17): latency alone does not choose an architecture -- the trunk's depth

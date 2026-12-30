@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Pass 5 of the audit (5.9.102): the air leg's PRE-REGISTERED criteria, evaluated mechanically.
 #
 # The criteria were registered in 5.9.96 / 5.9.101 before the leg was run, so this script only applies

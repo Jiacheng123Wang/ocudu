@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # A + LLR-POST + COSINE DECAY in one run: the three levers that each measured a gain, stacked.
 # The clean control for the A term is this same recipe without --mlp-expand 2 (the llrp_b16 run on this machine).
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv216/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")

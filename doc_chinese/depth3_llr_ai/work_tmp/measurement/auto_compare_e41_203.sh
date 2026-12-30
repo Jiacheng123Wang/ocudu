@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Official-BIN same-epoch comparison at e41: recurrent 6x6 vs the b36 no-SE control, BOTH on 203.
 #
 # WHY 203 AND BOTH ARMS.  203 finished its full-leg queue at 02:44, so it is free.  The earlier e41 control

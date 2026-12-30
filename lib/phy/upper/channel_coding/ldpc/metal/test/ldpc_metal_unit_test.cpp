@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // Unit-level validation of the Metal LDPC decoder (not part of the gNB build):
 //   1. Decode parity: identical codeblocks through an AWGN channel, decoded by the CPU

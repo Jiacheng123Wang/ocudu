@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // 最小 Metal 屏障测试：同一个 buffer、两个 kernel、中间一个设备级内存屏障。
 //
 // 目的：直接回答"Apple silicon 上 memoryBarrierWithScope:MTLBarrierScopeBuffers 是否可靠"。

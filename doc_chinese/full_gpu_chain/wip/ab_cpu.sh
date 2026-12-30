@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # CPU-side A/B: reference binary vs current build, over the PURE CPU chain (--phy_pipeline cpu: the
 # historical default path, every module on the CPU).
 #

@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // Time ONE Core ML bundle through the SAME zero-copy engine the receiver uses, so two networks can be compared
 // without the arm, the chain or the corpus in between (design section 19.171).

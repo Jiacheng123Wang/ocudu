@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # c128 + w2v3c + sw2s3, 40 epochs, on the eGPU box attached to 106. Same recipe as the 126 run so the two machines
 # form a paired comparison; the only intended difference is the host.
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")

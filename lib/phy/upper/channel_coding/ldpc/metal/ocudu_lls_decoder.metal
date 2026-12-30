@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // LLS (likelihood-erosion bit-flipping) LDPC decoder, The LLS
 // algorithm is ~5-8 dB weaker than the layered NMS decoder on BLER; its

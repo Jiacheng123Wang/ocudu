@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 #
 # The two capture-corpus gates of the Metal channel estimator, run over every staged capture.
 # They replace the session-local /tmp scripts the earlier rounds used, so the evidence survives

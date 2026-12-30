@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Screen a BUILT mother set for the bad-sample signatures, without needing the dumps.
 
 WHY. A mother set is the root of every training set, so a wrong sample is not a local defect. The two ways a sample can be

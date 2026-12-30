@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Split a ruler arm into the four report segments: easy / self_hard / harq / KO.
 
 The ruler is a SELF-ONLY pass (one reception per unit), so a unit the classical chain failed on its first transmission

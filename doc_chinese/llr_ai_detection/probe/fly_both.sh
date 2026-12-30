@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Both utility flights, in the order that makes them cheap to read: the receiver contrast first, then the calibration.
 #
 # WHY A WRAPPER AND NOT TWO COMMANDS. The only flight failure that has actually cost phone time twice is a WRONG

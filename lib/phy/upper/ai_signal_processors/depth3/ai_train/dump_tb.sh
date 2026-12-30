@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Dump the decoded transport block of every corpus unit the classical chain can decode.
 #
 # WHY. A real corpus sample needs the bits the phone actually transmitted, and the only place they exist is a successful

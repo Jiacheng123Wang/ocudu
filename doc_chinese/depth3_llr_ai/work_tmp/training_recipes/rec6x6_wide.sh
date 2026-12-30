@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Layer 1, wide expert: the 6x6 recurrent trunk trained ONLY on alloc_nof_prb >= 9.
 #
 # The complement of rec6x6_narrow.sh and the other half of the two-expert split; one variable against the full-width

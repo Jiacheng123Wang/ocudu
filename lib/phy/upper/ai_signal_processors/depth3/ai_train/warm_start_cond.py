@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Build the conditioned model's starting weights by averaging the trunks of the per-modulation models.
 
 WHY AVERAGE. The trunk learns how to see a channel -- estimation, equalisation, features -- and none of that depends on

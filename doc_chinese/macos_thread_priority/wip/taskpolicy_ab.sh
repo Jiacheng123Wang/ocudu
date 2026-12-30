@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The P2 lever: change the RUNNING gNB's QoS TIER with `taskpolicy`, without touching the binary (zero code).
 #
 # WHY THIS IS SEPARATE FROM EVERYTHING ELSE IN THIS DIRECTORY. P1's readback showed that the per-thread QoS class

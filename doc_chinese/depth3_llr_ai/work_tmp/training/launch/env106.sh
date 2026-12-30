@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # 106 的模式切换：有 eGPU 就用 GPU，没接盒子就自动用 CPU。
 #
 # 为什么需要这个文件而不是直接 export CUDA 变量：106 的盒子不常插，同一个 venv 要在两种硬件下都能跑。

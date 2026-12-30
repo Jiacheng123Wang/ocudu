@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # usage: bash remote_verify.sh /mnt/corpus/tarballs/<leg>.tar
 f=$1
 if [ ! -f "$f" ]; then echo "STATUS=MISSING"; exit 3; fi

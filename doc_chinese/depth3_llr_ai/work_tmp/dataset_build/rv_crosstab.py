@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Retransmission (rv) share per SNR band and width band: the cheap proxy for a failed first attempt."""
 import glob, os, sys, math, collections
 leg = sys.argv[1]

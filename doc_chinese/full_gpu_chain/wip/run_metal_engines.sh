@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Metal engine self-tests, one command (per-leg gate: see the design document).
 #
 # Why this is a gate of its own: these binaries are BUILT but not registered with ctest, so a leg that

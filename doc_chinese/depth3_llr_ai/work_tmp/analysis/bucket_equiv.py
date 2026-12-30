@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Measure what a narrow-band bucket does to the full-band model's output.
 
 WHY THIS EXISTS. A bucket is a second Core ML graph built at a narrower input width, and the receiver feeds it a CROP of

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // (Upstream kernel-SCTP implementation relocated from sctp_socket.cpp /
 //  sctp_network_gateway_common_impl.cpp, plus backend shims.)
 

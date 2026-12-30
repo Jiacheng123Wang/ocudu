@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Split the depth-3 datasets into train/monitor/test by 3-D bin (modulation x width x SNR).
 
 WHY A BINNED SPLIT RATHER THAN A RANDOM ONE. The corpus is not uniform: wide grants at high SNR arrive by the tens of

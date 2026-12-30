@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Find Markdown tables that a GFM renderer will refuse to draw.
 
 A GFM table needs the delimiter row to have EXACTLY as many cells as the header row. When it does not, the whole table

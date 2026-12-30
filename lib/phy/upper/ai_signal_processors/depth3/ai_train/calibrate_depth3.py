@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """R4.5: fit the model-external LLR scale, and measure what the quantiser costs.
 
 The contract keeps every scale OUTSIDE the graph (`model_network_design.md` section 0.2(f)) for two

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # How often does the MISS path change the data? (design document 5.9.38 finding 2)
 #
 # One 8-slot `hostfirst` run differed from `ref` in slot 2's estimator scalars and 47/792 soft bits, and has

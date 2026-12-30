@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // DISPATCH / BARRIER COST PROBE — the number the metal_kernel_fusion workstream rests on.
 //
 // WHY THIS EXISTS (2026-10-06, plan doc §3 H1). The whole workstream assumes that turning the fused lane's

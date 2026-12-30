@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Replay the real 1-2 PRB captures through every arm of the narrow-hop question - and ASSERT the
 # identity of each arm from its own log.
 #

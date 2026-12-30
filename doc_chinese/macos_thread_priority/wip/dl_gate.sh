@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THE STALL GATE + THE DL CRITERION, in one command: is this leg readable at all, and what did its DOWNLINK do?
 #
 # WHY (dev doc macos_thread_priority 11.92). Two lessons, each paid for with a wasted pair on 2026-10-05:

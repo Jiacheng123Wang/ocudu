@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // An EXTERNAL GPU load, for the experiment in dev doc 6.150 (5) (a): does a Metal user that has nothing to do with
 // the gNB reproduce the multi-millisecond transport stalls that a gNB leg sees only when its own PHY has a Metal
 // path in it (cpu 0.002% of receive calls >1 ms, cpu_gpu 0.118%, gpu 0.058-0.171%)?

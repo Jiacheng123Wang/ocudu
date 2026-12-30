@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Validate a built s2w2 dataset against its plan, the mother set and the deployment set.
 
 WHY. make_s2w2v7.py writes what the quota asks for, but "asked" is not "got": a bin can come up

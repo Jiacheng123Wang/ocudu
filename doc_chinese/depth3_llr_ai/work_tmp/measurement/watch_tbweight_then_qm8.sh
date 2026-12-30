@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Wait for the user's tbweight_e40 run (PID 807010) to exit, then launch the 256QAM narrow expert (code-loss recipe).
 # The wait tests the COMMAND LINE, not just the PID, so PID reuse cannot extend it; the launch waits for the GPU to
 # drop below 500 MiB so the expert never competes with a dying process.  Logs every decision.

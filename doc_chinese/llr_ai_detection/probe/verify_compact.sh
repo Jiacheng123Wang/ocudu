@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The FIVE pre-registered checks for a compressed depth-3 model (design section 19.170(d)).
 #
 # They are written here, after the criteria were committed and before the model exists, so the acceptance cannot be

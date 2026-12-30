@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Census a capture corpus into modulation x width band x SNR band bins.
 
 WHY IT LIVES HERE. It started as a throwaway in /tmp, and /tmp is wiped on reboot -- the user's rule is that anything worth reusing

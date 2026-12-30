@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Capture ONE successful attach, in CLASSIC mode, and stop the gNB by itself when the attach completes.
 #
 # WHY THIS EXISTS. Every live leg so far recorded the traffic AFTER attach, so the only part of the

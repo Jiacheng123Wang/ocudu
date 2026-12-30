@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Summarise a leg's hard test set: CPU baseline against one model's self pass and optional HARQ pass.
 
 WHY A SCRIPT. Three things have to be exercised together and each has bitten us once: the denominator is the CPU bits

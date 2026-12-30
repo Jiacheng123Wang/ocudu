@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # DOES THE PROBES-OFF ARM STILL COMPILE?  The default build's blind spot, made checkable in ~10 seconds.
 #
 # WHY THIS EXISTS (2026-10-05). `ENABLE_FLOW_PROBES` is **OFF by default** (CMakeLists.txt) and every leg of the

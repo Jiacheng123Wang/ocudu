@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Does the model's own `post_eq_noise` head carry per-RE information about where it is wrong?
 
 WHY THIS SCREEN EXISTS. Plan L6 would feed that head back into the LLR as a per-RE calibration, which costs ~50 lines

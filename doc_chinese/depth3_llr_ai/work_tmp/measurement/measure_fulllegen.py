@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Run one arm over the FULL leg (all units of the 1102a dump), not the 5 000-unit ruler subset.
 
 WHY A SEPARATE SCRIPT. `measure_arm.py` hardcodes the ruler corpus (5 000 captures) because that is what the PK's

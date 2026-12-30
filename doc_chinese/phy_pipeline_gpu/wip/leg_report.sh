@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The verdict of one leg, in the terms THIS line is judged by: the pipeline contract (which states
 # what the selected mode claims), the host-side sample counters, and the device-side "who did it"
 # counters. Nothing about microseconds.

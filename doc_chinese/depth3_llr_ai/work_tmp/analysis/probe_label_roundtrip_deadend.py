@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """DEAD END -- an aborted attempt to verify a dataset's labels against its own signal.
 
 STATUS: NOT A TOOL. It runs end to end and it cannot tell a correct label from an incorrect one.

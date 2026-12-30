@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Archive every capture leg as one tar.gz on the storage host, verified before it is promoted, and only for legs whose
 # mother set passed its audit.
 #

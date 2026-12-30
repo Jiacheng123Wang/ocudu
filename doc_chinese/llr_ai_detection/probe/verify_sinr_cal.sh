@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Held-out verification of the published-SINR calibration (design section 19.172): the coefficients were fitted on the
 # EVEN captures of each corpus, so this measures the ODD ones -- a real hold-out, not the fitting data.
 set -u

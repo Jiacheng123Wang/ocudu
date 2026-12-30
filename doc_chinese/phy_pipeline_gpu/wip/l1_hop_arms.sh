@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # L1b offline harness: the HOP half of the D1 hand-over (design document 5.9.38).
 #
 # L1a (l1_handover_arms.sh) judges the FRONT END: it produces a slot's grid and, as the grid's host

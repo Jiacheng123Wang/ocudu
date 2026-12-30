@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # STOP EVERY BUILD PROCESS ON THIS MACHINE, BY PROCESS ID AND NOT BY PATTERN.
 #
 # Every attempt to do this with pkill -f has gone wrong in one of two ways. The pattern matched the command that was running it, so the shell died and the

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Build wiring for the Metal GPU LDPC decoder (layered normalized min-sum, see PLAN.md).
 #
 # The .metal shaders are compiled into .metallib libraries as part of the build by

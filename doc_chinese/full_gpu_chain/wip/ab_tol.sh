@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Bounded-difference A/B: for the one path where byte identity cannot hold.
 #
 # The estimator's pilots' mean power is reduced on the device now (see mmse_pilots_power), so its

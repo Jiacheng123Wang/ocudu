@@ -1,4 +1,9 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Turn ONE trained snapshot into a bundle the arm can fly: the full-band model plus its narrow-band buckets.
 #
 # WHY THIS IS A SCRIPT AND NOT A PARAGRAPH OF INSTRUCTIONS. The narrow buckets are the difference between an arm that

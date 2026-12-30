@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Authoritative readback: thread_policy_get with get_default=FALSE on input returns the REAL policy.
 #include <mach/mach.h>
 #include <mach/thread_policy.h>

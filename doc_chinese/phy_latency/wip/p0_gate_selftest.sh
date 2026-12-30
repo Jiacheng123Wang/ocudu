@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Self-test for the p0_gate.sh readings that a leg can only produce on air (dev doc 6.19): D11 (Q9-F commit
 # order) and D12 (Q9-F2/F3 queue occupancy + front-end blocks) first, and since then every later INFO reading
 # a fixture can synthesize (D13-D18: the handshake, the on-demand dump, the dry-pool drops, the batched front

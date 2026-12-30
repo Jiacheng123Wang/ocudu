@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The air A/B for 5.9.88/5.9.89's fix: does paying one extra command buffer per hop on the channel
 # estimator actually cost anything on the air?
 #

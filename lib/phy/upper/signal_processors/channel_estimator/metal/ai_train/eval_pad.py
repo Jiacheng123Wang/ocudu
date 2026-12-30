@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Per-width-band pooled NMSE of a HELENA SavedModel on a pad-aware test set.
 
 Usage: eval_pad.py <savedmodel> <npz> [--bands "6-12,13-25,26-52"] [--prb 52]

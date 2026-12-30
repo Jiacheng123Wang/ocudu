@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Plan the per-bin quota and the resulting easy/hard composition for s2w2v7 / s2w2v8.
 
 Input is the 352-bin easy/hard inventory (`census_352_bins.py --easy-hard`), one entry per

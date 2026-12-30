@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Check every dumped leg against the manual's three counts, and summarise the corpus.
 
 The dump is judged by one identity (`corpus_to_training_to_measurement_db_manual.md` section 6):

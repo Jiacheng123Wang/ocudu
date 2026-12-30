@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THE DECAY EXPERIMENT: continue seed-20261106 from e32 with a cosine decay 1e-3 -> 1e-4 across the continuation.
 #
 # WHY. With a constant rate the model keeps wandering in a ball, and consecutive checkpoints differ by up to 4.0 pp of

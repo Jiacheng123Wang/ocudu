@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Which parameter SHAPE is safe?  All arms do 150 us of real work per period.
 // The historical shape (period==computation==constraint) is the suspect.
 #include <mach/mach.h>

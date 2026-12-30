@@ -1,4 +1,9 @@
 #!/usr/bin/env python
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Phase B fine-tune: HELENA on the OCUDU PUSCH synthetic set (.npz from
 gen_pusch_dataset.py). Starts from the G2-A weights (or the original .keras).
 

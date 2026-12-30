@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Ruler for the two best checkpoints of lever B (LLR-plane post-filter), ON 203 because the Mac is collecting gNB corpus.
 set -u
 cd $HOME

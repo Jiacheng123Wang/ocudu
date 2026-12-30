@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Which chain's published SINR is closest to a PRESCRIBED one?
 
 O5' of `model_network_design` section 46. The arm's publication was calibrated against the

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // After the commit: is the KERNEL disturbed too, or only the host around it?
 //
 // WHY THIS EXISTS (2026-10-04, the user's question). The paced commit gate moves `[cb commit]` onto a thread

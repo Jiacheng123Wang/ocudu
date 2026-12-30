@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Re-run a single ctest test with a hard wall-clock cap, to tell a true hang from a merely slow test.
 #
 # Usage: probe.sh <exact_test_name> [cap_secs]

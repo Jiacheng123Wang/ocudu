@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Add the chain's LDPC iteration count to mother-set files that were built before the field existed.
 
 WHY THIS IS A BACKFILL AND NOT A REBUILD. The mother set is 332 GB across 823 files; rebuilding it to add one integer

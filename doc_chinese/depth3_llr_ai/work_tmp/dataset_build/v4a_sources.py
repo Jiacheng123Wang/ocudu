@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 import csv, collections
 import numpy as np
 V4 = "/home/jwang/work/ai_phy_train/data/datasets_s2w2v4"

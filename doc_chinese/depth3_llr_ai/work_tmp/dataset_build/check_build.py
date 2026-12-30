@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Audit the built depth3 datasets: shape, bit balance, SNR, grant width, modulation consistency."""
 import glob
 import os

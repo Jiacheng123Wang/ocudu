@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Second gate before a mother set is built: every harq row must trace to a CRC-OK decode.
 
 WHY. The first gate is inside harq_backfill.py, which now refuses to emit a harq label without a CRC-OK source (the

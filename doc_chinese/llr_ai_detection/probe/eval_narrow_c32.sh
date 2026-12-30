@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Export a trained depth-3 run and put it through the three acceptance measurements.
 #
 # ONE PLACE, because the three steps have to agree: the export must carry the SAME architecture

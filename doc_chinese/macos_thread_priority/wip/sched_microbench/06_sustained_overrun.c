@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Does a SUSTAINED violation get punished?  Declared computation = 1000 us; actual per-period
 // work varies.  This is the 2026-09-01 candidate mechanism: every worker declaring 1 ms while
 // FLOW_PROBES=ON pushed real per-slot CPU above it.

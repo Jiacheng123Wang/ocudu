@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One on-air leg of the fused-lane work, with the PIPELINE MODE as a required argument.
 #
 # -------------------------------------------------------------------------------------------------------------------

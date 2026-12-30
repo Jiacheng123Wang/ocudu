@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build the w2v3c training set: w2v1 whole, plus every 2-PRB high-SNR sample s2_amc holds.
 
 WHY THIS SHAPE. w2v1 has only 556 samples at 2 PRB / 256QAM, which is why that band stayed pathological; the s2_amc

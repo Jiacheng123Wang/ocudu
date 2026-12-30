@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # 256QAM x <=8 PRB expert, c32b18 (the architecture with the most comparables).
 #
 # WHY THIS CELL.  The e20 four-segment/PRB cross-tab puts essentially the whole deficit in 256QAM x 4-5 PRB x

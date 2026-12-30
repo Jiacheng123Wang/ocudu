@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Audit the built depth3 datasets, correctly this time: unpacked bit balance, CRC, and per-file SNR."""
 import glob
 import os

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """s2w2v7 / s2w2v8: uniform per-deployment-bin base plus the cliff and A10-region supplements.
 
 WHY THE BUCKET AXIS. The runtime picks the smallest CoreML bucket covering 12*PRB + 96

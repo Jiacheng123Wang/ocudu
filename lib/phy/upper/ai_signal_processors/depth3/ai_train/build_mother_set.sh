@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Build one leg's FULL mother set: every decodable transport block, split by where it came from.
 #
 # WHY THIS IS NOT queue_build_datasets.sh. That script is the sampling pipeline: it runs select_by_bin.py to

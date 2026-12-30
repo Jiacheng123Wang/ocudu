@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Run one full leg of the 1102a/1121x corpora against a depth3 CoreML bundle (local Mac).
 
 usage: measure_full_leg.py <leg> <model.mlmodelc> <out.csv> [max_units]

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Save the WORKING TREE before any operation that can destroy it (reset --hard, checkout --, clean).
 #
 # ---- Why this exists ----

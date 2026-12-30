@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Back up the s2 capture corpus and its dump to 211, one tar per leg.
 #
 # WHY PER LEG. A single 440 GB tar cannot be inspected, resumed or partially restored; one archive per leg

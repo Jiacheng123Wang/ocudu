@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Same scan as before, with a canonical NAME: probe_snapshot.sh refuses anything that does not start with d3_ so that
 # every bundle in ~/ai_depth3/probe can be traced back to a run (model_naming_convention.md).
 set -u

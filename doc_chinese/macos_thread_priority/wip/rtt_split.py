@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 # PING RTT AS THE gNB ITSELF SEES IT: pair each DL ICMP request (GTPU RX SDU) with the nearest following UL PDU
 # (GTPU TX PDU) and report the distribution.  This is an INDEPENDENT path to the same question the [ul_pipeline]

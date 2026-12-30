@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Add samples to an existing MIXED depth-3 dataset, and print the coverage it buys.
 
 WHY IT EXISTS (design section 19.206). The training set is 98.8% 25+ PRB allocations: of

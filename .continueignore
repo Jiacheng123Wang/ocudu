@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # WHAT CONTINUE MUST NOT INDEX (2026-10-27).
 #
 # Continue was indexing this workspace and the extension host sat at ninety-nine percent CPU with the Markdown preview

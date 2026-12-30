@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SCAN THE CHECKPOINTS THAT VAL RANKS HIGHEST, NOT FIXED EPOCHS.
 #
 # Why by val: val is an imperfect predictor of delivered bits (we have recorded inversions), but the checkpoints it

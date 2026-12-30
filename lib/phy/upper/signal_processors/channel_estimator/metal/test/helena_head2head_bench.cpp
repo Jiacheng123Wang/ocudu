@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // G2 head-to-head: metal_mmse (and the cpu average estimator) vs the synthetic
 // PUSCH test set exported by ai_train/gen_pusch_dataset.py (R_test/Y_test .npy).

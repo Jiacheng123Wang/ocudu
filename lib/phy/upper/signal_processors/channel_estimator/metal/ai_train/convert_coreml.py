@@ -1,4 +1,9 @@
 #!/usr/bin/env python
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """SavedModel -> Core ML (fixed input shape) + latency benchmark.
 
 Usage: convert_coreml.py <savedmodel_dir> <out.mlpackage> [--batch N] [--shape SC]

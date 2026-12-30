@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Turn depth4 dump files into a `depth4_engine_check` vector file.
 
 `analyze_depth4_dump.py` explains one call; this tool makes the whole set replayable through the

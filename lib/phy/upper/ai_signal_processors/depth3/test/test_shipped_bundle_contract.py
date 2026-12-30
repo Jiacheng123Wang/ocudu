@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """The bundles in this tree declare the contract the engine reads, and a calibration that is safe.
 
 WHY THIS EXISTS. The bundle's metadata is the only thing binding it to the receive path: the engine reads

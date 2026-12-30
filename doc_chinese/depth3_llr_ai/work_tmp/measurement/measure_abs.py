@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """One arm over a unit list against a corpus and an ABSOLUTE bundle path.
 
 WHY THE LOCK IS HERE AND NOT IN run_arm_ext.py's guard. The replay binary refuses to start when another one is

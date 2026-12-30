@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Ten-second check that a PAIR of legs is comparable AT ALL - before anyone reads a carrier out of it.
 #
 # WHY (2026-10-04, plan doc 11.35). Six A/B rounds in this line were void for reasons that were visible in the

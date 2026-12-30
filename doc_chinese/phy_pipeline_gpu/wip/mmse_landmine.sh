@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # MMSE landmine (section 5.9.84): reproduce the two states and the instrument line-count split.
 #
 # The unit test's Test 9 is non-deterministic on the default path (device correlation build): about a

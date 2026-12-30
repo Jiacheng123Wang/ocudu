@@ -1,4 +1,9 @@
 #!/usr/bin/env python
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Phase B eval: per-SNR NMSE on the OCUDU PUSCH synthetic test set.
 
 Rows: input (linear-interp LS) / HELENA fine-tuned. The metal_mmse head-to-head

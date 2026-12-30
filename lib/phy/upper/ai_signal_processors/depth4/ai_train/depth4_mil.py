@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """S3b: the depth4 grouped-layered decoder built directly in MIL.
 
 Why this file exists: the TF 2.21 -> coremltools 9.0 frontend converts the

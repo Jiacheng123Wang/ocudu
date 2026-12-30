@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Fly the gNB with one depth3 bundle and record what the phone's attach did.
 #
 # WHY THE BUNDLE IS AN ARGUMENT. The attach phase is the narrow-band case: the three-PRB Msg3 and the fifteen-byte

@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Freeze the full-leg replay queue before a ruler run: two replays must never run concurrently (runbook section 3).
 #
 # WHY A PAUSE AND NOT JUST A LOW PRIORITY.  A low priority keeps the machine responsive, but concurrent

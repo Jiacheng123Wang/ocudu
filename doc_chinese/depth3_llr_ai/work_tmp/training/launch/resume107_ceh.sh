@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Resume the CE-head arm from e5 to 40 (stopped for the Guangzhou move with 4 epochs done).
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")
 export LD_LIBRARY_PATH="$NV${LD_LIBRARY_PATH:-}"

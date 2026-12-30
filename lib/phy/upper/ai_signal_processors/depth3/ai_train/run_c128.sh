@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # c128 on the whole e17 training set, with early stopping and automatic resume.
 #
 # RESTARTING IS NOT RESTARTING. Every epoch writes depth3_last.keras (weights plus optimizer) and resume.json, so a crash

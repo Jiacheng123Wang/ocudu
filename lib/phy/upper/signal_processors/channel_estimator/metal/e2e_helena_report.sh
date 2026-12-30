@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # G-3 (20 MHz ZMQ E2E) one-shot acceptance report from /tmp/gnb.log.
 # Run after the E2E (gnb must have run with OCUDU_CE_TIME=1 and the log
 # level >= debug so the [helena_time] lines are present):

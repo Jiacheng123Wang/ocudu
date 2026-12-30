@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """datasets_s2w2v4a = v4 (137687) + 12000 targeted 256QAM narrow samples.
 
 Per bin (256QAM x {<=3,4-8} x {20-22,22-24,24-26}): 1600 self + 400 harq; the harq>=4 quota goes

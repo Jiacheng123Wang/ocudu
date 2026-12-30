@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // 跨提交 + shared buffer 的陈旧读取测试。
 //
 // 三组对照，都是"kernel A 写一个模式，kernel B 读回来核对"，区别只在同步方式：

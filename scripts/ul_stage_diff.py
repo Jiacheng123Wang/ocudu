@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Compare two PUSCH captures stage by stage (see OCUDU_UL_DUMP in the PUSCH processor).
 
 Each configuration of the receiver (CPU chain, Metal chain with and without the DFT

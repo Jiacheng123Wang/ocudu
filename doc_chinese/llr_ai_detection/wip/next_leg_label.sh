@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THE NEXT LEG LABEL for the llr_ai_detection workstream - the monotonic sequence number, computed instead of
 # remembered.
 #

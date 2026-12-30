@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 
 # OCUDU gNB config for the OAI UE - based on the official tutorial config
 # (https://docs.ocudu.org/tutorials/oaiue/, assets/gnb_zmq.yaml), modified for the

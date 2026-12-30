@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER D ALONE, on the good baseline: --sym-aux with NO llrp and NO decay, batch 16, seed 20261105, 40 epochs.
 #
 # WHY. The only measurement of the symbol head so far sat on top of llrp, which has now lost on both widths (-1.58 pp

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """EMA over a run's checkpoints: the exponential-moving-average alternative to a tail SWA.
 
 WHY. The tail average (SWA) is a flat average of the last few checkpoints and gave +0.75 to +1.77 pp. An EMA weights

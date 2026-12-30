@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 //
 // DOES A DISPATCH PAY A WAKE-UP WHEN IT FOLLOWS AN IDLE GAP? (dev doc 6.80, offline, no leg)
 //

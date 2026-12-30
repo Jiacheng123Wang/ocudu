@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Measure the depth3 training step rate on whatever GPU this host has, in samples/s.
 
 WHY IT IS HERE AND NOT IN /tmp. `/tmp` gets cleared (it happened), and this is the script that tells us whether a new

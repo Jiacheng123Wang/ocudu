@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // CPU-side algorithmic check of the S-7f-5w kernels (fd smoothing + classical noise variance).
 //
 // Side A is the REAL host implementation (linked: apply_fd_smoothing() + estimate_noise()), driven by

@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # G-5 offline pipeline sidecar: capture directory -> pairing -> label rebuild -> split -> fine-tune -> convert.
 # One command runs the first half of the nightly training after a day of captures; the A/B on the real
 # machine is still run by hand, as the manual's section 8 describes.

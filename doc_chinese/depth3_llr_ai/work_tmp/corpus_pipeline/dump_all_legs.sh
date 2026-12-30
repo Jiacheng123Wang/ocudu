@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Dump every capture leg under one tree, one output directory per leg, resuming where it stopped.
 #
 # WHY A LOOP AND NOT 74 COMMANDS. The dump is per-leg (`dump_tb.sh` refuses a root directory, because segment names

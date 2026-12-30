@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """The reporting heads against a PRESCRIBED SNR ladder: the "known truth" route of R6's accuracy criterion.
 
 Why this and not only the natural validation set: on the validation set the true noise is whatever the channel

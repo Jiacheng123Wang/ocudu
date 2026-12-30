@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Poll Time Machine backup status every 5 minutes (max 90 min).
 # Baseline (before manual backup): 27 backups, newest 2026-10-26-074446, 179Gi free.
 

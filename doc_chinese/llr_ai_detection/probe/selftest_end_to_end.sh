@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The whole reading path, once, on two synthetic batches whose verdicts are known by hand.
 #
 # selftest_flight_verdict.sh checks the PARSER on small fixtures. This checks the READING: two batches shaped like the

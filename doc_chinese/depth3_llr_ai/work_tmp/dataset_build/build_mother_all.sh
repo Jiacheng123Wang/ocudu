@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Build every leg's mother set, LEGS AT A TIME, one process per leg.
 #
 # WHY LEGS IN PARALLEL AND NOT JOBS INSIDE A LEG. `build_mother_set.sh` can run its (modulation, source) pairs

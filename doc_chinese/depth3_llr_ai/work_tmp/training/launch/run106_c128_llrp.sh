@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # CAPACITY + THE LLR-PLANE FILTER TOGETHER. Two levers are independently validated: c128 (a single checkpoint at +1.37%,
 # its tail average at +1.66%) and the LLR-plane post-filter (its tail average at +1.09%). Every attempt to add
 # *information* to the trunk failed (dilation, big kernel, noise feedback, channel head); every attempt to add

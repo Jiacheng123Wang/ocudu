@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Measure the per-modulation LDPC thresholds on the NOMINAL signal-to-noise ratio, from the corpus.
 
 WHY THIS EXISTS. The training-side weighting (`--snr-weight` in `train_depth3.py`) needs to know, for each modulation, where

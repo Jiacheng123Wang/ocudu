@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One corpus-collection leg. A COPY of doc_chinese/phy_pipeline_gpu/wip/run_leg.sh with the corpus defaults filled in.
 #
 # WHY A COPY AND NOT A WRAPPER (design section 19.475). The first attempt was a wrapper that ran

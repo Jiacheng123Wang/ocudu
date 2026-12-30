@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Draw a quota-limited training set out of the assembled mother set, one quota per bin per population.
 
 WHY PER BIN AND NOT PER FILE. The mother set is wildly unbalanced: a hundred-thousand-sample leg is mostly one cell,

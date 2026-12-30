@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Synthesize a ul_chain_replay capture (the OCUDU_UL_DUMP format) without an over-the-air run.
 
 Why this exists: the gates in capture_gates.sh need recordings, and the 980-capture corpus that

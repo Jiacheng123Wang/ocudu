@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """G-5 end-to-end DD label builder with candidate content verification.
 
 For each TB (dd_meta row), pair_capture.py emits up to K candidate rx-grid/CE

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Compare two depth3 checkpoints tensor by tensor.
 
 WHY. Two runs of the same recipe with different seeds can deliver almost the same number of bits while

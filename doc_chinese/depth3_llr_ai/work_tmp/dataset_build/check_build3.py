@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Correct bit-balance check: the stored bits are PACKED and PADDED, so count only the first nof_bits."""
 import glob
 import os

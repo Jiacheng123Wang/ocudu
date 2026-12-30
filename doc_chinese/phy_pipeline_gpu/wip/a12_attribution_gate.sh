@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Evaluates the criteria PRE-REGISTERED in design document 5.9.118 for the A1-2 attribution leg:
 # the three "Plain route by why:" counters, read against the two hypotheses that section names
 # (the puxch path with no block open, vs the PRACH demodulator's SECOND engine instance).

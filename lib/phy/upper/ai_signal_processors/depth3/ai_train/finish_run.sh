@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Take a finished training run anywhere on the network and carry it through export, compile and the three gates.
 #
 # WHY THIS EXISTS (design section 19.439). The training machines are Linux and cannot produce a Core ML bundle: `coremltools` writes an

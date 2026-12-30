@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Ensemble the three finished c32 arms by averaging their LLRs, and export one deployable bundle.
 
 WHY. Each arm is individually at or below the plain baseline (L6 -52 880 bits on the ruler, CE head -114 952), but

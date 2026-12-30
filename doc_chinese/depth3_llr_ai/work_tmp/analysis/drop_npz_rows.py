@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Drop rows from one npz of the mother corpus, with a backup and a verification."""
 import os, shutil, sys
 import numpy as np

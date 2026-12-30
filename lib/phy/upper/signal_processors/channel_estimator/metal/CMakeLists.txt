@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Build wiring for the Metal channel estimators. The design records are the Chinese documents the
 # port kept as it went: doc_chinese/metal_ce/Metal_MMSE_Channel_Estimator_PLAN.md (this estimator)
 # and doc_chinese/ai_ce/ (the AI/HELENA estimator); doc_chinese/phy_pipeline_gpu/ is the lane.

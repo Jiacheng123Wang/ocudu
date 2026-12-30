@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Map modified test sources to the ctest cases they produce, using results.json.
 
 For every test source file passed on the command line (or every modified test file reported by

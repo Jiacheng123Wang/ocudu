@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # M3: one on-air leg with the depth-4 decode-only model.
 #
 # The B leg (default) is the CPU front-end plus the depth-4 model in the PUSCH codeblock decoder:

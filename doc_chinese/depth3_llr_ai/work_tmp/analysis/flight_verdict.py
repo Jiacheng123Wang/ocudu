@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Read one gnb flight log and say, in one screen, what the leg did.
 
 WHY A PARSER AND NOT A GREP LIST. A flight answers four questions at once -- did the radio stay continuous, did the

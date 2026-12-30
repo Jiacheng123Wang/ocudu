@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Fit the per-modulation SINR calibration of a run against TRUTH, then cross-check it on air.
 #
 # WHY BOTH. Two fits disagree in this project and only one of them is a calibration:

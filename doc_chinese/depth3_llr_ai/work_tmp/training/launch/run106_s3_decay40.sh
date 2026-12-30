@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THE DECAY CONTINUATION, SECOND SEED. s2's decayed continuation is the largest single lever measured (+1.04 pp over
 # its own undecayed tail: -0.08% -> +1.77% on the ruler), but it rests on ONE seed. This repeats the identical recipe on
 # s3, whose checkpoints already live on this machine, so no cross-machine copy is needed.

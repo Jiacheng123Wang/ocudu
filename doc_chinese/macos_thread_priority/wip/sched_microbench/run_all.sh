@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Build and run every scheduling micro-benchmark.  These are DELIBERATELY noisy (they spawn 2x the
 # core count as spinners), so they must not run while a leg is flying.
 set -u

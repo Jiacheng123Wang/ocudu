@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Unattended: wait for the recurrent run's e41 snapshot, then measure it on the local ruler and compare to the
 # pre-measured b36 no-SE e41 reference (11 754 624).  Starts no training and touches neither 203 nor the queue.
 set -u

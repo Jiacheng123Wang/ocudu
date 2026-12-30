@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The HOST SCHEDULING view of one on-air leg: what the macOS scheduler and the USB controller think, while
 # the PHY probes only ever see the symptom.
 #

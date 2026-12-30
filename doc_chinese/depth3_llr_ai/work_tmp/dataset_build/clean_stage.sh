@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # DROP STAGING DIRECTORIES THAT NO BUILD HAS TOUCHED FOR HALF AN HOUR.
 #
 # Each build copies its leg's captures into tb_<leg>/stage to work on them -- eleven gigabytes per leg -- and leaves the copy behind. Ten legs would fill

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Bin an s2 batch by MCS x PRB width x SNR, counting only the receptions that decoded.
 
 Data sources, and why both are needed:

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The UPLINK LOAD a leg actually carried, and what the lane paid for it.
 #
 # Why this exists: the lane's headroom was quoted as ~45% on a leg whose uplink was nearly idle

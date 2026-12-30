@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Observe the THREADS of a running leg: the macOS scheduler's own view of the process.
 #
 # WHY THIS EXISTS (dev doc macos_thread_priority/thread_priority_optimization_design_and_implementation.md, P0).

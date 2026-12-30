@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Resume the full-leg replay queue after a ruler run.
 set -u
 PIDS=$(pgrep -f "measure_fulllegen.py")

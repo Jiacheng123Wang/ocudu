@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """SNR-aware quality gates for mother-set extraction (2026-12-07, v2).
 
 WHY THE GATES ARE SEGMENTED.  The 2026-12-07 v4a incident used two fixed gates: pilot_ls_ratio

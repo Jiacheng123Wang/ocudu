@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # THIRD SEED (20261107), identical to s1/s2 in every other respect: w2v3c + c32 dense + sw2s3 + XLA, 40 epochs,
 # constant learning rate, batch 8 (sharing the 8 GB card with the constellation-head arm).
 #

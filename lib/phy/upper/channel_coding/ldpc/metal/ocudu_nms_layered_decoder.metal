@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 //
 // Layered normalized min-sum LDPC decoder (fused CN+VN kernel). Layer =
 // base-graph check row (BG1: 46, BG2: 42); each layer = Z lifted check rows,

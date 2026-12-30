@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Unattended: wait for e41, average e40+e41 (adjacent, expected distance < 0.1), and measure the SWA on the local
 # ruler.  This is a TRAJECTORY point next to the e30+e31 SWA (11 479 224), not the official acceptance: the baseline
 # control at e41 is a single checkpoint, so the aggregation differs; the final e117-e120 SWA on 203 is the verdict.

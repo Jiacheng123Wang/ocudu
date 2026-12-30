@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Regenerate survey_citations.md: which surveyed paper is cited by which document.
 
 The reference PDFs are named after the paper title (see fetch_refs.sh), but the

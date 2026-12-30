@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # MMSE landmine (section 5.9.84): the outlier RATE, as a knob A/B.
 #
 # The unit test's Test 9 aborts on the first shape whose nv/level^2 drift crosses 1.5, so "how many of

@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # ARCHIVE EACH LEG AS ONE TAR. Copying a corpus file by file to exFAT ran at 4.8 MB/s -- twenty gigabytes in seventy minutes -- while a single
 # 500 MB write to the same disk ran at 88 MB/s. The difference is per-file metadata: a hundred thousand small files cost far more than their bytes.
 # One sequential stream per leg runs at disk speed (measured ~64 MB/s, thirteen times faster).

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Recover the LDPC iteration counts of the decode that supplied a HARQ sample's label.
 
 WHY. A first transmission that the classical chain fails has no label of its own; harq_backfill.py borrows the bits from

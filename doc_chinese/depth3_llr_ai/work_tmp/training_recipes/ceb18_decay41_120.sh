@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Ce+B at EIGHTEEN blocks, e41..e120 with a LONG cosine decay (1e-3 -> 1e-4) -- the "longer decay" lever.
 #
 # WHY THIS RUN. Every decayed arm so far decayed only the SECOND half: the e80 checkpoint was continued with a

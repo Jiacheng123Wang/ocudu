@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 /// Soft demapper (approximate LLR): one thread per modulation symbol, replicating the CPU
 /// generic demodulation_mapper_impl bit-exactly for QPSK, 16/64/256 QAM. The scalar math,

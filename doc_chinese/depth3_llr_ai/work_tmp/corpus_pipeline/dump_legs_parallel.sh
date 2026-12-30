@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Dump every capture leg with a POOL OF LEGS: `--legs N` legs at a time, `--jobs J` replay processes per leg.
 #
 # WHY PARALLEL. One leg at `--jobs 3` runs at about 33 units/s, and the corpus is 74 legs of ~50 000 units, so the

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // What does an IDLE lower-PHY worker cost, and how does it wait?  The 10 kHz poll against a condition-variable park.
 //
 // WHY THIS EXISTS (dev doc 11.49, the user's point). "每个线程10万次/秒的轮询确实有点恐怖，这一点必须消除" - and a

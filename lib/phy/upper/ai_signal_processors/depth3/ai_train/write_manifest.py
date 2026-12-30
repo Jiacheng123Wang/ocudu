@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Write the per-leg manifest of a mother-set build: <out>/_manifest_<leg>.csv.
 
 WHAT IT ANSWERS. For every (modulation, population) of one leg: how many samples were built, how

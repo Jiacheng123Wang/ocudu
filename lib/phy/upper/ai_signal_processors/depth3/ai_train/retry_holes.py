@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Replay the units of an existing dump that produced no verdict, and fold the answers back into it.
 
 WHY. A dump is one process per unit, and under load a process occasionally dies before printing its verdict: the unit's

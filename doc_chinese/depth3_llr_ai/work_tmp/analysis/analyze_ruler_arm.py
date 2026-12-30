@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Score one or two AI arms on the ruler against the CPU chain, with paired statistics.
 
 WHY THIS EXISTS.  The per-unit CSVs written by the ruler replays (`ruler_*.csv`, one row per unit)

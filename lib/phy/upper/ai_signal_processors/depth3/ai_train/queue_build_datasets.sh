@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # OFFLINE BUILD QUEUE: dumps first, then bin-driven selection and build.
 #
 # WHY TWO PHASES. A dump decodes the whole leg once and writes an index; the selection then reads only the index and the PDU sidecars, and

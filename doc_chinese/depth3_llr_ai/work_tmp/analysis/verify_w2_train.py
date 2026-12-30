@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Independent verification of the w2_train per-bin quota sampling.  READ-ONLY on both data dirs.
 
 Nothing here trusts the sampler's own bookkeeping:

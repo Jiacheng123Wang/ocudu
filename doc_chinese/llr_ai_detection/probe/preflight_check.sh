@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # GO / NO-GO before a utility flight, as a script rather than a memory.
 #
 # Every check here exists because one of them has already gone wrong, or would have:

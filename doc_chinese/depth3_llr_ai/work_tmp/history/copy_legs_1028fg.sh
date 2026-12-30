@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Copy capture tarball + tb dump for legs f/g from the capture machine.
 # Captures are a plain tar stream (contains some ._ stubs, harmless).
 # Dumps are excluded on the source side because macOS tar treats ._cap_* as

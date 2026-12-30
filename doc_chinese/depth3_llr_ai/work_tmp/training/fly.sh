@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Fly the gNB with one depth3 bundle, showing the run on the console AND keeping it in a per-leg log file.
 #
 # ARGUMENT ORDER: leg first, because every flight has one and it decides where the log goes; everything after it has a

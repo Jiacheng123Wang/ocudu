@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER A: constellation-aware head (--cst-head): analytic 4*s/sigma^2 term plus a learned residual, +99 parameters.
 #
 # RUNS ALONGSIDE LEVER B. 106 turned out to be latency-bound per step rather than saturated (GPU 64% / 200 W, disk

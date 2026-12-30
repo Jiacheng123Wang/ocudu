@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # BUILD THE 64QAM AND 256QAM LEGS ON THE MAC, WHERE THEIR CAPTURES ALREADY ARE, INSTEAD OF SHIPPING THE GRIDS.
 #
 # The alternative was to push a hundred and ninety-seven gigabytes of captures over the wire and build them on the other machine. The captures are here, the

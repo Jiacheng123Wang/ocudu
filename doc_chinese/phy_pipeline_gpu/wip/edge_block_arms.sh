@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Test 15 (edge-block guard) arms.
 #
 # The guard sweeps n_prb = 48, 49, 50, 51 (rem_prb 0, 1, 2, 0 with block_prb = 3) x three levels x 40

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The 10 L1 geometries + the refusal probe, each bounded in wall clock (a GPU hang must not need a reboot).
 cd /Users/jiachengwang/dev/ocudu/lib/phy/upper/signal_processors/channel_estimator/metal || exit 1
 pass=0; fail=0

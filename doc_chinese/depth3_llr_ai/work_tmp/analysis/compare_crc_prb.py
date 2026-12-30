@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """PRB-resolved CRC analysis: where this round's flips live, and whether the CPU-OK/network-KO units were rescued."""
 import csv
 import math

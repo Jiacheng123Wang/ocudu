@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Compare the PUBLISHED DUMPS of TWO ul_chain_replay BINARIES over the whole capture corpus.
 #
 # ---- Why this exists (and why ab_dumps.sh is not it) ----

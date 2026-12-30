@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Move finished per-modality npz files for one leg from datasets_bin to datasets_full_w2.
 # If the destination already has the same name (known fragment/partial leftovers), the old
 # file is quarantined (moved aside, never deleted) and the fresh file takes its place.

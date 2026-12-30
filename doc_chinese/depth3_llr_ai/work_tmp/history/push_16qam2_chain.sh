@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEND THE FOUR NEW SIXTEEN-QAM LEGS AND BUILD THEM, DETACHED ON THE HONG KONG MACHINE.
 #
 # One tar per leg over the LAN, then a build launched under flock so it cannot collide with any other builder. Everything after the transfer runs

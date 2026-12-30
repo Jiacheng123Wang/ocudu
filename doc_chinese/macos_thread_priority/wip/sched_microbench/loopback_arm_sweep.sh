@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Base-rate sweep for the P4 arms on the LOOPBACK bench (no radio, no sudo, no UE).
 #
 # WHY: the first loopback run of the blanket arm (OCUDU_SCHED_TIME_CONSTRAINT='*=...', i.e. 2026-09-01's

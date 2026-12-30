@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 //
 // WHAT DOES ONE MORE DISPATCH COST WHEN THE DISPATCH HAS NOTHING TO DO? (dev doc 6.161, offline, no leg)
 //

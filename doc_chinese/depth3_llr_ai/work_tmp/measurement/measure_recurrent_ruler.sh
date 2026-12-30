@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Turn the recurrent run's tail snapshots (e117-e120) into the ruler-5000 number, in the project's protocol.
 #
 # WHAT IT DOES, IN ORDER

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """S2-1b: the grouped-layered decode segment as a Keras layer (TF reference).
 
 This is the training-side twin of ``depth4_ldpc.py``'s NumPy reference.  It is

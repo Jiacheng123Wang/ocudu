@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Unattended final acceptance: wait for the recurrent run's e120, then run the official 203 ruler on the e117-e120 SWA.
 # This is the same measure_recurrent_ruler.sh --measure path a human would run; the only addition is the wait, so the
 # notification arrives with the CSV already written instead of after a manual poll.

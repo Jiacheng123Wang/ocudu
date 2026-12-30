@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One leg, end to end: capture -> corpus, dump -> tb_<leg>, build, ship npz to 211, verify, clean local.
 # Never touches queue_build_datasets.sh. Exits non-zero on any failure and leaves evidence in place.
 # RESUMABLE: a corpus directory that already holds captures is reused; the dump is always re-copied.

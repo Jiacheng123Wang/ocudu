@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # BUILD THE LEGS NAMED IN A LIST FILE AT FULL SIZE INTO data/datasets_full_w2, RESTORING CAPTURES FROM THE ARCHIVE AS NEEDED.
 #
 # The list exists because the machine must not build what the other one builds: the sixty-four and two-hundred-and-fifty-six QAM legs are being built where

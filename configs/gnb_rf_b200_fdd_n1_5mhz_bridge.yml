@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 # OCUDU gNB, FDD cell in band n1, 5 MHz bandwidth, 15 kHz SCS - commercial UE / srsUE bridge test.
 #
 # Band n1 (FDD): UL 1920-1980 MHz, DL 2110-2170 MHz (UL = DL - 190 MHz, auto-derived).

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Interleaved A/B of two replay binaries -- or of one binary under two settings -- on the same capture.
 
 WHY INTERLEAVED, and why the mode column exists

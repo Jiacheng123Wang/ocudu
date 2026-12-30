@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # C: fine-tune the #13 base on the MIX (w2v3c 59K 1121 + v1 200K old legs), 20 epochs at 1e-4.
 # The point is domain adaptation with a small LR: the base already carries the 1121/full-distribution features; the
 # 59K only specialises the 256QAM x <=8 cell, and the low LR keeps the rest from being overwritten.

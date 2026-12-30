@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # ONE leg, in the order the hardware needs: the gNB first, then the traffic.
 #
 # Why not a batch. A leg is a physical measurement: the phone is where it is, the gNB has to be up before the UE can

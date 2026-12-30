@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Find slow DL replies (gnb->UE, port 2000) and dump the full bidirectional timeline."""
 import subprocess, sys, re
 

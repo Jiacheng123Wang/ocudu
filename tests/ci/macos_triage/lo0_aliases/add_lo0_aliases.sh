@@ -1,6 +1,9 @@
 #!/bin/sh
+
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 #
 # Adds the loopback aliases required by the OCUDU macOS test suite (see
 # tests/ci/macos_triage/README.md, "Test-host prerequisites"). macOS does not

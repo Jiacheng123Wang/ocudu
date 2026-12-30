@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Rights Limited
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_depth3_receiver_impl.h"
 #include "pusch_depth3_model_map.h"

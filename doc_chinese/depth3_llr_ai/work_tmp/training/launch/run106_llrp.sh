@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER B: a residual 3-tap filter on the LLR plane itself (--llr-post, +104 parameters).
 #
 # WHY HERE AND WHY NOW. 106's c128 run duplicated 126's (the two curves agree to 0.002 at matched epochs), so it was

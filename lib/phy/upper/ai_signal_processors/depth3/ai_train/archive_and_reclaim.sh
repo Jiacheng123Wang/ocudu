@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # ARCHIVE A LEG'S RAW CAPTURES, THEN DELETE THEM, BECAUSE THE DUMP ALREADY HOLDS WHAT THE DATASETS NEED.
 #
 # WHY THIS IS SAFE. A leg's raw captures are the largest thing on disk (twenty gigabytes and up) and the cheapest to replace, because the dump

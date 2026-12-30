@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Distribution of the extracted narrow-256QAM set and its coverage against the ruler's 256QAM x <=8 cells."""
 import argparse, csv, json, os
 from collections import Counter, defaultdict

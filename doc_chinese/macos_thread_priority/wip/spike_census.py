@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 #
 # The SPIKE CENSUS: every instrumented series' max and p99 next to its median, per leg, so the question
 # "is the tail a property of one module or a property of the platform?" is answered by a table instead of by

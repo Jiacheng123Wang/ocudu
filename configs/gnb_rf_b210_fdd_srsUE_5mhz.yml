@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 # 5 MHz n3 FDD cell in the verified-clean window (1805-1810.5 MHz).
 # Everything else mirrors the ZMQ srsUE config (gnb_zmq.yaml), transport swapped to UHD B210.
 cu_cp:

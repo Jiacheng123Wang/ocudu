@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Compare a fresh dump of one leg against the local cap-6 dump of the same leg.
 
 WHY. The dump now runs the LDPC decoder at twenty iterations by default, so its `crc_ok` is a superset of the air

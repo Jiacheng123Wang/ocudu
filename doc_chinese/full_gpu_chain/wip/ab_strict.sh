@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Strict cross-binary A/B: every published dump must be byte-identical to the reference binary's.
 #
 # This is the sensitive net for the whole upper-PHY chain, and the one the host-LS route keeps usable

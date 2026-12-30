@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Design rule under test: among time-constrained threads, does a TIGHTER deadline win?
 // 12 hog threads (all TC, as the real gNB workers all were in the 2026-09-01 arm) plus one
 // measured thread A.  If A's latency stays tiny only when its deadline is tighter than the

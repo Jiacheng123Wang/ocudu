@@ -1,4 +1,9 @@
 #!/usr/bin/env python
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """G2: train HELENA on the authors' 5G-NR TDL dataset (tf-keras, M4 Pro CPU).
 
 Pipeline: load HDF5 (trainData -> trainLabels) -> train/val/test split ->

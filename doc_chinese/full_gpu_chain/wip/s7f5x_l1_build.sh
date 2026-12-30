@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Rebuild the L1 harness (session tool, /tmp/l1/l1.mm) against the current engine + libs.
 set -eu
 BUILD=/Users/jiachengwang/dev/ocudu/build/lib/phy/upper/channel_processors/metal

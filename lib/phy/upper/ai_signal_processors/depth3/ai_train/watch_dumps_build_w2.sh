@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Watch the w2 corpus root ON 211 for finished dumps and build one mother set at a time.
 #
 # This is the w2 deployment of watch_dumps_build.sh. The two differ only where the two lines differ:

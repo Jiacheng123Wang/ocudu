@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # PUSH THE MAC'S QPSK LEGS TO 211 AND START THE BUILD THERE.
 #
 # One tar per leg, over the LAN: the corpus is a hundred and fifty gigabytes in two hundred thousand small files, and file-by-file copying over

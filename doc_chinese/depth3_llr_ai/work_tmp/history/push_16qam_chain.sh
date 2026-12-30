@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # TRANSFER EVERY 16-QAM LEG, THEN CHAIN ITS BUILD BEHIND THE BULK BUILD AND THE 1029h BUILD.
 #
 # One waiter, not three: the bulk build owns the machine's cores for hours, and two waiters that poll every minute can wake at the same instant and start

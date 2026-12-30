@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 # ===================================================================================================================
 # N1 / FDD FLIGHT CONFIG, derived from gnb_pinned_mcs13.yml (the n78/TDD 20 MHz flight config) on 2026-10-05.
 #
@@ -33,8 +38,6 @@
 # by 24-30% in MAC PDU size, which is what the pin exists to remove. It is bandwidth-independent, so it carries
 # over to N1 unchanged.
 # ===================================================================================================================
-# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
-# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
 # This example configuration outlines how to configure the OCUDU gNB to create a single TDD cell

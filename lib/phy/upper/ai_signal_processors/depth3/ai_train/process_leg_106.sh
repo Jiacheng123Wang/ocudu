@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Per-leg pipeline on 106 (v2, 2026-12-16): cap-200 dump, air-HARQ relabelling, mother-set build, archive, verify, clean.
 set -uo pipefail
 leg=$1

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One process, many receptions: the only way to see the depth-3 arm's STEADY-STATE cost.
 #
 # Why this exists (design document section 19.167): the arm's `[depth3-timing]` ring prints on the FIRST

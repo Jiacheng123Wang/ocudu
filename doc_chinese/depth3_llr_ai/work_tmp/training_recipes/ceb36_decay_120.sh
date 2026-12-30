@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Ce+B at THIRTY-SIX blocks, e81..e120 with a COSINE learning-rate decay (1e-3 -> 1e-4).
 #
 # WHY THIS RUN. The parent is

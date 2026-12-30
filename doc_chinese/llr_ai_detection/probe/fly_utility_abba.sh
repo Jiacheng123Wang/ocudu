@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The utility flight: three arms, mirrored order, on a cell whose MCS is FREE.
 #
 # What it is for. The objective's utility criterion is closed-loop throughput under the same channel conditions, and

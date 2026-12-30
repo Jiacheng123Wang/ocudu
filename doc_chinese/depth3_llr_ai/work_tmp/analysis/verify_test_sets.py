@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """INDEPENDENT verification of the w2 test-set draw (simple random, no --exclude).
 
 Nothing is imported from sample_random.py: the unit sets, the key/dtype contract, the composition, the 112-bin

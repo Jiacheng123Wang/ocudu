@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Split a mixed validation set into one file per modulation.
 
 WHY THIS IS NEEDED. The trainer stacks a batch of label planes into one tensor, which requires every sample in the batch

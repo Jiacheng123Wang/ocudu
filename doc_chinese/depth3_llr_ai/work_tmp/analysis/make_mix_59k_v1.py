@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build C's mixed dataset: w2v3c narrow-256QAM (59 297, 1121) + the v1 narrow-256QAM (199 998, old legs)."""
 import json, os
 import numpy as np

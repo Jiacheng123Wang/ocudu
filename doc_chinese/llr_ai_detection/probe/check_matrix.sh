@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The §1.5.3 conflict matrix, exercised against the REAL binary -- every row, legal and illegal.
 #
 # Why this exists. The matrix is enforced in three places (the CLI11 value checks, the validator's cross-parameter

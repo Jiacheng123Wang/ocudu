@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Evaluates the criteria PRE-REGISTERED in design document 5.9.124 for the "real-time wall" A/B:
 #   A-1  gpu, the same load recipe as s70                 -> is the wall reproducible?
 #   A-2  the same, with --expert_phy.phy_pipeline cpu     -> which side is it on?

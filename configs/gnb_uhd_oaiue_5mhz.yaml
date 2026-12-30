@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 
 # OCUDU gNB, FDD cell in band n1, 5 MHz bandwidth, 15 kHz SCS - OAI UE over-the-air.
 # Based on configs/gnb_rf_b200_fdd_n1_5mhz_bridge.yml (verified with a commercial phone),

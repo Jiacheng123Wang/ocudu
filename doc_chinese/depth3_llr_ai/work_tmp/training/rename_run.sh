@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Give a training run its canonical name while it is still running, without splitting it in two.
 #
 # WHY A SYMLINK AND NOT JUST mv. The trainer holds the output path as a string and writes every snapshot into it, so moving

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Train the depth-3 network: the contract's plane in, LLRs and the reporting heads out.
 
 What this trains, per `model_network_design.md` section 0.2 and `design` section 3.2:

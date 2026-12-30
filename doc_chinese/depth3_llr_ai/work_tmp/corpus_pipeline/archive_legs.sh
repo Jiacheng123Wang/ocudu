@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Archive one directory per leg into its own .tar.gz, several at a time, and VERIFY each archive.
 #
 # WHY VERIFICATION IS NOT OPTIONAL. Two drivers racing once produced truncated tarballs whose size looked plausible;

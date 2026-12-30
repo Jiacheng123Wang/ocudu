@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Refit the four reporting heads of a TRUNCATED trunk, so a depth ablation measures capability, not mismatch.
 
 The problem this solves (measured 2026-10-17): truncating the deployed model from 18 blocks to 15 drops head 3's

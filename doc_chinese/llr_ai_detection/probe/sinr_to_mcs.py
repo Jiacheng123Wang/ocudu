@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """What the scheduler DOES with the published SINR: map each reception through the gNB's own MCS table.
 
 Why this exists (design section 19.175). The arm's published SINR reads 1.2-3.4 dB below the classical chain's, and

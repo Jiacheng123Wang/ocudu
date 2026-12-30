@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # After A (ftA59k_e20) exits and the C mix dataset exists, launch C (ftCmix_e20).
 set -u
 LOG=$HOME/work/ai_phy_train/logs/watcher_ftA_then_C.log

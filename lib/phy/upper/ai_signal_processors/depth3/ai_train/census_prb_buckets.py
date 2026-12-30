@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Per-deployment-bucket census across the three mother corpora.
 
 bucket(PRB) = smallest of {108,180,252,324,396,468,540,612} covering 12*PRB+96.

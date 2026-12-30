@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # CLEAN RE-RUN OF LEVER B AT BATCH 16. The first llrp arm was trained 6 epochs at batch 16 and 33 at batch 8 (the card
 # had to share with the constellation head), so its +0.68% ruler result cannot be attributed to the LLR-plane filter
 # alone. This run is identical except that it keeps batch 16 for all 40 epochs.

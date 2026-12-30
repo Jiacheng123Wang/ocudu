@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Latency vs trunk width on the ANE, measured on UNTRAINED weights on purpose.
 
 WHY THIS BELONGS IN THE TREE. It is the measurement that changed the latency conclusion: on 2026-11-06 it showed the same

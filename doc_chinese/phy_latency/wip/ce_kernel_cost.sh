@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # WHAT ONE CHANNEL-ESTIMATOR KERNEL COSTS ON THE GPU (dev doc 3.3): the per-kernel marginal cost, offline.
 #
 # ---- Why this exists, and why it is a SCRIPT and not a new .mm ------------------------------------

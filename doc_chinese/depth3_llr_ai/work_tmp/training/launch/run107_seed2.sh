@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEED REPRODUCIBILITY. Same everything as the best c32 arm (w2v3c + c32 dense + sw2s3 + XLA, 40 epochs) with one
 # change: seed 20261106 instead of 20261105. Its job is to say how much of the -0.65% ruler result is the recipe and
 # how much is the draw -- and to give every negative result so far a noise scale to be judged against.

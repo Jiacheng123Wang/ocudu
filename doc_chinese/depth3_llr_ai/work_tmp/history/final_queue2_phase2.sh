@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # PHASE 2 ONLY: select per bin and build, from the dumps the first run already produced.
 #
 # The first run built every dump and then selected nothing: select_by_bin.py was handed the leg name through a process substitution and read

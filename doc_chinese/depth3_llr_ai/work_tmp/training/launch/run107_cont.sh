@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # CONTINUE THE seed-20261106 ARM FROM ITS RULER-BEST CHECKPOINT (e32), 40 MORE EPOCHS.
 #
 # Why from e32 and not e40: the delivered bits swing by four percentage points between checkpoints of the same run

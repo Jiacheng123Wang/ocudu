@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 import glob, os, collections
 
 L = "/Volumes/T7_Corpus/corpus/s2_QPSK_ping_1031b"

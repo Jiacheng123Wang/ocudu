@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Watch the corpus root for finished dumps and build one mother set at a time.
 #
 # WHY ONE AT A TIME. The dump batch is running on the same machine and the same drive; three concurrent builds

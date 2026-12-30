@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # ONE COMMAND = ONE LEG *WITH ITS PROTOCOL*.  usage:  sudo -E bash fly_leg.sh <label> <triple|dual> <quiet|stress> [cpu|cpu_gpu|gpu]
 #
 # WHAT A LEG IS - see run_leg.sh's header (the "WHAT A LEG IS" block) or plan doc 11.102: ONE ON-AIR RUN OF ONE

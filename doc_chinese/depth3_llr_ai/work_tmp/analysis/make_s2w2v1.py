@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Build the s2w2v1 training set at 3x w2v3c (550,872 rows) from the w2 + s2_amc Cap20 mother sets.
 
 3x budget:

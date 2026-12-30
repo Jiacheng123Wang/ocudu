@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 #
 # WHO OWNED THE TAIL: the timing events of a leg, sorted by how badly they went, with the one number that says
 # whether the PROCESS was even running - and the wall clock of each one, ready to be lined up against the

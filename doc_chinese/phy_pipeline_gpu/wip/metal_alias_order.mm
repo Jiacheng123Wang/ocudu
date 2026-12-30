@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 //
 // Q: does `memoryBarrierWithScope:MTLBarrierScopeBuffers` order a WRITE made through one MTLBuffer
 //    against a READ of the same memory made through ANOTHER MTLBuffer that covers it?

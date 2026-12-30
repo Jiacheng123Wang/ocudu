@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # BUILD THE LISTED LEGS AT FULL SIZE, TWO AT A TIME.
 #
 # The build is one process per leg, single threaded, holding about a gigabyte while it reads and fifteen by the time it assembles the arrays. The machine has

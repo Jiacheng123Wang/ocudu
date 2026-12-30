@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Cross-corpus transfer test of the published-SINR calibration: the coefficients were fitted on one capture session
 # (aillr_256qam_ai_s1), and this measures a DIFFERENT session of the same cell configuration (aillr_256qam_classic_s1).
 # Both bundles run on the same captures, so the before/after pair is matched capture by capture.

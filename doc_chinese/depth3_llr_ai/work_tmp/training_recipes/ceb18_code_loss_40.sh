@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The code-constraint loss, first arm: Ce+B at 18 blocks, 40 epochs, weight 0.1, two min-sum iterations.
 #
 # WHAT IT IS. Section 93 of the architecture memo ranked this first among the levers never tried: every lever so

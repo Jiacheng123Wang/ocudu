@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Parse [zmq-probe] lines from mac and Ubuntu gnb logs; compare distributions."""
 import re, sys, statistics
 

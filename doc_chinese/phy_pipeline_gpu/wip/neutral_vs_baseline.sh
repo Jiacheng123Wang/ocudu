@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The NEUTRALITY net: does the current build still publish the ARCHIVED baseline dumps, byte for byte?
 #
 # ---- What this is for ----

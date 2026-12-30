@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # P0 gate (doc_chinese/phy_latency/gpu_phy_latency_optimization_design_and_implementation.md, 6.1-6.3):
 # read the P0 instruments out of a leg, and
 # judge them against the criteria that were written down BEFORE the readings existed.

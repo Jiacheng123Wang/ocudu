@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // L1 (the first GPU run of S-7f-5w): drive the REAL MSL kernels through the real engine entry point
 // with a synthetic, self-made grid buffer, and compare every output against the host reference.
 //

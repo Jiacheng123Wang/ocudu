@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Pure user-space CPU burner for the P4 disturbance experiment (dev doc macos_thread_priority 10.44).
 //
 // WHY THIS AND NOT `yes > /dev/null`. The first disturbance used `yes`, and the machine reported 82.55% of

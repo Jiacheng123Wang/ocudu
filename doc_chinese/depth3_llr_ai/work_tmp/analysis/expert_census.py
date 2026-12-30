@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Census of the training set by DEPLOYMENT BUCKET, to decide how many macro-experts the width axis can support.
 
 WHY THIS EXISTS. The runtime has seven static input widths (`base_w108..w540`, plus the 612 full band) because the ANE

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEND THE HIGH-SNR LEG OVER AFTER THE BULK TRANSFER FINISHES, THEN BUILD IT AFTER THE BULK BUILD.
 #
 # Ordered rather than parallel on purpose: the bulk transfer already saturates the wire with tars of small files, and the build that follows it will

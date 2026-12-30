@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Count the cliff band (256QAM x 4-5 PRB x 24-26 dB) and its hard share (iterations 7-20) in a mother set.
 
 WHY IT LIVES HERE. Same reason as census_176_bins.py: it was a /tmp throwaway used to fill the memo's

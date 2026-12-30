@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # Hard-sample batch: run the per-leg recovery flow over a list of legs and collect the recovered samples into one file per
 # population. Stages are serial per leg; within a stage the jobs flag bounds the parallelism (6 CPUs / 12 threads on the
 # 8-core host leaves two cores for training).

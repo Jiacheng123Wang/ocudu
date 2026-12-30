@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEND THE BUILT ARRAYS TO THE MACHINE THAT HOLDS THE MOTHER SET.
 #
 # The Mac's data volume is at ninety-seven percent: the product itself is forty-seven gigabytes, the dumps twenty-eight, and the captures the rest. The

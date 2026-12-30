@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Day-1 106-PRB latency probe: zero-training width transfer from the 52-PRB
 HELENA model, then convert + benchmark. Self-contained: run from this directory,
 with the 52-PRB SavedModel (`helena_pusch52_sm`) placed next to the script.

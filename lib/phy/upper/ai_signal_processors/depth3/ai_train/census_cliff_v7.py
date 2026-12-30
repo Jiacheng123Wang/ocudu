@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Cliff/hard census for the v7/v8 targeted supplement.
 
 cliff  = 256QAM x PRB 4-5 x 24-26 dB   (the BLER cliff band of the v1/v5 design)

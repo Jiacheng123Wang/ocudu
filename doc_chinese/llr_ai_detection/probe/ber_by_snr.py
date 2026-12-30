@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Uncoded BER of the LLR head as a function of SNR, per architecture depth.
 
 Why the overall BER is not the answer: the validation mix spans the whole declared domain, and most of it is where

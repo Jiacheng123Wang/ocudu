@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Probe every new snapshot of a run on 500 ruler units, so the run measures itself while it trains.
 #
 # WHY. The validation cannot rank epochs -- the c32 run's validation preferred 46 while the ruler preferred

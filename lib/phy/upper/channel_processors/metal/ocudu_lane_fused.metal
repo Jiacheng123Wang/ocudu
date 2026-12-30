@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+// Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 // LANE GRID -> LLR: the fused equalizer + demapper kernel of the metal_kernel_fusion workstream (M1).
 //
 // WHAT IT REPLACES (plan doc §2, M1.0 §2.6). The fused lane runs, per hop, two kernels in two dispatches of one

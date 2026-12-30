@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Merge per-leg hard-sample npz into one file per population, plus a manifest that traces every row.
 
 WHY ONE FILE PER POPULATION. A leg yields a handful of hard samples (often one), and a per-leg file per leg would be a

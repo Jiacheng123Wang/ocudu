@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The on-air criteria of one leg, out of the two files a leg leaves behind.
 #
 # A leg writes TWO streams and the verdict needs both:

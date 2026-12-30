@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """S2-4: the (G, D) schedule curve of the depth4 decode segment, on synthetic AWGN.
 
 Why synthetic first: the OTA corpus answers "does it help on our traffic", but it cannot separate

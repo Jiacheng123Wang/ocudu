@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """The transport-stall readings of a set of legs, side by side - the ruler for the 6.150 experiments.
 
 WHY IT EXISTS. The slow-receive tail is invisible in every series the acceptance criteria read: it lives beyond

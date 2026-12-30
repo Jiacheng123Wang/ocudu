@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // The real question: a burst that EXCEEDS the declared computation but FITS inside the period.
 // If the kernel enforces the declared computation, the burst is stretched or the next deadline slips.
 #include <mach/mach.h>

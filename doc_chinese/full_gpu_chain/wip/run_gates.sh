@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The six capture gates, one command (the durable copy of the /tmp runner: /tmp does not survive a
 # reboot, and losing the runner is how a session ends up verifying nothing).
 #

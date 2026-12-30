@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Summarize a gNB log (log.all_level: debug) into a link-health report.
 
 Single pass over the log, one line per 10 s of run time, plus per-modulation and

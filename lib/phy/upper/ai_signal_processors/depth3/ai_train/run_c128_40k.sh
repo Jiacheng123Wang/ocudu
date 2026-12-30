@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 # c128 on the forty-thousand-sample slice, on the sixteen-gigabyte Ubuntu machine.
 #
 # WHY THIS RUN EXISTS. It isolates corpus size at a fixed model: 221 is training c128 on a hundred thousand samples, this one

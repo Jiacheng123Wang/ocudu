@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """QC an existing s2w2-style dataset for TB/capture-mismatched and noise-mismatched rows.
 
 WHY.  The 2026-12-07 v4a incident showed that rows built from a wrong TB/capture pair

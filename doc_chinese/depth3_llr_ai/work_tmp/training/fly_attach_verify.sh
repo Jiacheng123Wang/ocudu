@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Fly the gNB with one bucketed depth-3 bundle and print a verdict: did the phone attach, did data flow, was the AI arm
 # actually computing, how fast, and did the radio stay continuous.
 #

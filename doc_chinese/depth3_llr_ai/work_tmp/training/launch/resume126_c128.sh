@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Resume the c128 + w2v3c + sw2s3 run from e23 to 40 (stopped for the move with 22 epochs done).
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv216/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")
 export LD_LIBRARY_PATH="$NV${LD_LIBRARY_PATH:-}"

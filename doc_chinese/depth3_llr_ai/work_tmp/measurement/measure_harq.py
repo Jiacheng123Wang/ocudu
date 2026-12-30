@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Replay the HARQ-only units of a leg through an arm, combining each retransmission with its donor.
 
 WHY. The PK's "vs CPU+HARQ" column compares the classical chain WITH HARQ combining against the AI arm WITHOUT it, which

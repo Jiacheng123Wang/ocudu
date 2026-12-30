@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Aggregate ctest outcomes from all `make test` scan logs in build/macos_triage/logs.
 
 Writes one row per ctest index to results.tsv/results.json: index, name, outcome, seconds, log.

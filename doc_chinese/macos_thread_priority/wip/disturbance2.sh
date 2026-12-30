@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # ADAPTIVE CPU disturbance for the P4 experiment (dev doc macos_thread_priority 10.44).
 #
 # WHAT WENT WRONG WITH v1. It used `yes > /dev/null`, which calls write() once per line. Ten of those put

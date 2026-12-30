@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Predict, per bin, how many samples a uniformly random draw will contain.
 
 A fully random draw of a thousand samples out of two and a half million gives each bin a share proportional to how much

@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Ce+B at THIRTY-SIX blocks, constant rate to eighty epochs  (the current best-recipe candidate)
 #
 # WHY. Three levers have each been measured on their own and none of them has been stacked with the others: depth

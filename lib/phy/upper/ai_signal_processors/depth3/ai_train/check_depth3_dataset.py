@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Audit built depth-3 datasets before anything trains on them.
 
 WHY IT EXISTS. Three checks were written by hand in one afternoon and two of them were wrong, in ways that look like data corruption:

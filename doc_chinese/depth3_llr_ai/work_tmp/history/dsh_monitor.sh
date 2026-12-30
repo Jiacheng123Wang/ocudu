@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Monitor three depth3 dataset builds; when each finishes, move/replace its npz files
 # from datasets_bin to data/datasets_full_w2 with size verification.
 # Poll every 5 minutes, hard stop at 70 minutes from DSH_START.

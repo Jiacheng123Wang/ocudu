@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // FIFO vs time-constraint vs QoS on the SAME metric (wakeup latency under 2x oversubscription).
 // FIFO is what the historical arm effectively had; TC is what the 2026-09-01 arm had.
 #include <mach/mach.h>

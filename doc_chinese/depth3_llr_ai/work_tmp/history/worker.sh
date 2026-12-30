@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # BUILD A GIVEN LIST OF LEGS AT FULL SIZE, ONE AFTER ANOTHER. Two or three of these run side by side.
 #
 # The limit is memory, not CPU: one leg's build holds seventeen gigabytes while it accumulates its samples, on a machine with sixty-four. Two workers fit,

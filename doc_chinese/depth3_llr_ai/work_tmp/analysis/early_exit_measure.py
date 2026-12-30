@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Measure the Layer-3 two-graph early-exit cascade on the same replay binary as the ruler.
 
 WHAT IT ANSWERS. The Fast graph (K=2) and the Deep graph (K=6) are the SAME trained weights unrolled a different

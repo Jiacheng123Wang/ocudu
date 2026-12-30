@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Judge a mirrored multi-arm flight: per-arm throughput, the interleaved comparison, and each
 leg's DM-RS pattern.
 

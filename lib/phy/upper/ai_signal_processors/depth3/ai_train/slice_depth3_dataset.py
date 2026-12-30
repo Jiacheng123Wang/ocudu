@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Take a deterministic subset of a depth-3 dataset, keeping every array aligned.
 
 WHY IT EXISTS. The corpus is the memory: a hundred thousand samples is eleven gigabytes resident before TensorFlow loads, which

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Floor `iterations`/`iterations_max` at one in mother-set npz that carry the old zero values.
 
 WHY. The replay cast its float mean iteration count to unsigned, so a decode whose mean fell in

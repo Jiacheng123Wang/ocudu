@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Write the sidecar that the naming convention requires, from the artefacts themselves.
 
 WHY IT IS GENERATED. The recipe table records the intent (batch 16) while the run used what fitted (batch 12, passed as a

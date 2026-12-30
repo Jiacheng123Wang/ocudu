@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Wait for the 256QAM narrow expert (code-loss, 40 epochs) to finish, average e37-e40, and measure the
 # 256QAM x <=8 subset (1 956 units) against the #13 full-width arm on the SAME subset and the CPU.
 set -u

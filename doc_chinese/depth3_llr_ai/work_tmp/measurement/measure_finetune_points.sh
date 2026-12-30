@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Measure the fine-tune curve: e{end-3}..e{end} SWA for end=10,15,20, on the 1121 256QAM<=8 subset.
 # Usage: measure_finetune_points.sh <run-dir-name> <prefix>
 set -u

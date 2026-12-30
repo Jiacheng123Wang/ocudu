@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Every cross-binary gate of a leg, in one command.
 #
 # Since S-7g-3 the estimator reduces the pilots' mean power on the device, so the DEVICE route's

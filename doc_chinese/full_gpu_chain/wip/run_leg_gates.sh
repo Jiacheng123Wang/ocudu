@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Every local gate of a leg, in ONE command and STRICTLY SERIAL.
 #
 # Why serial is not a style choice: two GPU gates at once on this machine produce FALSE mismatches

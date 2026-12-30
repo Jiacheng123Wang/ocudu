@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Choose which units to build, so that a bin that is already full stops growing while rare bins are still scanned.
 
 WHY NOT A PER-LEG CAP. A cap counts samples, not coverage: a hundred-thousand-capture leg is mostly the same cell, and a

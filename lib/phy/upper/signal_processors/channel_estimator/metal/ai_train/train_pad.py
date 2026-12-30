@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Pad-aware fine-tune of HELENA at a bucket width (52 or 106 PRB).
 
 Usage: train_pad.py <npz> <out_sm> --prb P

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Classify one leg's RADIO HOST INTERFACE and hand the operator the two commands that catch a bad one.
 #
 # WHY (dev doc 6.157 (10), user's reading accepted 2026-09-29). The receive tail `[ul_rx_timing] recv over

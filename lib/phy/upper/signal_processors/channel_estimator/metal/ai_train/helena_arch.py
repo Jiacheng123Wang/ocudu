@@ -1,4 +1,9 @@
 #!/usr/bin/env python
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """HELENA architecture reconstruction (from the .keras layer config) with a
 parameterized PRB width. All trainable weights (Conv/Dense/MHA/LayerNorm) are
 width-independent - only the Reshape targets change with the width - so a

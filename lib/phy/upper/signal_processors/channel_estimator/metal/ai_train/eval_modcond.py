@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Per-modulation reading of a MODULATION-CONDITIONED checkpoint, before it is deployed.
 
 WHY IT EXISTS. The conditioned bundle is one artifact serving four modulations, and criterion 1 is judged per

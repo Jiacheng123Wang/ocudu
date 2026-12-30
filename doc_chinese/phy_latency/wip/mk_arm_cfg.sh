@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Build a leg-config ARM from a TEMPLATE, moving exactly the variable under test, and print the diff.
 #
 # WHY THIS EXISTS. An arm is evidence about ONE variable, so the arm's config must differ from the config

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Draw random sample sets out of the mother set, optionally excluding samples by capture name.
 
 WHAT THE DISJOINTNESS GUARANTEE ACTUALLY COVERS. Rows are drawn without replacement, so two sets made in one call never

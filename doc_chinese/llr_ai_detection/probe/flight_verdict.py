@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Turn a leg directory into the verdict the acceptance criteria are written in.
 
 Why a script. The last three flights were read by hand, and one of those readings produced a mechanism that a later

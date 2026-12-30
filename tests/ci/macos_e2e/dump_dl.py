@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Dump the segment/ACK timeline of a few DL replies (gnb->UE on port 2000)."""
 import subprocess, sys, re
 

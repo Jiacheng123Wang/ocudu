@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Is a Metal ENCODE+COMMIT stable, and is its tail work or preemption?
 //
 // WHY THIS EXISTS (2026-10-03, user's question). The on-air fused lane reports

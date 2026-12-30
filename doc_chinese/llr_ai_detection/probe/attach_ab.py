@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Classic vs AI on ONE recorded reception at a time: what does the arm change?
 
 The question this answers is the one a live leg cannot: on the SAME IQ, with the SAME PDU, the

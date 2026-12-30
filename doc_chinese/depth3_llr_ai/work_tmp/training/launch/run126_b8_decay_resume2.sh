@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # ARM A of the step-count test (architecture_levers section 36): batch 8 x 40 epochs = 918k steps, twice the update
 # count of the batch-16 x 40 baseline, with the SAME data exposure. Cosine decay starts at epoch 30 (75% of the run),
 # which is the schedule the one successful decay run used -- NOT from epoch 1, which halves the rate far too early.

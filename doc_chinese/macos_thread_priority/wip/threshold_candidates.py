@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
+
 # SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 #
 # WHERE THE CRITERIA FOR "THREAD RUNNING STABILITY" COME FROM: the distribution over the last N legs of the same
 # FAMILY, not a number someone liked (dev doc macos_thread_priority/..., P0 deliverable 3; high level 5.2).

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Independent check of the s2 MCS00 batch: capture accounting and bin totals.
 
 Written from scratch (does not import bin_s2.py). It re-reads the capture metadata and the dump

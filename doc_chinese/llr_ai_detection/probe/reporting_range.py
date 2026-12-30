@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Does the bundle's publication still carry the channel? The dynamic range it keeps, per modulation.
 
 WHY IT EXISTS (design section 19.215). The scheduler reads the arm's own publication -- in both

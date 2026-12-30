@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Merge per-modulation depth-3 datasets into ONE mixed set, for the modulation-conditioned model.
 
 WHY IT EXISTS (design section 19.102). The conditioned model serves every modulation from one bundle: the Qm is

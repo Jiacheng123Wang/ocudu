@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Corrected CPU-vs-network set analysis: canonical CPU arm is runs/ruler_cpu_current.csv (4 105 OK / 11 565 432 bits)."""
 import csv, math, os
 from collections import Counter

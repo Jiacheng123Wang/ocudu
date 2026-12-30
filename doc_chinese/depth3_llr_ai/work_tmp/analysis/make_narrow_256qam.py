@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Extract a narrow-band 256QAM training set from the Cap6Save mother sets.
 
 THE CELL.  qm == 8 (256QAM) and alloc_nof_prb <= 8.  The receiver's narrow expert is exactly this cell, and the

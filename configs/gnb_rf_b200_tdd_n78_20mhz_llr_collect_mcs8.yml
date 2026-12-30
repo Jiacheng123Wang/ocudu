@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 # COLLECTION CONFIG with the uplink MCS PINNED, for the high-modulation narrow low-SNR cell.
 #
 # WHY (design section 19.525): every other combination is stocked, but 64QAM or 256QAM on narrow grants at or below ten decibels is not, and it cannot come from AMC -- a weak

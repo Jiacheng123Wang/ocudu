@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Compare the sets of units each arm decodes (CRC OK) on the 500-unit probe.
 
 WHY SETS AND NOT A SINGLE TOTAL. Two arms can deliver the same number of bits while agreeing on almost nothing --

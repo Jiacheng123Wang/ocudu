@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER A ALONE: --mlp-expand 2 in the residual block (expand-project MLP instead of one 1x1).
 # The clean control is s1's tail SWA (11 651 632 on the ruler): same data, same batch, same seed, same window.
 NV=$(ls -d "$HOME"/work/ai_phy_train/.venv/lib/python3.12/site-packages/nvidia/*/lib 2>/dev/null | tr "\n" ":")

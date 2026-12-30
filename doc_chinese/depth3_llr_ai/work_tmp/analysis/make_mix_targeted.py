@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Targeted narrow-256QAM fine-tune set (~150K) cut from the 259K mix.
 
 KEEP the w2v3c narrow 59 297 whole (in-domain + replay).

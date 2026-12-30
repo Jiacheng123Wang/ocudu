@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # ONE protocol for BOTH legs of a pair: the traffic cue and the disturbance window are anchored to the LEG's own
 # start, and every parameter is a constant in this file - the command line carries nothing but the label.
 #

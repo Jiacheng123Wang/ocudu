@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # BUILD EVERY LEG AT FULL SIZE INTO data/datasets_full_w2 ON THIS MACHINE, RESTORING CAPTURES FROM THE ARCHIVE ONLY WHEN THEY ARE NOT HERE.
 #
 # The mother set is unlimited by definition, so the quota is absurdly high and the ledger is its own file: the sampled build's accounting must not constrain

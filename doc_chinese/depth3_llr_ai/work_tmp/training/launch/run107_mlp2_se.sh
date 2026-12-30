@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # LEVER A + LEVER B: the pointwise expansion (--mlp-expand 2) TOGETHER WITH squeeze-excite channel attention.
 #
 # WHY THESE TWO. A mixes the channels twice per residual and measured +0.38 pp over s1 on the ruler (11 696 424 vs

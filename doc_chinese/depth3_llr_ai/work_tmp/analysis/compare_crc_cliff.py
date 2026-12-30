@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Fine-grained cliff comparison: OK rate in 0.5 dB bins, plus the delivered bits per bin."""
 import csv
 import math

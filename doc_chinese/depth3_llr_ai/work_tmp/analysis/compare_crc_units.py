@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Decoding-ability comparison of two ruler runs on the same 5 000 units: CRC OK/KO cross-tab and where the bits go.
 
 Inputs: the two measure_arm CSVs (unit,status,bits) and the corpus sidecars (_ce.txt) for the per-unit SNR.

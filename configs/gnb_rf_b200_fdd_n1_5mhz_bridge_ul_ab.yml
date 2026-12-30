@@ -1,5 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 #
 # =====================================================================================================
 # n1 5 MHz FDD - **上行 A/B 的对照（镜像）配置**（2026-09-27）

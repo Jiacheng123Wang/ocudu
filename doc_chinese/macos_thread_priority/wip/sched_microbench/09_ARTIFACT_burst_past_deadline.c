@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // ★ ARTIFACT — KEPT ON PURPOSE, DO NOT CITE ITS NUMBERS AS EVIDENCE.  See README §E.
 //
 // The 2026-09-01 hypothesis, tested: a BURSTY thread that declares a 1 ms budget but

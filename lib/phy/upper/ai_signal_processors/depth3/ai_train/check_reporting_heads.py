@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """What the two REPORTING heads actually support (R6's gate before anything is published).
 
 Heads 3 and 4 are only as good as their training, and stage 2 gives them a small weight (`--w-ch`,

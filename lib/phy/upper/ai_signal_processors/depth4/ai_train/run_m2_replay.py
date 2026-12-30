@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """M2: replay a capture subset through the depth-4 decode seam.
 
 The seam runs inside the PUSCH codeblock decoder; the replay binary runs the whole PHY chain. Eligible

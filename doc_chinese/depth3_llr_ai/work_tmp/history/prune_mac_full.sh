@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # DELETE THE MAC'S COPIES OF ARRAYS THAT ARE ALREADY ON THE OTHER MACHINE, FILE BY FILE AND SIZE BY SIZE.
 #
 # The Mac's data volume is at twenty-five gigabytes free and its build is still writing. The arrays are the deliverable and they now exist on the other machine,

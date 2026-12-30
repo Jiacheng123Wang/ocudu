@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Inventory the BUILT datasets per bin: how many samples are self (crc=OK, rv=0) and how many were recovered by HARQ.
 
 WHY IT IS SEPARATE FROM THE CENSUS. census_bins.py counts what was CAPTURED. This counts what survives into the datasets, which is the number

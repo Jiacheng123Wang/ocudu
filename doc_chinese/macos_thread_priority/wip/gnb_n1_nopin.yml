@@ -1,3 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
+
 # ===================================================================================================================
 # N1 / FDD FLIGHT CONFIG, derived from gnb_pinned_mcs13.yml (the n78/TDD 20 MHz flight config) on 2026-10-05.
 #
@@ -38,8 +43,6 @@
 # historical N1 legs did, and is the right shape for a mode/module verification leg. Keep the traffic light
 # (ping), because the pin is not what limits the cell any more - the cell is.
 # ===================================================================================================================
-# SPDX-FileCopyrightText: Copyright (C) 2021-2026 Software Radio Systems Limited
-# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 
 # This example configuration outlines how to configure the OCUDU gNB to create a single TDD cell

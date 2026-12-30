@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One on-air leg of the UL/cpu_gpu configuration, with the fusion knob and the log name spelled out.
 #
 # Why a script: the leg has to be launched as root (-E keeps the OCUDU_* knobs), the log file name must

@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Census a mother set into the extraction memo's 176 bins: modulation x width x SNR band x population.
 
 WHY IT LIVES HERE. It started as a throwaway in /tmp while the s2_mcs numbers were being put into

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Batch 5b's offline A/B: the DEVICE time alignment against the HOST's, over the whole capture corpus.
 #
 # ---- What it compares, and why in this shape ----

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # BUILD A LIST OF LEGS AT FULL SIZE, AND REMEMBER WHICH ONES ACTUALLY FINISHED.
 #
 # The earlier version skipped a leg if ANY output file existed, which mistakes a build that was interrupted half way -- one file written, three missing --

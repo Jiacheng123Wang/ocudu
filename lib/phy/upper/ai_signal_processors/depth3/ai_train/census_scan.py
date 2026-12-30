@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Fine census of a mother set: PRB x SNR x modulation x iterations x population.
 
 WHY IT LIVES HERE. The extraction memo (s2w2v1_dataset_extraction_memo.md) has always named

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Split a leg's captures into one folder per modulation, moving each capture's live dump with it.
 
 WHY. Two runs of these legs landed in one folder -- the first at 64QAM, the second at 256QAM -- because the corpus path was not changed between them. And

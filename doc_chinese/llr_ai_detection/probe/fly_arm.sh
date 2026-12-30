@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # One leg of the c32dmrs batch, with every path resolved from the repository root.
 #
 # WHY IT EXISTS. The hand-written commands carried `$R`, `$C2`, `$B` and `$NEW` from an earlier

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Per-DL-reply TCP analysis from the gnb-side pcap: send timeline, ACK latency, stalls."""
 import subprocess, sys, re, statistics
 

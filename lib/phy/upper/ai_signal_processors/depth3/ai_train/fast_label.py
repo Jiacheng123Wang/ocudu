@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Vectorised label construction, byte-for-byte the same as the reference implementation.
 
 WHY THIS FILE EXISTS. A profile of one training epoch (2026-11-20) put 52% of the per-sample preparation time in

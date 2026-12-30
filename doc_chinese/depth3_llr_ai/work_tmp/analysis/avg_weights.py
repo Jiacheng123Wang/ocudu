@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Average the weights of several checkpoints -- but only after proving the layouts match.
 
 WHY A COMPATIBILITY CHECK. Weight averaging is only meaningful between graphs that have the SAME layers with the SAME

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Split each full leg into the units that are still worth testing, and label them.
 
 WHY. Most transport blocks are decoded by the classical chain in one or two LDPC iterations, and those blocks carry no

@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The next experiment after the Layer-2 negative result: put the PER-TB objective on the known-good 36-block Ce+B
 # baseline, not on the failed 6x6 recurrent trunk.
 #

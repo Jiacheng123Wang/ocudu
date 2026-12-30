@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+# Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
+
 """Draw a per-bin capped training set from the w2 mother set and write it memory-mappable.
 
 WHAT IT DOES. Reads every `.npz` in a mother-set directory, assigns each SAMPLE to one of the 112 bins

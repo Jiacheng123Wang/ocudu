@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """E1/E2: does the published noise track an INJECTED noise, and what does the pipeline leave behind?
 
 WHY THIS EXISTS. R7 measured the reporting heads' error against the noise the synthetic builder INJECTED, and

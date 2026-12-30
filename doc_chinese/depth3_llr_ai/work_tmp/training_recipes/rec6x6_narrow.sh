@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Layer 1, narrow expert: the 6x6 recurrent trunk (Step 1's architecture) trained ONLY on alloc_nof_prb <= 8.
 #
 # WHY A SEPARATE RUN.  On the ruler the failures are concentrated in 256QAM x <=8 PRB (e20: -294 784 bits / -64 OK),

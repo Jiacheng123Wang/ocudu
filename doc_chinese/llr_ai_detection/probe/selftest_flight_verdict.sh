@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # A regression test for the instrument, because the instrument has been wrong three times before it was right.
 #
 # What it checks: `flight_verdict.py` run on the r8abba batch must reproduce the numbers the flight record holds --

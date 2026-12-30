@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Bit agreement with the classical chain, on receptions the classical chain DECODED.
 
 WHY IT EXISTS (design section 19.206). The arm's failure is not a confidence problem: on the

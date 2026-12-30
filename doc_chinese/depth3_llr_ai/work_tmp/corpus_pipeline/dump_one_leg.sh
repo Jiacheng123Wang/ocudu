@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Dump ONE capture leg into <out>/tb_<leg>, then reconcile, then drop the scratch directories.
 #
 # Split out of the driver so several legs can run at once: the driver starts one of these per leg and the operating

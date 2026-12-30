@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+// SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 // Two questions that fix the P4 parameter rule:
 //  (1) if a thread under-declares `computation`, does the kernel throttle it?
 //  (2) does declaring period==computation (100% duty) actually steal CPU from other work?

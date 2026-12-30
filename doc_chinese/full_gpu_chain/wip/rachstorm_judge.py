@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Judge whether a leg reproduced the random-access storm behind the multi-second ping/iperf outages.
 
 Called by rachstorm_repro.sh judge; see that script's header for the experiment and the evidence.

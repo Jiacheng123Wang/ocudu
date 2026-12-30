@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # MILESTONE AUDIT - one entry point for every mechanical acceptance criterion of the fused-lane work.
 #
 # Why one script: the milestone is declared with a sentence, and a sentence is worth exactly the

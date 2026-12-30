@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Sample both builds every 5 minutes, up to 45 minutes, with early stop.
 set -u
 MACLOG=/Users/jiachengwang/ai_depth3/build_hq.log

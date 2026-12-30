@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Run "make test" from a given ctest index, detect a hung test case, kill it, and record it.
 #
 # Usage: scan.sh <start_index> [stall_secs] [max_test_secs]

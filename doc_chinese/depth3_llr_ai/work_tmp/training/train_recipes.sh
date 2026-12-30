@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # The canonical training command lines, parameterised. Each is the one whose result is recorded in the PK; changing a
 # flag here without a new PK row makes the numbers unattributable.
 #

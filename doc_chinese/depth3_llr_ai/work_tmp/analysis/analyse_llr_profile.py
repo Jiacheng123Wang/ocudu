@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Profile a checkpoint's LLR errors by the grid's PHYSICAL structure, before spending a training run.
 
 WHY THIS EXISTS. The architecture discussion kept producing "plausible" mechanisms (the DMRS comb parity, the

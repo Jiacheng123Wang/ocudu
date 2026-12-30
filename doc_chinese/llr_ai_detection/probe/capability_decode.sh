@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Decision-level capability per depth on the real 256QAM corpus, through the real chain.
 set -u
 W=/Users/jiachengwang/dev/ocudu/doc_chinese/llr_ai_detection/work_tmp

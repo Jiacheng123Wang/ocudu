@@ -1,4 +1,8 @@
 #!/bin/bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # Layer 2 + per-TB objective: the 6x6 recurrent trunk trained with --tb-focus weight, i.e. each transport block's
 # mean BCE gets a focus weight up to 1+lambda when it sits near or above the decodability edge tau.
 #

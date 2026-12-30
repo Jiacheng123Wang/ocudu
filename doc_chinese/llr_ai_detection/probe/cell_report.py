@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 """Per-cell verdicts: the table that decides whether a bundle may be adopted.
 
 WHY IT EXISTS (design sections 19.205/19.206). A single decode rate hides everything that

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
+# SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 # SEND THE SIX 64QAM AND 256QAM LEGS, THEN BUILD THEM -- AFTER THE ARCHIVE HAS FREED THE DISK.
 #
 # Ordered behind the archive on purpose: these six legs are two hundred and sixteen gigabytes, the machine has a hundred and seventy free, and the archive

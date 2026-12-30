@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Jiacheng Wang
+// SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+
 //
 // WHAT DOES THE REAL FRONT-END DISPATCH COST, AT THE REAL GEOMETRY? (dev doc 6.81/6.82, offline)
 //
