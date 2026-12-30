@@ -463,8 +463,12 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 - **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
   `pusch_receiver_model_qpsk/16qam/64qam/256qam` 可逐调制指定，未覆盖的调制会退化到 classical。
 - **帮助和模式名**：已修正在 `e8fd0a0289`；旧帮助中的 `gpu + ai` 组合已退役，depth-3 用 `npu`。
-- **全量测试**：最近一次完整绿跑是 `976703ba00`（macOS 13745/13745、Ubuntu 13708/13708）；
-  当前代码 tip 此前启动的全量测试被暂停指令中止，尚未重跑，应在模式验证和任何修复之后完成。
+- **全量测试**：当前代码 `a95fafd42d`（源码快照 `2f73a9d3b0`）已完成 macOS/Ubuntu 全量构建和
+  CTest：macOS **13745/13745**（719.08 s）、Ubuntu **13708/13708**（669.66 s），0 failed。
+  证据：`doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。之后的提交仅为文档更新。
+- **CE 契约口径**：`cpu_gpu` 中 CE 保持 CPU 时，`ce device estimates` 已按有效 CE backend 期望
+  host estimates；无射频 `cpu_gpu`+host-CE test-mode 结果为 `0 device, 77352 host -> OK`、
+  `contract MET (4 of 7 applicable)`。证据：`doc_chinese/work_tmp/ce_contract_cpu_gpu_20261230/`。
 
 ## 9. 常见故障速查
 

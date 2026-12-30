@@ -24,8 +24,9 @@
 - 第 1–11 轮均存在 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   第 12 轮经 `a3a82b86df` 修复后通过：4,516,568/4,516,568 symbols 原地读取、0 复制，contract MET。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；第 2、3、5、6 轮因 CE 仍为 CPU 而出现
-  `ce device estimates` FAILED。该判定已改为按有效 CE backend 判断（`846a5290d0`，单测通过），
-  但该代码尚未在重新链接后的真实 UE 运行中复验。
+  `ce device estimates` FAILED。该判定已改为按有效 CE backend 判断（`846a5290d0`），单测通过，
+  并在 `--phy_pipeline cpu_gpu`、CE 保持 CPU 的无射频 test-mode 中验证：
+  `ce device estimates: 0 device, 77352 host -> OK`、`contract MET (4 of 7 applicable)`。
 - 第 12 轮日志中 `[ul_pipeline]` 等探针无样本的根因已定位并补回：接收侧 probe 钩子未移植，
   且 `pusch_decoder::configuration.slot` 未赋值导致 LDPC/phase 序列无法配对（`75710a50bd`）；
   随后又补回 `ul_rx_stats`/`[ul_rx_timing]`/`radio sample continuity` 检查（`a95fafd42d`）。
@@ -567,9 +568,12 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   depth-3 参数。
 - lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；WP1b 接收侧 probe/timing、
   lane-grid、`td_capture` 和 `ul_rx_stats`/continuity 已补回（`75710a50bd`、`a95fafd42d`），并在
-  第 13 轮真实 UE 上验证出数；性能异常分析、CE host-scalar crossing / CE 契约复验、
-  `metrics_enabled` probe 和原 lower PHY 测试文件的恢复决策、以及当前代码 tip 的
-  macOS/Ubuntu 全量构建测试仍是后续项。
+  第 13 轮真实 UE 上验证出数；性能异常分析、CE host-scalar crossing、`metrics_enabled` probe 和
+  原 lower PHY 测试文件的恢复决策仍是后续项。
+- 全量测试（代码 `a95fafd42d`，源码快照 `2f73a9d3b0`）已通过：macOS **13,745 tests, 0 failed**
+  （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。CE 契约口径已在无射频 `cpu_gpu`
+  test-mode 中验证（见上），证据和日志在 `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`
+  和 `doc_chinese/work_tmp/ce_contract_cpu_gpu_20261230/`。
 
 ## 5. 追加模板
 
@@ -623,7 +627,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 |---|---|---|---|---|
 | ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 已修复并经第 12 轮真实 UE 验证 |
 | ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 待处理 |
-| ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 已按有效 CE backend 修正；待重跑验证 |
+| ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 已修复并经 cpu_gpu host-CE test-mode 验证 |
 | ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 待同条件 A/B |
 | ISS-05 | 性能 / 测量 | CE `metal_mmse` 轮 SINR/EPRE 异常，PUSCH `t` 约 1.1 ms | 4 | 待定位 |
 | ISS-06 | 性能 | EQ/demapper Metal、fused GPU 的 GPU lane/PUSCH 延迟明显升高 | 5、8 | 待分析 |
@@ -669,10 +673,15 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   也 OK；`npu` 轮该检查不适用。
 - **影响**：这是契约口径造成的“非 offload arm 失败”，会让 contract 通过数把有意保留 CPU CE
   的设计选择计为失败；不是 PUSCH 数据面失败。
-- **修复（待重跑验证）**：`846a5290d0` 新增 `phy_pipeline_ce_expectation`，应用发布有效的 CE
+- **修复**：`846a5290d0` 新增 `phy_pipeline_ce_expectation`，应用发布有效的 CE
   backend；host 期望要求 host estimates、无 device estimates，device 期望要求至少一次 device
   estimate。CE 契约单测已扩展为 host/device 两种期望并通过。
-- **状态**：代码和单元测试已完成；等待重新链接后的 gNB 运行和最终全量测试验证。
+- **验证（2026-12-30，无射频 test-mode）**：`--expert_phy.phy_pipeline cpu_gpu` 下解析为
+  `mode=cpu_gpu`、`channel_estimator=cpu (auto)`；`ce device estimates: 0 device, 77352 host -> OK`，
+  `radio sample continuity` 0 gaps，`contract MET (4 of 7 checks applicable)`。证据见
+  `doc_chinese/work_tmp/ce_contract_cpu_gpu_20261230/`。
+- **状态**：契约判定已修复并用 `cpu_gpu` host-CE 的无射频运行验证；真实 UE 的 `cpu_gpu`
+  空模块控制臂尚未重跑，但该轮不新增契约风险。
 
 ### ISS-04 DFT Metal 的 CRC-KO 率异常
 

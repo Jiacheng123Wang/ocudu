@@ -5,7 +5,12 @@
 - 当前代码验证基线：`418df343a2`（WP4 初测：WP1/WP2 + SCTP 测试修复 + MMSE RSRP 修复）；WP3
   的许可证/格式变更在 `976703ba00`，其全量测试与新增的 DU test-mode 流量腿也在该 tip 上执行。
   `e8fd0a0289` 仅修正 `expert_phy` 的帮助/冲突消息文本；该提交上 `du_low_phy_pipeline_test` 31/31
-  和四种模式的 `--dryrun` 矩阵通过（macOS 与 Ubuntu），全量测试仍以 `976703ba00` 为最后基线。
+  和四种模式的 `--dryrun` 矩阵通过（macOS 与 Ubuntu）。
+- 2026-12-30 当前代码 `a95fafd42d`（源码快照 `2f73a9d3b0`）已完成 macOS 与 Ubuntu 全量构建/CTest：
+  macOS **13,745 tests, 0 failed**（719.08 s），Ubuntu **13,708 tests, 0 failed**（669.66 s）。
+  证据：`doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。CE 契约口径另用
+  `cpu_gpu`+host-CE 无射频 test-mode 验证：`ce device estimates: 0 device, 77352 host -> OK`、
+  `contract MET (4 of 7 applicable)`。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -121,6 +126,10 @@ host assembly 修复复验（UE 附着、ping、PUSCH CRC-OK 均有结果；逐�
   测试修复后重跑 `sctp_network_gateway_test`，57/57 通过。最终代码 `418df343a2` 上再次全量构建/测试：
   `13708 tests, 0 failed`（664.11 s）；WP3 代码 tip `976703ba00` 上再次全量：`13708 tests, 0 failed`
   （683.45 s，见 WP3 报告）。
+- **当前代码（`a95fafd42d`，源码快照 `2f73a9d3b0`）**：macOS **13,745 tests, 0 failed**
+  （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。测试包含 host sample assembly、
+  接收侧 probe/continuity、CE 契约和 PUSCH 相关新增单测；日志在
+  `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。
 
 ## 4. 性能对比
 
@@ -236,11 +245,11 @@ host sample assembly 已通过，性能异常仍未关闭。
 端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。维护者已要求
 在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果。2026-12-30 的 11 轮真实 UE 测试及第 12 轮
-host assembly 复验已覆盖 CPU、`cpu_gpu`、fused GPU、depth-3 `npu` 功能腿（含显式 CPU/vDSP-off 和
-各模块 arm）；结果及性能异常见
-[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿和
-host sample assembly 不再是 Gate A 未决项，但 CE host-scalar crossing、CE 契约复验、性能验收和
-最终全量测试仍未关闭。
+host assembly 复验及第 13 轮接收侧 probe 回归已覆盖 CPU、`cpu_gpu`、fused GPU、depth-3 `npu`
+功能腿（含显式 CPU/vDSP-off 和各模块 arm）；结果及性能异常见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿、
+host sample assembly、接收侧 probe/continuity、CE 契约口径和当前代码全量测试均已通过；
+CE host-scalar crossing、残余 probe 决策和性能验收仍未关闭。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -288,9 +297,9 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
   loopback gNB 冒烟已完成；DU test-mode 合成 PUSCH 流量腿已验证 lower PHY/DFT/CE 在真实 grant
-  下工作（CRC 全为 KO，属于合成流量历史结果）。2026-12-30 的 11 轮真实 UE 功能测试及第 12 轮
-  host assembly 修复复验已完成；功能腿和 host sample assembly 不再是 pending，性能异常、CE
-  host-scalar crossing 和最终全量测试仍未关闭。
+  下工作（CRC 全为 KO，属于合成流量历史结果）。2026-12-30 的 13 轮真实 UE 功能测试及第 13 轮
+  接收侧 probe 回归已完成；功能腿、host sample assembly、接收侧 probe/continuity、CE 契约口径
+  和当前代码全量测试均已通过；性能异常、CE host-scalar crossing 和残余 probe 决策仍未关闭。
 - CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
@@ -308,10 +317,9 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 - 未完成/待确认：
   - CPU、CPU_gpu 单模块/全模块 arm、fused GPU 变体、depth-3 `npu` 均已测，host sample assembly
     已在第 12 轮复验通过（见测试记录）；
-  - CE 契约复验、CE host-scalar crossing 决策、性能异常分析及当前代码 tip 的全量 macOS/Ubuntu
-    构建测试；
+  - CE host-scalar crossing 决策和性能异常分析；
   - WP1b 的接收侧 probe/lane_grid/`td_capture`/rx stats/continuity 已补（`75710a50bd`、
     `a95fafd42d`）并有 test-mode 和第 13 轮真实 UE 验证（`[ul_pipeline] samples=7374`、
-    continuity 0 gaps、contract 4/7）；残余 probe 计数差异、`metrics_enabled`/baseband metrics
-    probe 的恢复归属和当前 tip 全量测试仍待确认。
+    continuity 0 gaps、contract 4/7）；残余 probe 计数差异与 `metrics_enabled`/baseband metrics
+    probe 的恢复归属仍待确认。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
