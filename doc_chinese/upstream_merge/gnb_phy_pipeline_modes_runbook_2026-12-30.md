@@ -239,6 +239,40 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 `cpu_gpu` 的 receiver backend 只能是 `auto` 或 `classic`；传 `ai` 会报错（逐模块 offload 无法表达
 depth 3 三个模块一次替换）。需要 AI receiver 时用 §6 的 `npu`。
 
+#### 4.2.1 CPU FFT 实现：vDSP / generic（Apple Silicon）
+
+`--pusch_dft_type` 只选择 DFT 的运行位置（CPU 或 Metal），不选择 CPU FFT 的软件实现。Apple 构建的
+CPU DFT 默认使用 Accelerate/vDSP；目前 `--dft_factory` 的合法取值是
+`auto, hwy, hwy:<arch>, fftw, fftw_fast, fftw_slow, fftz, generic`，**`vdsp` 不是当前
+`--dft_factory` 的合法 CLI 值**（dry-run 会报 `Invalid FFT type`）。vDSP 由环境变量选择：
+
+- 不设置 `OCUDU_DFT_BACKEND`：平台默认；Apple 上 vDSP 打开；
+- `OCUDU_DFT_BACKEND=vdsp`：显式强制 vDSP；
+- `OCUDU_DFT_BACKEND=generic`：关闭 vDSP，走普通 CPU DFT 链（用于 A/B 对照）。
+
+启动日志会报告实际 CPU 实现，例如：
+
+```text
+[lower_phy] DFT backend: rx=cpu tx=cpu (expert_phy --pusch_dft_type cpu; CPU implementation: vdsp)
+```
+
+A/B 命令示例（把 `<tag>` 替换为 `vdsp` 或 `generic`）：
+
+```bash
+sudo env OCUDU_DFT_BACKEND=<tag> ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu
+```
+
+注意：
+
+- `--dft_factory generic` 也被接受，但它只改变 RX/上层 DFT 工厂；lower PHY 的 TX IFFT 仍使用平台
+  默认 CPU 实现，且启动行的 `CPU implementation` 读取的是全局默认后端名。要做一个完整的 CPU
+  FFT A/B，优先用 `OCUDU_DFT_BACKEND`。`--dft_factory vdsp` 目前会被 CLI 拒绝，不要把它写进
+  测试命令。
+- 2026-12-30 的 10 轮真实 UE 运行中，所有 CPU DFT 侧都记录了 `CPU implementation: vdsp`
+  （DFT Metal 轮 RX 为 metal，TX 仍为 CPU/vdsp）。也就是说 vDSP 已经实际覆盖；尚未运行的是
+  `OCUDU_DFT_BACKEND=generic` 的对照臂，见测试记录 §4。
+
 ### 4.3 启动日志与验收
 
 预期启动日志包含：

@@ -395,15 +395,62 @@ AI arm 启动信息：
   65–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
 - probe 采样：十轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
 
-## 4. 后续待处理项
+## 4. 测试覆盖检查与后续项
 
-按 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md) 继续：
+### 4.1 已覆盖
 
-- `cpu_gpu` 其他多模块组合（各单模块和全模块 arm 已有至少一次运行）；
-- depth-3 AI：`--expert_phy.phy_pipeline npu` 已完成（第 10 轮）；AI arm 启动为
-  `AI ARM ACTIVE over 4 model(s)`；
-- 四个目标模式（CPU / cpu_gpu / fused GPU / depth3 npu）均已有真实 UE 功能记录，后续主要是
-  `host sample assembly` 等 contract 修复、性能异常分析、以及最终全量构建/测试。
+| 维度 | 已覆盖的真实 UE arm |
+|---|---|
+| 模式 | CPU（`auto`→CPU；显式 `--phy_pipeline cpu` 目前只有配置/dry-run 校验）；`cpu_gpu`；fused `gpu`；depth-3 `npu` |
+| `cpu_gpu` 模块 | 空模块控制臂；DFT Metal；CE `metal_mmse`；EQ/demapper Metal；LDPC Metal；全模块 Metal + grid on |
+| fused GPU | 默认（DFT CPU、LDPC auto）；DFT Metal + LDPC Metal |
+| depth-3 | 默认 `CeB36_e120d` 模型，Qm={2,4,6,8} 全覆盖；PURE/no fallback |
+| contract | 各轮分别验证了 DSP/CE/EQ/demapper/LDPC 路径、zero-copy、lane host participation、DFT handover、CE host-scalar crossings 等项 |
+| CPU FFT | 所有 10 轮的 CPU DFT 侧都记录 `CPU implementation: vdsp`；DFT Metal 轮的 TX CPU 侧也为 vdsp |
+
+说明：模式层面的四个目标入口都有真实 UE 记录；CPU 空模块参数、`cpu_gpu` 控制臂、各单模块和
+全模块 arm、fused GPU 的组合及 depth-3 均有至少一轮功能运行。vDSP 不是遗漏项，而是目前
+CPU DFT 的默认实现。
+
+### 4.2 遗漏 / 可选 test cases
+
+**优先补：CPU FFT 的 generic 对照臂**
+
+vDSP 已是默认且已覆盖，真正没有做的是关闭 vDSP 的 A/B 对照，尤其是 CPU 模式的完整 UE 运行：
+
+```bash
+sudo env OCUDU_DFT_BACKEND=generic ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu
+```
+
+- 另可用 `OCUDU_DFT_BACKEND=vdsp` 显式复验 vDSP；它在 Apple 上与不设置等价，因此优先级低于
+  generic。
+- 若要让 CPU FFT 选择出现在命令行参数上，需要另外把 `vdsp` 加入 `--dft_factory` 的合法值；
+  当前 CLI 不支持 `--dft_factory vdsp`，dry-run 会报 `Invalid FFT type`。
+- `--dft_factory generic` 只影响 RX/上层 DFT；TX IFFT 仍走平台默认，且启动行的 CPU
+  implementation 字段是全局实现名。做完整 A/B 时优先用 `OCUDU_DFT_BACKEND`。
+
+**其他可选算法/参数变体（不影响四个模式的覆盖）**
+
+- CE：`--pusch_channel_estimator_algo metal_nn_mmse` 和 `helena` 尚未用真实 UE 跑；目前只覆盖
+  CE `metal_mmse`。
+- LDPC：GPU 的 `metal_flooding`、`metal_persistent`、`metal_async`、`metal_lls`，以及 CPU 的
+  `generic`/`neon`/`avx2`/`avx512` 尚未逐一跑；目前覆盖 `auto` 和 `metal`。
+- depth-3：显式 `--pusch_receiver_backend ai`（npu 已隐含）、显式 `--pusch_receiver_model`/
+  按 Qm 的 model slots、`--pusch_reporting_source net`、非零
+  `--depth3_startup_grace_s` 尚未做专门的 UE 运行；默认模型和默认选项已覆盖。
+- 其他组合：显式 `--phy_pipeline cpu` 的独立 UE 运行（解析结果与 auto→CPU 相同）；不写
+  `--phy_pipeline` 但给 GPU 模块参数（会解析为 `cpu_gpu`）；fused GPU 只开 DFT Metal 或只开
+  LDPC Metal 的中间组合；`cpu_gpu` 仅部分模块时打开 `device_resource_grid`。
+- 非法组合（`gpu+ai`、`cpu+ai`、`cpu_gpu+ai`、`npu+classic`、`npu` + 模块 offload 等）已在
+  配置校验/`du_low_phy_pipeline_test` 层面覆盖，不能作为真实 UE 运行。
+
+### 4.3 当前后续项
+
+- 先补 CPU FFT generic A/B；它是最直接、且用户提到的 vDSP 相关缺口。
+- 其余按功能验收需要选择是否补 CE 算法、LDPC 变体和 depth-3 参数。
+- lower PHY `host sample assembly` contract 修复、性能异常分析、以及当前代码 tip 的
+  macOS/Ubuntu 全量构建测试仍是 Gate A 的未决项。
 
 ## 5. 追加模板
 
