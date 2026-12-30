@@ -2,7 +2,7 @@
 
 - 日期：2026-12-30
 - 分支：`sync/main-20261229-followups`
-- 当前代码验证基线：`f87edc3b35`（WP2 + SCTP 测试修复）；之后只增加了文档提交。
+- 当前代码验证基线：`418df343a2`（WP1/WP2 代码 + SCTP 测试修复 + MMSE RSRP 修复）；之后为文档提交。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -43,10 +43,11 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 
 ## 3. 全量测试基线
 
-- macOS：在 `f87edc3b35` 上 `13745 tests, 0 failed`（597.66 s）。
-- Ubuntu：在 `5e32e421e5` 上 `13708 tests, 0 failed`（675.93 s）；`f87edc3b35` 的 SCTP 测试修复后
-  重跑 `sctp_network_gateway_test`，57/57 通过。
-- 之后只修改计划/报告文档；没有改动可执行代码。
+- macOS：在 WP2 代码 `f87edc3b35` 上 `13745 tests, 0 failed`（597.66 s）；MMSE RSRP 修复
+  `418df343a2` 后再次全量构建/测试：`13745 tests, 0 failed`（560.61 s）。
+- Ubuntu：在 WP2 代码 `5e32e421e5` 上 `13708 tests, 0 failed`（675.93 s）；`f87edc3b35` 的 SCTP
+  测试修复后重跑 `sctp_network_gateway_test`，57/57 通过。最终代码 `418df343a2` 上再次全量构建/测试：
+  `13708 tests, 0 failed`（664.11 s）。
 
 ## 4. 性能对比
 
@@ -91,23 +92,42 @@ build/apps/gnb/gnb -c /tmp/gnb_loopback_local.yml \
 - 该运行没有 UE/上行 grant，因此只有启动/接收链路的符号处理，没有实际 PUSCH 流量的端到端时延读数。
 - NG Setup 因没有 AMF 失败并重试，这是 loopback 无核心环境的预期现象。
 
-另一个只改 `--pusch_dft_type auto`（lower PHY 为 CPU DFT，upper PHY GPU lane）的兼容性冒烟中，
-MMSE engine 报了一条 `zero-copy wrap of the exported buffer ... (32 bytes) failed`，使
-`zero-copy wraps` contract 显示 1 次 failures。该报错位于
-`port_channel_estimator_metal_mmse_impl.cpp` 的 RSRP 导出缓冲区；该文件与合并前 backup 分支逐字节
-相同，因此不是 WP1/WP2 引入的 lower PHY 回归。它说明在 CPU-lower + GPU-upper lane 组合下，MMSE
-RSRP 小缓冲区的零拷贝 wrap 存在一个已有的分配/页取整边界问题；建议作为独立 upper-PHY 问题修复，
-或在 WP4 结论中明确接受此已知项。
+### 4.2 MMSE RSRP export-ring 修复
+
+在只改 `--pusch_dft_type auto`（lower PHY 为 CPU DFT，upper PHY GPU lane）的兼容性冒烟中，MMSE engine
+曾报了一条 `zero-copy wrap of the exported buffer ... (32 bytes) failed`，使 `zero-copy wraps`
+contract 显示 1 次 failures。定位到 `port_channel_estimator_metal_mmse_impl.cpp` 的 RSRP 导出环：
+它以 `alloc_aligned` 分配了 page-aligned 但只有 256 bytes 的缓冲区，且没有在 engine 构造时通过
+`reserve_shared_buffer()` 预留，而 `wrap_no_copy()` 按整页映射，导致 32-byte 导出请求失败。
+
+修复提交 `418df343a2`：
+
+- `gpu_rsrp` 改用 `alloc_aligned_pages<float>()`（页取整分配）；
+- engine 初始化时对整个 RSRP ring 调用 `reserve_shared_buffer()`。
+
+修复后的验证：
+
+- `port_channel_estimator_metal_mmse_unit_test`：全部通过。
+- 同一个 `--pusch_dft_type auto` 的 CPU-lower + GPU-upper lane loopback：`contract MET (3 of 7 checks
+  applicable)`，`zero-copy wraps: 16 creates / 0 failures`，`host sample assembly` OK。
+- Metal lower PHY loopback（`--pusch_dft_type metal`，当前网络地址 192.168.0.106/192.168.0.231）：
+  `rx=metal (GPU) tx=cpu`，`[ul_host] symbols=411236 in_place=411236 ... assembled=0`，`contract MET
+  (4 of 7 checks applicable)`，`zero-copy wraps` 0 failures，`host sample assembly` OK。
+- 修复后的 macOS 全量测试：`13745 tests, 0 failed`（560.61 s）。
+
+该问题在修复前存在于合并前 backup 分支（该文件当时与当前逐字节相同），不是 WP1/WP2 lower PHY 改动
+引入的；现在作为 WP4 发现的上层 PHY 问题一并修复。
 
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
-端到端时延还需要 UHD/loopback 长腿和实际上行流量。当前 Mac 的网络/电台环境不具备 `gnb_loopback_n78.yml`
-中旧的 `192.168.100.x` 地址条件，且重上行空口腿需要 radio 和 UE 流量；因此下表中的数字是离线基准，
-不是空口回归结论。最终 fast-forward 前还需要确认是否要跑完整空口/loopback leg。
+端到端时延还需要 UHD/loopback 长腿和实际上行流量。当前 loopback 使用的是本地地址副本（当前 Mac
+地址 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络），且重上行
+空口腿需要 radio 和 UE 流量；因此下表中的数字是离线基准和启动/接收链路冒烟，不是带 UE 流量的空口
+回归结论。最终 fast-forward 前还需要确认是否要跑完整空口/loopback leg。
 
 ## 5. 祖先关系和差异检查
 
 - `git merge-base --is-ancestor main HEAD`：通过。
-- `git rev-list --left-right --count HEAD...main`：`4370 0`（HEAD 领先，main 侧落后 0）。
+- `git rev-list --left-right --count HEAD...main`：`4372 0`（在代码 tip `418df343a2` 上；后续文档提交会继续增加 HEAD 侧计数，main 侧仍为 0）。
 - 冲突标记检查：未发现 `<<<<<<<` / `=======` / `>>>>>>>`。
 - `git diff --stat main..HEAD`：1606 个文件，预期为 Apple 分支相对上游的差异（lower/upper PHY、Metal、
   probe、macOS 兼容层、测试和文档等）。
@@ -116,10 +136,10 @@ RSRP 小缓冲区的零拷贝 wrap 存在一个已有的分配/页取整边界�
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
   loopback gNB 冒烟已完成；Metal lower PHY 路径在启动/接收链路中通过了 pipeline contract 检查。
+- CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
+  loopback 与 MMSE 单测均通过。
 - 未完成/待确认：
   - 完整 UE/上行流量的空口或 loopback 端到端时延腿（当前冒烟没有 PUSCH 流量）；
-  - CPU-lower + GPU-upper lane 模式下 MMSE RSRP 32-byte 导出缓冲区的零拷贝 wrap 已知问题（文件与
-    合并前相同，需决定是否作为独立 upper-PHY 修复）；
   - WP3 的许可证头/格式清理；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
