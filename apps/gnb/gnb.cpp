@@ -662,6 +662,9 @@ int main(int argc, char** argv)
   // the [ul_gpu_pipeline] series (the V1 reading) and the contract with it.
   ocudu::register_p0_report(ocudu::report_ul_pipeline_probe);
   ocudu::register_p0_report(ocudu::report_phy_pipeline_contract);
+  // The lane grid reports through its own atexit hook; register it on the on-demand P0 path too, as the
+  // forced-exit shutdown path can otherwise lose the report.
+  ocudu::register_p0_report(ocudu::compat::lane_grid_report);
 
   // Reject remote commands, but keep the metrics flowing until all the units have stopped.
   if (remote_control_server) {

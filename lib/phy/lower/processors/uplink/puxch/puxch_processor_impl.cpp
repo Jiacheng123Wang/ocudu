@@ -8,8 +8,65 @@
 #include "ocudu/phy/lower/lower_phy_rx_symbol_context.h"
 #include "ocudu/phy/support/resource_grid_context.h"
 #include "ocudu/phy/support/resource_grid_writer.h"
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <set>
+#include <string>
 
 using namespace ocudu;
+
+namespace {
+
+/// \brief Debug capture of the time-domain samples handed to the DFT (OCUDU_UL_DUMP_TD=<prefix>).
+///
+/// Writes <prefix>_td.txt (one line per submitted transform: slot, symbol, port, size) and
+/// <prefix>_td.bin (the ci16 samples back to back, in the same order), for the first
+/// OCUDU_UL_DUMP_TD_SLOTS (default 4) slots that carry a transmission. A resource grid capture
+/// (OCUDU_UL_DUMP) is taken after the DFT, so only this one can replay the transform itself - which
+/// is what separates the pipelined front end from the serial one.
+class td_capture
+{
+public:
+  static bool enabled()
+  {
+    static const bool on = (std::getenv("OCUDU_UL_DUMP_TD") != nullptr);
+    return on;
+  }
+
+  static void capture(slot_point slot, unsigned symbol_index, unsigned port, span<const ci16_t> samples)
+  {
+    if (!enabled()) {
+      return;
+    }
+    static const unsigned max_slots = []() {
+      const char* env = std::getenv("OCUDU_UL_DUMP_TD_SLOTS");
+      return (env != nullptr) ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 4U;
+    }();
+    static std::set<unsigned> captured_slots;
+    static std::mutex         mutex;
+
+    std::lock_guard lock(mutex);
+    if (captured_slots.count(slot.count()) == 0) {
+      if (captured_slots.size() >= max_slots) {
+        return;
+      }
+      captured_slots.insert(slot.count());
+    }
+
+    const std::string prefix = std::getenv("OCUDU_UL_DUMP_TD");
+    if (FILE* f = std::fopen((prefix + "_td.txt").c_str(), "a")) {
+      std::fprintf(f, "slot=%u symbol=%u port=%u size=%zu\n", slot.count(), symbol_index, port, samples.size());
+      std::fclose(f);
+    }
+    if (FILE* f = std::fopen((prefix + "_td.bin").c_str(), "ab")) {
+      std::fwrite(samples.data(), sizeof(ci16_t), samples.size(), f);
+      std::fclose(f);
+    }
+  }
+};
+
+} // namespace
 
 bool puxch_processor_impl::process_symbol(const baseband_gateway_buffer_ptr_view& samples,
                                           const lower_phy_rx_symbol_context&      context)
@@ -62,6 +119,15 @@ bool puxch_processor_impl::process_symbol(const baseband_gateway_buffer_ptr_view
   // Skip symbol processing if the current slot is not demodulated.
   if (!current_demodulator) {
     return false;
+  }
+
+  // Debug-capture the time-domain samples handed to the DFT, for offline replay.
+  if (td_capture::enabled()) {
+    const unsigned symbol_index_subframe =
+        context.nof_symbols + context.slot.subframe_slot_index() * nof_symbols_per_slot;
+    for (unsigned i_port = 0; i_port != samples.get_nof_channels(); ++i_port) {
+      td_capture::capture(context.slot, symbol_index_subframe, i_port, samples.get_channel_buffer(i_port));
+    }
   }
 
   // Demodulate the OFDM symbol asynchronously.

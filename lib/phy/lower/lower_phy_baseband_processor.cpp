@@ -10,10 +10,27 @@
 #include "ocudu/instrumentation/traces/ru_traces.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/slot_point_extended.h"
+#include "ocudu/support/executors/ul_pipeline_probe.h"
+#include "ocudu/support/macos_compat.h"
+#include <stdlib.h>
 
 using namespace ocudu;
 
 namespace {
+
+/// \brief Host 1-minute load average in hundredths, for the receive-wait worst-event context.
+int64_t read_ul_rx_load1_x100()
+{
+#if defined(__linux__) || defined(__APPLE__)
+  double loads[1] = {0.0};
+  if (getloadavg(loads, 1) != 1) {
+    return -1;
+  }
+  return static_cast<int64_t>(loads[0] * 100.0);
+#else
+  return -1;
+#endif
+}
 
 /// \brief Uplink baseband task state.
 ///
@@ -66,10 +83,12 @@ lower_phy_baseband_processor::lower_phy_baseband_processor(const lower_phy_baseb
 void lower_phy_baseband_processor::start(baseband_gateway_timestamp init_time, baseband_gateway_timestamp sfn0_ref_time)
 {
   // If it is required to start with system frame number 0, then set a time offset to start an SFN earlier.
-  start_time_sfn0   = sfn0_ref_time;
-  last_rx_timestamp = init_time;
-  rx_slot_aligned   = false;
-  nof_phase_blocks  = 0;
+  start_time_sfn0     = sfn0_ref_time;
+  last_rx_timestamp   = init_time;
+  rx_slot_aligned     = false;
+  nof_phase_blocks    = 0;
+  first_rx_call       = true;
+  last_completed_slot = 0;
 
   rx_state.start();
   report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute initial uplink task.");
@@ -199,7 +218,28 @@ void lower_phy_baseband_processor::ul_process()
     requested_samples = (phase != 0) ? (nof_samples_per_slot - phase) : nof_samples_per_slot;
   }
 
+  // Restore the receive-side UL pipeline probe. The series starts before receive() because the receive wait is
+  // part of the end-to-end pipeline; phase-establishment blocks are skipped until the stream is slot-aligned.
+  const uint64_t nof_slots_per_sfn_cycle = (nof_samples_in_all_hyper_frames / NOF_HYPER_SFNS) / nof_samples_per_slot;
+  const baseband_gateway_timestamp rx_start_timestamp   = last_rx_timestamp.load(std::memory_order_acquire);
+  const bool                       block_starts_aligned = (rx_start_timestamp % nof_samples_per_slot) == 0;
+  const bool                       record_receive_start = rx_slot_aligned || !slot_sized_buffer || block_starts_aligned;
+  if (record_receive_start) {
+    const uint64_t slot_now =
+        (apply_timestamp_sfn0_ref(rx_start_timestamp) / nof_samples_per_slot) % nof_slots_per_sfn_cycle;
+    ul_pipeline_probe::get().record_start(slot_now);
+    ul_pipeline_probe::get().record_thread_cpu_boundary(slot_now);
+  }
+
   // Receive baseband.
+  const auto rx_call_begin = std::chrono::steady_clock::now();
+  {
+    const int64_t snapshot_now_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_begin.time_since_epoch()).count();
+    if (ul_pipeline_probe::get().timing_event_snapshot_wanted(snapshot_now_ns)) {
+      ul_pipeline_probe::get().timing_event_snapshot(snapshot_now_ns);
+    }
+  }
   trace_point                         tp = ru_tracer.now();
   baseband_gateway_receiver::metadata rx_metadata;
   if (requested_samples == rx_buffer->get_nof_samples()) {
@@ -208,7 +248,22 @@ void lower_phy_baseband_processor::ul_process()
     baseband_gateway_buffer_writer_view rx_writer(rx_buffer->get_writer(), 0, requested_samples);
     rx_metadata = receiver.receive(rx_writer);
   }
+  const auto rx_call_end = std::chrono::steady_clock::now();
   ru_tracer << trace_event("receive_baseband", tp);
+
+  const int64_t rx_begin_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_begin.time_since_epoch()).count();
+  const int64_t rx_end_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_end.time_since_epoch()).count();
+  const int64_t rx_wait_ns         = rx_end_ns - rx_begin_ns;
+  const bool    spans_stream_start = first_rx_call;
+  first_rx_call                    = false;
+  const int64_t air_us             = (requested_samples != 0)
+                                         ? (static_cast<int64_t>(requested_samples) * 1000 / static_cast<int64_t>(srate.to_kHz()))
+                                         : 0;
+  const bool    wants_rx_event     = ul_pipeline_probe::timing_event_wanted_rx(rx_wait_ns);
+  const int64_t load1_x100         = wants_rx_event ? read_ul_rx_load1_x100() : -1;
+  ul_pipeline_probe::get().record_rx_wait(rx_wait_ns, spans_stream_start, rx_begin_ns, rx_end_ns, air_us, load1_x100);
 
   // Update the receive timestamp only for blocks that carry a radio timestamp. A block with timestamp 0 is
   // the radio's stop/error return, not a block of the stream; using it would poison the TX throttle and the
@@ -230,6 +285,37 @@ void lower_phy_baseband_processor::ul_process()
 
     report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");
     return;
+  }
+
+#if defined(OCUDU_FLOW_PROBES)
+  // Record slot completion once per completed slot. A phase-establishment block can complete the same slot as
+  // its successor, hence the monotonic absolute-slot guard.
+  if (rx_metadata.ts != 0) {
+    const uint64_t block_begin = apply_timestamp_sfn0_ref(rx_metadata.ts);
+    uint64_t       completed   = 0;
+    if (ul_slot_completed_by_block(block_begin, requested_samples, nof_samples_per_slot, completed) &&
+        (completed > last_completed_slot)) {
+      last_completed_slot = completed;
+      ul_pipeline_probe::get().record_slot_samples_complete(completed % nof_slots_per_sfn_cycle,
+                                                            requested_samples,
+                                                            rx_wait_ns,
+                                                            std::chrono::high_resolution_clock::now());
+      ul_pipeline_probe::get().record_slot_rx_wait(completed % nof_slots_per_sfn_cycle, rx_wait_ns, spans_stream_start);
+    }
+  }
+#endif
+
+  // Feed the lane-grid anchor with the radio's own receive frontier. lane_grid_note_slot() keeps only one
+  // observation per slot, so calling it for every receive block is intentional.
+  if ((rx_metadata.ts != 0) && compat::lane_grid_enabled()) {
+    const uint64_t frontier        = apply_timestamp_sfn0_ref(rx_metadata.ts + requested_samples);
+    const uint64_t slot_now        = (frontier / nof_samples_per_slot) % nof_slots_per_sfn_cycle;
+    int64_t        frontier_abs_ns = -1;
+    if (rx_metadata.absolute_ns >= 0) {
+      frontier_abs_ns = rx_metadata.absolute_ns +
+                        static_cast<int64_t>(requested_samples) * 1000000 / static_cast<int64_t>(srate.to_kHz());
+    }
+    compat::lane_grid_note_slot(slot_now, rx_end_ns, frontier_abs_ns);
   }
 
   // Drop receive blocks that cannot be read as whole slots. The radio's stream start is not controlled by the
