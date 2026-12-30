@@ -6,6 +6,7 @@
 #include "lower_phy_baseband_processor.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/adt/interval.h"
+#include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_writer_view.h"
 #include "ocudu/instrumentation/traces/ru_traces.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ran/slot_point_extended.h"
@@ -35,6 +36,7 @@ lower_phy_baseband_processor::lower_phy_baseband_processor(const lower_phy_baseb
   nof_samples_in_all_hyper_frames(config.srate.to_kHz() * NOF_HYPER_SFNS * NOF_SFNS * NOF_SUBFRAMES_PER_FRAME),
   rx_buffer_size(config.rx_buffer_size),
   slot_duration(1000 / pow2(to_numerology_value(config.scs))),
+  nof_samples_per_slot(static_cast<unsigned>(srate.to_kHz() * slot_duration.count() / 1000)),
   system_time_throttling_ratio(config.system_time_throttling),
   rx_executor(deps.rx_task_executor),
   tx_executor(deps.tx_task_executor),
@@ -66,6 +68,8 @@ void lower_phy_baseband_processor::start(baseband_gateway_timestamp init_time, b
   // If it is required to start with system frame number 0, then set a time offset to start an SFN earlier.
   start_time_sfn0   = sfn0_ref_time;
   last_rx_timestamp = init_time;
+  rx_slot_aligned   = false;
+  nof_phase_blocks  = 0;
 
   rx_state.start();
   report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute initial uplink task.");
@@ -185,16 +189,32 @@ void lower_phy_baseband_processor::ul_process()
     return;
   }
 
+  // A block that starts inside a slot cuts one OFDM symbol at its end. While the stream is not aligned to
+  // slot boundaries, request only the samples that close the slot. Once aligned, request whole slots so each
+  // symbol remains inside one receive block and can be processed in place.
+  const bool slot_sized_buffer = (rx_buffer_size == nof_samples_per_slot);
+  unsigned   requested_samples = rx_buffer->get_nof_samples();
+  if (!rx_slot_aligned && slot_sized_buffer) {
+    unsigned phase    = static_cast<unsigned>(last_rx_timestamp.load(std::memory_order_acquire) % nof_samples_per_slot);
+    requested_samples = (phase != 0) ? (nof_samples_per_slot - phase) : nof_samples_per_slot;
+  }
+
   // Receive baseband.
-  trace_point                         tp          = ru_tracer.now();
-  baseband_gateway_receiver::metadata rx_metadata = receiver.receive(rx_buffer->get_writer());
+  trace_point                         tp = ru_tracer.now();
+  baseband_gateway_receiver::metadata rx_metadata;
+  if (requested_samples == rx_buffer->get_nof_samples()) {
+    rx_metadata = receiver.receive(rx_buffer->get_writer());
+  } else {
+    baseband_gateway_buffer_writer_view rx_writer(rx_buffer->get_writer(), 0, requested_samples);
+    rx_metadata = receiver.receive(rx_writer);
+  }
   ru_tracer << trace_event("receive_baseband", tp);
 
   // Update the receive timestamp only for blocks that carry a radio timestamp. A block with timestamp 0 is
   // the radio's stop/error return, not a block of the stream; using it would poison the TX throttle and the
   // next block's continuity expectation.
   if (rx_metadata.ts != 0) {
-    last_rx_timestamp.store(rx_metadata.ts + rx_buffer->get_nof_samples(), std::memory_order_release);
+    last_rx_timestamp.store(rx_metadata.ts + requested_samples, std::memory_order_release);
   }
 
   // A block the transport did not deliver (see rx_error::no_data) carries silence/stale samples and is not a
@@ -205,11 +225,38 @@ void lower_phy_baseband_processor::ul_process()
     bool                     expected = false;
     if (no_data_drop_logged.compare_exchange_strong(expected, true, std::memory_order_relaxed)) {
       ocudulog::fetch_basic_logger("PHY").error("Uplink block dropped: the transport did not deliver it ({} samples)",
-                                                rx_buffer->get_nof_samples());
+                                                requested_samples);
     }
 
     report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");
     return;
+  }
+
+  // Drop receive blocks that cannot be read as whole slots. The radio's stream start is not controlled by the
+  // lower PHY, so the first blocks can start inside a slot. Dropping them establishes a slot-aligned stream:
+  // every later block holds whole symbols, so symbols are never copied on the host. The bound prevents a stream
+  // that never aligns from dropping samples indefinitely; the uplink processor then assembles any split symbol.
+  if (!rx_slot_aligned && slot_sized_buffer) {
+    const bool block_aligned = (rx_metadata.ts != 0) && (requested_samples == nof_samples_per_slot) &&
+                               ((rx_metadata.ts % nof_samples_per_slot) == 0);
+    if (block_aligned) {
+      rx_slot_aligned = true;
+    } else {
+      const bool next_aligned =
+          (rx_metadata.ts != 0) && ((last_rx_timestamp.load(std::memory_order_acquire) % nof_samples_per_slot) == 0);
+      if (next_aligned) {
+        rx_slot_aligned = true;
+      } else if (nof_phase_blocks < max_phase_blocks) {
+        ++nof_phase_blocks;
+      } else {
+        rx_slot_aligned = true;
+        logger.warning("Unable to align the uplink receive stream to slot boundaries; continuing with slot-sized "
+                       "blocks.");
+      }
+
+      report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");
+      return;
+    }
   }
 
   // Queue uplink buffer processing. The task keeps a token until it is destroyed, so stopping waits for it.

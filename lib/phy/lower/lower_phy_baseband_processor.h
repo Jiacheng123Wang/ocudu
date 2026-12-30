@@ -192,6 +192,7 @@ private:
   uint64_t                                                          nof_samples_in_all_hyper_frames;
   unsigned                                                          rx_buffer_size;
   std::chrono::microseconds                                         slot_duration;
+  unsigned                                                          nof_samples_per_slot;
   float                                                             system_time_throttling_ratio;
   task_executor&                                                    rx_executor;
   task_executor&                                                    tx_executor;
@@ -208,6 +209,9 @@ private:
   internal_fsm                                                      tx_state;
   internal_fsm                                                      rx_state;
   std::atomic<baseband_gateway_timestamp>                           last_rx_timestamp;
+  bool                                                              rx_slot_aligned  = false;
+  unsigned                                                          nof_phase_blocks = 0;
+  static constexpr unsigned                                         max_phase_blocks = 2;
   std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_tx_time;
   unsigned                                                          last_tx_buffer_size = 0;
 

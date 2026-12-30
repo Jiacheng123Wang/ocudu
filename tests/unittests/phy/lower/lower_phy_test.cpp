@@ -853,7 +853,7 @@ TEST_P(LowerPhyFixture, BasebandUplinkFlow)
   ASSERT_FALSE(ul_task_executor.has_pending_tasks());
 
   // Set initial time and start streaming.
-  baseband_gateway_timestamp init_time = 100;
+  baseband_gateway_timestamp init_time = srate.to_kHz();
   bb_gateway_spy.set_receiver_current_timestamp(init_time);
   lphy_controller.start(init_time);
 
@@ -895,12 +895,58 @@ TEST_P(LowerPhyFixture, BasebandUplinkFlow)
   ASSERT_TRUE(rx_task_executor.has_pending_tasks());
 }
 
+TEST_P(LowerPhyFixture, ReceivePhaseBlocksAreDropped)
+{
+  // The radio starts streaming at a sample the PHY does not choose. Those initial blocks must not reach the
+  // uplink processor until the stream starts on a slot boundary.
+  lower_phy_controller& lphy_controller = lphy->get_controller();
+
+  const unsigned                   nof_samples_per_slot = srate.to_kHz() / pow2(to_numerology_value(scs));
+  const baseband_gateway_timestamp init_time            = 0;
+  const baseband_gateway_timestamp radio_ts             = nof_samples_per_slot / 3 + 7;
+  const unsigned                   radio_phase          = static_cast<unsigned>(radio_ts % nof_samples_per_slot);
+
+  bb_gateway_spy.set_receiver_current_timestamp(radio_ts);
+  lphy_controller.start(init_time);
+
+  for (unsigned i_block = 0; i_block != 3; ++i_block) {
+    bb_gateway_spy.clear_all_entries();
+    uplink_proc_spy->clear();
+
+    ASSERT_TRUE(rx_task_executor.try_run_next());
+    const auto& receive_entries = bb_gateway_spy.get_receive_entries();
+    ASSERT_EQ(receive_entries.size(), 1);
+    const auto& receive_entry = receive_entries.back();
+    const auto& ul_entries    = uplink_proc_spy->get_uplink_proc_baseband_spy().get_entries();
+
+    if (i_block == 0) {
+      // The RU's rounded start time is aligned, but the radio's first block starts inside a slot.
+      ASSERT_EQ(receive_entry.data.get_nof_samples(), nof_samples_per_slot);
+      ASSERT_FALSE(ul_task_executor.try_run_next());
+      ASSERT_TRUE(ul_entries.empty());
+    } else if (i_block == 1) {
+      // This block closes the gap to the next slot boundary; it is also not processed.
+      ASSERT_EQ(receive_entry.data.get_nof_samples(), nof_samples_per_slot - radio_phase);
+      ASSERT_FALSE(ul_task_executor.try_run_next());
+      ASSERT_TRUE(ul_entries.empty());
+    } else {
+      // From the third block on, the stream is aligned to slot boundaries and reaches the uplink processor.
+      ASSERT_EQ(receive_entry.data.get_nof_samples(), nof_samples_per_slot);
+      ASSERT_EQ(receive_entry.metadata.ts % nof_samples_per_slot, 0);
+      ASSERT_TRUE(ul_task_executor.try_run_next());
+      ASSERT_EQ(ul_entries.size(), 1);
+      ASSERT_EQ(ul_entries.back().buffer.get_nof_samples(), nof_samples_per_slot);
+      ASSERT_EQ(ul_entries.back().timestamp, receive_entry.metadata.ts);
+    }
+  }
+}
+
 TEST_P(LowerPhyFixture, BasebandUplinkNoDataIsDropped)
 {
   lower_phy_controller& lphy_controller = lphy->get_controller();
 
   // Start with a block the transport did not deliver. The lower PHY must drop it and continue the receive loop.
-  baseband_gateway_timestamp init_time = 100;
+  baseband_gateway_timestamp init_time = srate.to_kHz();
   bb_gateway_spy.set_receiver_current_timestamp(init_time);
   bb_gateway_spy.set_receiver_rx_error(baseband_gateway_receiver::rx_error::no_data);
   lphy_controller.start(init_time);
@@ -933,7 +979,7 @@ TEST_P(LowerPhyFixture, StopWaitsForQueuedUplinkTasks)
   lower_phy_controller& lphy_controller = lphy->get_controller();
 
   // Start streaming and receive a number of blocks without running their uplink tasks.
-  baseband_gateway_timestamp init_time = 100;
+  baseband_gateway_timestamp init_time = srate.to_kHz();
   bb_gateway_spy.set_receiver_current_timestamp(init_time);
   lphy_controller.start(init_time);
   for (unsigned i_block = 0; i_block != nof_blocks; ++i_block) {
@@ -978,7 +1024,7 @@ TEST_P(LowerPhyFixture, DestroyWhileUplinkProcessorHoldsBuffer)
   lower_phy_controller& lphy_controller = lphy->get_controller();
 
   // Start streaming and process one block.
-  baseband_gateway_timestamp init_time = 100;
+  baseband_gateway_timestamp init_time = srate.to_kHz();
   bb_gateway_spy.set_receiver_current_timestamp(init_time);
   lphy_controller.start(init_time);
   ASSERT_TRUE(rx_task_executor.try_run_next());
@@ -1026,7 +1072,7 @@ TEST_P(LowerPhyFixture, BasebandUplinkNotEnoughBuffers)
   ASSERT_FALSE(ul_task_executor.has_pending_tasks());
 
   // Set initial time and start streaming.
-  baseband_gateway_timestamp init_time = 100;
+  baseband_gateway_timestamp init_time = srate.to_kHz();
   bb_gateway_spy.set_receiver_current_timestamp(init_time);
   lphy_controller.start(init_time);
 
