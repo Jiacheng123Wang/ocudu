@@ -651,8 +651,10 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - CE host-scalar crossings 已在 `47e5ff0b42` 修复，并由第 15 轮真实 UE 验证：`host device data
   crossings` 为 0 reads/0 writes、contract MET；`cpu_gpu` CE-Metal/CPU-equalizer test-mode 仍保留
   3 reads/hop，`OCUDU_CE_HOST_SCALARS=1` A/B 开关仍有效。
-- 仍需后续关注：CRC-KO 率/延迟观测、`metrics_enabled` probe 与备份 lower PHY 测试文件恢复的
-  历史决策（按现有结论为 upstream 设计/等价覆盖）、AI reception 统计，以及 WP3 Gate B 清理。
+- 仍需后续关注：CRC-KO 率与延迟作为性能项持续优化；`metrics_enabled` probe 与备份 lower PHY
+  测试文件恢复的历史决策（按现有结论为 upstream 设计/等价覆盖）；AI reception 统计持久化。
+  Gate B 的可清理项已由 `b384b2dac8` 完成；REUSE lint 只剩 26 个按决定不补许可证的 doc_chinese
+  参考资产（25 个第三方 PDF + 1 个 WIP `burn`）。
 - 全量测试（代码 `a95fafd42d`，源码快照 `2f73a9d3b0`）已通过：macOS **13,745 tests, 0 failed**
   （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。CE 契约口径已在无射频 `cpu_gpu`
   test-mode 中验证（见上），证据和日志在 `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`

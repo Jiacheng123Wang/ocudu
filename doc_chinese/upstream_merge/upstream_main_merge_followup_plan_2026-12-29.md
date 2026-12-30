@@ -6,7 +6,7 @@
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `sync/main-20261229-followups`：停在 fast-forward 前的 `69461a8881`；post-FF 修复只在 `apple-silicon`
 - 最近更新：2026-12-30 晚
-- 当前进度：**fast-forward 已完成，工作区在 `apple-silicon`。WP1b 残余 probe 已由 fast-forward 后第 14/15 轮真实 UE 验证闭合（`[ul_rx_wait_hop]` 与 `[ul_gpu_pipeline]` 含 stale 计数一致）；CE host-scalar 已在 `47e5ff0b42` 修复，无射频 gpu test-mode 和第 15 轮真实 UE 均确认 `host device data crossings = 0`、contract MET；`47e5ff0b42` 后 macOS/Ubuntu 全量测试通过。CRC-KO/延迟仍按用户决定留作 post-FF 关注项。**
+- 当前进度：**fast-forward 已完成，工作区在 `apple-silicon`。WP1b 残余 probe 已由 fast-forward 后第 14/15 轮真实 UE 验证闭合；CE host-scalar 已在 `47e5ff0b42` 修复，无射频 gpu test-mode 和第 15 轮真实 UE 均确认 `host device data crossings = 0`、contract MET；`47e5ff0b42` 后 macOS/Ubuntu 全量测试通过。Gate B 可清理的许可证/REUSE 项已由 `b384b2dac8` 完成；剩余只有 26 个按维护者决定不补许可证的 doc_chinese 资产。CRC-KO/延迟是性能项，按用户要求持续优化，不作为功能 pending。**
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
@@ -46,13 +46,18 @@
   日志目录分别为 `doc_chinese/work_tmp/real_ue_20261230_gpu_post_ff/` 和
   `doc_chinese/work_tmp/real_ue_20261230_gpu_ce_fixed/`。
 
-**当前仍作为 post-FF 关注项（用户 2026-12-30 决定）**：
+**当前 post-FF 工作项（用户 2026-12-30 决定）**：
 
-- CRC-KO 率与 GPU/CE/PUSCH 延迟继续观察；用户明确不以 CRC-OK 作为 fast-forward 前置，当前无
-  确定性 CRC 解码缺陷结论。
-- AI reception 逐次统计的持久化；完整 stdout/stderr 的保存。
-- WP3 Gate B 清理（3 个 OAIUE 配置 `LicenseRef-CSSL-1.0` 文本、2 个 Markdown 非法 SPDX、REUSE
-  基线项；26 个 doc_chinese 资产按决定不补许可证），按计划作为 apple-silicon 上的独立后续提交。
+- **性能（持续优化）**：CRC-KO 率与 GPU/CE/PUSCH 延迟作为性能项持续优化；用户明确不以 CRC-OK
+  作为 fast-forward 前置，当前无确定性 CRC 解码缺陷结论。第 15 轮 gpu 基线为 `[ul_pipeline]`
+  median 1331 us / p99 1609 us、`[ul_rx_wait]` mean 493 us、`mmse_time_sum defer_wait` 750.8 us，
+  作为后续 A/B 的起点。
+- **AI reception 统计持久化**：当前 depth-3 计数只在内存并仅采样打印（首个及每 1000 次事件），
+  尚无退出时汇总/文件；需要增加每次运行的 AI-computed、degraded-by-reason、failed 等可留档统计。
+  具体形式待确认（聚合摘要 vs 逐 reception JSONL）。
+- **Gate B**：可清理项已关闭（`b384b2dac8`）；REUSE lint 只剩 25 个第三方参考 PDF + 1 个 WIP
+  `burn` 仍按决定不补许可证。若要 REUSE 完全绿，需要另行决定移除这些资产、逐个确认第三方许可
+  或补充许可元数据；无需再往 `sync/main-20261229-followups` 回溯。
 
 **结论**：功能/契约/全量测试 gates 均通过；CE host-scalar 与 WP1b 两个 post-FF pending 已关闭。
 剩余只有上述非阻断观察/清理项。当前工作分支保持 `apple-silicon`。
@@ -196,8 +201,10 @@ git push origin apple-silicon
 > `get_cfo_hz()` / `get_nof_scheduled_commands()`，第 4 项保留；许可证头提交 `7a30376f1a`、格式提交
 > `976703ba00`，文本头检查与格式检查通过；93 个位于 `lib/` 的已定型生成资产补了 sidecar
 > （`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn` 按决定不补 OCUDU 许可证，
-> 并已从 annotate 排除。3 个 OAIUE `LicenseRef-CSSL-1.0` 配置和 REUSE lint 基线残项仍记录在
-> [WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md)。
+> 并已从 annotate 排除。post-FF 的 `b384b2dac8` 关闭了 3 个 OAIUE `LicenseRef-CSSL-1.0`
+> 配置、2 个 Markdown 非法 SPDX 表达式和 33 个 CoreML analytics sidecar；REUSE lint 只剩上述
+> 26 个按决定不补许可证的 doc_chinese 资产。详见
+> [WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md) §6。
 
 - **baseband CFO 探针（第 4 项）**：决定保留还是收起 `get_cfo_hz()`、
   `get_nof_scheduled_commands()`、`applies_compensation()`/`has_cfo()` 这套 Apple 探针。若 WP1 恢复了
@@ -252,13 +259,15 @@ git push origin apple-silicon
    和第 15 轮真实 UE 验证（`host device data crossings` 由 3.00 reads/hop 变为 0，contract MET）。
    `47e5ff0b42` 后 macOS/Ubuntu 全量测试通过。
 4. **WP3 / Gate B**：主体完成（`7a30376f1a`、`976703ba00`、`47c8d6b9c2`）；CFO 探针保留；文本
-   许可证/格式通过。3 个 OAIUE 配置 `LicenseRef-CSSL-1.0` 文本、2 个 Markdown 非法 SPDX、REUSE
-   基线项和 26 个 doc_chinese 资产按维护者决定留作独立清理，不阻塞功能验收。
+   许可证/格式通过。`b384b2dac8` 已补 CSSL v1.0 文本、OAIUE 版权、Markdown 非法 SPDX ignore
+   标记和 33 个 CoreML analytics sidecar；REUSE lint 无缺许可证、无非法表达式，只剩 26 个按
+   决定不补许可证的 doc_chinese 参考资产（25 PDF + WIP `burn`）。
 5. **fast-forward**：已执行；当前工作区在 `apple-silicon`。
 
-**post-FF 继续关注**：CRC-KO 率与 GPU/CE/PUSCH 延迟；AI reception 逐次统计持久化；完整
-stdout/stderr 留存；Gate B 清理。用户已明确：CRC-OK/延迟不作为 fast-forward 前置条件，CE
-host-scalar 与 WP1b 两个功能 pending 已关闭。
+**post-FF 继续关注**：CRC-KO 率与 GPU/CE/PUSCH 延迟按性能项持续优化；AI reception 逐次统计
+持久化（形式待确认）；完整 stdout/stderr 留存。Gate B 可清理项已完成（`b384b2dac8`）；只剩 26 个
+按既定决定不补许可证的 doc_chinese 参考资产，需另行决策才能让 REUSE lint 完全绿。用户已明确：
+CRC-OK/延迟不作为 fast-forward 前置条件，CE host-scalar 与 WP1b 两个功能 pending 已关闭。
 
 ## 4. 回退与应急
 

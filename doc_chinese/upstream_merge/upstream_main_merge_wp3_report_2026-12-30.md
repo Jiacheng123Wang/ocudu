@@ -1,8 +1,8 @@
 # WP3 清理记录：许可证头与格式
 
 - 日期：2026-12-30
-- 分支：`sync/main-20261229-followups`
-- 当前代码验证基线：`976703ba00`（WP1/WP2 + WP4 MMSE 修复 + WP3 许可证/格式）；二进制资产 sidecar 补充提交 `47c8d6b9c2`。
+- 分支：原在 `sync/main-20261229-followups`；2026-12-30 fast-forward 后当前在 `apple-silicon`
+- 当前代码验证基线：`976703ba00`（WP1/WP2 + WP4 MMSE 修复 + WP3 许可证/格式）；二进制资产 sidecar 补充提交 `47c8d6b9c2`。Gate B 的剩余许可证清理提交为 `b384b2dac8`（post-FF，`apple-silicon`）。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - 相关记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -109,10 +109,36 @@ OCUDU_CLANG_FORMAT=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDe
 
 ## 5. 已知残项
 
-- 26 个 doc_chinese 资产按维护者决定暂不补许可证：25 个第三方参考 PDF 和 1 个 WIP `burn`
+- 仅剩 26 个 doc_chinese 资产按维护者决定暂不补许可证：25 个第三方参考 PDF 和 1 个 WIP `burn`
   可执行文件；它们已从 annotate 的 header 检查排除，`reuse lint` 仍会把它们列为缺许可证，
   但不应把它们当作 OCUDU 作品。
-- 3 个 OAIUE 配置的 `LicenseRef-CSSL-1.0` license 文本、Markdown 中的 2 个非法 SPDX 表达式和
-  其余 REUSE lint 基线项，需要单独处理。
-- 真实 UE/radio 的 CRC-OK 功能腿已于 2026-12-30 完成；第 12 轮 host assembly 修复复验通过；
-  性能验收、CE host-scalar crossing、CE 契约复验和 WP1b 归属仍待处理。
+- 3 个 OAIUE 配置的 `LicenseRef-CSSL-1.0` 文本/版权、Markdown 中的 2 个非法 SPDX 表达式、
+  其余可清理的 REUSE lint 基线项（包括 33 个 CoreML `analytics/coremldata.bin` sidecar）已在
+  `b384b2dac8` 关闭，详见 §6。
+- WP1b、CE host-scalar crossing、CE 契约复验、性能验证和真实 UE/radio CRC-OK 功能腿均已完成；
+  性能项（CRC-KO/延迟）按用户要求作为 post-FF 持续优化项，不再是功能 pending。
+
+## 6. Gate B 剩余清理（2026-12-30 post-FF，`b384b2dac8`）
+
+- **CSSL v1.0 文本**：新增 `LICENSES/LicenseRef-CSSL-1.0.txt`；文本取自 OAI 官方 CSSL v1.0
+  （<https://openairinterface.org/oai-cssl/>，OAI 仓库 `develop` 的 `LICENSE`）。
+- **OAIUE 配置版权**：3 个 `configs/oaiue_*.conf` 增加
+  `SPDX-FileCopyrightText: Copyright (C) 2026 OpenAirInterface Authors`，保留
+  `LicenseRef-CSSL-1.0`；归属依据 OAI 仓库说明：无显式版权头的文件隐含
+  “Copyright of OpenAirInterface Authors”。
+- **Markdown 非法 SPDX 表达式**：
+  `doc_chinese/llr_ai_detection/model_build_reconnaissance.md` 中两处引用性的
+  `SPDX-License-Identifier:` 示例（NVIDIA 非商用许可、Sionna/Apache-2.0）用
+  `<!-- REUSE-IgnoreStart -->` / `<!-- REUSE-IgnoreEnd -->` 包住，不改正文内容。
+- **CoreML 生成资产 sidecar**：为 33 个已跟踪的
+  `lib/phy/upper/**/analytics/coremldata.bin` 按既有生成资产策略补 `.license` sidecar
+  （与模型权重和 metadata 的 sidecar 一致）。
+- **干净树 REUSE 复核结果**（commit `b384b2dac8`，无构建目录）：
+  - `Missing licenses: 0`
+  - `Invalid SPDX License Expressions: 0`
+  - `Files with copyright information: 8018 / 8041`
+  - `Files with license information: 8015 / 8041`
+  - 仍会报错的只有上述 26 个按决定不补许可证的 doc_chinese 第三方/WIP 资产（25 个参考 PDF +
+    `burn`），因此 `reuse lint` 的退出码仍为 1；这是已知策略性基线，不是本次遗漏。
+- 本次只改许可证/注释/Markdown/`.license` sidecar，没有改 C++ 代码；`47e5ff0b42` 上完成的
+  macOS/Ubuntu 全量测试仍然有效。

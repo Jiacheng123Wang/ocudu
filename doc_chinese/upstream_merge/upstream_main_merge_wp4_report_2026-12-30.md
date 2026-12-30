@@ -290,7 +290,9 @@ contract MET；CRC-KO 与延迟观测按用户决定仅记录、post-FF 继续�
 结论边界：该预检证明 `npu` 模式会把 AI receiver 真正绑定并在 PUSCH 路径上执行（不是只解析 CLI），
 但 test-mode 的合成 PUSCH 没有真实 UE 上行，AI 输入平面无法建立参考幅度，不能验证 AI 解码或
 CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说明和真实 UE/radio 验收。
-后续第 10 轮真实 UE 的 `npu` 功能测试已完成（见测试记录），但 AI 逐 reception 统计的留档仍待补。
+后续第 10 轮真实 UE 的 `npu` 功能测试已完成（见测试记录），但 AI arm 的逐 reception
+覆盖/降级计数仍只在内存并仅采样打印，退出时没有可留档的汇总（见计划 §0 的
+“AI reception 统计持久化”）。
 `buckets/base_w612.mlmodelc` 的缺失是满带 root 模型与窄带 bucket 的分工，不是模型包缺失。
 
 
@@ -324,8 +326,8 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   下 demapper 无独立开关、跟随 equalizer 的限制已记录。`--dryrun` 模式矩阵和 pipeline 单测通过。
 - `npu` 模式已在 test-mode 合成流量上做过 runtime 预检：AI arm 绑定并覆盖四种调制，17,275 个 PUSCH
   hop 均被实际尝试；但合成测试信号没有可用参考幅度，AI 在 PURE 语义下拒绝了所有 reception，全部
-  `crc=KO`。后续第 10 轮真实 UE `npu` 功能测试已完成（见测试记录）；AI 逐 reception 统计和性能
-  验收仍未关闭。
+  `crc=KO`。后续第 10 轮真实 UE `npu` 功能测试已完成（见测试记录）；AI 逐 reception 统计的
+  持久化与性能项仍作为 post-FF 工作继续。
 - WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`），93 个位于 `lib/` 的已定型
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
