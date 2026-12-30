@@ -4,6 +4,8 @@
 - 分支：`sync/main-20261229-followups`
 - 当前代码验证基线：`418df343a2`（WP4 初测：WP1/WP2 + SCTP 测试修复 + MMSE RSRP 修复）；WP3
   的许可证/格式变更在 `976703ba00`，其全量测试与新增的 DU test-mode 流量腿也在该 tip 上执行。
+  `e8fd0a0289` 仅修正 `expert_phy` 的帮助/冲突消息文本；该提交上 `du_low_phy_pipeline_test` 31/31
+  和四种模式的 `--dryrun` 矩阵通过（macOS 与 Ubuntu），全量测试仍以 `976703ba00` 为最后基线。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -41,6 +43,64 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
     `cpu_mode_rejects_every_offload_module`、`gpu_mode_requires_the_lane_backends`、
     `device_resource_grid_is_rejected_by_the_cpu_pipeline`、`invalid_device_resource_grid_is_rejected`、
     `invalid_mode_is_rejected`。
+
+### 2.1 `expert_phy` 模式帮助与合法组合（2026-12-30）
+
+检查编译产物的 `gnb --help` / `gnb expert_phy --help` 时发现帮助文本滞后于 resolver：
+`--phy_pipeline` 的描述只列到 `gpu`，漏掉了 `npu`；`--pusch_receiver_backend` 仍把已退役的
+`gpu + ai` 列为合法组合。`e8fd0a0289` 修正了这些说明和 `npu` 的冲突消息（运行行为不变）。
+
+实际模式与组合（已由 `--help`、resolver 源码和 `--dryrun` 核对）：
+
+| 目标 | 开关 | 说明 |
+|---|---|---|
+| CPU | `--expert_phy.phy_pipeline cpu` | 全模块 CPU/auto；任何 offload 都是冲突 |
+| 逐模块 offload | `--expert_phy.phy_pipeline cpu_gpu` | `--pusch_dft_type`、`--pusch_channel_estimator_algo`、`--pusch_channel_equalizer_backend`、`--pusch_ldpc_decoder_type` 和可选的 `--device_resource_grid` 逐项选择 |
+| fused GPU | `--expert_phy.phy_pipeline gpu` | CE/EQ/demapper 由 GPU lane 接管；DFT 默认 CPU，可加 `--pusch_dft_type metal` |
+| depth-3 网络 | `--expert_phy.phy_pipeline npu` | 全 PHY 在 CPU/DSP，只有 learned depth-3 receiver 在 ANE；`npu` 隐含 `--pusch_receiver_backend ai` |
+
+合法组合：
+
+- `cpu`、`cpu_gpu`、`gpu` + `auto|classic`（经典接收机）；`cpu + ai`、`cpu_gpu + ai`、
+  `gpu + ai` 均拒绝（后者的错误信息要求改用 `npu`）。
+- `npu` + `auto|ai`（隐含 AI receiver）；`npu + classic` 拒绝；`npu` 下任何模块 offload 也拒绝。
+- `--pusch_receiver_model` 接受编译后的 `.mlmodelc` 目录（不是 `.mlpackage`）；不传时使用构建默认模型。
+  启动日志必须显示 `receiver=ai` 和 `AI ARM ACTIVE`；若为 `AI ARM INACTIVE` 或回退到 classic，
+  该轮不是 depth-3 网络结果。
+
+对运行方式有影响的两点：
+
+- **cpu_gpu 的 soft demapper 没有独立开关。** 它跟随 channel equalizer：
+  `--pusch_channel_equalizer_backend metal` 同时切换 EQ 和 demapper。若验收要求 demapper 独立于 EQ
+  选择 CPU/GPU，当前 CLI 不提供这个能力。
+- **depth-3 网络不是 `gpu + ai`。** 该组合自 2026-11-05 退役，当前正确入口是 `npu`。
+
+代表性命令（`<cfg>` 为实际 radio 配置，例如当前含 192.168.0.106/192.168.0.231 地址的
+`configs/pinned_mcs14.yml`）：
+
+```bash
+./build/apps/gnb/gnb -c <cfg> --expert_phy.phy_pipeline cpu
+./build/apps/gnb/gnb -c <cfg> --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_dft_type metal
+./build/apps/gnb/gnb -c <cfg> --expert_phy.phy_pipeline gpu
+./build/apps/gnb/gnb -c <cfg> --expert_phy.phy_pipeline npu \
+  [--expert_phy.pusch_receiver_model /path/to/model.mlmodelc]
+```
+
+已验证的 `--dryrun` 组合（均以 `configs/pinned_mcs14.yml` 为底稿）：`cpu`、`cpu_gpu` 的单模块
+（`dft`/`ce`/`eq`/`ldpc`）与全开、`gpu`、`gpu + metal DFT`、`npu`、`npu + ai`、`npu + net`
+全部退出 0；`gpu + ai`、`npu + classic`、`npu + metal` 全部退出 1 并打印明确冲突。
+`du_low_phy_pipeline_test` 在 macOS 与 Ubuntu 上均 31/31 通过。
+
+手动运行时的启动核对点：
+
+- `[phy_pipeline] mode=cpu|cpu_gpu|gpu|npu ...` 及其有效的模块 backend；
+- `gpu` 的 `fused=yes`，`npu` 的 `receiver=ai`；
+- `[pusch_receiver] backend=ai: AI ARM ACTIVE ...`（depth-3）；
+- 真实 UE 的 RACH/attach 和 PUSCH `crc=OK`。
+
+真实商用 UE/radio 下四种模式的 CRC-OK 结果仍需手动验收后补入本报告。
+
 
 ## 3. 全量测试基线
 
@@ -162,8 +222,39 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
 端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
-192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。最终
-fast-forward 前还需要决定是否把真实 UE/radio 性能腿作为 Gate A 的必需条件。
+192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。维护者已要求
+在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果；该结果尚未取得，仍是 Gate A 的未决项。
+
+### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
+
+在真实 UE 腿之前，在 `e8fd0a0289`（相对 `976703ba00` 仅帮助/错误文本变化）的构建上，看了一次
+`npu` 模式的启动与 PUSCH 处理。使用与 §4.3 相同的实时 loopback 配置（`test_mode` 内置 test UE，
+无真实 radio、无核心），命令为：
+
+```bash
+./build/apps/gnb/gnb -c <loopback test-mode cfg> --expert_phy.phy_pipeline npu
+```
+
+结果：
+
+- 启动模式行确认 `mode=npu fused=no device_grid=no`、`receiver=ai`；
+- AI arm 绑定成功：`AI ARM ACTIVE over 4 model(s)`，默认模型为
+  `lib/phy/upper/ai_signal_processors/depth3/ai_assets/depth3_ceb36_e120d_1128/CeB36_e120d.mlmodelc`，
+  覆盖 QPSK/16QAM/64QAM/256QAM，geometry 612 subcarriers；窄带 bucket 已绑定
+  108/180/252/324/396/468/540 subcarrier（启动日志另记 1 path 未加载）；
+- 40 秒内 `TEST_MODE: All 1 UE(s) established`，共 17,275 个 PUSCH hop、806,960 symbols，
+  PUSCH 全部 `crc=KO`（0 个 `crc=OK`）；
+- AI 路径对每次 reception 都报
+  `input plane was refused: the reference amplitude is not usable ...`，并在 `OCUDU_DEPTH3_FALLBACK=none`
+  （`npu` 的 PURE 语义）下直接擦除、不回退 classical；消息按 1k/2k...计数，最后可见计数已达 17,000；
+- 启动/处理期间没有 crash，shutdown 契约报告正常输出；`host sample assembly` 806,960/806,960 OK，
+  `cfo compensation` OK，`depth3_receiver` 的 host grid reads 被计入（34,550 次）。
+
+结论边界：该预检证明 `npu` 模式会把 AI receiver 真正绑定并在 PUSCH 路径上执行（不是只解析 CLI），
+但 test-mode 的合成 PUSCH 没有真实 UE 上行，AI 输入平面无法建立参考幅度，不能验证 AI 解码或
+CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说明和真实 UE/radio 验收。
+启动日志中的 `1 path(s) did not load` 仍需在真实 UE 腿中留意，尤其是 UE 使用更窄/更宽分配时。
+
 
 ## 5. 祖先关系和差异检查
 
@@ -182,6 +273,12 @@ fast-forward 前还需要决定是否把真实 UE/radio 性能腿作为 Gate A �
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
   FAILED（当前代码默认 host scalar 开启），不是 WP1 lower PHY 回归。
+- `expert_phy` 的 CLI 帮助已在 `e8fd0a0289` 修正：四种模式（`cpu`/`cpu_gpu`/`gpu`/`npu`）与
+  `--pusch_receiver_backend` 的合法组合现与 resolver 一致，depth-3 网络使用 `npu`；`cpu_gpu`
+  下 demapper 无独立开关、跟随 equalizer 的限制已记录。`--dryrun` 模式矩阵和 pipeline 单测通过。
+- `npu` 模式已在 test-mode 合成流量上做过 runtime 预检：AI arm 绑定并覆盖四种调制，17,275 个 PUSCH
+  hop 均被实际尝试；但合成测试信号没有可用参考幅度，AI 在 PURE 语义下拒绝了所有 reception，全部
+  `crc=KO`。真实 UE 腿仍是必需且尚未完成的验收项。
 - WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`），93 个位于 `lib/` 的已定型
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
