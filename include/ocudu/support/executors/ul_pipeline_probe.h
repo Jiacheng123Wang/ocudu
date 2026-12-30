@@ -305,7 +305,7 @@ public:
     // retransmission) finds nothing and contributes nothing, which is the same rule [ul_gpu_pipeline] follows.
     auto rx_wait_it = slot_rx_wait_us.find(slot);
     if (rx_wait_it != slot_rx_wait_us.end()) {
-      rx_wait_hop_us.push_back(rx_wait_it->second);
+      rx_wait_hop_us.push_back(rx_wait_it->second.wait_us);
       slot_rx_wait_us.erase(rx_wait_it);
     }
 
@@ -1549,9 +1549,15 @@ public:
       return;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    slot_rx_wait_us[slot] = static_cast<double>(wait_ns) / 1e3;
+    slot_rx_wait_us[slot] = {static_cast<double>(wait_ns) / 1e3, next_start_seq++};
+    // Evict in INSERTION order, not in slot-key order. Slot keys wrap at the SFN cycle; erasing the smallest
+    // key drops NEW waits after a wrap while the previous cycle's idle waits stay, which made
+    // [ul_rx_wait_hop] silently lose a large part of the hops on sparse-traffic legs.
     while (slot_rx_wait_us.size() > max_slot_rx_wait) {
-      slot_rx_wait_us.erase(slot_rx_wait_us.begin());
+      auto oldest = std::min_element(slot_rx_wait_us.begin(),
+                                     slot_rx_wait_us.end(),
+                                     [](const auto& lhs, const auto& rhs) { return lhs.second.seq < rhs.second.seq; });
+      slot_rx_wait_us.erase(oldest);
     }
   }
 
@@ -3501,9 +3507,13 @@ private:
   /// offset, it appears once per run, and it used to be the series' `max` on every leg.
   double rx_wait_startup_us = std::numeric_limits<double>::quiet_NaN();
   /// Receive waits of the blocks that completed a slot, keyed by slot, awaiting the hop that will consume them
-  /// (see record_slot_rx_wait / record_ldpc_start). Bounded by insertion order: std::map is ordered by slot, and
-  /// with max_slot_rx_wait entries the oldest key is the safe one to drop.
-  std::map<uint64_t, double> slot_rx_wait_us;
+  /// (see record_slot_rx_wait / record_ldpc_start). Bounded by insertion order (slot keys wrap, so key order
+  /// is not age order).
+  struct slot_wait_entry {
+    double   wait_us;
+    uint64_t seq;
+  };
+  std::map<uint64_t, slot_wait_entry> slot_rx_wait_us;
   /// The hop-scoped receive waits (µs), one per recorded hop (see record_slot_rx_wait): the same population the
   /// hop series use, so the wait can be read next to the span it is part of.
   std::vector<double> rx_wait_hop_us;

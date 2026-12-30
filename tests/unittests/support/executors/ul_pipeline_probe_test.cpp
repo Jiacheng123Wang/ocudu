@@ -554,6 +554,41 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
   }
 }
 
+/// The hop-scoped receive-wait registry must evict in insertion order, not in slot-key order.
+///
+/// Slot keys are modular over the SFN cycle. Erasing the smallest key while the map is full of the previous
+/// cycle's idle waits drops every NEW wait after the wrap, so [ul_rx_wait_hop] loses hops on sparse-traffic
+/// legs even though the pipeline and CRC-OK counts are complete. This case fills the registry across such a
+/// boundary and checks that the newest waits are the ones consumed.
+TEST(ul_pipeline_probe_test, slot_waits_evict_by_insertion_order_across_slot_wrap)
+{
+  ocudu::ul_pipeline_probe& probe          = ocudu::ul_pipeline_probe::get();
+  const std::string         before         = capture_report();
+  const int                 before_count   = samples(before, "ul_rx_wait_hop");
+  const int                 before_samples = (before_count < 0) ? 0 : before_count;
+
+  constexpr uint64_t base_slot = 1'000'000;
+  for (uint64_t slot = base_slot; slot != base_slot + 600; ++slot) {
+    probe.record_slot_rx_wait(slot, std::chrono::nanoseconds(std::chrono::microseconds(1)).count());
+  }
+
+  constexpr uint64_t nof_new_slots = 16;
+  for (uint64_t slot = 0; slot != nof_new_slots; ++slot) {
+    probe.record_slot_rx_wait(slot, std::chrono::nanoseconds(std::chrono::microseconds(2)).count());
+    probe.record_ldpc_start(slot);
+  }
+
+  const std::string after = capture_report();
+  ASSERT_GE(samples(after, "ul_rx_wait_hop"), 0) << after;
+  EXPECT_EQ(samples(after, "ul_rx_wait_hop") - before_samples, static_cast<int>(nof_new_slots)) << after;
+
+  // Drain the high-slot waits so this case leaves no pending hop-scoped waits behind when the whole binary
+  // (not one process per ctest case) is run.
+  for (uint64_t slot = base_slot; slot != base_slot + 600; ++slot) {
+    probe.record_ldpc_start(slot);
+  }
+}
+
 /// The samples that finish too late to be used are COUNTED APART (5.9.54 item 7), and that is only worth
 /// having if the split actually fires - which is what this arm shows, with the cutoff moved out of the way
 /// (OCUDU_UL_STALE_US) so that a span this test can afford to sleep for is "stale".
