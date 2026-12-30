@@ -525,9 +525,9 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 
 | ID | 类别 | 摘要 | 出现轮次 | 状态 |
 |---|---|---|---|---|
-| ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 未修复；所有模式共有 |
+| ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 修复已提交；待真实 UE 复验 |
 | ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 待处理 |
-| ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 待确认口径 |
+| ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 已按有效 CE backend 修正；待重跑验证 |
 | ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 待同条件 A/B |
 | ISS-05 | 性能 / 测量 | CE `metal_mmse` 轮 SINR/EPRE 异常，PUSCH `t` 约 1.1 ms | 4 | 待定位 |
 | ISS-06 | 性能 | EQ/demapper Metal、fused GPU 的 GPU lane/PUSCH 延迟明显升高 | 5、8 | 待分析 |
@@ -545,9 +545,11 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   279,219/3,906,658）。
 - **影响**：所有模式 contract 不干净；目前 ping 和 PUSCH CRC-OK 仍正常，未观察到直接的数据面
   丢失，但无法排除它影响上层统计/性能。若 contract 作为验收门，这是当前唯一的共性阻断项。
-- **初步方向（未证实）**：lower PHY 接收分块/符号边界对齐；当前简化 receive 循环没有完整保留
-  历史的自定义 symbol-grid 接收策略。此处只作为待查方向记录，尚未修复或做 A/B 验证。
-- **状态**：未修复，待处理。
+- **根因方向**：lower PHY 接收分块/符号边界对齐：radio 流起始不在 slot 边界时，接收块边界会切分
+  一个 OFDM 符号，导致每个 slot 有一个符号被复制。
+- **修复（待真实 UE 复验）**：`a3a82b86df` 在接收侧建立 slot 相位，最多丢弃两个初始相位块，之后
+  每个接收块都是完整 slot；新增 `ReceivePhaseBlocksAreDropped` 测试，`lower_phy_test` 672/672 通过。
+- **状态**：代码和单元测试已完成；等待真实 UE 复验后关闭。
 
 ### ISS-02 fused GPU 的 CE host-scalar crossings
 
@@ -568,9 +570,11 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - **对照**：CPU 模式（第 1、11 轮）的 host CE 为 OK；CE 确为 GPU 的轮次（第 4、7、8、9 轮）
   也 OK；`npu` 轮该检查不适用。
 - **影响**：这是契约口径造成的“非 offload arm 失败”，会让 contract 通过数把有意保留 CPU CE
-  的设计选择计为失败；不是 PUSCH 数据面失败。需要确认该检查是按 mode 还是按实际 CE backend
-  判定；如果按 mode，文档/验收预期必须明确标为 expected。
-- **状态**：口径待确认，待处理。
+  的设计选择计为失败；不是 PUSCH 数据面失败。
+- **修复（待重跑验证）**：`846a5290d0` 新增 `phy_pipeline_ce_expectation`，应用发布有效的 CE
+  backend；host 期望要求 host estimates、无 device estimates，device 期望要求至少一次 device
+  estimate。CE 契约单测已扩展为 host/device 两种期望并通过。
+- **状态**：代码和单元测试已完成；等待重新链接后的 gNB 运行和最终全量测试验证。
 
 ### ISS-04 DFT Metal 的 CRC-KO 率异常
 

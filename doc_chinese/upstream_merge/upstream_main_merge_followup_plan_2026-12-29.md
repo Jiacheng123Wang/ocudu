@@ -21,7 +21,7 @@
 
 **技术层面可以 fast-forward，但按 Gate A 还不应该。**
 
-**技术检查（2026-12-30，当前 tip `6ca3609fde`）**：`apple-silicon` 在 `d3ae697288`，是当前
+**技术检查（2026-12-30 审计时，work tip `6ca3609fde`；其后又增加了代码修复提交）**：`apple-silicon` 在 `d3ae697288`，是当前
 follow-up 的祖先；`git rev-list --left-right --count apple-silicon...HEAD` 为 `0 1692`，
 `git merge-base --is-ancestor apple-silicon HEAD` 为真。因此如果决定更新，只需
 `git switch apple-silicon && git merge --ff-only sync/main-20261229-followups`，不会产生 merge
@@ -38,10 +38,11 @@ commit。`origin/apple-silicon` 仍未改动。
 
 **仍使 Gate A 未关闭的 pending 项**：
 
-1. **lower PHY `host sample assembly` contract 仍失败**：11/11 轮，约 7.14% 符号被复制（ISS-01）。
-   需要修复，或由维护者明确接受/豁免；这是当前最明确的 contract 阻断项。
-2. **契约口径/跨 device 读取**：fused GPU 的 CE host-scalar crossings 仍失败（ISS-02，3 reads/hop）；
-   `cpu_gpu` 中 CE 未 offload 时的 `ce device estimates` 判定需确认是否符合验收口径（ISS-03）。
+1. **lower PHY `host sample assembly` contract**：历史 11/11 轮失败（ISS-01）；修复已提交
+   `a3a82b86df` 并通过 `lower_phy_test`（672/672），但尚未用真实 UE 复验，待确认后可关闭。
+2. **契约口径/跨 device 读取**：`cpu_gpu` 中 CE 未 offload 时的 `ce device estimates` 已按有效 CE
+   backend 改为 host 期望，提交 `846a5290d0`，CE 契约单测通过；fused GPU 的 CE host-scalar
+   crossings 仍失败（ISS-02，3 reads/hop），仍需决定是否接受或修复。
 3. **真实 UE 性能异常未处理**：DFT Metal CRC-KO、CE 测量/延迟、EQ/demapper/fused GPU/LDPC/npu
    的 PUSCH 延迟等已记录为 ISS-04–ISS-09；按当前指示性能稍后处理，因此性能验收尚未关闭。
 4. **当前 tip 的全量 macOS/Ubuntu 构建和 CTest 尚未重跑**：最后一次通过的是 `976703ba00`
