@@ -539,7 +539,9 @@ predictions run concurrently, the behavior is undefined."*
 ★ 其 `LICENSE.txt` §3.3 Use Limitation 原文：
 ★★ *"The Work and any derivative works thereof only may be used or intended for use
 **non-commercially**... 'non-commercially' means for **research or evaluation purposes only**."*
+<!-- REUSE-IgnoreStart -->
 ★ 源码头带 `SPDX-License-Identifier: LicenseRef-NvidiaProprietary`。
+<!-- REUSE-IgnoreEnd -->
 ★★ 注意文件名是 **`LICENSE.txt` 而不是 `LICENSE`** —— ★ 直接访问 `.../LICENSE` 会 404，
 ★ 这就是它被广泛误读成"无许可"或"宽松"的原因。
 ★★★ **⇒ 任何源自 `neural_rx` 的东西都不能交付。★ 只能当【架构参考】。**
@@ -648,10 +650,12 @@ predictions run concurrently, the behavior is undefined."*
 
 ### 11.2 ★★ 合规上的一个**假阳性**（★ 会出现在 CI 里）
 
+<!-- REUSE-IgnoreStart -->
 ★ **GitHub licensee 对 Sionna、`sionna-rk`、**Aerial** 都报 `NOASSERTION`**，
 ★ 而**三者的 LICENSE 文件都写着 Apache-2.0**（★ Sionna 的带 `SPDX-License-Identifier: Apache-2.0`；
 ★ `sionna-rk` 是 1 489 字节的 Apache-2.0 声明；★ `pyAerial` 的 SPDX 标在
 `pyproject.toml`/`setup.py`/`CMakeLists.txt`/源码里）。
+<!-- REUSE-IgnoreEnd -->
 
 ★★ **⇒ 若在 CI 里跑合规扫描，我们最重要的三个依赖都会被标成 unknown/blocked。**
 ★ 注意：★ `pyaerial/LICENSE` 与 `pyaerial/NOTICE` **都 404** ⇒ ★ **pyaerial 没有单独的许可文件，
