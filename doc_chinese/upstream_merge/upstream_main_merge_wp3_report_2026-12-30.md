@@ -2,7 +2,7 @@
 
 - 日期：2026-12-30
 - 分支：`sync/main-20261229-followups`
-- 当前代码验证基线：`976703ba00`（WP1/WP2 + WP4 MMSE 修复 + WP3 许可证/格式）
+- 当前代码验证基线：`976703ba00`（WP1/WP2 + WP4 MMSE 修复 + WP3 许可证/格式）；二进制资产 sidecar 补充提交 `47c8d6b9c2`。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - 相关记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -38,9 +38,9 @@ comment block 替换掉。实测多个 Apple 文件（如 `configs/gnb_rf_b200_t
 3. 无许可证头的文件在顶部（Python/shell 为 shebang 之后）插入新头，不删除原内容；
 4. 没有行内注释能力的文本数据文件（JSON/CSV/TXT/MIL 等）创建 `.license` sidecar。
 
-处理后的文本文件用官方 `reuse annotate` 再跑一遍时，除二进制/参考资产外不产生任何文件变更；
-说明头与文档分离后是 CI 工具稳定的。为此本次验证了原始 885 个文件，并确认没有正文内容丢失
-（`git diff --check` 通过）。
+处理后的文本文件与后续补充的二进制资产 sidecar 一起用官方 `reuse annotate` 再跑一遍时，
+不再产生任何文件变更；说明头与文档分离后是 CI 工具稳定的。为此本次验证了原始 885 个文本文件，
+并确认没有正文内容丢失（`git diff --check` 通过）。
 
 ### 2.2 结果
 
@@ -49,18 +49,42 @@ comment block 替换掉。实测多个 Apple 文件（如 `configs/gnb_rf_b200_t
     许可证与 3GPP 说明；
   - **194** 个文本数据文件：新增 `.license` sidecar。
 - 许可证提交：`7a30376f1a`。
-- **未处理**：
+- **按策略跳过**：
   - 3 个 `configs/oaiue_*.conf`：已有 `LicenseRef-CSSL-1.0`，属于 OAI 第三方配置，不添加
     OCUDU/BSD 版权；
   - 281 个 `.md`/`.mdx` 文件：由 `REUSE.toml` 覆盖，按仓库策略不写文件内头；
-  - 119 个二进制/参考资产（25 个 PDF 参考论文、AI 模型 bin/pb、图片、`burn` 可执行文件等）：
-    官方 `annotate_headers.sh -s` 会为它们生成 `.license` sidecar；本次按合并计划中的“941 个
-    Apple 文本文件”范围，不替第三方参考 PDF 或其他二进制资产声明 OCUDU 版权。该残项见第 5 节。
-- 头检查结果：对文本文件，官方 annotate 行为已稳定；剩余输出仅为上述 119 个二进制资产的 sidecar。
-- `reuse lint`（在干净检出上）：版权信息从 7224/8038 提升到 7886/8038；仍报告 174 个文件没有
-  licensing information（主要是上述二进制/参考资产），另有 3 个 OAIUE 配置无 copyright、
-  LicenseRef-CSSL-1.0 缺少 license 文本，以及一个 Markdown 中有 2 个非法的 SPDX 表达式。这些
-  都是本次文本许可证提交之外的残留/既存问题。
+  - 原 119 个二进制/参考资产按 2.3 的维护者决定处理。
+- 头检查结果：文本文件与 93 个新 sidecar 一起用官方 annotate 再跑一遍没有文件变更；26 个
+  doc_chinese 第三方/WIP 文件按决定从 annotate 排除。
+- `reuse lint`（加入 93 个 sidecar 后在干净检出上）：`Files with copyright information` 从
+  7224/8038 提升到 **7980/8039**，`Files with license information` 为 **7979/8039**；仍有 81 个
+  文件没有 licensing information（包含按决定排除的 26 个 doc_chinese 文件及既存基线项），另
+  3 个 OAIUE 配置无 copyright、LicenseRef-CSSL-1.0 缺少 license 文本，以及一个 Markdown 中有
+  2 个非法的 SPDX 表达式。
+
+### 2.3 二进制/生成资产处理（2026-12-30 维护者决定）
+
+119 个原残项不是同一类：
+
+- **25 个第三方参考 PDF**：`doc_chinese/depth4_lpdc_ai/ref_paper/*.pdf`，arXiv/IEEE/学位论文等
+  外部参考资料。维护者决定不给它们补 OCUDU 许可证，也不应把它们当作 OCUDU 作品。
+- **93 个位于 `lib/phy/upper` 的已定型生成资产**：
+  - 69 个 CoreML 模型产物（67 个 `.bin` + 1 个 `.mlmodel` + 1 个 `.keras`）；
+  - 10 个 TensorFlow SavedModel 文件（52/106 PRB 两个初始模型）；
+  - 12 个 LDPC BLER PNG 图；
+  - 2 个 `ruler_s2_amc_5000` 数据集归档分片。
+  这些是仓库训练/导出/测试/语料归档流程的产物，不是网络下载的第三方二进制。维护者决定把
+  `lib/` 下已定型的部分纳入许可证管理，已为它们新增 `.license` sidecar（提交 `47c8d6b9c2`）。
+- **1 个位于 `doc_chinese` 的 WIP 可执行文件**：`doc_chinese/macos_thread_priority/wip/burn`，
+  由同目录 `burn.c` 编译而来，源码已经带许可证头；按“doc_chinese 进行中资产可暂不补”的决定，
+  未给它补 sidecar。
+- 为使 `annotate_headers.sh -s` 与上述决定一致，`.reuse/annotate-exclude.txt` 增加了两条窄排除：
+  - `^doc_chinese/depth4_lpdc_ai/ref_paper/`（第三方参考论文）；
+  - `^doc_chinese/macos_thread_priority/wip/burn$`（WIP 编译产物）。
+- 复核：在包含上述 sidecar 和排除规则的代码上再次运行官方 annotate 入口，状态没有变化；
+  `reuse lint` 的剩余项见 2.2 和第 5 节（主要是被有意排除的 doc_chinese 文件和既存基线）。
+  93 个 sidecar 不改变任何可执行代码；WP3 的 macOS/Ubuntu 全量测试仍在代码 tip `976703ba00`
+  上有效。
 
 ## 3. 格式
 
@@ -85,8 +109,9 @@ OCUDU_CLANG_FORMAT=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDe
 
 ## 5. 已知残项
 
-- **119 个二进制/参考资产**没有 `.license` sidecar；如果仓库要求 `annotate_headers.sh -s` 完全
-  pristine，需要对这些文件作出许可证政策决定，尤其是 25 个第三方参考 PDF 不应默认声明 OCUDU 版权。
+- 26 个 doc_chinese 资产按维护者决定暂不补许可证：25 个第三方参考 PDF 和 1 个 WIP `burn`
+  可执行文件；它们已从 annotate 的 header 检查排除，`reuse lint` 仍会把它们列为缺许可证，
+  但不应把它们当作 OCUDU 作品。
 - 3 个 OAIUE 配置的 `LicenseRef-CSSL-1.0` license 文本、Markdown 中的 2 个非法 SPDX 表达式和
   其余 REUSE lint 基线项，需要单独处理。
-- 完整 UE/上行流量的端到端性能测试仍待环境；WP1b 非阻塞遗留仍按计划记录。
+- 完整真实 UE/radio 的 CRC-OK 端到端性能腿仍待环境；WP1b 非阻塞遗留仍按计划记录。

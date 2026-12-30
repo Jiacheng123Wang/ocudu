@@ -6,7 +6,7 @@
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `apple-silicon`：仍在 `d3ae697288`；`origin/apple-silicon` 未改动
 - 最近更新：2026-12-30
-- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（二进制/参考资产 sidecar 待政策决定）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；剩余真实 UE/radio CRC-OK 性能腿）**。
+- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（93 个 lib 生成资产已补 sidecar；26 个 doc_chinese 第三方/WIP 资产按决定不补并从 annotate 排除）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；剩余真实 UE/radio CRC-OK 性能腿）**。
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
@@ -23,9 +23,9 @@
 `apple-silicon` 上，**不会消除 `upstream_main_merge_result_2026-12-29.md` 第 5 节的 8 个后续项**。
 计划制定时，lower PHY 的自定义 fused lane、page-aligned buffer、probe 和 device-grid 顶层接通还没有移植，
 UHD 的 `no_data` 语义也确实存在缺口。截至 2026-12-30，WP1/WP2 已经关闭这些功能缺口，WP3 的
-文本许可证/格式清理已完成；现在仍不 fast-forward，是因为 WP4 的 DU test-mode 合成 PUSCH 流量腿
-虽已跑通 lower PHY/DFT/CE，但 CRC 全为 KO，真实 UE/radio 的 CRC-OK 性能腿仍缺；同时 WP3 的
-二进制/参考资产 sidecar 需要维护者作许可证政策决定。
+文本许可证/格式清理和 WP3 的二进制许可证决定已完成；现在仍不 fast-forward，是因为 WP4 的
+DU test-mode 合成 PUSCH 流量腿虽已跑通 lower PHY/DFT/CE，但 CRC 全为 KO，真实 UE/radio 的
+CRC-OK 性能腿仍缺。
 
 推荐的做法是：
 
@@ -77,7 +77,7 @@ git push origin apple-silicon
 | WP1 | 核心完成；有 WP1b 非阻塞遗留 | 提交 `88c5f9823e`、`eb5a1def19`；[WP1 报告](upstream_main_merge_wp1_report_2026-12-29.md) |
 | WP2 | 完成 | 提交 `5e32e421e5`、测试修复 `f87edc3b35`；[WP2 报告](upstream_main_merge_wp2_report_2026-12-29.md) |
 | WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；MMSE RSRP 已修复；DU test-mode 合成 PUSCH 流量腿已跑；剩余真实 UE/radio CRC-OK 性能腿 |
-| WP3 | 主体完成；残项待决定 | 许可证 `7a30376f1a`、格式 `976703ba00`；文本头检查通过；macOS/Ubuntu 全量测试通过；CFO probe 保留；[WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md) |
+| WP3 | 完成（按维护者决定） | 文本许可证 `7a30376f1a`、格式 `976703ba00`；93 个 lib 生成资产 sidecar `47c8d6b9c2`；26 个 doc_chinese 第三方/WIP 资产按决定不补且从 annotate 排除；macOS/Ubuntu 全量测试通过；CFO probe 保留；[WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md) |
 
 ### WP1：lower PHY 自定义运行时移植（第 1、3、5、7 项）
 
@@ -155,10 +155,12 @@ git push origin apple-silicon
 
 ### WP3：清理项（第 4、6 项）
 
-> **状态（2026-12-30）：主体完成。** host stats 已消费
+> **状态（2026-12-30）：完成（按维护者决定）。** host stats 已消费
 > `get_cfo_hz()` / `get_nof_scheduled_commands()`，第 4 项保留；许可证头提交 `7a30376f1a`、格式提交
-> `976703ba00`，文本头检查与格式检查通过。119 个二进制/参考资产的 sidecar 和第三方 OAIUE 配置等
-> 作为残项记录在 [WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md)。
+> `976703ba00`，文本头检查与格式检查通过；93 个位于 `lib/` 的已定型生成资产补了 sidecar
+> （`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn` 按决定不补 OCUDU 许可证，
+> 并已从 annotate 排除。3 个 OAIUE `LicenseRef-CSSL-1.0` 配置和 REUSE lint 基线残项仍记录在
+> [WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md)。
 
 - **baseband CFO 探针（第 4 项）**：决定保留还是收起 `get_cfo_hz()`、
   `get_nof_scheduled_commands()`、`applies_compensation()`/`has_cfo()` 这套 Apple 探针。若 WP1 恢复了
@@ -211,7 +213,9 @@ Gate 建议：
   明确它是作为 WP1b 继续处理，还是作为后续项保留。WP4 的 DU test-mode 合成 PUSCH 腿提供了 lower
   PHY/DFT/CE 的负载证据，但 CRC 全为 KO；真实 UE/radio CRC-OK 性能腿仍是 Gate A 的未决项。
 - **Gate B（清理，建议在 fast-forward 前完成）**：WP3 的许可证头/格式清理（CFO 探针已因 host
-  stats 使用而决定保留）。
+  stats 使用而决定保留）。文本许可证/格式和 93 个 lib 生成资产 sidecar 已完成（`7a30376f1a`、
+  `976703ba00`、`47c8d6b9c2`）；26 个 doc_chinese 第三方/WIP 资产按维护者决定不补 OCUDU 许可证，
+  已从 annotate 排除。
   如果希望更早回到 `apple-silicon` 做日常开发，Gate B 也可以在 fast-forward 之后作为
   `apple-silicon` 上的独立清理提交继续；不建议把 WP3 和 WP1 的功能改动混在一个提交里。
   WP3 的文本许可证/格式已在 `7a30376f1a`、`976703ba00` 完成；二进制/参考资产 sidecar 和第三方

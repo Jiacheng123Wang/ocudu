@@ -182,9 +182,10 @@ fast-forward 前还需要决定是否把真实 UE/radio 性能腿作为 Gate A �
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
   FAILED（当前代码默认 host scalar 开启），不是 WP1 lower PHY 回归。
-- WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`，见 WP3 报告）。
+- WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`），93 个位于 `lib/` 的已定型
+  生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
+  按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
 - 未完成/待确认：
   - 真实 UE/上行流量的端到端性能/CRC-OK 腿（需要 radio/UE 环境）；
-  - WP3 的 119 个二进制/参考资产 sidecar 政策（见 WP3 报告）；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
