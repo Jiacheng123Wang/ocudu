@@ -45,5 +45,5 @@ UHD 和 ZMQ 的接收流在传输没有交付数据块时会通过
 ## 4. 后续
 
 - WP2 完成。新 lower PHY 没有恢复 Apple 自定义 `ul_rx_stats` 的 receive-side no_data 计数；
-  当前只做了一次性日志和丢弃。如果后续性能/诊断工作重新引入 Apple 的 `ul_pipeline_probe`
-  receive 侧统计，可以同步把 no_data 计数并回报告。
+  当前只做了一次性日志和丢弃。2026-12-30 已补回 `ul_pipeline_probe` 接收侧统计（`75710a50bd`），
+  但仍未恢复 `ul_rx_stats` 的 no_data 计数；如果后续诊断需要，可再并回报告。

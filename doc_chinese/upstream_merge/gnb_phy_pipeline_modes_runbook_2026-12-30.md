@@ -178,8 +178,9 @@ CPU 模式下，DFT、channel estimator、equalizer/demapper、LDPC 必须都是
   `host sample assembly`：修复前为 12,651,412 of 13,624,590 symbols 原地读取，973,179 个被复制；
   该问题已由 `a3a82b86df` 修复，第 12 轮真实 UE 复验为 0 copied
   （约 7.14%，约等于每 slot 1/14 个符号），`cfo commands=0`。详见 §8。
-- `[ul_pipeline]` 等若干 probe 打印了 `no samples recorded`；但 PUSCH 日志有 21,983 条
-  `crc=OK`，两者不要混为“没有 CRC-OK”。这是性能探针的采样/挂点问题，数据面仍然工作。
+- `[ul_pipeline]` 等若干 probe 当时打印了 `no samples recorded`；但 PUSCH 日志有 21,983 条
+  `crc=OK`，两者不要混为“没有 CRC-OK”。接收侧 probe 挂点已于 `75710a50bd` 补回，数据面一直
+  正常；重跑时以新日志中的 `samples=` 为准。
 
 ## 4. cpu_gpu（逐模块 offload）模式
 
@@ -444,8 +445,12 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 - **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）；
   此前 test-mode 预检因没有真实上行参考幅度而产生 PURE 拒绝。当前保存的日志缺少 AI 逐 reception
   的接受/拒绝计数。
-- **探针采样**：CPU 模式本次 `[ul_pipeline]` 等性能 probe 打印 `no samples recorded`；PUSCH
-  `crc=OK` 已有大量数据。需要内部时延分解时，要单独确认 probe 是否恢复/启用。
+- **探针采样（已补回，待真实 UE 复验 CRC-OK 序列）**：原来 CPU 模式的 `[ul_pipeline]` 等
+  probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植（已补），以及
+  `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、接收等待、
+  slot/timing 序列、`lane_grid` feed/report 和 `td_capture`。无射频 test-mode 已验证
+  `[ul_rx_wait]`/`[ul_rx_wait_hop]` 和 `lane_grid` 出数；真实 UE 的 `[ul_pipeline]`、`[ul_ldpc_decode]`
+  和 phase 序列仍需复验。`ENABLE_FLOW_PROBES` 关闭时这些 series 会按设计为空。
 - **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
   `pusch_receiver_model_qpsk/16qam/64qam/256qam` 可逐调制指定，未覆盖的调制会退化到 classical。
 - **帮助和模式名**：已修正在 `e8fd0a0289`；旧帮助中的 `gpu + ai` 组合已退役，depth-3 用 `npu`。
@@ -463,5 +468,5 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 | `host sample assembly ... FAILED` | 先确认二进制包含 `a3a82b86df`；修复后应在第 12 轮基线为 0 copied，仍失败则查 lower PHY 接收相位 |
 | `host device data crossings ... FAILED`（GPU） | 当前默认 CE host scalar 已知现象，见 §5.2 |
 | UE 不接入 | 先查手机频段/PLMN、RF、NG Setup/AMF 和天线，不要先改 pipeline 模式 |
-| `no samples recorded` | 性能 probe 没采到样本；看 PUSCH 日志是否有大量 `crc=OK`，不要误判没有业务 |
+| `no samples recorded` | 旧二进制/未开 `ENABLE_FLOW_PROBES` 或 probe hook 缺失；确认二进制含 `75710a50bd`，再用 `samples=` 与 PUSCH `crc=OK` 对照，不要误判没有业务 |
 | 用 `run_leg.sh` 起 `npu` | 当前脚本未接受 `npu`；用直接 gNB 命令，或先扩展脚本 |

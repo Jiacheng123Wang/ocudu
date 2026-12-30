@@ -25,6 +25,10 @@
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；第 2、3、5、6 轮因 CE 仍为 CPU 而出现
   `ce device estimates` FAILED。该判定已改为按有效 CE backend 判断（`846a5290d0`，单测通过），
   但该代码尚未在重新链接后的真实 UE 运行中复验。
+- 第 12 轮日志中 `[ul_pipeline]` 等探针无样本的根因已定位并补回：接收侧 probe 钩子未移植，
+  且 `pusch_decoder::configuration.slot` 未赋值导致 LDPC/phase 序列无法配对（`75710a50bd`）。
+  无射频 test-mode 已看到 `[ul_rx_wait]`、`[ul_rx_wait_hop]`、`[lane_grid]` 和 `td_capture`；
+  真实 UE 的 `[ul_pipeline]`/CRC-OK 序列仍需复验，见 §7 ISS-10。
 - 后续每个模式的测试结果追加到本文件的 §2 / §3。
 - 真实 UE 测试中发现的功能/契约/性能问题及处理状态见 §7。
 
@@ -463,6 +467,8 @@ receiver classic；CPU 实现为 vdsp。
 - 十二轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14；ping RTT 平均约
   64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
 - probe 采样：十二轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
+  十二轮之后已补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`），无射频 test-mode
+  验证见 §7 ISS-10；`[ul_pipeline]` 等依赖 CRC-OK 的序列待真实 UE 复验。
 
 ## 4. 测试覆盖检查与后续项
 
@@ -506,8 +512,10 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 
 - CPU FFT A/B 已完成（vDSP 默认 + vDSP-off/generic→fftw）；后续可选补 CE 算法、LDPC 变体和
   depth-3 参数。
-- lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；性能异常分析、CE
-  host-scalar crossing / CE 契约复验、WP1b 决策、以及当前代码 tip 的 macOS/Ubuntu 全量构建测试
+- lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；WP1b 接收侧 probe/timing、
+  lane-grid 和 `td_capture` 已补回（`75710a50bd`）并用无射频 test-mode 验证，待真实 UE 复验
+  `[ul_pipeline]`/CRC-OK 序列；性能异常分析、CE host-scalar crossing / CE 契约复验、原
+  `ul_rx_stats`/metrics probe 和测试恢复决策、以及当前代码 tip 的 macOS/Ubuntu 全量构建测试
   仍是后续项。
 
 ## 5. 追加模板
@@ -569,7 +577,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 待分析 |
 | ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 待定位 |
 | ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
-| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–12 | 待补采集 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–12 | 接收侧 probe/lane-grid/td_capture 已补；待真实 UE 复验 CRC-OK 序列 |
 
 ### ISS-01 lower PHY `host sample assembly` 失败
 
@@ -697,16 +705,36 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   在多数轮为 `no samples`。部分 Metal DFT 轮（如第 7 轮）的 `[ul_dft_wait]` 有样本，说明并非
   所有 probe 都完全关闭，但采样覆盖不稳定。保存的 `gnb.log` 不含启动 stdout/stderr 中的
   contract/AI 文本；AI 逐 reception 的接受/拒绝计数也没有落盘。
-- **`[ul_pipeline]` 的直接原因**：该序列需要 lower PHY 接收路径在 slot 样本到达时调用
-  `record_start()` 作为起点，再由 `record_end_crc_ok()` 作为终点配对；当前合并后的
+- **`[ul_pipeline]` 的直接原因（已修复）**：该序列需要 lower PHY 接收路径在 slot 样本到达时调用
+  `record_start()` 作为起点，再由 `record_end_crc_ok()` 作为终点配对；当时合并后的
   `lower_phy_baseband_processor.cpp` 没有调用 `record_start()`（接收侧 probe/timing 系列未移植，
   WP1b），所以即使完成端收到了 7,062 个 `crc=OK`，也没有可配对的起点样本，报告打印
   `no CRC-OK samples recorded`。这行不是 PHY/MAC 的解码统计，也不表示没有 CRC-OK TB。
-- **影响**：不影响 ping/PUSCH CRC 的功能结论，但使 PUSCH 时延、GPU lane、DFT/CE/LDPC/AI 的
-  性能归因和 AI 覆盖率核对不充分；后续性能处理前需要先补采集。
-- **后续**：补 WP1b 的接收侧 probe/timing 钩子（至少 `record_start`，以及 `record_rx_wait`、
-  `record_slot_*`、lane_grid）；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
-- **状态**：待补采集。
+- **第二个配对缺口（已修复）**：`pusch_decoder::configuration.slot` 未从 `pdu.slot` 赋值，导致
+  LDPC decoder 的 `record_ldpc_start()` 全部记录成 slot 0，而完成端按真实 slot 记录；因此
+  即使有 CRC-OK，`[ul_ldpc_decode]` 以及依赖 phase-segment 的 `[ul_time_frequency]`、
+  `[ul_channel_estimation]`、`[ul_equalization_demod]` 也无法配对。`75710a50bd` 同时补回了
+  `decoder_config.slot = pdu.slot`。
+- **补移植（`75710a50bd`）**：恢复 lower PHY 接收侧 `record_start`、
+  `record_thread_cpu_boundary`、`record_rx_wait`、`record_slot_samples_complete`、
+  `record_slot_rx_wait`；恢复 `compat::lane_grid` 接收侧 feed 与 P0 报告注册；恢复
+  `OCUDU_UL_DUMP_TD` 的 `td_capture`。
+- **验证**：无射频 `realtime_loopback` + test-mode（合成 PUSCH 流量，CRC 全 KO）运行 10 s：
+  - `[ul_rx_wait] samples=16532 mean=497.0us median=497.2us ...`，并且 startup 样本被单独排除；
+  - `[ul_rx_wait_hop] samples=4949 mean=497.2us`；
+  - `OCUDU_UL_LANE_GRID=1` 时 `[lane_grid]` 已显示 `grid armed from 16543 hop(s)`；
+  - `OCUDU_UL_DUMP_TD` 已写出 `_td.txt` 与 45 KB `_td.bin`（slot=227 等）；
+  - `[ul_pipeline]` 仍打印 `no CRC-OK samples recorded`，这是因为该 test-mode 的 PUSCH 全部
+    `crc=KO`，没有 CRC-OK 完成端；需用真实 UE 验证 `[ul_pipeline]`、`[ul_ldpc_decode]` 和
+    phase 序列。
+  - 证据在 `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`（`summary.txt`、test-mode
+    输出、`_td.txt/bin`）。
+- **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待与 hop 配对、lane-grid 已恢复采样，
+  依赖 CRC-OK 的时延序列待真实 UE 验证。
+- **后续**：真实 UE CPU 复验 `[ul_pipeline]`、`[ul_ldpc_decode]` 和 phase 序列；原
+  `ul_rx_stats`/接收连续性与 `metrics_enabled` probe 的恢复归属仍待确认；保存完整 stdout/stderr；
+  增加 AI reception 统计的持久化。
+- **状态**：代码已补并通过无射频 test-mode 验证；待真实 UE 复验 CRC-OK 序列。
 
 ### 7.2 非本轮问题 / 备注
 
