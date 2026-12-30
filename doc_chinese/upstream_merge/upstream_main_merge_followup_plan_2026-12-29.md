@@ -19,30 +19,48 @@
 
 ## 0. 先回答：现在要不要 fast-forward apple-silicon？
 
-**不建议现在把 `apple-silicon` 指到当前集成分支。**
+**技术层面可以 fast-forward，但按 Gate A 还不应该。**
 
-“直接推送集成分支并 fast-forward apple-silicon”只能把已经验证过的 merge checkpoint 放到
-`apple-silicon` 上，**不会消除 `upstream_main_merge_result_2026-12-29.md` 第 5 节的 8 个后续项**。
-计划制定时，lower PHY 的自定义 fused lane、page-aligned buffer、probe 和 device-grid 顶层接通还没有移植，
-UHD 的 `no_data` 语义也确实存在缺口。截至 2026-12-30，WP1/WP2 已经关闭这些功能缺口，WP3 的
-文本许可证/格式清理和 WP3 的二进制许可证决定已完成；现在仍不 fast-forward，是因为 WP4 的
-DU test-mode 合成 PUSCH 流量腿虽已跑通 lower PHY/DFT/CE，但 CRC 全为 KO，真实 UE/radio 的
-CRC-OK 性能腿仍缺。
+**技术检查（2026-12-30，当前 tip `6ca3609fde`）**：`apple-silicon` 在 `d3ae697288`，是当前
+follow-up 的祖先；`git rev-list --left-right --count apple-silicon...HEAD` 为 `0 1692`，
+`git merge-base --is-ancestor apple-silicon HEAD` 为真。因此如果决定更新，只需
+`git switch apple-silicon && git merge --ff-only sync/main-20261229-followups`，不会产生 merge
+commit。`origin/apple-silicon` 仍未改动。
 
-推荐的做法是：
+**已完成（不再是 pending）**：
 
-1. `apple-silicon` 暂时留在 `d3ae697288`，不推送、不改写；
-2. 把 `sync/main-20261229` 作为只读的 merge checkpoint；
-3. 在 `sync/main-20261229-followups` 上完成后续项；
-4. Gate A（以及默认计划中的 Gate B）通过后，再把 `apple-silicon` fast-forward 到 follow-up 分支，
-   切回 `apple-silicon` 继续日常工作。
+- WP1 核心、WP2、WP3 文本许可证/格式清理及已定型的 93 个 lib 二进制 sidecar；
+- WP4 默认配置构建、CLI 冒烟、离线 Metal/DFT/OFDM 基准、Metal lower PHY loopback 冒烟；
+- 11 轮真实商用 UE 功能测试：CPU（含显式 CPU/vDSP-off）、`cpu_gpu` 各单模块/全模块、fused GPU
+  两个 arm、depth-3 `npu`，均有 UE 接入、ping 和 PUSCH `crc=OK` 记录；逐轮结果及问题清单见
+  [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)，问题索引在
+  该文件 §7。真实 UE **功能腿**不再是 pending。
 
-如果确实需要先在远端保存 merge checkpoint，可以只推送 `sync/main-20261229` 这个**集成分支**，不要推送
-`apple-silicon`。这两件事是独立的：检查点可以先备份，但 `apple-silicon` 仍然是稳定基线。
+**仍使 Gate A 未关闭的 pending 项**：
 
-如果最终仍选择现在先 fast-forward `apple-silicon`，8 个后续项的处理方式本质上不变：在从新的
-`apple-silicon` 切出的 follow-up 分支上完成，再合并回 `apple-silicon`。区别只是 `apple-silicon`
-会在一段时间内暴露中间状态；以这个分支的用途看，不推荐。
+1. **lower PHY `host sample assembly` contract 仍失败**：11/11 轮，约 7.14% 符号被复制（ISS-01）。
+   需要修复，或由维护者明确接受/豁免；这是当前最明确的 contract 阻断项。
+2. **契约口径/跨 device 读取**：fused GPU 的 CE host-scalar crossings 仍失败（ISS-02，3 reads/hop）；
+   `cpu_gpu` 中 CE 未 offload 时的 `ce device estimates` 判定需确认是否符合验收口径（ISS-03）。
+3. **真实 UE 性能异常未处理**：DFT Metal CRC-KO、CE 测量/延迟、EQ/demapper/fused GPU/LDPC/npu
+   的 PUSCH 延迟等已记录为 ISS-04–ISS-09；按当前指示性能稍后处理，因此性能验收尚未关闭。
+4. **当前 tip 的全量 macOS/Ubuntu 构建和 CTest 尚未重跑**：最后一次通过的是 `976703ba00`
+   （macOS 13,745 / Ubuntu 13,708 个测试，0 failed）；之后 `e8fd0a0289` 修正了帮助/冲突消息文本，
+   后续提交是许可证 sidecar 和文档。`du_low_phy_pipeline_test` 31/31 与模式 dry-run 矩阵在
+   `e8fd0a0289` 上通过，但 Gate A 仍要求在最终 tip 正式跑一次全量构建/测试。
+5. **WP1b 仍未决定**：接收侧 Apple probe/timing 系列、`compat::lane_grid` 接收侧报告、`td_capture`、
+   原 lower PHY 测试/metrics 探针的恢复方式均未处理（见 WP1 报告）。计划把它们列为不阻塞功能
+   验收的遗留，但最终 fast-forward 前需要明确是现在作为 WP1b 做，还是明确延后；`host sample
+   assembly` 的根因是否与未移植的接收策略有关也尚未确认。
+6. **Gate B 残项**：WP3 报告的已知残项（3 个 OAIUE 配置的 `LicenseRef-CSSL-1.0` 文本、Markdown
+   中 2 个非法 SPDX 表达式、REUSE lint 基线项；26 个 doc_chinese 资产按决定暂不补许可证）仍未
+   关闭。按计划这些可以作为 fast-forward 之后的独立清理，但不应和 WP1 功能改动混在一起。
+
+**结论**：在未明确接受 ISS-01（以及性能/CE 契约判定）、未决定 WP1b 归属、未在当前 tip 重跑
+全量测试之前，建议 `apple-silicon` 继续留在 `d3ae697288`，不推送、不改写。如果确实要现在
+fast-forward，需要维护者明确给出对这些 pending 项的接受/豁免和 WP1b 的归属，然后再按
+“全量测试通过 → fast-forward → 切回 apple-silicon”的顺序执行；不要把未说明的已知问题当作
+验收通过。
 
 ## 1. 分支模型
 
@@ -141,7 +159,9 @@ git push origin apple-silicon
 - Apple 原 lower PHY 测试按当前 view buffer 语义改写为等价测试，未原样恢复备份分支的测试文件；
   `metrics_enabled`/baseband metrics 探针在当前 lower PHY 配置中已不存在，未恢复。
 - 这些遗留项需要在最终 fast-forward 前确认是否作为 WP1b 处理；如果需要，应单独提交并重新跑
-  macOS/Ubuntu 测试。
+  macOS/Ubuntu 测试。**2026-12-30 当前尚未决定**；真实 UE 功能腿已覆盖，但没有覆盖这些接收侧
+  probe/lane-grid、`td_capture` 和恢复策略。`host sample assembly` 的根因是否与未移植的接收
+  策略有关也尚未确认（它是独立的 WP4 contract 未决项 ISS-01）。
 
 ### WP2：radio `no_data` 语义对齐（第 2 项）
 
@@ -180,7 +200,10 @@ git push origin apple-silicon
 > hops、1,220,422 symbols、Metal DFT 52,297 transforms/365,988 radio inputs、0 wrap failures），
 > 但 CRC 全为 KO，CE host scalar 的已知默认 7/8 契约仍存在；`expert_phy` 的模式帮助/合法组合
 > 已在 `e8fd0a0289` 修正（depth-3 网络入口是 `npu`，`gpu + ai` 已退役；cpu_gpu 的 demapper 跟随
-> equalizer）；真实 UE/radio CRC-OK 性能腿仍待验证。
+> equalizer）。真实 UE/radio CRC-OK 功能腿已于后续 11 轮完成；性能验收和 contract 仍未关闭。
+> 2026-12-30 后续：11 轮真实 UE 功能测试已完成（四个模式及模块 arm 均有 CRC-OK），结果见
+> [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)；但
+> `host sample assembly` contract、真实 UE 性能异常和当前 tip 全量测试仍未关闭，详见该文件 §7。
 > 记录见 [`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)。
 
 - **macOS 默认配置**：按上游默认选项（Apple Metal/Probe 等特性关闭）新建一个构建目录并构建，
@@ -205,7 +228,7 @@ git push origin apple-silicon
 
 1. **WP1**：核心完成（`88c5f9823e`、`eb5a1def19`）；WP1b 接收侧 probe/`td_capture` 遗留不阻塞功能验收；
 2. **WP2**：完成（`5e32e421e5`、测试修复 `f87edc3b35`）；
-3. **WP4 的功能项**：**进行中**——默认配置构建、CLI 冒烟、全量测试、离线性能对比、Metal loopback 冒烟和 DU test-mode 合成 PUSCH 流量腿已完成；MMSE RSRP 已修复；CPU、CPU_gpu 单模块/全模块 arm、fused GPU 两个 arm 及 depth-3 AI `npu` 已用真实 UE 跑通（`host sample assembly` contract/性能异常/最终全量测试待处理）；
+3. **WP4 的功能项**：**进行中**——默认配置构建、CLI 冒烟、既有全量基线、离线性能对比、Metal loopback 冒烟和 DU test-mode 合成 PUSCH 流量腿已完成；MMSE RSRP 已修复；CPU（含显式 CPU/vDSP-off）、CPU_gpu 单模块/全模块 arm、fused GPU 两个 arm 及 depth-3 AI `npu` 共 11 轮真实 UE 功能测试已完成（`host sample assembly` contract/性能异常/当前 tip 最终全量测试待处理）；
 4. **WP3 清理**：主体完成（`7a30376f1a`、`976703ba00`）；CFO 探针保留，文本许可证/格式通过；二进制/参考资产 sidecar 与第三方配置为残项；
 5. **Gate 判定后**：fast-forward `apple-silicon` 并切回该分支。
 
@@ -217,7 +240,8 @@ Gate 建议：
   明确它是作为 WP1b 继续处理，还是作为后续项保留。WP4 的 DU test-mode 合成 PUSCH 腿提供了 lower
   PHY/DFT/CE 的负载证据，但 CRC 全为 KO；CPU、`cpu_gpu` 控制臂、DFT/CE/EQ/demapper/LDPC
   单模块和全模块 arm、fused GPU 两个 arm 和 depth-3 AI `npu` 已用真实 UE 跑通，但
-  `host sample assembly` contract、性能异常和当前 tip 的全量测试仍是 Gate A 的未决项。
+  `host sample assembly` contract、CE host-scalar crossings/CE 契约口径、性能异常和当前 tip 的全量
+  测试仍是 Gate A 的未决项；WP1b 的归属仍需维护者决定。
 - **Gate B（清理，建议在 fast-forward 前完成）**：WP3 的许可证头/格式清理（CFO 探针已因 host
   stats 使用而决定保留）。文本许可证/格式和 93 个 lib 生成资产 sidecar 已完成（`7a30376f1a`、
   `976703ba00`、`47c8d6b9c2`）；26 个 doc_chinese 第三方/WIP 资产按维护者决定不补 OCUDU 许可证，

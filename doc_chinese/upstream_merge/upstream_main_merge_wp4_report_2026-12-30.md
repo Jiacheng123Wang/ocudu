@@ -227,13 +227,18 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 限制：该 test mode 是 PHY/MAC 合成负载，不是完整 E2E 基准。因为 loopback 没有真实 UE，PUSCH
 日志全部 `crc=KO`（LDPC 迭代 6 次），所以 `[ul_pipeline]` 没有 CRC-OK 样本，不能作为带 UE 的吞吐/
 时延验收。它证明了 lower PHY/DFT/CE 在 PUSCH grant 下正常工作，但不能替代完整的真实 UE/radio
-性能腿。
+性能腿。后续 11 轮真实 UE 功能测试见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)；功能腿已覆盖，
+`host sample assembly` contract 和性能异常仍未关闭。
 
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
 端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。维护者已要求
-在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果；CPU 模式于 2026-12-30 已完成功能验证
-（结果和 `host sample assembly` contract 问题见运行手册），其余三种模式仍是 Gate A 的未决项。
+在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果。2026-12-30 的 11 轮真实 UE 测试已覆盖
+CPU、`cpu_gpu`、fused GPU、depth-3 `npu` 功能腿（含显式 CPU/vDSP-off 和各模块 arm）；结果及
+`host sample assembly` contract、性能异常见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿不再是
+Gate A 未决项，但 contract 和性能验收仍未关闭。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -265,6 +270,7 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 结论边界：该预检证明 `npu` 模式会把 AI receiver 真正绑定并在 PUSCH 路径上执行（不是只解析 CLI），
 但 test-mode 的合成 PUSCH 没有真实 UE 上行，AI 输入平面无法建立参考幅度，不能验证 AI 解码或
 CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说明和真实 UE/radio 验收。
+后续第 10 轮真实 UE 的 `npu` 功能测试已完成（见测试记录），但 AI 逐 reception 统计的留档仍待补。
 `buckets/base_w612.mlmodelc` 的缺失是满带 root 模型与窄带 bucket 的分工，不是模型包缺失。
 
 
@@ -280,7 +286,8 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
   loopback gNB 冒烟已完成；DU test-mode 合成 PUSCH 流量腿已验证 lower PHY/DFT/CE 在真实 grant
-  下工作，但 CRC 全为 KO，不能替代真实 UE/radio E2E 性能腿。
+  下工作（CRC 全为 KO，属于合成流量历史结果）。2026-12-30 的 11 轮真实 UE 功能测试已完成四个
+  目标模式和模块 arm，功能腿不再是 pending；`host sample assembly` contract 与性能异常仍未关闭。
 - CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
@@ -290,7 +297,8 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   下 demapper 无独立开关、跟随 equalizer 的限制已记录。`--dryrun` 模式矩阵和 pipeline 单测通过。
 - `npu` 模式已在 test-mode 合成流量上做过 runtime 预检：AI arm 绑定并覆盖四种调制，17,275 个 PUSCH
   hop 均被实际尝试；但合成测试信号没有可用参考幅度，AI 在 PURE 语义下拒绝了所有 reception，全部
-  `crc=KO`。真实 UE 腿仍是必需且尚未完成的验收项。
+  `crc=KO`。后续第 10 轮真实 UE `npu` 功能测试已完成（见测试记录）；AI 逐 reception 统计和性能
+  验收仍未关闭。
 - WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`），93 个位于 `lib/` 的已定型
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
