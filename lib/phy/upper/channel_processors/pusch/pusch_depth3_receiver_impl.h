@@ -18,7 +18,6 @@
 
 #include "pusch_depth3_model_map.h"
 #include "pusch_depth3_receiver.h"
-
 #include <array>
 #include <memory>
 
@@ -40,17 +39,17 @@ public:
 
   pusch_depth3_kind kind() const override { return pusch_depth3_kind::classic; }
 
-  void estimate(dmrs_pusch_estimator_notifier&            notifier,
+  void estimate(dmrs_pusch_estimator_notifier&             notifier,
                 const resource_grid_reader&                grid,
                 const dmrs_pusch_estimator::configuration& config) override
   {
     estimator.estimate(notifier, grid, config);
   }
 
-  void demodulate(pusch_codeword_buffer&                 codeword_buffer,
-                  pusch_demodulator_notifier&            notifier,
-                  const resource_grid_reader&            grid,
-                  const dmrs_pusch_estimator_results&    est_results,
+  void demodulate(pusch_codeword_buffer&                  codeword_buffer,
+                  pusch_demodulator_notifier&             notifier,
+                  const resource_grid_reader&             grid,
+                  const dmrs_pusch_estimator_results&     est_results,
                   const pusch_demodulator::configuration& config) override
   {
     demodulator.demodulate(codeword_buffer, notifier, grid, est_results, config);
@@ -102,7 +101,7 @@ public:
   /// \brief Whether this arm will actually compute a refined estimate (the same answer, named for this arm).
   bool is_refinement_bound() const { return refinement_bound; }
 
-  void estimate(dmrs_pusch_estimator_notifier&            notifier,
+  void estimate(dmrs_pusch_estimator_notifier&             notifier,
                 const resource_grid_reader&                grid,
                 const dmrs_pusch_estimator::configuration& config) override
   {
@@ -112,10 +111,10 @@ public:
     estimator.estimate(notifier, grid, config);
   }
 
-  void demodulate(pusch_codeword_buffer&                 codeword_buffer,
-                  pusch_demodulator_notifier&            notifier,
-                  const resource_grid_reader&            grid,
-                  const dmrs_pusch_estimator_results&    est_results,
+  void demodulate(pusch_codeword_buffer&                  codeword_buffer,
+                  pusch_demodulator_notifier&             notifier,
+                  const resource_grid_reader&             grid,
+                  const dmrs_pusch_estimator_results&     est_results,
                   const pusch_demodulator::configuration& config) override
   {
     // STAGE S-1: and HERE. Both entry points are present so that the substitution is COMPLETE rather than
@@ -138,9 +137,9 @@ private:
 /// mismatch named, because the arm's envelope is the bundle's declaration and not the knob's position.
 struct pusch_depth3_model_paths {
   /// `--expert_phy.pusch_receiver_model`, or the build's default when the knob was not given.
-  std::string                fallback;
+  std::string fallback;
   /// True when `fallback` came from the build's default rather than from the command line.
-  bool                       fallback_is_build_default = false;
+  bool fallback_is_build_default = false;
   /// `--expert_phy.pusch_receiver_model_<modulation>`, in the order QPSK, 16QAM, 64QAM, 256QAM.
   std::array<std::string, 4> slots;
 };
@@ -159,12 +158,11 @@ struct pusch_depth3_model_paths {
 ///                        request/response exchange over SRB1 competes with the arm's occupancy of the lane
 ///                        (measured 2026-10-18), and the bundle stays loaded and warm during the grace, so the
 ///                        arm takes over without a cold start when it ends.
-std::unique_ptr<pusch_depth3_receiver> create_pusch_depth3_receiver(
-    pusch_depth3_kind                  kind,
-    dmrs_pusch_estimator&              estimator,
-    pusch_demodulator&                 demodulator,
-    const pusch_depth3_model_paths&    models          = {},
-    const std::string&                 reporting_source = "classic",
-    unsigned                           startup_grace_s  = 0);
+std::unique_ptr<pusch_depth3_receiver> create_pusch_depth3_receiver(pusch_depth3_kind               kind,
+                                                                    dmrs_pusch_estimator&           estimator,
+                                                                    pusch_demodulator&              demodulator,
+                                                                    const pusch_depth3_model_paths& models = {},
+                                                                    const std::string& reporting_source    = "classic",
+                                                                    unsigned           startup_grace_s     = 0);
 
 } // namespace ocudu

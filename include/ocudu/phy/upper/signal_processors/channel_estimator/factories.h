@@ -23,12 +23,12 @@ public:
 
 std::shared_ptr<port_channel_estimator_factory>
 create_port_channel_estimator_factory_sw(std::shared_ptr<time_alignment_estimator_factory> ta_estimator_factory,
-                                         port_channel_estimator_algorithm               algo = port_channel_estimator_algorithm::cpu,
-                                         float mmse_tau_rms_s                          = 370e-9F,
-                                         float mmse_fd_hz                              = 0.0F,
-                                         unsigned mmse_block_prb                       = 3,
-                                         const std::string& helena_model_path          = "",
-                                         const std::string& helena_model_path_52       = "",
-                                         const std::string& helena_model_path_106      = "");
+                                         port_channel_estimator_algorithm algo = port_channel_estimator_algorithm::cpu,
+                                         float                            mmse_tau_rms_s        = 370e-9F,
+                                         float                            mmse_fd_hz            = 0.0F,
+                                         unsigned                         mmse_block_prb        = 3,
+                                         const std::string&               helena_model_path     = "",
+                                         const std::string&               helena_model_path_52  = "",
+                                         const std::string&               helena_model_path_106 = "");
 
 } // namespace ocudu

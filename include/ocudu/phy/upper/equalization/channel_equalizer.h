@@ -14,7 +14,6 @@
 #include "ocudu/phy/upper/equalization/channel_equalizer_device_grid.h"
 #include "ocudu/phy/upper/log_likelihood_ratio.h"
 #include "ocudu/ran/sch/modulation_scheme.h"
-
 #include <cstddef>
 #include <optional>
 
@@ -74,10 +73,7 @@ public:
     ///
     /// \note The default implementation reports "not available": a list that gathers the
     /// coefficients into host memory, or a backend that reads them from there, is unaffected.
-    virtual std::optional<device_slice> get_device_slice(unsigned /*i_rx_port*/) const
-    {
-      return std::nullopt;
-    }
+    virtual std::optional<device_slice> get_device_slice(unsigned /*i_rx_port*/) const { return std::nullopt; }
   };
 
   /// Default destructor.

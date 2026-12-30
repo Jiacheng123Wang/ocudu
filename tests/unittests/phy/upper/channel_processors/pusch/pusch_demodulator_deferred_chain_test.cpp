@@ -16,18 +16,18 @@
 /// event order (provisional statistics strictly before on_new_block() of the same symbol) and
 /// identical statistics.
 
-#include "ocudu/support/page_aligned_allocator.h"
 #include "pusch_demodulator_impl.h"
 #include "ocudu/adt/bf16.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/phy/phy_pipeline_contract.h"
+#include "ocudu/phy/phy_pipeline_mode.h"
 #include "ocudu/phy/support/resource_grid_reader.h"
 #include "ocudu/phy/upper/channel_modulation/channel_modulation_factories.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_codeword_buffer.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_demodulator_notifier.h"
-#include "ocudu/phy/phy_pipeline_contract.h"
-#include "ocudu/phy/phy_pipeline_mode.h"
 #include "ocudu/phy/upper/equalization/channel_equalizer.h"
 #include "ocudu/phy/upper/equalization/equalization_factories.h"
+#include "ocudu/support/page_aligned_allocator.h"
 // The Metal back ends only exist in an Apple Silicon build (their targets are gated by the options
 // below), so the tests that exercise them - and the counters they expose - are compiled in only
 // there. Everything else in this file runs against the CPU back ends on every platform.
@@ -37,22 +37,22 @@
 #include "demodulation_mapper_metal_factory.h"
 #define OCUDU_HAS_METAL_PUSCH_CHAIN 1
 #endif
-#include "ocudu/phy/upper/sequence_generators/sequence_generator_factories.h"
 #include "ocudu/ocuduvec/copy.h"
+#include "ocudu/phy/upper/sequence_generators/sequence_generator_factories.h"
 #include "ocudu/ran/pusch/pusch_constants.h"
 #include "ocudu/ran/rnti.h"
 #include "ocudu/support/math/math_utils.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <utility>
-#include <thread>
-#include <atomic>
 #include <gtest/gtest.h>
 #include <memory>
 #include <random>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace ocudu;
@@ -68,7 +68,9 @@ class grid_reader_double : public resource_grid_reader
 {
 public:
   grid_reader_double(unsigned nof_ports_, unsigned nof_symbols_, unsigned nof_subc_) :
-    nof_ports(nof_ports_), nof_symbols(nof_symbols_), nof_subc(nof_subc_),
+    nof_ports(nof_ports_),
+    nof_symbols(nof_symbols_),
+    nof_subc(nof_subc_),
     data(static_cast<size_t>(nof_ports_) * nof_symbols_ * nof_subc_)
   {
     std::mt19937                          rgen(0x9e3779b9);
@@ -151,7 +153,10 @@ class est_results_double : public dmrs_pusch_estimator_results
 {
 public:
   est_results_double(unsigned nof_ports_, unsigned nof_layers_, unsigned nof_subc_, float noise_var_) :
-    nof_ports(nof_ports_), nof_layers(nof_layers_), nof_subc(nof_subc_), noise_var(noise_var_),
+    nof_ports(nof_ports_),
+    nof_layers(nof_layers_),
+    nof_subc(nof_subc_),
+    noise_var(noise_var_),
     channel(static_cast<size_t>(nof_ports_) * nof_layers_ * nof_subc_)
   {
     std::mt19937                          rgen(0x5eed1234);
@@ -192,26 +197,26 @@ public:
   bool device_results_cover_last_estimate() const override { return device_ready && device_noise_var_ready; }
 
   /// A double has no deferred work to complete.
-  bool sync_device_estimates() const override { return true; }
+  bool  sync_device_estimates() const override { return true; }
   float get_rsrp(unsigned /*rx_port*/, unsigned /*tx_layer*/ = 0) const override { return 1.0F; }
   static_vector<float, MAX_PORTS> get_rsrp_all_ports(unsigned /*tx_layer*/ = 0) const override { return {}; }
-  float get_epre(unsigned /*rx_port*/) const override { return 1.0F; }
-  float get_snr(unsigned /*rx_port*/) const override { return 10.0F; }
-  float get_layer_average_snr(unsigned /*tx_layer*/ = 0) const override { return 10.0F; }
-  phy_time_unit get_time_alignment(unsigned /*rx_port*/) const override { return phy_time_unit(); }
-  std::optional<float> get_cfo_Hz(unsigned /*rx_port*/) const override { return std::nullopt; }
+  float                           get_epre(unsigned /*rx_port*/) const override { return 1.0F; }
+  float                           get_snr(unsigned /*rx_port*/) const override { return 10.0F; }
+  float                           get_layer_average_snr(unsigned /*tx_layer*/ = 0) const override { return 10.0F; }
+  phy_time_unit                   get_time_alignment(unsigned /*rx_port*/) const override { return phy_time_unit(); }
+  std::optional<float>            get_cfo_Hz(unsigned /*rx_port*/) const override { return std::nullopt; }
 
   void get_symbol_ch_estimate(span<cbf16_t> estimates,
-                              unsigned      /*i_symbol*/,
-                              unsigned      rx_port,
-                              unsigned      tx_layer) const override
+                              unsigned /*i_symbol*/,
+                              unsigned rx_port,
+                              unsigned tx_layer) const override
   {
     const unsigned nof_copy = std::min(static_cast<unsigned>(estimates.size()), nof_subc);
     std::memcpy(estimates.data(), channel.data() + offset(rx_port, tx_layer), nof_copy * sizeof(cbf16_t));
   }
 
-  void get_symbol_ch_estimate(span<cbf16_t>                              estimates,
-                              unsigned                                   /*i_symbol*/,
+  void get_symbol_ch_estimate(span<cbf16_t> estimates,
+                              unsigned /*i_symbol*/,
                               unsigned                                   rx_port,
                               unsigned                                   tx_layer,
                               const bounded_bitset<MAX_NOF_SUBCARRIERS>& re_mask) const override
@@ -234,10 +239,9 @@ public:
   {
     // The demodulator slices the RE mask to the span of the allocation, so the compressed layout
     // follows that same span (the estimator derives it from the allocation too).
-    const unsigned first_subc = config.rb_mask.find_lowest() * NOF_SUBCARRIERS_PER_RB;
-    const unsigned nof_subc_alloc =
-        (config.rb_mask.find_highest() + 1) * NOF_SUBCARRIERS_PER_RB - first_subc;
-    const re_prb_mask dmrs_prb = get_dmrs_prb_mask(config.dmrs_type, config.nof_cdm_groups_without_data);
+    const unsigned    first_subc     = config.rb_mask.find_lowest() * NOF_SUBCARRIERS_PER_RB;
+    const unsigned    nof_subc_alloc = (config.rb_mask.find_highest() + 1) * NOF_SUBCARRIERS_PER_RB - first_subc;
+    const re_prb_mask dmrs_prb       = get_dmrs_prb_mask(config.dmrs_type, config.nof_cdm_groups_without_data);
 
     offsets[0] = 0;
     for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
@@ -259,15 +263,14 @@ public:
       for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
         for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
           const bool          is_dmrs = config.dmrs_symb_pos.test(i_symbol);
-          span<const cbf16_t> src = span<const cbf16_t>(channel).subspan(offset(i_port, i_layer), nof_subc);
-          unsigned            i   = offsets[i_symbol];
+          span<const cbf16_t> src     = span<const cbf16_t>(channel).subspan(offset(i_port, i_layer), nof_subc);
+          unsigned            i       = offsets[i_symbol];
           for (unsigned i_subc = 0; i_subc != nof_subc_alloc; ++i_subc) {
             if (is_dmrs && dmrs_prb.test(i_subc % NOF_SUBCARRIERS_PER_RB)) {
               continue;
             }
             // The DC subcarrier carries no data: the producer of the device estimates erases it.
-            const bool is_dc =
-                config.dc_position.has_value() && (*config.dc_position == i_subc + first_subc);
+            const bool is_dc = config.dc_position.has_value() && (*config.dc_position == i_subc + first_subc);
             device_buffer[(static_cast<size_t>(i_port) * nof_layers + i_layer) * total_re + i] =
                 is_dc ? cbf16_t() : src[i_subc];
             ++i;
@@ -312,10 +315,10 @@ private:
   /// Device view state (see enable_device_view()). The counters let a test prove that the device
   /// path was actually taken: a comparison that silently fell back to the host gather would pass
   /// without testing anything.
-  mutable unsigned                      nof_device_queries = 0;
-  mutable unsigned                      nof_device_views   = 0;
-  bool                                  device_ready = false;
-  unsigned                              total_re     = 0;
+  mutable unsigned                             nof_device_queries = 0;
+  mutable unsigned                             nof_device_views   = 0;
+  bool                                         device_ready       = false;
+  unsigned                                     total_re           = 0;
   std::array<unsigned, MAX_NSYMB_PER_SLOT + 1> offsets{};
   /// Page-aligned so that a backend really maps it instead of copying it: a Metal no-copy wrap
   /// needs a page-aligned base, and a backend that cannot map the buffer stages it through a copy -
@@ -368,7 +371,8 @@ public:
 
   void on_new_block(span<const log_likelihood_ratio> new_data, const bit_buffer& /*new_scrambling_seq*/) override
   {
-    events.push_back({event_type::new_block, std::vector<log_likelihood_ratio>(new_data.begin(), new_data.end()), cursor});
+    events.push_back(
+        {event_type::new_block, std::vector<log_likelihood_ratio>(new_data.begin(), new_data.end()), cursor});
     cursor += new_data.size();
   }
 
@@ -566,7 +570,7 @@ protected:
 
   /// Demodulator of the deferred chain: same CPU back ends behind decorators that advertise it.
   std::unique_ptr<pusch_demodulator> make_deferred_demodulator(deferred_equalizer_double** eq_out,
-                                                               deferred_demapper_double**   demapper_out)
+                                                               deferred_demapper_double**  demapper_out)
   {
     auto eq       = std::make_unique<deferred_equalizer_double>(eq_factory->create());
     auto demapper = std::make_unique<deferred_demapper_double>(demapper_factory->create());
@@ -593,16 +597,16 @@ protected:
     config.rnti                             = to_rnti(0x1234);
     config.rb_mask.resize(max_nof_prb);
     config.rb_mask.fill(0, max_nof_prb);
-    config.modulation            = mod;
-    config.start_symbol_index    = 0;
-    config.nof_symbols           = nof_symbols;
+    config.modulation                  = mod;
+    config.start_symbol_index          = 0;
+    config.nof_symbols                 = nof_symbols;
     config.dmrs_type                   = dmrs_config_type::type1;
     config.nof_cdm_groups_without_data = nof_cdm_groups_without_data;
-    config.n_id                  = 42;
-    config.nof_tx_layers         = nof_layers;
-    config.dc_position           = std::nullopt;
-    config.enable_transform_precoding = transform_precoding;
-    config.n_rapid               = std::nullopt;
+    config.n_id                        = 42;
+    config.nof_tx_layers               = nof_layers;
+    config.dc_position                 = std::nullopt;
+    config.enable_transform_precoding  = transform_precoding;
+    config.n_rapid                     = std::nullopt;
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
       config.rx_ports.push_back(static_cast<uint8_t>(i_port));
     }
@@ -645,7 +649,7 @@ protected:
     notifier_double                              notifier;
     unsigned                                     nof_softbits = 0;
     /// Device view queries and views handed over (0 on runs that do not offer the device path).
-    unsigned                                     nof_device_queries = 0;
+    unsigned nof_device_queries = 0;
   };
 
   result_t run(bool deferred, const pusch_demodulator::configuration& config, bool device_estimates = false)
@@ -667,8 +671,8 @@ protected:
     codeword_buffer_double buffer(re_per_block * nof_bits_per_re, max_softbits);
     result_t               result;
 
-    deferred_equalizer_double* eq_decorator       = nullptr;
-    deferred_demapper_double*  demapper_decorator = nullptr;
+    deferred_equalizer_double*         eq_decorator       = nullptr;
+    deferred_demapper_double*          demapper_decorator = nullptr;
     std::unique_ptr<pusch_demodulator> demodulator =
         deferred ? make_deferred_demodulator(&eq_decorator, &demapper_decorator) : make_serial_demodulator();
 
@@ -681,8 +685,8 @@ protected:
     if (deferred) {
       // The deferred chain is gated off for transform precoding and by the debug override that
       // forces the synchronous chain: in both cases the decorators stay unused.
-      const char*    force_env       = std::getenv("OCUDU_PUSCH_FORCE_SERIAL");
-      const bool     force_serial    = (force_env != nullptr) && (std::strtoul(force_env, nullptr, 10) != 0);
+      const char*    force_env    = std::getenv("OCUDU_PUSCH_FORCE_SERIAL");
+      const bool     force_serial = (force_env != nullptr) && (std::strtoul(force_env, nullptr, 10) != 0);
       const unsigned expected_symbols =
           (config.enable_transform_precoding || force_serial) ? 0 : expected_data_symbols(config);
       EXPECT_EQ(eq_decorator->nof_submits, expected_symbols);
@@ -733,12 +737,8 @@ TEST_F(pusch_demodulator_deferred_chain_test, device_ch_estimates_match_the_host
                                            {12, 2, 1, 7 * NOF_SUBCARRIERS_PER_RB + 3}}};
   for (const test_case& test : cases) {
     for (bool deferred : {false, true}) {
-      pusch_demodulator::configuration config = make_config(modulation_scheme::QAM16,
-                                                            1,
-                                                            test.nof_ports,
-                                                            test.nof_symbols,
-                                                            test.nof_cdm_groups_without_data,
-                                                            false);
+      pusch_demodulator::configuration config = make_config(
+          modulation_scheme::QAM16, 1, test.nof_ports, test.nof_symbols, test.nof_cdm_groups_without_data, false);
       config.dc_position = test.dc_position;
 
       const unsigned device_before = nof_device_ch_est_dispatches();
@@ -824,7 +824,8 @@ TEST_F(pusch_demodulator_deferred_chain_test, deferred_chain_matches_serial_path
     ASSERT_EQ(serial.notifier.provisional.size(), deferred.notifier.provisional.size());
     for (unsigned i = 0; i != serial.notifier.provisional.size(); ++i) {
       EXPECT_EQ(serial.notifier.provisional[i].i_symbol, deferred.notifier.provisional[i].i_symbol) << "symbol " << i;
-      EXPECT_FLOAT_EQ(serial.notifier.provisional[i].sinr_dB, deferred.notifier.provisional[i].sinr_dB) << "symbol " << i;
+      EXPECT_FLOAT_EQ(serial.notifier.provisional[i].sinr_dB, deferred.notifier.provisional[i].sinr_dB)
+          << "symbol " << i;
       EXPECT_EQ(serial.notifier.provisional[i].has_evm, deferred.notifier.provisional[i].has_evm) << "symbol " << i;
       if (serial.notifier.provisional[i].has_evm) {
         EXPECT_FLOAT_EQ(serial.notifier.provisional[i].evm, deferred.notifier.provisional[i].evm) << "symbol " << i;
@@ -981,9 +982,9 @@ TEST_F(pusch_demodulator_deferred_chain_test, the_device_estimate_contract_arms)
   }
   ASSERT_NE(ce_check, nullptr) << "the 'ce device estimates' check is not registered";
 
-  const unsigned                     nof_ports   = 2;
-  const unsigned                     nof_layers  = 1;
-  const unsigned                     nof_symbols = 14;
+  const unsigned                         nof_ports   = 2;
+  const unsigned                         nof_layers  = 1;
+  const unsigned                         nof_symbols = 14;
   const pusch_demodulator::configuration config =
       make_config(modulation_scheme::QPSK, nof_layers, nof_ports, nof_symbols, 2, false);
 
@@ -998,8 +999,8 @@ TEST_F(pusch_demodulator_deferred_chain_test, the_device_estimate_contract_arms)
     if (device_estimates) {
       est.enable_device_view(config);
     }
-    recording_codeword_buffer buffer(2048);
-    notifier_double           notifier;
+    recording_codeword_buffer          buffer(2048);
+    notifier_double                    notifier;
     std::unique_ptr<pusch_demodulator> demodulator = make_serial_demodulator();
     demodulator->demodulate(buffer, notifier, grid, est, config);
   };
@@ -1062,13 +1063,14 @@ TEST_F(pusch_demodulator_deferred_chain_test, metal_back_ends_match_the_cpu_chai
   std::shared_ptr<demodulation_mapper_factory> metal_demod_factory = create_demodulation_mapper_metal_factory();
   ASSERT_NE(metal_eq_factory, nullptr);
   ASSERT_NE(metal_demod_factory, nullptr);
-  if (!metal_eq_factory->create()->supports_deferred_chain() || !metal_demod_factory->create()->supports_deferred_chain()) {
+  if (!metal_eq_factory->create()->supports_deferred_chain() ||
+      !metal_demod_factory->create()->supports_deferred_chain()) {
     GTEST_SKIP() << "Metal deferred chain not available";
   }
 
   // Both demodulators use the very same Metal kernels: only the chain differs.
   auto make = [&](bool deferred) {
-    std::unique_ptr<channel_equalizer> eq       = metal_eq_factory->create();
+    std::unique_ptr<channel_equalizer>   eq       = metal_eq_factory->create();
     std::unique_ptr<demodulation_mapper> demapper = metal_demod_factory->create();
     if (!deferred) {
       eq       = std::make_unique<synchronous_equalizer_double>(std::move(eq));
@@ -1084,29 +1086,29 @@ TEST_F(pusch_demodulator_deferred_chain_test, metal_back_ends_match_the_cpu_chai
   };
 
   // Two independent runs: CPU reference (serial chain) and Metal (deferred chain).
-  const unsigned nof_ports  = 2;
-  const unsigned nof_layers = 1;
+  const unsigned nof_ports   = 2;
+  const unsigned nof_layers  = 1;
   const unsigned nof_symbols = 14;
 
   auto run = [&](pusch_demodulator& demodulator) {
-    const unsigned nof_re_per_symbol = max_nof_prb * NOF_SUBCARRIERS_PER_RB;
+    const unsigned     nof_re_per_symbol = max_nof_prb * NOF_SUBCARRIERS_PER_RB;
     grid_reader_double grid(nof_ports, MAX_NSYMB_PER_SLOT, nof_re_per_symbol);
     est_results_double est(nof_ports, nof_layers, nof_re_per_symbol, 0.02F);
 
-    pusch_demodulator::configuration config        = {};
-    config.rnti                                    = to_rnti(0x460e);
+    pusch_demodulator::configuration config = {};
+    config.rnti                             = to_rnti(0x460e);
     config.rb_mask.resize(max_nof_prb);
     config.rb_mask.fill(allocation_first_prb, allocation_first_prb + allocation_nof_prb);
-    config.modulation                              = modulation_scheme::QPSK;
-    config.start_symbol_index                      = 0;
-    config.nof_symbols                             = nof_symbols;
-    config.dmrs_type                               = dmrs_config_type::type1;
-    config.nof_cdm_groups_without_data             = 2;
-    config.n_id                                    = 42;
-    config.nof_tx_layers                           = nof_layers;
-    config.dc_position                             = std::nullopt;
-    config.enable_transform_precoding              = false;
-    config.n_rapid                                 = std::nullopt;
+    config.modulation                  = modulation_scheme::QPSK;
+    config.start_symbol_index          = 0;
+    config.nof_symbols                 = nof_symbols;
+    config.dmrs_type                   = dmrs_config_type::type1;
+    config.nof_cdm_groups_without_data = 2;
+    config.n_id                        = 42;
+    config.nof_tx_layers               = nof_layers;
+    config.dc_position                 = std::nullopt;
+    config.enable_transform_precoding  = false;
+    config.n_rapid                     = std::nullopt;
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
       config.rx_ports.push_back(static_cast<uint8_t>(i_port));
     }
@@ -1168,18 +1170,19 @@ TEST_F(pusch_demodulator_deferred_chain_test, concurrent_metal_demodulations_mat
   std::shared_ptr<demodulation_mapper_factory> metal_demod_factory = create_demodulation_mapper_metal_factory();
   ASSERT_NE(metal_eq_factory, nullptr);
   ASSERT_NE(metal_demod_factory, nullptr);
-  if (!metal_eq_factory->create()->supports_deferred_chain() || !metal_demod_factory->create()->supports_deferred_chain()) {
+  if (!metal_eq_factory->create()->supports_deferred_chain() ||
+      !metal_demod_factory->create()->supports_deferred_chain()) {
     GTEST_SKIP() << "Metal deferred chain not available";
   }
 
   // A PDU of the over-the-air failing shape, one instance per concurrent worker.
   struct worker_ctx {
-    unsigned                                          index = 0;
-    std::vector<log_likelihood_ratio>                 llrs;
+    unsigned                          index = 0;
+    std::vector<log_likelihood_ratio> llrs;
   };
 
-  constexpr unsigned nof_workers    = 4;
-  constexpr unsigned nof_iterations = 15;
+  constexpr unsigned nof_workers          = 4;
+  constexpr unsigned nof_iterations       = 15;
   const unsigned     allocation_first_prb = 4;
   const unsigned     allocation_nof_prb   = 17;
   const unsigned     nof_ports            = 2;
@@ -1190,7 +1193,8 @@ TEST_F(pusch_demodulator_deferred_chain_test, concurrent_metal_demodulations_mat
     pusch_demodulator::configuration config = {};
     config.rnti                             = to_rnti(0x460e);
     config.rb_mask.resize(max_nof_prb);
-    config.rb_mask.fill(allocation_first_prb + nof_prb_shift, allocation_first_prb + nof_prb_shift + allocation_nof_prb);
+    config.rb_mask.fill(allocation_first_prb + nof_prb_shift,
+                        allocation_first_prb + nof_prb_shift + allocation_nof_prb);
     config.modulation                  = modulation_scheme::QPSK;
     config.start_symbol_index          = 0;
     config.nof_symbols                 = nof_symbols;
@@ -1210,9 +1214,9 @@ TEST_F(pusch_demodulator_deferred_chain_test, concurrent_metal_demodulations_mat
   };
 
   auto run_one = [&](pusch_demodulator& demodulator, const pusch_demodulator::configuration& config) {
-    const unsigned     nof_re_per_symbol = max_nof_prb * NOF_SUBCARRIERS_PER_RB;
-    grid_reader_double grid(nof_ports, MAX_NSYMB_PER_SLOT, nof_re_per_symbol);
-    est_results_double est(nof_ports, nof_layers, nof_re_per_symbol, 0.02F);
+    const unsigned            nof_re_per_symbol = max_nof_prb * NOF_SUBCARRIERS_PER_RB;
+    grid_reader_double        grid(nof_ports, MAX_NSYMB_PER_SLOT, nof_re_per_symbol);
+    est_results_double        est(nof_ports, nof_layers, nof_re_per_symbol, 0.02F);
     recording_codeword_buffer buffer(2048);
     notifier_double           notifier;
     demodulator.demodulate(buffer, notifier, grid, est, config);
@@ -1239,16 +1243,16 @@ TEST_F(pusch_demodulator_deferred_chain_test, concurrent_metal_demodulations_mat
   std::vector<std::unique_ptr<pusch_demodulator>> demodulators;
   for (unsigned w = 0; w != nof_workers; ++w) {
     demodulators.push_back(std::make_unique<pusch_demodulator_impl>(metal_eq_factory->create(),
-                                                                   std::make_unique<precoder_double>(),
-                                                                   metal_demod_factory->create(),
-                                                                   evm_factory->create(),
-                                                                   prg_factory->create(),
-                                                                   max_nof_prb,
-                                                                   true));
+                                                                    std::make_unique<precoder_double>(),
+                                                                    metal_demod_factory->create(),
+                                                                    evm_factory->create(),
+                                                                    prg_factory->create(),
+                                                                    max_nof_prb,
+                                                                    true));
   }
 
-  std::atomic<unsigned> nof_diff{0};
-  std::atomic<unsigned> nof_detail{0};
+  std::atomic<unsigned>    nof_diff{0};
+  std::atomic<unsigned>    nof_detail{0};
   std::vector<std::thread> threads;
   for (unsigned w = 0; w != nof_workers; ++w) {
     threads.emplace_back([&, w]() {
@@ -1318,7 +1322,10 @@ TEST_F(pusch_demodulator_deferred_chain_test, metal_equalizer_binds_the_estimato
 
   // \param device_noise_var  Value the estimator publishes as device-resident, or no value at all
   //                          (std::nullopt) to leave the noise variance on the host.
-  auto run = [&](unsigned nof_ports, bool device_estimates, std::optional<float> device_noise_var, float host_noise_var = 0.02F) {
+  auto run = [&](unsigned             nof_ports,
+                 bool                 device_estimates,
+                 std::optional<float> device_noise_var,
+                 float                host_noise_var = 0.02F) {
     pusch_demodulator::configuration config =
         make_config(modulation_scheme::QAM16, 1, nof_ports, nof_symbols, 1, false);
     const unsigned     nof_re_per_symbol = max_nof_prb * NOF_SUBCARRIERS_PER_RB;
@@ -1344,19 +1351,19 @@ TEST_F(pusch_demodulator_deferred_chain_test, metal_equalizer_binds_the_estimato
   };
 
   for (unsigned nof_ports : {1U, 2U}) {
-    const unsigned device_before = nof_device_ch_est_dispatches();
-    const unsigned staged_before = nof_staged_ch_est_dispatches();
+    const unsigned device_before     = nof_device_ch_est_dispatches();
+    const unsigned staged_before     = nof_staged_ch_est_dispatches();
     const auto [host, host_nv_reads] = run(nof_ports, /*device_estimates=*/false, std::nullopt);
-    const unsigned host_device   = nof_device_ch_est_dispatches() - device_before;
-    const unsigned host_staged   = nof_staged_ch_est_dispatches() - staged_before;
+    const unsigned host_device       = nof_device_ch_est_dispatches() - device_before;
+    const unsigned host_staged       = nof_staged_ch_est_dispatches() - staged_before;
 
     const unsigned device_mid = nof_device_ch_est_dispatches();
     const unsigned staged_mid = nof_staged_ch_est_dispatches();
     // The device run publishes both the estimates and the noise variance as device-resident, which
     // is the shape the estimator produces on the GPU: nothing of it may be read on the host.
     const auto [dev, dev_nv_reads] = run(nof_ports, /*device_estimates=*/true, 0.02F);
-    const unsigned dev_device = nof_device_ch_est_dispatches() - device_mid;
-    const unsigned dev_staged = nof_staged_ch_est_dispatches() - staged_mid;
+    const unsigned dev_device      = nof_device_ch_est_dispatches() - device_mid;
+    const unsigned dev_staged      = nof_staged_ch_est_dispatches() - staged_mid;
 
     // The reference run gathered the estimates and read the noise variance on the host, as it must:
     // the counters are not vacuous.
@@ -1380,8 +1387,8 @@ TEST_F(pusch_demodulator_deferred_chain_test, metal_equalizer_binds_the_estimato
     ASSERT_EQ(host.size(), dev.size());
     for (unsigned i = 0; i != host.size(); ++i) {
       ASSERT_EQ(host[i].to_int(), dev[i].to_int())
-          << "soft bit " << i << " differs between the staged and the bound channel estimates ("
-          << nof_ports << " port(s))";
+          << "soft bit " << i << " differs between the staged and the bound channel estimates (" << nof_ports
+          << " port(s))";
     }
   }
 

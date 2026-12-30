@@ -153,7 +153,15 @@ public:
   // with ENABLE_METAL_STATS=OFF, i.e. in the default configuration. It is kept in the SAME POSITION as in the
   // instrumented enum above even though the stubs below discard every value: an enum whose members shift with a
   // debug aid is a trap for the next reader, and matching costs nothing here.
-  enum class stage : unsigned { dft, channel_estimator, channel_estimator_weights, equalizer_demapper, merged_hop, other, count };
+  enum class stage : unsigned {
+    dft,
+    channel_estimator,
+    channel_estimator_weights,
+    equalizer_demapper,
+    merged_hop,
+    other,
+    count
+  };
 
   static void register_commit(id<MTLCommandBuffer>, stage) {}
   static void close_lane() {}

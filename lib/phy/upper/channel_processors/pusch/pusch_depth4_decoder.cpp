@@ -7,9 +7,8 @@
 
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
 
-#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu_coreml_nn_engine.h"
-
+#include "ocudu/ocudulog/ocudulog.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -25,9 +24,9 @@ using namespace ocudu;
 namespace {
 
 /// The decode-only depth-4 model: one engine per process, loaded on first eligible reception.
-std::once_flag depth4_once;
+std::once_flag                           depth4_once;
 std::unique_ptr<metal::coreml_nn_engine> depth4_engine;
-bool depth4_ready = false;
+bool                                     depth4_ready = false;
 
 /// Coverage counters for the OTA report: eligible attempts and model-CRC successes. An eligible attempt that
 /// fails its CRC falls back to the classical decoder, so it is an attempt but not a success.
@@ -40,18 +39,18 @@ std::atomic<uint64_t> depth4_successes{0};
 /// header followed by the rate-matched LLRs (int8), the model input soft (fp16, full 68x96 codeword order),
 /// the model output bits (fp16, same layout) and the hard bits written to cb_data (uint8, msg_length).
 /// Enabled only by OCUDU_DEPTH4_DUMP_DIR; a missing/unwritable directory is silently ignored.
-void dump_depth4_call(const char*                       dir,
-                      bool                              degenerate,
-                      bool                              crc_ok,
-                      bool                              predicted,
-                      uint64_t                          attempt,
-                      unsigned                          filler,
-                      unsigned                          significant,
-                      unsigned                          ones,
-                      span<const log_likelihood_ratio>  rm_buffer,
-                      const std::vector<__fp16>&        soft,
-                      const std::vector<__fp16>&        out_bits,
-                      const bit_buffer&                 cb_data)
+void dump_depth4_call(const char*                      dir,
+                      bool                             degenerate,
+                      bool                             crc_ok,
+                      bool                             predicted,
+                      uint64_t                         attempt,
+                      unsigned                         filler,
+                      unsigned                         significant,
+                      unsigned                         ones,
+                      span<const log_likelihood_ratio> rm_buffer,
+                      const std::vector<__fp16>&       soft,
+                      const std::vector<__fp16>&       out_bits,
+                      const bit_buffer&                cb_data)
 {
   // Default to /tmp/depth4_dump so a manually started gNB still captures the degenerate/CRC-fail calls;
   // OCUDU_DEPTH4_DUMP_DIR (or the M3 script's $LOG.dump) overrides it.
@@ -98,8 +97,8 @@ void dump_depth4_call(const char*                       dir,
   }
   std::fwrite(bits.data(), sizeof(uint8_t), bits.size(), file);
   std::fclose(file);
-  ocudulog::fetch_basic_logger("PHY").warning("depth4: dumped {} (degenerate={} crc_ok={} ones={})",
-                                              path, degenerate, crc_ok, ones);
+  ocudulog::fetch_basic_logger("PHY").warning(
+      "depth4: dumped {} (degenerate={} crc_ok={} ones={})", path, degenerate, crc_ok, ones);
 }
 
 void init_depth4_engine()
@@ -129,8 +128,9 @@ void init_depth4_engine()
   const char* units  = std::getenv("OCUDU_DEPTH4_COMPUTE_UNITS");
   const char* sample = std::getenv("OCUDU_DEPTH4_SAMPLE");
   ocudulog::fetch_basic_logger("PHY").info("depth4: decode-only model bound from '{}' (compute units: {}, sample: {})",
-                                          path, ((units != nullptr) && (*units != '\0')) ? units : "all",
-                                          ((sample != nullptr) && (*sample != '\0')) ? sample : "1");
+                                           path,
+                                           ((units != nullptr) && (*units != '\0')) ? units : "all",
+                                           ((sample != nullptr) && (*sample != '\0')) ? sample : "1");
 }
 
 } // namespace
@@ -141,10 +141,10 @@ bool ocudu::depth4_model_ready()
   return depth4_ready;
 }
 
-bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
-                               span<const log_likelihood_ratio>  rm_buffer,
-                               unsigned                          nof_filler_bits,
-                               crc_calculator*                   crc)
+bool ocudu::depth4_decode_bits(bit_buffer&                      cb_data,
+                               span<const log_likelihood_ratio> rm_buffer,
+                               unsigned                         nof_filler_bits,
+                               crc_calculator*                  crc)
 {
   constexpr unsigned NOF_COLUMNS   = 68;
   constexpr unsigned NOF_PUNCTURED = 2;
@@ -153,13 +153,21 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   std::call_once(depth4_once, init_depth4_engine);
   const bool debug = (std::getenv("OCUDU_DEPTH4_DEBUG") != nullptr);
   if (debug) {
-    std::fprintf(stderr, "depth4 helper: enter z=%u rm=%zu crc=%p ready=%d\n", Z, rm_buffer.size(),
-                 static_cast<const void*>(crc), depth4_ready);
+    std::fprintf(stderr,
+                 "depth4 helper: enter z=%u rm=%zu crc=%p ready=%d\n",
+                 Z,
+                 rm_buffer.size(),
+                 static_cast<const void*>(crc),
+                 depth4_ready);
   }
   if (!depth4_ready || (crc == nullptr) || (rm_buffer.size() != 66U * Z)) {
     if (debug) {
-      std::fprintf(stderr, "depth4 helper: early_return ready=%d crc=%p rm=%zu expected=%u\n", depth4_ready,
-                   static_cast<const void*>(crc), rm_buffer.size(), 66U * Z);
+      std::fprintf(stderr,
+                   "depth4 helper: early_return ready=%d crc=%p rm=%zu expected=%u\n",
+                   depth4_ready,
+                   static_cast<const void*>(crc),
+                   rm_buffer.size(),
+                   66U * Z);
     }
     return false;
   }
@@ -184,8 +192,8 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
   in.soft = reinterpret_cast<const uint16_t*>(soft.data());
   in.z    = Z;
   metal::coreml_nn_engine::depth4_output out;
-  out.soft = reinterpret_cast<uint16_t*>(out_soft.data());
-  out.bits = reinterpret_cast<uint16_t*>(out_bits.data());
+  out.soft                 = reinterpret_cast<uint16_t*>(out_soft.data());
+  out.bits                 = reinterpret_cast<uint16_t*>(out_bits.data());
   const uint64_t attempt   = ++depth4_attempts;
   const bool     predicted = depth4_engine->predict_depth4(in, out);
   if (debug) {
@@ -227,25 +235,50 @@ bool ocudu::depth4_decode_bits(bit_buffer&                       cb_data,
       if (debug) {
         std::fprintf(stderr, "depth4 helper: all-zero output with non-zero input; classical fallback\n");
       }
-      dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"), true, false, predicted, attempt, nof_filler_bits,
-                       nof_significant, ones, rm_buffer, soft, out_bits, cb_data);
+      dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"),
+                       true,
+                       false,
+                       predicted,
+                       attempt,
+                       nof_filler_bits,
+                       nof_significant,
+                       ones,
+                       rm_buffer,
+                       soft,
+                       out_bits,
+                       cb_data);
       return false;
     }
   }
   const bool crc_ok = (crc->calculate(cb_data.first(nof_significant)) == 0);
   if (debug) {
-    std::fprintf(stderr, "depth4 helper: nof_bits=%u filler=%u significant=%u ones=%u crc=%d\n",
-                 nof_bits, nof_filler_bits, nof_significant, ones, crc_ok);
+    std::fprintf(stderr,
+                 "depth4 helper: nof_bits=%u filler=%u significant=%u ones=%u crc=%d\n",
+                 nof_bits,
+                 nof_filler_bits,
+                 nof_significant,
+                 ones,
+                 crc_ok);
   }
   if (crc_ok) {
     ++depth4_successes;
   } else {
-    dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"), false, false, predicted, attempt, nof_filler_bits,
-                     nof_significant, ones, rm_buffer, soft, out_bits, cb_data);
+    dump_depth4_call(std::getenv("OCUDU_DEPTH4_DUMP_DIR"),
+                     false,
+                     false,
+                     predicted,
+                     attempt,
+                     nof_filler_bits,
+                     nof_significant,
+                     ones,
+                     rm_buffer,
+                     soft,
+                     out_bits,
+                     cb_data);
   }
   if ((attempt == 1) || ((attempt % 100U) == 0)) {
-    ocudulog::fetch_basic_logger("PHY").info("depth4: attempts={} successes={} last={}",
-                                             attempt, depth4_successes.load(), crc_ok ? "ok" : "fallback");
+    ocudulog::fetch_basic_logger("PHY").info(
+        "depth4: attempts={} successes={} last={}", attempt, depth4_successes.load(), crc_ok ? "ok" : "fallback");
   }
   return crc_ok;
 }

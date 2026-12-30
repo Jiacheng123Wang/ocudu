@@ -4,26 +4,15 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_processor_impl.h"
-
-#include "ul_capture.h"
-
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <mutex>
-#include <optional>
-#include <vector>
-#include <cstdlib>
-#include <string>
 #include "pusch_decoder_buffer_dummy.h"
 #include "pusch_processor_notifier_adaptor.h"
 #include "pusch_processor_validator_impl.h"
-#include "ocudu/phy/support/resource_grid_reader.h"
+#include "ul_capture.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/phy/phy_pipeline_strict.h"
+#include "ocudu/phy/support/resource_grid_reader.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
 #include "ocudu/phy/upper/channel_processors/pusch/formatters.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_codeword_buffer.h"
@@ -33,6 +22,15 @@
 #include "ocudu/ran/sch/sch_dmrs_power.h"
 #include "ocudu/ran/uci/uci_part2_size_calculator.h"
 #include "ocudu/support/executors/ul_pipeline_probe.h"
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
 
 using namespace ocudu;
 
@@ -155,7 +153,8 @@ const bool seam_probe_report_registered = []() {
 }();
 
 /// RAII: records how long one depth-3 entry point took, and keeps the pair's own begin instant.
-class seam_call {
+class seam_call
+{
 public:
   explicit seam_call(bool is_estimate_) : is_estimate(is_estimate_)
   {
@@ -185,9 +184,8 @@ public:
       return;
     }
     receiver_seam_probe& p = seam_probe();
-    const int64_t        d = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::steady_clock::now() - begin)
-                          .count();
+    const int64_t        d =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count();
     (is_estimate ? p.estimate_ns : p.demodulate_ns) += d;
   }
 
@@ -303,8 +301,8 @@ pusch_processor_impl::pusch_processor_impl(configuration& config) :
 }
 
 void pusch_processor_impl::prepare(const resource_grid_reader& grid,
-                                   const common_parameters&     common,
-                                   const ue_grant&              grant)
+                                   const common_parameters&    common,
+                                   const ue_grant&             grant)
 {
   // Configure the channel estimator, by the same rules process() follows: a hint measured against a different
   // geometry would be a second implementation of the reception, and the two would disagree exactly where it
@@ -324,8 +322,7 @@ void pusch_processor_impl::prepare(const resource_grid_reader& grid,
     nof_cdm_groups_without_data = dmrs_config.nof_cdm_groups_without_data;
     dmrs_type                   = dmrs_config.dmrs;
   } else {
-    const auto& dmrs_config =
-        std::get<ocudu::pusch_processor::dmrs_transform_precoding_configuration>(common.dmrs);
+    const auto& dmrs_config    = std::get<ocudu::pusch_processor::dmrs_transform_precoding_configuration>(common.dmrs);
     enable_transform_precoding = true;
     n_rs_id                    = dmrs_config.n_rs_id;
   }
@@ -376,7 +373,8 @@ void pusch_processor_impl::prepare(const resource_grid_reader& grid,
   static std::atomic<unsigned> prepare_diagnostics{0};
   if (prepare_diagnostics.fetch_add(1, std::memory_order_relaxed) < 3) {
     logger.info("PUSCH prepare: forwarding the hint to the {} arm for slot {}",
-                (dependencies->get_depth3().kind() == pusch_depth3_kind::ai_network) ? "AI network" : "classical/identity",
+                (dependencies->get_depth3().kind() == pusch_depth3_kind::ai_network) ? "AI network"
+                                                                                     : "classical/identity",
                 common.slot);
   }
   dependencies->get_depth3().prepare(grid, ch_est_config, demod_config);
@@ -558,10 +556,9 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
         dependencies->get_demodulator().serves_hop_in_place(est_results, pdu.rx_ports.size(), ue.dmrs_ports.count());
     if (!estimator_covered || !topology_in_place) {
       const char* reported = est_results.device_shortfall_reason();
-      const char* cause =
-          estimator_covered
-              ? "the device route does not read this topology in place (more than one port or layer)"
-              : ((reported != nullptr) ? reported : "no stage reported a cause");
+      const char* cause    = estimator_covered
+                                 ? "the device route does not read this topology in place (more than one port or layer)"
+                                 : ((reported != nullptr) ? reported : "no stage reported a cause");
       // Two sinks on purpose, and they are two DIFFERENT files: ocudulog writes the gNB's log (stdout),
       // while everything this line's measurements are read from goes to stderr - so the operator sees the
       // error where errors belong, and a leg's analysis (and the criterion for this policy) can grep the
@@ -571,12 +568,12 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
                    pdu.slot,
                    ue.context.rnti,
                    cause);
-      const std::string marker = fmt::format(
-          "[phy_pipeline] strict: slot={} rnti={} the device did not cover the hop ({}) - the PUSCH fails "
-          "instead of being computed on the host\n",
-          pdu.slot,
-          ue.context.rnti,
-          cause);
+      const std::string marker =
+          fmt::format("[phy_pipeline] strict: slot={} rnti={} the device did not cover the hop ({}) - the PUSCH fails "
+                      "instead of being computed on the host\n",
+                      pdu.slot,
+                      ue.context.rnti,
+                      cause);
       std::fprintf(stderr, "%s", marker.c_str());
 #if defined(OCUDU_METAL_STATS)
       // One number at exit: it turns "the log flooded" into "it happened N times, first because of X".
@@ -586,11 +583,10 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
       }
 #endif
       if (ue.uci.nof_harq_ack != 0) {
-        notifier.on_uci(
-            {.harq_ack = {.payload = uci_payload_type(ue.uci.nof_harq_ack), .status = uci_status::invalid},
-             .csi_part1 = {},
-             .csi_part2 = {},
-             .csi       = {}});
+        notifier.on_uci({.harq_ack  = {.payload = uci_payload_type(ue.uci.nof_harq_ack), .status = uci_status::invalid},
+                         .csi_part1 = {},
+                         .csi_part2 = {},
+                         .csi       = {}});
       }
       if (ue.codeword.has_value()) {
         notifier.on_sch({});
@@ -688,8 +684,7 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
                                                              ulsch_config);
 
   // Prepare notifiers.
-  notifier_adaptor.new_transmission(
-      notifier, csi_part1_feedback, csi, ue.context, has_sch_data ? data.size() : 0);
+  notifier_adaptor.new_transmission(notifier, csi_part1_feedback, csi, ue.context, has_sch_data ? data.size() : 0);
   notifier_adaptor.set_slot(pdu.slot);
   csi_part1_feedback.connect_notifier(notifier_adaptor);
 
@@ -760,13 +755,13 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
   // of this PUSCH allocation, ordered [port][symbol][re] as float32 (re,im) pairs.
   if (const char* dump_dir = std::getenv("OCUDU_HELENA_DUMP_DIR"); dump_dir != nullptr) {
     static std::atomic<unsigned> rx_idx{0};
-    const unsigned               idx  = rx_idx.fetch_add(1, std::memory_order_relaxed);
-    const auto                   t_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                           std::chrono::steady_clock::now().time_since_epoch())
-                                           .count();
-    const unsigned               n_prb = rb_mask.count();
-    const unsigned               k0    = rb_mask.find_lowest() * NOF_SUBCARRIERS_PER_RB;
-    char                         path[512];
+    const unsigned               idx = rx_idx.fetch_add(1, std::memory_order_relaxed);
+    const auto                   t_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    const unsigned n_prb = rb_mask.count();
+    const unsigned k0    = rb_mask.find_lowest() * NOF_SUBCARRIERS_PER_RB;
+    char           path[512];
     std::snprintf(path, sizeof(path), "%s/rx_%08u_prb%u.f32", dump_dir, idx, n_prb);
     FILE* f = std::fopen(path, "wb");
     if (f != nullptr) {
@@ -801,12 +796,23 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
       }
       const unsigned rv       = ue.codeword.has_value() ? ue.codeword->rv : 0;
       const unsigned new_data = ue.codeword.has_value() ? (ue.codeword->new_data ? 1U : 0U) : 1U;
-      std::fprintf(f, "%u,%lld,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", idx,
-                   static_cast<long long>(t_us), n_prb, pdu.nof_symbols,
-                   static_cast<unsigned>(pdu.rx_ports.size()), k0,
-                   static_cast<unsigned>(ue.mcs_descr.modulation), dmrs_mask, ue.n_id,
-                   n_scid_v, scr_id,
-                   static_cast<unsigned>(ue.context.rnti), static_cast<unsigned>(ue.dmrs_ports.count()), rv, new_data,
+      std::fprintf(f,
+                   "%u,%lld,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                   idx,
+                   static_cast<long long>(t_us),
+                   n_prb,
+                   pdu.nof_symbols,
+                   static_cast<unsigned>(pdu.rx_ports.size()),
+                   k0,
+                   static_cast<unsigned>(ue.mcs_descr.modulation),
+                   dmrs_mask,
+                   ue.n_id,
+                   n_scid_v,
+                   scr_id,
+                   static_cast<unsigned>(ue.context.rnti),
+                   static_cast<unsigned>(ue.dmrs_ports.count()),
+                   rv,
+                   new_data,
                    pdu.slot.system_slot());
       std::fclose(f);
     }
@@ -833,10 +839,10 @@ void pusch_processor_impl::process_data(span<uint8_t>                          d
     std::snprintf(path, sizeof(path), "%s/record.jsonl", dump_dir);
     f = std::fopen(path, "a");
     if (f != nullptr) {
-      const unsigned dmrs_type_v = std::holds_alternative<ocudu::pusch_processor::dmrs_configuration>(pdu.dmrs)
-                                       ? static_cast<unsigned>(
-                                             std::get<ocudu::pusch_processor::dmrs_configuration>(pdu.dmrs).dmrs)
-                                       : 0;
+      const unsigned dmrs_type_v =
+          std::holds_alternative<ocudu::pusch_processor::dmrs_configuration>(pdu.dmrs)
+              ? static_cast<unsigned>(std::get<ocudu::pusch_processor::dmrs_configuration>(pdu.dmrs).dmrs)
+              : 0;
       unsigned cdm_groups = 0;
       unsigned scr_id     = 0;
       unsigned n_scid_v   = 0;

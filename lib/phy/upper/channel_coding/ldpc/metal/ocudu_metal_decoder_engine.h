@@ -55,18 +55,19 @@ public:
   /// evidence (the legacy overshoot delta - |old| oscillates on erasure/trap
   /// structures), with the alpha carried by the adapter default (1.5).
   struct lls_params {
-    float    alpha      = 1.5F; ///< erosion step size.
-    float    beta       = 0.0F; ///< self-prior damping: delta -= beta * |LLR| (0 = off).
-    float    p          = 2.0F; ///< unsatisfied-ratio exponent (1 or 2).
-    float    gamma      = 0.0F; ///< post-flip magnitude: 0 = reset to the evidence (Phase 1 champion), 1 = legacy overshoot.
-    float    eps        = 0.0F; ///< post-update magnitude floor (0 = off; 1 fixes the round-level sign(0) trap).
+    float    alpha = 1.5F; ///< erosion step size.
+    float    beta  = 0.0F; ///< self-prior damping: delta -= beta * |LLR| (0 = off).
+    float    p     = 2.0F; ///< unsatisfied-ratio exponent (1 or 2).
+    float    gamma = 0.0F; ///< post-flip magnitude: 0 = reset to the evidence (Phase 1 champion), 1 = legacy overshoot.
+    float    eps   = 0.0F; ///< post-update magnitude floor (0 = off; 1 fixes the round-level sign(0) trap).
     uint32_t k_suspects    = 2; ///< suspects per unsatisfied row (2 = legacy; 3/4 = PLAN.md 4.15 Phase 2).
     uint32_t norm_mode     = 0; ///< evidence normalization: 0 = /s_cnt (legacy), 1 = /e_cnt, 2 = /tc ("total erosion").
-    uint32_t evidence_mode = 0; ///< suspect evidence: 0 = E-self (legacy k=2 {m2,m1}), 1 = E-peel ({m_{j+1}}), 2 = E-uniform ({m_{k+1}}), 3 = rank-damped E-peel.
-    uint32_t cooldown      = 0; ///< 1 = 1-round flip-immunity oscillation guard (Phase 2).
-    uint32_t stall_escape  = 0; ///< 1 = the stall-escape hard multi-flip (Phase 3 C4).
-    float    theta         = 0.75F; ///< hard-flip threshold: VNs with e_cnt >= theta * column weight flip.
-    uint32_t stall_rounds  = 3;  ///< consecutive stall rounds before the escape fires.
+    uint32_t evidence_mode = 0; ///< suspect evidence: 0 = E-self (legacy k=2 {m2,m1}), 1 = E-peel ({m_{j+1}}), 2 =
+                                ///< E-uniform ({m_{k+1}}), 3 = rank-damped E-peel.
+    uint32_t cooldown     = 0;  ///< 1 = 1-round flip-immunity oscillation guard (Phase 2).
+    uint32_t stall_escape = 0;  ///< 1 = the stall-escape hard multi-flip (Phase 3 C4).
+    float    theta        = 0.75F; ///< hard-flip threshold: VNs with e_cnt >= theta * column weight flip.
+    uint32_t stall_rounds = 3;     ///< consecutive stall rounds before the escape fires.
   };
 
   /// CSR edge layout for the layered schedule (built by the adapter). The fused
@@ -85,7 +86,7 @@ public:
     uint32_t z = 0;
   };
 
-  decoder_engine()  = default;
+  decoder_engine() = default;
   ~decoder_engine();
 
   decoder_engine(const decoder_engine&)            = delete;
@@ -108,9 +109,16 @@ public:
   /// \param[in] lls            LLS tuning parameters (LLS mode only; null = the defaults with
   ///                           \c factor as alpha, the legacy behavior).
   /// \return True on success.
-  bool init(uint32_t n_logical, uint32_t m_logical, float factor, float beta, const uint32_t* h,
-            const uint32_t* ht, const layered_info& layered, algo mode = algo::layered,
-            bool et_enabled = true, const lls_params* lls = nullptr);
+  bool init(uint32_t            n_logical,
+            uint32_t            m_logical,
+            float               factor,
+            float               beta,
+            const uint32_t*     h,
+            const uint32_t*     ht,
+            const layered_info& layered,
+            algo                mode       = algo::layered,
+            bool                et_enabled = true,
+            const lls_params*   lls        = nullptr);
 
   /// \brief Synchronous decode of one codeblock.
   ///

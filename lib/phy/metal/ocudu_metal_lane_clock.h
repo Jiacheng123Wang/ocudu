@@ -30,7 +30,6 @@
 #pragma once
 
 #include "ocudu/support/scheduling/thread_sched_snapshot.h"
-
 #include <chrono>
 #include <cstdint>
 
@@ -64,7 +63,7 @@ struct lane_host_clock {
   /// relation to the slot of the lane being measured. The slot-matched version of that quantity is
   /// already published as the [ul_channel_estimation] phase (record_t2f_end -> record_ce_end, see
   /// ul_pipeline_probe.h), on a clock that pairs the readings by slot. Measure it there, not here.
-  double handover_us = -1.0;  ///< this stage's entry -> the extraction's commit
+  double handover_us = -1.0; ///< this stage's entry -> the extraction's commit
   /// When the LANE's own command buffer was committed - the hop's last host act before the CPU can stand
   /// aside (the fused lane's single submission, see shared_burst::commit()).
   clock::time_point lane_commit{};
@@ -113,10 +112,10 @@ struct lane_host_clock {
 
   void mark_stage_entry(uint64_t slot)
   {
-    stage_entry       = clock::now();
+    stage_entry        = clock::now();
     stage_entry_cpu_ns = this_thread_cpu_ns();
-    extraction_commit = {};
-    handover_us       = -1.0;
+    extraction_commit  = {};
+    handover_us        = -1.0;
     // The tail belongs to ONE lane: a thread that starts a new lane must not inherit the previous one's
     // commit (a route whose lane is committed elsewhere would otherwise report a stale span as this lane's).
     lane_commit                 = {};

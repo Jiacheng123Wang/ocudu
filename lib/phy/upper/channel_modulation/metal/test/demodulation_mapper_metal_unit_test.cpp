@@ -14,11 +14,11 @@
 #include "../demodulation_mapper_metal_factory.h"
 #include "demodulation_mapper_impl.h"
 #include "ocudu/adt/format.h"
-#include "ocudu/support/macos_compat.h"
 #include "ocudu/ran/sch/modulation_scheme.h"
+#include "ocudu/support/macos_compat.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -46,7 +46,7 @@ bool run_random(modulation_scheme mod, std::mt19937& rng)
   const unsigned nof_bits    = nof_symbols * bits_per_scheme(mod);
   auto           dist        = std::normal_distribution<float>(0.0F, 0.3F);
 
-  std::vector<cf_t>   symbols(nof_symbols);
+  std::vector<cf_t>  symbols(nof_symbols);
   std::vector<float> noise_vars(nof_symbols);
   for (auto& z : symbols) {
     z = {dist(rng), dist(rng)};
@@ -93,17 +93,17 @@ bool run_special(modulation_scheme mod)
   const unsigned nof_symbols = 24; // multiple of the SIMD batch sizes
   const unsigned nof_bits    = nof_symbols * bits_per_scheme(mod);
 
-  std::vector<cf_t>   symbols(nof_symbols, {1.0F, -1.0F});
+  std::vector<cf_t>  symbols(nof_symbols, {1.0F, -1.0F});
   std::vector<float> noise_vars(nof_symbols, 0.1F);
 
-  symbols[0]  = {0.0F, 0.0F};                         // fully near zero
-  symbols[1]  = {1e-10F, 0.5F};                       // one component near zero
-  symbols[2]  = {100.0F, -100.0F};                    // extreme clipping
-  noise_vars[3] = 0.0F;                               // zero noise variance
-  noise_vars[4] = -0.1F;                              // negative noise variance
-  noise_vars[5] = std::numeric_limits<float>::quiet_NaN();  // NaN noise variance
-  noise_vars[6] = std::numeric_limits<float>::infinity();   // infinite noise variance
-  symbols[7]  = {0.05F, -0.05F};                      // small but above near-zero
+  symbols[0]    = {0.0F, 0.0F};                            // fully near zero
+  symbols[1]    = {1e-10F, 0.5F};                          // one component near zero
+  symbols[2]    = {100.0F, -100.0F};                       // extreme clipping
+  noise_vars[3] = 0.0F;                                    // zero noise variance
+  noise_vars[4] = -0.1F;                                   // negative noise variance
+  noise_vars[5] = std::numeric_limits<float>::quiet_NaN(); // NaN noise variance
+  noise_vars[6] = std::numeric_limits<float>::infinity();  // infinite noise variance
+  symbols[7]    = {0.05F, -0.05F};                         // small but above near-zero
 
   std::vector<log_likelihood_ratio> llrs_metal(nof_bits);
   std::vector<log_likelihood_ratio> llrs_ref(nof_bits);
@@ -219,19 +219,25 @@ bool run_level_scale(modulation_scheme mod, float k, std::mt19937& rng)
   metal.demodulate_soft(llrs_scaled_metal, symbols_scaled, nv_scaled, mod);
   ref.demodulate_soft(llrs_scaled_ref, symbols_scaled, nv_scaled, mod);
 
-  const unsigned zeros_ref    = std::count_if(llrs_scaled_ref.begin(), llrs_scaled_ref.end(),
-                                              [](const log_likelihood_ratio& l) { return l.to_int() == 0; });
-  const unsigned zeros_metal  = std::count_if(llrs_scaled_metal.begin(), llrs_scaled_metal.end(),
-                                              [](const log_likelihood_ratio& l) { return l.to_int() == 0; });
+  const unsigned zeros_ref = std::count_if(
+      llrs_scaled_ref.begin(), llrs_scaled_ref.end(), [](const log_likelihood_ratio& l) { return l.to_int() == 0; });
+  const unsigned zeros_metal   = std::count_if(llrs_scaled_metal.begin(),
+                                             llrs_scaled_metal.end(),
+                                             [](const log_likelihood_ratio& l) { return l.to_int() == 0; });
   const bool     cpu_scaled_ok = bit_exact(llrs_ref, llrs_scaled_ref);
   const bool     gpu_scaled_ok = bit_exact(llrs_metal, llrs_scaled_metal);
   std::printf("[level] %-6s k=%.4f  metal==cpu %s  cpu scaled==unscaled %s  metal scaled==unscaled %s  "
               "zeros unscaled %u/%u, scaled %u/%u\n",
-              to_string(mod).c_str(), k, bit_exact(llrs_ref, llrs_metal) ? "OK" : "FAIL",
-              cpu_scaled_ok ? "OK" : "DIFF", gpu_scaled_ok ? "OK" : "DIFF",
-              static_cast<unsigned>(std::count_if(llrs_ref.begin(), llrs_ref.end(),
-                                                  [](const log_likelihood_ratio& l) { return l.to_int() == 0; })),
-              nof_bits, zeros_ref, nof_bits);
+              to_string(mod).c_str(),
+              k,
+              bit_exact(llrs_ref, llrs_metal) ? "OK" : "FAIL",
+              cpu_scaled_ok ? "OK" : "DIFF",
+              gpu_scaled_ok ? "OK" : "DIFF",
+              static_cast<unsigned>(std::count_if(
+                  llrs_ref.begin(), llrs_ref.end(), [](const log_likelihood_ratio& l) { return l.to_int() == 0; })),
+              nof_bits,
+              zeros_ref,
+              nof_bits);
   return bit_exact(llrs_ref, llrs_metal) && (zeros_ref == zeros_metal);
 }
 
@@ -242,11 +248,9 @@ int main()
   std::mt19937 rng(20260912);
   bool         ok = true;
 
-  const modulation_scheme schemes[] = {modulation_scheme::QPSK,
-                                       modulation_scheme::QAM16,
-                                       modulation_scheme::QAM64,
-                                       modulation_scheme::QAM256};
-  const char*            names[]   = {"qpsk", "qam16", "qam64", "qam256"};
+  const modulation_scheme schemes[] = {
+      modulation_scheme::QPSK, modulation_scheme::QAM16, modulation_scheme::QAM64, modulation_scheme::QAM256};
+  const char* names[] = {"qpsk", "qam16", "qam64", "qam256"};
   for (unsigned i = 0; i != 4; ++i) {
     const bool rnd  = run_random(schemes[i], rng);
     const bool spc  = run_special(schemes[i]);
@@ -282,8 +286,8 @@ int main()
       std::fprintf(stderr, "FAIL: demapper factory create() failed\n");
       ok = false;
     } else {
-      std::vector<cf_t>               symbols(16, {0.5F, -0.25F});
-      std::vector<float>              noise_vars(16, 0.1F);
+      std::vector<cf_t>                 symbols(16, {0.5F, -0.25F});
+      std::vector<float>                noise_vars(16, 0.1F);
       std::vector<log_likelihood_ratio> llrs_a(16), llrs_b(16);
       metal_composite->demodulate_soft(llrs_a, symbols, noise_vars, modulation_scheme::BPSK);
       generic->demodulate_soft(llrs_b, symbols, noise_vars, modulation_scheme::BPSK);
@@ -303,11 +307,11 @@ int main()
 
   // Deferred chain (A-2): submit() + wait() must be bit-identical to demodulate_soft().
   {
-    const unsigned nof_symbols = 256;
-    const unsigned nof_bits    = nof_symbols * 6;
-    auto           dist        = std::normal_distribution<float>(0.0F, 0.3F);
-    std::vector<cf_t>               symbols(nof_symbols);
-    std::vector<float>              noise_vars(nof_symbols);
+    const unsigned     nof_symbols = 256;
+    const unsigned     nof_bits    = nof_symbols * 6;
+    auto               dist        = std::normal_distribution<float>(0.0F, 0.3F);
+    std::vector<cf_t>  symbols(nof_symbols);
+    std::vector<float> noise_vars(nof_symbols);
     for (auto& z : symbols) {
       z = {dist(rng), dist(rng)};
     }
@@ -338,11 +342,11 @@ int main()
   // symbol into blocks must give the same LLRs as a single whole-symbol dispatch (the PUSCH
   // demodulator demaps a whole symbol and replays the codeword block split afterwards).
   {
-    const unsigned    nof_blocks  = 3;
-    const unsigned    block_syms  = 256;
-    const unsigned    nof_symbols = nof_blocks * block_syms;
-    const unsigned    bps         = 6;
-    auto              dist        = std::normal_distribution<float>(0.0F, 0.3F);
+    const unsigned     nof_blocks  = 3;
+    const unsigned     block_syms  = 256;
+    const unsigned     nof_symbols = nof_blocks * block_syms;
+    const unsigned     bps         = 6;
+    auto               dist        = std::normal_distribution<float>(0.0F, 0.3F);
     std::vector<cf_t>  symbols(nof_symbols);
     std::vector<float> noise_vars(nof_symbols);
     for (auto& z : symbols) {
@@ -367,7 +371,7 @@ int main()
     // Deferred burst: one dispatch per block, staged destinations, a single wait at the end.
     {
       std::vector<log_likelihood_ratio> llrs_def(nof_symbols * bps);
-      demodulation_mapper_metal        metal;
+      demodulation_mapper_metal         metal;
       for (unsigned b = 0; b != nof_blocks; ++b) {
         metal.submit(span<log_likelihood_ratio>(llrs_def).subspan(b * block_syms * bps, block_syms * bps),
                      span<const cf_t>(symbols).subspan(b * block_syms, block_syms),
@@ -391,15 +395,15 @@ int main()
     {
       const size_t page      = compat::page_size();
       const size_t llr_bytes = ((static_cast<size_t>(nof_symbols) * bps + page - 1) / page) * page;
-      auto* llr_buf = static_cast<log_likelihood_ratio*>(compat::aligned_alloc(page, llr_bytes));
+      auto*        llr_buf   = static_cast<log_likelihood_ratio*>(compat::aligned_alloc(page, llr_bytes));
       std::memset(llr_buf, 0, llr_bytes);
 
       demodulation_mapper_metal metal;
-      metal.submit(span<log_likelihood_ratio>(llr_buf, nof_symbols * bps), symbols, noise_vars, modulation_scheme::QAM64);
+      metal.submit(
+          span<log_likelihood_ratio>(llr_buf, nof_symbols * bps), symbols, noise_vars, modulation_scheme::QAM64);
       metal.wait();
 
-      const bool same =
-          bit_exact(llrs_ref, span<const log_likelihood_ratio>(llr_buf, nof_symbols * bps));
+      const bool same = bit_exact(llrs_ref, span<const log_likelihood_ratio>(llr_buf, nof_symbols * bps));
       std::printf("[chain]  page-aligned in-place LLRs + block split bit-identical: %s\n", same ? "OK" : "MISMATCH");
       if (!same) {
         std::fprintf(stderr, "FAIL: in-place demapping or the block split differs from the synchronous path\n");
@@ -412,9 +416,9 @@ int main()
   // Production wiring: the composite factory adapter (Metal or generic) must keep the deferred
   // chain available, otherwise the PUSCH demodulator silently falls back to the per-symbol chain.
   {
-    const unsigned nof_symbols = 256;
-    const unsigned bps         = 6;
-    auto           dist        = std::normal_distribution<float>(0.0F, 0.3F);
+    const unsigned     nof_symbols = 256;
+    const unsigned     bps         = 6;
+    auto               dist        = std::normal_distribution<float>(0.0F, 0.3F);
     std::vector<cf_t>  symbols(nof_symbols);
     std::vector<float> noise_vars(nof_symbols);
     for (auto& z : symbols) {
@@ -426,7 +430,7 @@ int main()
     std::vector<log_likelihood_ratio> llrs_sync(nof_symbols * bps);
     std::vector<log_likelihood_ratio> llrs_deferred(nof_symbols * bps);
 
-    std::shared_ptr<demodulation_mapper_factory> factory = create_demodulation_mapper_metal_factory();
+    std::shared_ptr<demodulation_mapper_factory> factory   = create_demodulation_mapper_metal_factory();
     std::unique_ptr<demodulation_mapper>         composite = factory->create();
     if (!composite->supports_deferred_chain()) {
       std::fprintf(stderr, "FAIL: the composite demapper factory hides the deferred chain\n");
@@ -446,10 +450,10 @@ int main()
 
   // Steady-state latency (audit data): 100 calls per backend at 64QAM.
   {
-    const unsigned nof_symbols = 256;
-    const unsigned nof_bits    = nof_symbols * 6;
-    std::vector<cf_t>               symbols(nof_symbols, {0.4F, -0.3F});
-    std::vector<float>              noise_vars(nof_symbols, 0.1F);
+    const unsigned                    nof_symbols = 256;
+    const unsigned                    nof_bits    = nof_symbols * 6;
+    std::vector<cf_t>                 symbols(nof_symbols, {0.4F, -0.3F});
+    std::vector<float>                noise_vars(nof_symbols, 0.1F);
     std::vector<log_likelihood_ratio> llrs(nof_bits);
 
     demodulation_mapper_metal metal;

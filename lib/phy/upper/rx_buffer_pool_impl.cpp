@@ -142,9 +142,8 @@ void rx_buffer_pool_impl::stop()
     while (buffers[i_buffer].is_locked()) {
       const auto now = std::chrono::steady_clock::now();
       if (now >= next_report) {
-        const unsigned nof_locked = std::count_if(buffers.begin(), buffers.end(), [](const rx_buffer_impl& buffer) {
-          return buffer.is_locked();
-        });
+        const unsigned nof_locked = std::count_if(
+            buffers.begin(), buffers.end(), [](const rx_buffer_impl& buffer) { return buffer.is_locked(); });
         logger.warning("UL RX buffer pool stop: {} of {} buffer(s) still locked; waiting for buffer {} (HARQ {})",
                        nof_locked,
                        buffers.size(),

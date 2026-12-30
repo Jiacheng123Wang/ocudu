@@ -18,8 +18,7 @@ using namespace ocudu;
 
 os_qos_class_t ocudu::darwin_qos_class_for_prio(os_thread_realtime_priority prio)
 {
-  return (prio == os_thread_realtime_priority::no_realtime()) ? QOS_CLASS_USER_INITIATED
-                                                              : QOS_CLASS_USER_INTERACTIVE;
+  return (prio == os_thread_realtime_priority::no_realtime()) ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE;
 }
 
 void ocudu::set_this_thread_qos_class(os_qos_class_t qos)
@@ -55,10 +54,10 @@ void ocudu::set_this_thread_time_constraint(const darwin_thread_time_constraint&
   };
 
   thread_time_constraint_policy_data_t policy = {};
-  policy.period                              = to_abs_ticks(constraint.period);
-  policy.computation                         = to_abs_ticks(constraint.computation);
-  policy.constraint                          = to_abs_ticks(constraint.constraint);
-  policy.preemptible                         = constraint.preemptible;
+  policy.period                               = to_abs_ticks(constraint.period);
+  policy.computation                          = to_abs_ticks(constraint.computation);
+  policy.constraint                           = to_abs_ticks(constraint.constraint);
+  policy.preemptible                          = constraint.preemptible;
 
   ::kern_return_t kr = ::thread_policy_set(::mach_thread_self(),
                                            THREAD_TIME_CONSTRAINT_POLICY,

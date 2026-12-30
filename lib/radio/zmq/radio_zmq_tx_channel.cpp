@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_zmq_tx_channel.h"
-#include "ocudu/support/macos_compat.h"
-#include "radio_zmq_socket_helpers.h"
-#include "ocudu/support/synchronization/sync_event.h"
 #include "radio_zmq_backoff.h"
+#include "radio_zmq_socket_helpers.h"
+#include "ocudu/support/macos_compat.h"
+#include "ocudu/support/synchronization/sync_event.h"
 #include <set>
 
 using namespace ocudu;
@@ -49,7 +49,8 @@ radio_zmq_tx_channel::radio_zmq_tx_channel(void*                      zmq_contex
   if (const size_t io_buf_bytes = compat::recommended_zmq_io_buf_bytes(); io_buf_bytes > 0) {
     int sndbuf = static_cast<int>(io_buf_bytes);
     if (::zmq_setsockopt(sock, ZMQ_SNDBUF, &sndbuf, sizeof(sndbuf)) == -1) {
-      logger.warning("Failed to enlarge the transmitter socket buffer ({}). {}", config.address, ::zmq_strerror(::zmq_errno()));
+      logger.warning(
+          "Failed to enlarge the transmitter socket buffer ({}). {}", config.address, ::zmq_strerror(::zmq_errno()));
     }
   }
 
@@ -164,8 +165,8 @@ void radio_zmq_tx_channel::send_response()
 #if defined(OCUDU_FLOW_PROBES)
     // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): remember when the buffer became empty.
     if (!buffer_was_empty) {
-      empty_since       = std::chrono::steady_clock::now();
-      buffer_was_empty  = true;
+      empty_since           = std::chrono::steady_clock::now();
+      buffer_was_empty      = true;
       pending_request_since = std::chrono::steady_clock::now();
     }
 #endif
@@ -174,7 +175,8 @@ void radio_zmq_tx_channel::send_response()
   }
 
 #if defined(OCUDU_FLOW_PROBES)
-  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): report how long the pending request waited for data.
+  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): report how long the pending request waited for
+  // data.
   if (buffer_was_empty) {
     auto empty_wait_us =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - empty_since).count();
@@ -189,7 +191,7 @@ void radio_zmq_tx_channel::send_response()
   // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): how long does the blocking zmq_send take?
   const auto t_before_send = std::chrono::steady_clock::now();
 #endif
-  int        n             = ::zmq_send(sock, (void*)buffer.data(), nbytes, 0);
+  int n = ::zmq_send(sock, (void*)buffer.data(), nbytes, 0);
 
   // Check if an error occurred.
   if (n < 0) {
@@ -208,8 +210,8 @@ void radio_zmq_tx_channel::send_response()
   logger.debug("Socket sent {} samples.", count);
 
 #if defined(OCUDU_FLOW_PROBES)
-  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): zmq_send blocking time (anomalies) and a per-64-replies round-rate
-  // summary (replies/s == lockstep rounds/s).
+  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): zmq_send blocking time (anomalies) and a
+  // per-64-replies round-rate summary (replies/s == lockstep rounds/s).
   {
     auto send_us =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t_before_send).count();
@@ -235,9 +237,9 @@ void radio_zmq_tx_channel::send_response()
   }
 #endif
 
-  auto reply_wait_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
-                                                                             pending_request_since)
-                           .count();
+  auto reply_wait_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - pending_request_since)
+          .count();
   tx_reply_probe.event(count, static_cast<uint64_t>(reply_wait_us));
 
   // If successful transition to wait for data.
@@ -306,7 +308,8 @@ void radio_zmq_tx_channel::transmit_samples(span<const cf_t> data)
       zmq_circ_buffer_backoff(nof_spins);
 #if defined(OCUDU_FLOW_PROBES)
     } else if (buffer_was_full) {
-      // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): report how long the producer was blocked on the full buffer.
+      // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): report how long the producer was blocked
+      // on the full buffer.
       auto full_wait_us =
           std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - full_since).count();
       logger.info("[zmq-probe] tx={} buffer-full-block={}us pushed={}samples", channel_id_str, full_wait_us, pushed);
@@ -355,7 +358,7 @@ bool radio_zmq_tx_channel::align(uint64_t timestamp, std::chrono::milliseconds t
   std::array<cf_t, 1024> zero_buffer = {};
   // Transmit zeros until the sample count reaches the timestamp.
   while (sample_count < timestamp && state_fsm.is_running()) {
-    unsigned to_send = std::min<uint64_t>(zero_buffer.size(), timestamp - sample_count);
+    unsigned   to_send = std::min<uint64_t>(zero_buffer.size(), timestamp - sample_count);
     span<cf_t> zeros   = span<cf_t>(zero_buffer.begin(), to_send);
     transmit_samples(zeros);
     count += zeros.size();

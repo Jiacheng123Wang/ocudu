@@ -57,7 +57,7 @@ int count_open_fds()
   }
 
   std::vector<char> entries(static_cast<size_t>(bytes));
-  const int        filled = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, entries.data(), bytes);
+  const int         filled = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, entries.data(), bytes);
   return (filled > 0) ? filled / static_cast<int>(PROC_PIDLISTFD_SIZE) : 0;
 #else
   int count = 0;

@@ -6,16 +6,16 @@
 #include "channel_equalizer_metal.h"
 #include "ocudu_equalizer_metal_engine.h"
 #include "ocudu/adt/bf16.h"
+#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ocuduvec/fill.h"
 #include "ocudu/ocuduvec/zero.h"
-#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/macos_compat.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <algorithm>
 #include <array>
-#include <cstdint>
-#include <cmath>
 #include <atomic>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -138,8 +138,8 @@ void* channel_equalizer_metal::staging::ensure(size_t needed)
 
 struct channel_equalizer_metal::impl {
   metal::equalizer_metal_engine engine;
-  bool                           engine_ok = false;
-  bool                           mmse      = false;
+  bool                          engine_ok = false;
+  bool                          mmse      = false;
 
   // One-shot diagnostic: reports whether the caller's buffers allow the in-place path.
   bool path_logged = false;
@@ -202,7 +202,8 @@ void channel_equalizer_metal::equalize(span<cf_t>                       eq_symbo
                                        span<const float>                noise_var_estimates,
                                        float                            tx_scaling)
 {
-  run_equalize(eq_symbols, eq_noise_vars, ch_symbols, ch_estimates, noise_var_estimates, tx_scaling, impl_->scratch, false);
+  run_equalize(
+      eq_symbols, eq_noise_vars, ch_symbols, ch_estimates, noise_var_estimates, tx_scaling, impl_->scratch, false);
 }
 
 void channel_equalizer_metal::submit(span<cf_t>                       eq_symbols,
@@ -224,10 +225,10 @@ void channel_equalizer_metal::submit_batch_run(span<const group_symbol> run, con
   // One dispatch for the whole run. The inputs are staged into one contiguous buffer using the
   // uniform per-symbol strides the kernel expects (h: [port][layer][re], y: [port][re]); the
   // outputs are written in place, which submit_group() guarantees for the runs sent here.
-  const unsigned n_sym    = run.size();
-  const unsigned nof_re   = plan.nof_re;
-  const size_t   h_stride = static_cast<size_t>(plan.nof_used_ports) * plan.nof_layers * nof_re;
-  const size_t   y_stride = static_cast<size_t>(plan.nof_used_ports) * nof_re;
+  const unsigned n_sym     = run.size();
+  const unsigned nof_re    = plan.nof_re;
+  const size_t   h_stride  = static_cast<size_t>(plan.nof_used_ports) * plan.nof_layers * nof_re;
+  const size_t   y_stride  = static_cast<size_t>(plan.nof_used_ports) * nof_re;
   const auto     eq_stride = static_cast<unsigned>(run[1].eq_symbols.data() - run[0].eq_symbols.data());
   const auto     nv_stride = static_cast<unsigned>(run[1].eq_noise_vars.data() - run[0].eq_noise_vars.data());
 
@@ -307,8 +308,8 @@ static unsigned mod_id_of(modulation_scheme mod)
 }
 
 bool channel_equalizer_metal::supports_fused_demapping(modulation_scheme mod,
-                                                       unsigned         nof_ports,
-                                                       unsigned         nof_layers) const
+                                                       unsigned          nof_ports,
+                                                       unsigned          nof_layers) const
 {
   // QPSK, 16QAM, 64QAM and one layer are the fused kernel's scope (see ocudu_lane_fused.metal) and
   // the kernel has to be in the shader library the engine loaded. Nothing else is a property of the
@@ -327,8 +328,8 @@ bool channel_equalizer_metal::supports_fused_demapping(modulation_scheme mod,
   // this backend is reached through the composite factory, which ANDs this answer with its own
   // routing decision - and run_fused() asserts is_supported() on the plan it resolves anyway.
   (void)nof_ports;
-  const bool mod_ok = (mod == modulation_scheme::QPSK) || (mod == modulation_scheme::QAM16) ||
-                      (mod == modulation_scheme::QAM64);
+  const bool mod_ok =
+      (mod == modulation_scheme::QPSK) || (mod == modulation_scheme::QAM16) || (mod == modulation_scheme::QAM64);
   return mod_ok && (nof_layers == 1) && metal::equalizer_metal_engine::supports_fused();
 }
 
@@ -341,8 +342,7 @@ void channel_equalizer_metal::submit_fused(span<log_likelihood_ratio>       llrs
                                            float                            tx_scaling,
                                            modulation_scheme                mod)
 {
-  ocudu_assert(supports_fused_demapping(
-                   mod, ch_estimates.get_nof_rx_ports(), ch_estimates.get_nof_tx_layers()),
+  ocudu_assert(supports_fused_demapping(mod, ch_estimates.get_nof_rx_ports(), ch_estimates.get_nof_tx_layers()),
                "The fused route was submitted for a shape or a modulation it does not cover.");
   // The kernel's modulation id (the demapper engine's numbering, which mod_id_of() below mirrors).
   const unsigned mod_id = mod_id_of(mod);
@@ -415,12 +415,11 @@ bool channel_equalizer_metal::run_fused(span<log_likelihood_ratio>       llrs,
   const size_t s_bytes = static_cast<size_t>(nof_used_ports) * sizeof(float);
 
   metal::equalizer_metal_engine::ch_est_binding h_binding;
-  bool                                         h_device = false;
+  bool                                          h_device = false;
   if (device_slice.has_value() && (nof_used_ports == 1) && single_layer) {
-    h_binding = metal::equalizer_metal_engine::ch_est_binding(device_slice->base,
-                                                              static_cast<unsigned>(device_slice->offset),
-                                                              device_slice->layer_stride);
-    h_device  = true;
+    h_binding = metal::equalizer_metal_engine::ch_est_binding(
+        device_slice->base, static_cast<unsigned>(device_slice->offset), device_slice->layer_stride);
+    h_device = true;
   }
 
   auto*        h_ptr = h_device ? nullptr : static_cast<cbf16_t*>(entry.h.ensure(h_bytes));
@@ -465,19 +464,19 @@ bool channel_equalizer_metal::run_fused(span<log_likelihood_ratio>       llrs,
   (h_device ? ch_est_source().device : ch_est_source().staged).fetch_add(1, std::memory_order_relaxed);
   const void* s_binding = (s_dev != nullptr) ? static_cast<const void*>(s_dev) : static_cast<const void*>(s_ptr);
 
-  const bool ok = impl_->engine.enqueue_fused(h_binding,
-                                              h_device,
-                                              y_ptr,
-                                              s_binding,
-                                              static_cast<void*>(llrs.data()),
-                                              static_cast<void*>(eq_noise_vars.data()),
-                                              mod_id,
-                                              nof_re,
-                                              nof_used_ports,
-                                              nof_layers,
-                                              tx_scaling,
-                                              metal::equalizer_metal_engine::gather_binding(
-                                                  gather_plan, impl_->device_grid_symbol));
+  const bool ok = impl_->engine.enqueue_fused(
+      h_binding,
+      h_device,
+      y_ptr,
+      s_binding,
+      static_cast<void*>(llrs.data()),
+      static_cast<void*>(eq_noise_vars.data()),
+      mod_id,
+      nof_re,
+      nof_used_ports,
+      nof_layers,
+      tx_scaling,
+      metal::equalizer_metal_engine::gather_binding(gather_plan, impl_->device_grid_symbol));
   if (ok && (gather_plan != nullptr)) {
     ch_re_source().device.fetch_add(1, std::memory_order_relaxed);
   }
@@ -502,29 +501,25 @@ void channel_equalizer_metal::submit_group(span<const group_symbol> group)
       continue;
     }
 
-    const bool head_wrappable = is_page_aligned_buffer(head.eq_symbols.data()) &&
-                                is_page_aligned_buffer(head.eq_noise_vars.data());
-    unsigned   n_run = 1;
+    const bool head_wrappable =
+        is_page_aligned_buffer(head.eq_symbols.data()) && is_page_aligned_buffer(head.eq_noise_vars.data());
+    unsigned n_run = 1;
     if (head_wrappable) {
-      const auto eq_stride = (i + 1 != group.size())
-                                 ? group[i + 1].eq_symbols.data() - group[i].eq_symbols.data()
-                                 : ptrdiff_t{0};
-      const auto nv_stride = (i + 1 != group.size())
-                                 ? group[i + 1].eq_noise_vars.data() - group[i].eq_noise_vars.data()
-                                 : ptrdiff_t{0};
+      const auto eq_stride =
+          (i + 1 != group.size()) ? group[i + 1].eq_symbols.data() - group[i].eq_symbols.data() : ptrdiff_t{0};
+      const auto nv_stride =
+          (i + 1 != group.size()) ? group[i + 1].eq_noise_vars.data() - group[i].eq_noise_vars.data() : ptrdiff_t{0};
       while (i + n_run != group.size()) {
-        const group_symbol& next = group[i + n_run];
-        const group_symbol& prev = group[i + n_run - 1];
-        const symbol_plan   next_plan =
-            resolve_plan(*next.ch_symbols, *next.ch_estimates, next.noise_var_estimates);
-        const bool same_plan = !next_plan.invalid_input && (next_plan.nof_re == plan.nof_re) &&
-                               (next_plan.nof_layers == plan.nof_layers) &&
-                               (next_plan.nof_used_ports == plan.nof_used_ports) &&
-                               (next_plan.single_layer == plan.single_layer) &&
-                               (next_plan.port_map == plan.port_map) && (next_plan.noise_var == plan.noise_var) &&
-                               std::equal(next.noise_var_estimates.begin(),
-                                          next.noise_var_estimates.end(),
-                                          head.noise_var_estimates.begin());
+        const group_symbol& next      = group[i + n_run];
+        const group_symbol& prev      = group[i + n_run - 1];
+        const symbol_plan   next_plan = resolve_plan(*next.ch_symbols, *next.ch_estimates, next.noise_var_estimates);
+        const bool          same_plan =
+            !next_plan.invalid_input && (next_plan.nof_re == plan.nof_re) &&
+            (next_plan.nof_layers == plan.nof_layers) && (next_plan.nof_used_ports == plan.nof_used_ports) &&
+            (next_plan.single_layer == plan.single_layer) && (next_plan.port_map == plan.port_map) &&
+            (next_plan.noise_var == plan.noise_var) &&
+            std::equal(
+                next.noise_var_estimates.begin(), next.noise_var_estimates.end(), head.noise_var_estimates.begin());
         const bool same_layout = (next.eq_symbols.size() == head.eq_symbols.size()) &&
                                  (next.eq_noise_vars.size() == head.eq_noise_vars.size()) &&
                                  (next.eq_symbols.data() - prev.eq_symbols.data() == eq_stride) &&
@@ -588,11 +583,10 @@ void channel_equalizer_metal::wait()
   impl_->pending.clear();
 }
 
-channel_equalizer_metal::symbol_plan channel_equalizer_metal::resolve_plan(
-    const re_buffer_reader<cbf16_t>& ch_symbols,
-    const ch_est_list&               ch_estimates,
-    span<const float>                noise_var_estimates,
-    bool                             device_noise_variance)
+channel_equalizer_metal::symbol_plan channel_equalizer_metal::resolve_plan(const re_buffer_reader<cbf16_t>& ch_symbols,
+                                                                           const ch_est_list& ch_estimates,
+                                                                           span<const float>  noise_var_estimates,
+                                                                           bool               device_noise_variance)
 {
   symbol_plan plan;
   plan.nof_re       = ch_estimates.get_nof_re();
@@ -691,10 +685,10 @@ void channel_equalizer_metal::run_equalize(span<cf_t>                       eq_s
     std::fill(eq_noise_vars.begin(), eq_noise_vars.end(), std::numeric_limits<float>::infinity());
     return;
   }
-  const bool     single_layer   = plan.single_layer;
-  const float    noise_var      = plan.noise_var;
-  const unsigned nof_used_ports = plan.nof_used_ports;
-  const std::array<unsigned, metal::equalizer_metal_engine::max_ports>& port_map = plan.port_map;
+  const bool                                                            single_layer   = plan.single_layer;
+  const float                                                           noise_var      = plan.noise_var;
+  const unsigned                                                        nof_used_ports = plan.nof_used_ports;
+  const std::array<unsigned, metal::equalizer_metal_engine::max_ports>& port_map       = plan.port_map;
 
   // Stage the cbf16 inputs (the kernel widens them) and pick the output buffers: when the
   // caller's spans satisfy the Metal no-copy requirements (page-aligned, page-multiple
@@ -712,18 +706,17 @@ void channel_equalizer_metal::run_equalize(span<cf_t>                       eq_s
   // them, and the pass never touches them on the host. Otherwise gather them into the staging
   // buffers as before.
   metal::equalizer_metal_engine::ch_est_binding h_binding;
-  bool                                         h_device = false;
+  bool                                          h_device = false;
   if (device_slice.has_value() && (nof_used_ports == 1) && single_layer) {
-    h_binding = metal::equalizer_metal_engine::ch_est_binding(device_slice->base,
-                                                              static_cast<unsigned>(device_slice->offset),
-                                                              device_slice->layer_stride);
-    h_device  = true;
+    h_binding = metal::equalizer_metal_engine::ch_est_binding(
+        device_slice->base, static_cast<unsigned>(device_slice->offset), device_slice->layer_stride);
+    h_device = true;
   }
 
-  auto*        h_ptr    = h_device ? nullptr : static_cast<cbf16_t*>(entry.h.ensure(h_bytes));
-  auto*        y_ptr    = static_cast<cbf16_t*>(entry.y.ensure(y_bytes));
-  const float* s_dev    = device_noise_variance ? device_slice->noise_var : nullptr;
-  auto*        s_ptr    = (s_dev != nullptr) ? nullptr : static_cast<float*>(entry.s.ensure(s_bytes));
+  auto*        h_ptr     = h_device ? nullptr : static_cast<cbf16_t*>(entry.h.ensure(h_bytes));
+  auto*        y_ptr     = static_cast<cbf16_t*>(entry.y.ensure(y_bytes));
+  const float* s_dev     = device_noise_variance ? device_slice->noise_var : nullptr;
+  auto*        s_ptr     = (s_dev != nullptr) ? nullptr : static_cast<float*>(entry.s.ensure(s_bytes));
   const bool   eq_direct = is_page_aligned_buffer(eq_symbols.data());
   const bool   nv_direct = is_page_aligned_buffer(eq_noise_vars.data());
   void*        eq_ptr    = eq_direct ? static_cast<void*>(eq_symbols.data()) : entry.eq_stage.ensure(eq_bytes);
@@ -783,21 +776,21 @@ void channel_equalizer_metal::run_equalize(span<cf_t>                       eq_s
   if (defer) {
     // Append the dispatch to the shared burst of this group: every stage of the burst ends up in
     // one command buffer, with a memory barrier where the pipeline changes (see shared_burst).
-    const bool ok = impl_->engine.enqueue_burst(h_binding,
-                                                h_device,
-                                                y_ptr,
-                                                s_binding,
-                                                eq_ptr,
-                                                nv_ptr,
-                                                nof_re,
-                                                nof_used_ports,
-                                                nof_layers,
-                                                impl_->mmse,
-                                                noise_var,
-                                                tx_scaling,
-                                                single_layer ? 1.0F : tx_scaling,
-                                                metal::equalizer_metal_engine::gather_binding(
-                                                    gather_plan, impl_->device_grid_symbol));
+    const bool ok = impl_->engine.enqueue_burst(
+        h_binding,
+        h_device,
+        y_ptr,
+        s_binding,
+        eq_ptr,
+        nv_ptr,
+        nof_re,
+        nof_used_ports,
+        nof_layers,
+        impl_->mmse,
+        noise_var,
+        tx_scaling,
+        single_layer ? 1.0F : tx_scaling,
+        metal::equalizer_metal_engine::gather_binding(gather_plan, impl_->device_grid_symbol));
     if (ok && (gather_plan != nullptr)) {
       ch_re_source().device.fetch_add(1, std::memory_order_relaxed);
     }
@@ -830,17 +823,17 @@ void channel_equalizer_metal::run_equalize(span<cf_t>                       eq_s
   }
   (void)impl_->engine.begin_batch();
   const bool ok = impl_->engine.enqueue(h_binding,
-                                       y_ptr,
-                                       s_binding,
-                                       eq_ptr,
-                                       nv_ptr,
-                                       nof_re,
-                                       nof_used_ports,
-                                       nof_layers,
-                                       impl_->mmse,
-                                       noise_var,
-                                       tx_scaling,
-                                       single_layer ? 1.0F : tx_scaling);
+                                        y_ptr,
+                                        s_binding,
+                                        eq_ptr,
+                                        nv_ptr,
+                                        nof_re,
+                                        nof_used_ports,
+                                        nof_layers,
+                                        impl_->mmse,
+                                        noise_var,
+                                        tx_scaling,
+                                        single_layer ? 1.0F : tx_scaling);
   if (!ok) {
     // Engine failure: mirror the CPU invalid-input semantics instead of leaving stale data. The
     // outputs are written in place, so the entry must not copy staging data over them later.
@@ -856,12 +849,12 @@ void channel_equalizer_metal::run_equalize(span<cf_t>                       eq_s
     return;
   }
   // Remember what has to be copied back once the command buffer completes (deferred path only).
-  entry.eq                 = eq_symbols;
-  entry.nv                 = eq_noise_vars;
-  entry.eq_ptr             = eq_ptr;
-  entry.nv_ptr             = nv_ptr;
-  entry.eq_direct          = eq_direct;
-  entry.nv_direct          = nv_direct;
+  entry.eq        = eq_symbols;
+  entry.nv        = eq_noise_vars;
+  entry.eq_ptr    = eq_ptr;
+  entry.nv_ptr    = nv_ptr;
+  entry.eq_direct = eq_direct;
+  entry.nv_direct = nv_direct;
 
   (void)impl_->engine.flush_batch();
   finish_symbol(entry);
@@ -875,8 +868,7 @@ void channel_equalizer_metal::finish_symbol(pending_entry& entry)
     ocudulog::fetch_basic_logger("PHY").info(
         "Metal equalizer: outputs {}, engine no-copy wrap {}",
         entry.fused ? "the fused dispatch (LLRs in place, no equalized symbols)"
-                    : (entry.eq_direct && entry.nv_direct ? "written in place"
-                                                          : "written to staging and copied back"),
+                    : (entry.eq_direct && entry.nv_direct ? "written in place" : "written to staging and copied back"),
         impl_->engine.last_call_used_no_copy() ? "OK" : "FELL BACK TO COPY");
   }
   if (entry.fused) {

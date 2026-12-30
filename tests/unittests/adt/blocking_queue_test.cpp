@@ -108,9 +108,9 @@ TEST(blocking_queue_test, pop_wait_for_reports_success_timeout_and_stop)
 
   // SUCCESS: an element is already there, and the wait costs nothing.
   ASSERT_TRUE(queue.try_push(7));
-  int          value = 0;
-  const auto   deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-  const auto   success  = queue.pop_wait_for(value, std::chrono::milliseconds(50));
+  int        value    = 0;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+  const auto success  = queue.pop_wait_for(value, std::chrono::milliseconds(50));
   ASSERT_EQ(success, decltype(success)::success);
   ASSERT_EQ(value, 7);
   ASSERT_LT(std::chrono::steady_clock::now(), deadline);

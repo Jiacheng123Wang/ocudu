@@ -10,23 +10,22 @@
 ///   3. End-to-end NMSE comparison against the classical estimator (port_channel_estimator_average_impl)
 ///      on synthetic Vehicular-A channels.
 
-#include "../port_channel_estimator_metal_mmse_impl.h"
-#include "ocudu/support/page_aligned_allocator.h"
-#include "../ocudu_metal_mmse_engine.h"
-#include "ocudu_dft_metal_engine.h"
 #include "../ocudu_metal_mmse_engine.h"
 #include "../ocudu_mmse_refusals.h"
+#include "../port_channel_estimator_metal_mmse_impl.h"
+#include "ocudu_dft_metal_engine.h"
 #include "port_channel_estimator_helpers.h"
+#include "ocudu/adt/bf16.h"
+#include "ocudu/phy/generic_functions/generic_functions_factories.h"
 #include "ocudu/phy/support/resource_grid_reader.h"
 #include "ocudu/phy/support/support_factories.h"
-#include "ocudu/phy/generic_functions/generic_functions_factories.h"
 #include "ocudu/phy/support/time_alignment_estimator/time_alignment_estimator_factories.h"
 #include "ocudu/ran/resource_allocation/rb_bitmap.h"
-#include "ocudu/adt/bf16.h"
 #include "ocudu/support/math/curve_fitting_find_max.h"
 #include "ocudu/support/math/math_utils.h"
-#include <cmath>
+#include "ocudu/support/page_aligned_allocator.h"
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -60,11 +59,13 @@ public:
   bool         is_empty(unsigned) const override { return !has_symbol; }
   bool         is_empty() const override { return !has_symbol; }
   crb_interval get_allocation_range(unsigned, unsigned) const override { return {0, 0}; }
-  span<cf_t>   get(span<cf_t> symbols_, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
+  span<cf_t>
+  get(span<cf_t> symbols_, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
   {
     return symbols_;
   }
-  span<cbf16_t> get(span<cbf16_t> symbols_, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
+  span<cbf16_t>
+  get(span<cbf16_t> symbols_, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
   {
     return symbols_;
   }
@@ -95,12 +96,12 @@ private:
 // ---------------------------------------------------------------------------------------
 struct veha_channel {
   static constexpr std::array<float, 6> DELAYS_NS = {0, 310, 710, 1090, 1730, 2510};
-  static constexpr std::array<float, 6> POWERS_DB  = {0, -1, -9, -10, -15, -20};
+  static constexpr std::array<float, 6> POWERS_DB = {0, -1, -9, -10, -15, -20};
 
   explicit veha_channel(std::mt19937& rng)
   {
     std::normal_distribution<float> gauss(0.0F, 1.0F);
-    float norm = 0.0F;
+    float                           norm = 0.0F;
     for (unsigned i = 0; i != 6; ++i) {
       pow_lin[i] = std::pow(10.0F, POWERS_DB[i] / 10.0F);
       norm += pow_lin[i];
@@ -123,7 +124,7 @@ struct veha_channel {
     return {acc.real(), acc.imag()};
   }
 
-  std::array<float, 6>                 pow_lin;
+  std::array<float, 6>                   pow_lin;
   std::array<std::pair<float, float>, 6> taps;
 };
 
@@ -131,10 +132,10 @@ struct veha_channel {
 // Test fixture utilities.
 // ---------------------------------------------------------------------------------------
 struct estimator_bundle {
-  std::unique_ptr<port_channel_estimator>             est;
-  dmrs_symbol_list                                    pilots;
-  port_channel_estimator::configuration               cfg;
-  std::unique_ptr<time_alignment_estimator>           ta_est;
+  std::unique_ptr<port_channel_estimator>   est;
+  dmrs_symbol_list                          pilots;
+  port_channel_estimator::configuration     cfg;
+  std::unique_ptr<time_alignment_estimator> ta_est;
 };
 
 std::unique_ptr<time_alignment_estimator> make_ta_estimator()
@@ -145,10 +146,10 @@ std::unique_ptr<time_alignment_estimator> make_ta_estimator()
 }
 
 port_channel_estimator::configuration make_config(unsigned n_prb              = 51,
-                                                   bool    two_dmrs_symbols   = true,
-                                                   unsigned crb_offset        = 0,
-                                                   bool    three_dmrs_symbols = false,
-                                                   bool    four_dmrs_symbols  = false)
+                                                  bool     two_dmrs_symbols   = true,
+                                                  unsigned crb_offset         = 0,
+                                                  bool     three_dmrs_symbols = false,
+                                                  bool     four_dmrs_symbols  = false)
 {
   port_channel_estimator::configuration cfg;
   cfg.scs          = subcarrier_spacing::kHz15;
@@ -156,7 +157,7 @@ port_channel_estimator::configuration make_config(unsigned n_prb              = 
   cfg.first_symbol = 0;
   cfg.nof_symbols  = MAX_NSYMB_PER_SLOT;
   cfg.rx_ports.emplace_back(0);
-  cfg.scaling      = 1.0F;
+  cfg.scaling = 1.0F;
 
   port_channel_estimator::layer_dmrs_pattern pattern;
   pattern.symbols.resize(MAX_NSYMB_PER_SLOT);
@@ -261,13 +262,13 @@ static bool s12_device_idft_profile_matches(unsigned size, std::mt19937& rng)
   // value it publishes.
   double worst_rel = 0.0;
   for (unsigned i = 0; i != size; ++i) {
-    const double h = static_cast<double>(host_profile[i]);
-    const double d = std::norm(dev_out[i]);
+    const double h     = static_cast<double>(host_profile[i]);
+    const double d     = std::norm(dev_out[i]);
     const double scale = std::max(h, 1e-9);
-    worst_rel = std::max(worst_rel, std::fabs(d - h) / scale);
+    worst_rel          = std::max(worst_rel, std::fabs(d - h) / scale);
   }
-  const unsigned host_peak = static_cast<unsigned>(
-      std::max_element(host_profile.begin(), host_profile.end()) - host_profile.begin());
+  const unsigned host_peak =
+      static_cast<unsigned>(std::max_element(host_profile.begin(), host_profile.end()) - host_profile.begin());
   unsigned dev_peak = 0;
   for (unsigned i = 1; i != size; ++i) {
     if (std::norm(dev_out[i]) > std::norm(dev_out[dev_peak])) {
@@ -304,17 +305,17 @@ static bool s12_device_ta_matches_host()
   // The geometry the air path runs, taken from the estimator's own print (S12_batch5b_ta.md 4.5):
   // 30 kHz, PUSCH comb-2, 6 pilots per PRB, 3 DM-RS symbols. The transform size follows the host's
   // get_idft() rule, which is why 4 PRB lands on 128.
-  const subcarrier_spacing scs       = subcarrier_spacing::kHz30;
-  const unsigned           nof_prb   = 4;
+  const subcarrier_spacing scs        = subcarrier_spacing::kHz30;
+  const unsigned           nof_prb    = 4;
   const unsigned           pilots_prb = 6;
-  const unsigned           stride    = 2;
-  const unsigned           n_symbols = 3;
+  const unsigned           stride     = 2;
+  const unsigned           n_symbols  = 3;
 
-  const unsigned nof_pilots = nof_prb * pilots_prb;
+  const unsigned     nof_pilots   = nof_prb * pilots_prb;
   constexpr unsigned max_dft_size = 4096;
   constexpr unsigned min_dft_size = 2048;
-  unsigned scaled = (nof_pilots * max_dft_size) / 3300U;
-  unsigned size   = 1U;
+  unsigned           scaled       = (nof_pilots * max_dft_size) / 3300U;
+  unsigned           size         = 1U;
   while (size < scaled) {
     size *= 2U;
   }
@@ -323,7 +324,7 @@ static bool s12_device_ta_matches_host()
     size = max_dft_size;
   }
 
-  auto ta_host = make_ta_estimator();
+  auto                    ta_host = make_ta_estimator();
   metal::dft_metal_engine engine;
   if (!engine.init(size, /*inverse=*/true)) {
     // A size this machine's DFT pipeline cannot dispatch is a DELEGATION, not a failure (same rule as the
@@ -339,21 +340,21 @@ static bool s12_device_ta_matches_host()
     return false;
   }
 
-  const double scs_hz   = scs_to_khz(scs) * 1000.0;
-  const double rate_hz  = static_cast<double>(size) * scs_hz * stride;
-  const double half_cp_s = phy_time_unit::from_units_of_kappa(144).to_seconds() / 4.0; // mu = 1
+  const double scs_hz         = scs_to_khz(scs) * 1000.0;
+  const double rate_hz        = static_cast<double>(size) * scs_hz * stride;
+  const double half_cp_s      = phy_time_unit::from_units_of_kappa(144).to_seconds() / 4.0; // mu = 1
   unsigned     max_ta_samples = static_cast<unsigned>(std::floor(half_cp_s * rate_hz));
   max_ta_samples              = std::min(max_ta_samples, size);
 
-  unsigned n_bad  = 0;
-  double   worst  = 0.0;
+  unsigned n_bad = 0;
+  double   worst = 0.0;
   for (double true_ns = -400.0; true_ns <= 400.0; true_ns += 100.0) {
     const double true_ta = true_ns * 1e-9;
 
     std::vector<cf_t> pilots(n_symbols * nof_pilots);
     for (unsigned s = 0; s != n_symbols; ++s) {
       for (unsigned i = 0; i != nof_pilots; ++i) {
-        const double phase = -2.0 * M_PI * static_cast<double>(i * stride) * scs_hz * true_ta;
+        const double phase         = -2.0 * M_PI * static_cast<double>(i * stride) * scs_hz * true_ta;
         pilots[s * nof_pilots + i] = cf_t(std::cos(phase), std::sin(phase));
       }
     }
@@ -364,7 +365,7 @@ static bool s12_device_ta_matches_host()
     // bf16_t is a storage type with no float conversion (see adt/bf16.h): go through its bits, the
     // way every reader of the published estimates does.
     const auto bf16_to_float = [](float x) {
-      const bf16_t b = to_bf16(x);
+      const bf16_t   b    = to_bf16(x);
       const uint32_t bits = static_cast<uint32_t>(b.value()) << 16;
       float          out;
       std::memcpy(&out, &bits, sizeof(out));
@@ -423,8 +424,7 @@ static bool s12_device_ta_matches_host()
       const unsigned          nof_taps = (max_ta_samples > 2) ? 5U : 3U;
       static_vector<float, 5> centre(nof_taps);
       for (unsigned i = 0; i != nof_taps; ++i) {
-        centre[i] = profile[(idx + static_cast<int>(i) + static_cast<int>(size) -
-                             static_cast<int>(nof_taps / 2)) %
+        centre[i] = profile[(idx + static_cast<int>(i) + static_cast<int>(size) - static_cast<int>(nof_taps / 2)) %
                             static_cast<int>(size)];
       }
       fractional = curve_fitting_fractional_max(centre);
@@ -465,24 +465,28 @@ static bool s12_device_ta_matches_host()
       const unsigned          nof_taps = (max_ta_samples > 2) ? 5U : 3U;
       static_vector<float, 5> centre(nof_taps);
       for (unsigned i = 0; i != nof_taps; ++i) {
-        centre[i] = profile_bf16[(bf_idx + static_cast<int>(i) + static_cast<int>(size) -
-                                  static_cast<int>(nof_taps / 2)) %
-                                 static_cast<int>(size)];
+        centre[i] =
+            profile_bf16[(bf_idx + static_cast<int>(i) + static_cast<int>(size) - static_cast<int>(nof_taps / 2)) %
+                         static_cast<int>(size)];
       }
       bf_frac = curve_fitting_fractional_max(centre);
     }
     const double bf16_ta = (static_cast<double>(bf_idx) + bf_frac) / rate_hz;
 
-    const double diff_ns = (host_ta - device_ta) * 1e9;
+    const double diff_ns      = (host_ta - device_ta) * 1e9;
     const double bf16_diff_ns = (host_ta - bf16_ta) * 1e9;
-    const double res_ns  = 1e9 / rate_hz;
+    const double res_ns       = 1e9 / rate_hz;
     if (std::fabs(bf16_diff_ns) > res_ns) {
       std::printf("  S12 TA bf16 true %+7.1f ns | host %+9.2f | bf16 %+9.2f | diff %+7.2f > res %.2f MISMATCH\n",
-                  true_ns, host_ta * 1e9, bf16_ta * 1e9, bf16_diff_ns, res_ns);
+                  true_ns,
+                  host_ta * 1e9,
+                  bf16_ta * 1e9,
+                  bf16_diff_ns,
+                  res_ns);
       ++n_bad;
     }
-    worst                = std::max(worst, std::fabs(diff_ns));
-    const bool ok        = std::fabs(diff_ns) <= res_ns;
+    worst         = std::max(worst, std::fabs(diff_ns));
+    const bool ok = std::fabs(diff_ns) <= res_ns;
     if (!ok) {
       ++n_bad;
     }
@@ -546,17 +550,17 @@ static double s12_run_ta_kernel(span<const cf_t> spectra,
 /// compared at the resolution the sampling rate sets.
 static bool s12_device_ta_kernel_matches_host()
 {
-  const subcarrier_spacing scs      = subcarrier_spacing::kHz30;
-  const unsigned           nof_prb  = 4;
+  const subcarrier_spacing scs        = subcarrier_spacing::kHz30;
+  const unsigned           nof_prb    = 4;
   const unsigned           pilots_prb = 6;
-  const unsigned           stride   = 2;
-  const unsigned           n_symbols = 3;
+  const unsigned           stride     = 2;
+  const unsigned           n_symbols  = 3;
   const unsigned           nof_pilots = nof_prb * pilots_prb;
 
   constexpr unsigned max_dft_size = 4096;
   constexpr unsigned min_dft_size = 2048;
-  unsigned scaled = (nof_pilots * max_dft_size) / 3300U;
-  unsigned size   = 1U;
+  unsigned           scaled       = (nof_pilots * max_dft_size) / 3300U;
+  unsigned           size         = 1U;
   while (size < scaled) {
     size *= 2U;
   }
@@ -565,7 +569,7 @@ static bool s12_device_ta_kernel_matches_host()
     size = max_dft_size;
   }
 
-  auto ta_host = make_ta_estimator();
+  auto                    ta_host = make_ta_estimator();
   metal::dft_metal_engine engine;
   if (!engine.init(size, /*inverse=*/true)) {
     if (!metal::dft_metal_engine::is_size_runnable(size)) {
@@ -592,7 +596,7 @@ static bool s12_device_ta_kernel_matches_host()
       std::vector<cf_t> v(n_symbols * nof_pilots);
       for (unsigned s = 0; s != n_symbols; ++s) {
         for (unsigned i = 0; i != nof_pilots; ++i) {
-          const double phase = -2.0 * M_PI * static_cast<double>(i * stride) * scs_hz * ta;
+          const double phase    = -2.0 * M_PI * static_cast<double>(i * stride) * scs_hz * ta;
           v[s * nof_pilots + i] = cf_t(std::cos(phase), std::sin(phase));
         }
       }
@@ -600,7 +604,7 @@ static bool s12_device_ta_kernel_matches_host()
     };
 
     // ---- the host's estimator, on the pilots ----
-    std::vector<cf_t> pilots = make_pilots(true_ta);
+    std::vector<cf_t>                  pilots = make_pilots(true_ta);
     modular_re_buffer_reader<cf_t, 64> view(n_symbols, nof_pilots);
     for (unsigned s = 0; s != n_symbols; ++s) {
       view.set_slice(s, span<const cf_t>(pilots.data() + s * nof_pilots, nof_pilots));
@@ -640,11 +644,19 @@ static bool s12_device_ta_kernel_matches_host()
       ++n_bad;
     }
     std::printf("  S12 K6 true %+7.1f ns | host %+9.2f | K6 %+9.2f | diff %+7.2f (res %.2f) %s\n",
-                true_ns, host_ta * 1e9, k6_ta * 1e9, diff_ns, res_ns, ok ? "OK" : "MISMATCH");
+                true_ns,
+                host_ta * 1e9,
+                k6_ta * 1e9,
+                diff_ns,
+                res_ns,
+                ok ? "OK" : "MISMATCH");
   }
 
   std::printf("S12 K6 %s: size=%u window=%u, worst |diff| %.2f ns over 9 delays\n",
-              (n_bad == 0) ? "PASS" : "FAIL", size, window, worst);
+              (n_bad == 0) ? "PASS" : "FAIL",
+              size,
+              window,
+              worst);
   return n_bad == 0;
 }
 
@@ -658,15 +670,15 @@ static bool s12_device_ta_kernel_matches_host()
 // ---------------------------------------------------------------------------------------------
 constexpr unsigned s12_nof_prb     = 4;
 constexpr unsigned s12_nf_std      = s12_nof_prb * 12;
-constexpr unsigned s12_nof_symbols = 14;                       // MAX_NSYMB_PER_SLOT
+constexpr unsigned s12_nof_symbols = 14; // MAX_NSYMB_PER_SLOT
 constexpr unsigned s12_nout        = s12_nof_symbols * s12_nf_std;
-constexpr unsigned s12_comb        = 0x555;                    // re_pattern_pusch_0: every other RE
+constexpr unsigned s12_comb        = 0x555; // re_pattern_pusch_0: every other RE
 constexpr unsigned s12_stride      = 2;
 constexpr unsigned s12_dft_size    = 2048;
 constexpr unsigned s12_dmrs_syms[] = {2, 7, 11};
 constexpr unsigned s12_npt         = 3;
-constexpr unsigned s12_nof_pilots  = s12_nof_prb * 6;          // 24 per symbol
-constexpr unsigned s12_dmrs_bits    = (1u << 2) | (1u << 7) | (1u << 11);
+constexpr unsigned s12_nof_pilots  = s12_nof_prb * 6; // 24 per symbol
+constexpr unsigned s12_dmrs_bits   = (1u << 2) | (1u << 7) | (1u << 11);
 
 /// The hop above, in the struct the engine and the kernels share.
 metal::mmse_engine::hop_geometry s12_hop_geometry()
@@ -697,8 +709,8 @@ std::vector<float> s12_make_hop_h(PilotOf pilot_of)
   for (unsigned s = 0; s != s12_npt; ++s) {
     const unsigned sym = s12_dmrs_syms[s];
     for (unsigned i = 0; i != s12_nof_pilots; ++i) {
-      const unsigned sc = i * s12_stride;
-      const cf_t     v  = pilot_of(s, i);
+      const unsigned sc                  = i * s12_stride;
+      const cf_t     v                   = pilot_of(s, i);
       h[2 * (sym * s12_nf_std + sc)]     = v.real();
       h[2 * (sym * s12_nf_std + sc) + 1] = v.imag();
     }
@@ -878,8 +890,7 @@ static bool s12_epochs_match_host_rule()
 
       std::array<float, MAX_NSYMB_PER_SLOT> dev{};
       if (!init_done || !engine.run_epoch_probe(mu, (cp_i == 1) ? 1u : 0u, dev.data())) {
-        std::fprintf(stderr, "S12 epoch: init=%d, the metallib does not carry mmse_epoch_probe\n",
-                     init_done ? 1 : 0);
+        std::fprintf(stderr, "S12 epoch: init=%d, the metallib does not carry mmse_epoch_probe\n", init_done ? 1 : 0);
         return false;
       }
 
@@ -943,10 +954,8 @@ static bool s12_device_ta_chain_matches_host()
         s12_capability_skip = true;
         return true;
       }
-      std::fprintf(stderr, "S12 chain: init=%d fused chain=%d (size=%u)\n",
-                   init_done ? 1 : 0,
-                   chain_ok ? 1 : 0,
-                   s12_dft_size);
+      std::fprintf(
+          stderr, "S12 chain: init=%d fused chain=%d (size=%u)\n", init_done ? 1 : 0, chain_ok ? 1 : 0, s12_dft_size);
       return false;
     }
   }
@@ -966,8 +975,8 @@ static bool s12_device_ta_chain_matches_host()
     std::fprintf(stderr, "S12 chain: the host TA estimator could not be created\n");
     return false;
   }
-  const double scs_hz  = scs_to_khz(scs) * 1000.0;
-  const double rate_hz = static_cast<double>(s12_dft_size) * scs_hz * s12_stride;
+  const double scs_hz    = scs_to_khz(scs) * 1000.0;
+  const double rate_hz   = static_cast<double>(s12_dft_size) * scs_hz * s12_stride;
   const double half_cp_s = phy_time_unit::from_units_of_kappa(144).to_seconds() / 4.0;
   unsigned     window    = static_cast<unsigned>(std::floor(half_cp_s * rate_hz));
   window                 = std::min(window, s12_dft_size);
@@ -979,8 +988,8 @@ static bool s12_device_ta_chain_matches_host()
   std::vector<cf_t> in(s12_dft_size);
   std::vector<cf_t> out(s12_dft_size);
 
-  unsigned n_bad     = 0;
-  double   worst     = 0.0;
+  unsigned n_bad       = 0;
+  double   worst       = 0.0;
   unsigned n_place_bad = 0;
   for (double true_ns = -400.0; true_ns <= 400.0; true_ns += 100.0) {
     const double true_ta = true_ns * 1e-9;
@@ -1113,8 +1122,8 @@ static bool strict_taxonomy_check()
   constexpr size_t      len    = 9;
   bool                  ok     = true;
   for (unsigned i = 0; i != static_cast<unsigned>(ocudu::metal::mmse_refusal::count); ++i) {
-    const auto        reason = static_cast<ocudu::metal::mmse_refusal>(i);
-    const std::string name   = ocudu::metal::to_string(reason);
+    const auto        reason        = static_cast<ocudu::metal::mmse_refusal>(i);
+    const std::string name          = ocudu::metal::to_string(reason);
     const bool        named_as_knob = (name.size() > len) && (name.compare(name.size() - len, len, suffix) == 0);
     if (ocudu::metal::is_knob_refusal(reason) != named_as_knob) {
       std::fprintf(stderr,
@@ -1170,7 +1179,7 @@ int main()
     std::printf("L2: OCUDU_CE_TA_ONLY set, stopping after K7\n");
     return 0;
   }
-  const bool run_chain      = (std::getenv("OCUDU_CE_TA_CHAIN") != nullptr);
+  const bool run_chain         = (std::getenv("OCUDU_CE_TA_CHAIN") != nullptr);
   bool       defer_s12_ta_tail = false;
 
   // Batch 5g FIRST, and unconditionally: it is the cheapest check in this file (one dispatch of one
@@ -1200,8 +1209,8 @@ int main()
   // loose because these random SPD matrices are far worse conditioned than the estimator's (the
   // ridge is 1e-3 against a unit-diagonal correlation), which is what the bound below allows.
   {
-    metal::mmse_engine               engine;
-    std::normal_distribution<float>  nd(0.0F, 1.0F);
+    metal::mmse_engine              engine;
+    std::normal_distribution<float> nd(0.0F, 1.0F);
     if (engine.init()) {
       for (unsigned n : {36u, 32u, 24u, 18u, 16u, 12u, 8u, 6u}) {
         std::vector<float> a(static_cast<size_t>(n) * n, 0.0F);
@@ -1280,7 +1289,7 @@ int main()
   {
     unsigned n_ok = 0;
     for (unsigned trial = 0; trial != 20; ++trial) {
-      const unsigned              n = (trial % 2 == 0) ? 12U : 36U;
+      const unsigned                        n = (trial % 2 == 0) ? 12U : 36U;
       std::uniform_real_distribution<float> uni(-1.0F, 1.0F);
       // Random SPD matrix A = M M^T + n I.
       std::vector<double> a_ref(2 * n * n, 0.0);
@@ -1353,7 +1362,7 @@ int main()
   {
     channel_statistics_estimator_fixed fixed(370e-9F, 7.0F);
     channel_statistics_input           in{};
-    in.sigma2 = 0.25F;
+    in.sigma2                   = 0.25F;
     const channel_statistics st = fixed.estimate(in);
     if (std::abs(st.tau_rms_s - 370e-9F) > 1e-12F || std::abs(st.fd_hz - 7.0F) > 1e-12F ||
         std::abs(st.sigma2 - 0.25F) > 1e-12F) {
@@ -1373,12 +1382,12 @@ int main()
     auto cfg    = make_config();
     auto pilots = make_pilots();
 
-    auto cpu = std::make_unique<port_channel_estimator_average_impl>(
-        create_interpolator(),
-        make_ta_estimator(),
-        port_channel_estimator_fd_smoothing_strategy::filter,
-        port_channel_estimator_td_interpolation_strategy::average,
-        true);
+    auto cpu =
+        std::make_unique<port_channel_estimator_average_impl>(create_interpolator(),
+                                                              make_ta_estimator(),
+                                                              port_channel_estimator_fd_smoothing_strategy::filter,
+                                                              port_channel_estimator_td_interpolation_strategy::average,
+                                                              true);
     auto mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
         create_interpolator(),
         make_ta_estimator(),
@@ -1387,7 +1396,7 @@ int main()
         true);
 
     for (double snr_db : snrs_db) {
-      const double sigma2 = std::pow(10.0, -snr_db / 10.0);
+      const double                    sigma2 = std::pow(10.0, -snr_db / 10.0);
       std::normal_distribution<float> gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
 
       double nmse_cpu  = 0.0;
@@ -1399,8 +1408,8 @@ int main()
 
         // Truth grid (612 x 14).
         std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(612));
-        grid_fake grid(612);
-        std::vector<cf_t> rx_sym(612, {0.0F, 0.0F});
+        grid_fake                      grid(612);
+        std::vector<cf_t>              rx_sym(612, {0.0F, 0.0F});
         for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
           for (unsigned k = 0; k != 612; ++k) {
             h_true[l][k] = ch(k);
@@ -1413,10 +1422,10 @@ int main()
           unsigned j = 0;
           for (unsigned prb = 0; prb != 51; ++prb) {
             for (unsigned pos = 0; pos != 12; pos += 2) {
-              const unsigned k   = prb * 12 + pos;
-              const cf_t     x   = pilots.get_symbol(s, 0)[j];
-              const cf_t     n   = {gauss(rng), gauss(rng)};
-              rx_sym[k]         = h_true[l][k] * x + n;
+              const unsigned k = prb * 12 + pos;
+              const cf_t     x = pilots.get_symbol(s, 0)[j];
+              const cf_t     n = {gauss(rng), gauss(rng)};
+              rx_sym[k]        = h_true[l][k] * x + n;
               ++j;
             }
           }
@@ -1433,13 +1442,14 @@ int main()
             for (unsigned k = 0; k != 612; ++k) {
               const cf_t e = to_cf(est_sym[k]) - h_true[l][k];
               err += std::real(e) * std::real(e) + std::imag(e) * std::imag(e);
-              sig += std::real(h_true[l][k]) * std::real(h_true[l][k]) + std::imag(h_true[l][k]) * std::imag(h_true[l][k]);
+              sig +=
+                  std::real(h_true[l][k]) * std::real(h_true[l][k]) + std::imag(h_true[l][k]) * std::imag(h_true[l][k]);
             }
           }
           return std::pair<double, double>{err, sig};
         };
 
-        auto [err_cpu, sig_cpu]  = run_estimator(*cpu);
+        auto [err_cpu, sig_cpu]   = run_estimator(*cpu);
         auto [err_mmse, sig_mmse] = run_estimator(*mmse);
         nmse_cpu += err_cpu;
         nmse_mmse += err_mmse;
@@ -1449,7 +1459,10 @@ int main()
       const double nmse_cpu_db  = 10.0 * std::log10(nmse_cpu / pwr);
       const double nmse_mmse_db = 10.0 * std::log10(nmse_mmse / pwr);
       std::printf("SNR %+5.1f dB: cpu %7.2f dB, metal_mmse %7.2f dB (delta %+6.2f dB)\n",
-                  snr_db, nmse_cpu_db, nmse_mmse_db, nmse_mmse_db - nmse_cpu_db);
+                  snr_db,
+                  nmse_cpu_db,
+                  nmse_mmse_db,
+                  nmse_mmse_db - nmse_cpu_db);
       // The gate is 1.5 dB: the model statistics (tau_rms, f_d) are fixed constants, so at high
       // SNR the MMSE trades a fraction of a dB of NMSE for weights that do not depend on the
       // radio gain (Test 9).  Unit-power pilots are the only case where an absolute sigma2
@@ -1470,10 +1483,10 @@ int main()
     if (!engine.init()) {
       std::printf("Test 4 SKIPPED: Metal device unavailable\n");
     } else {
-      const unsigned n          = 36;
+      const unsigned n = 36;
       // The estimator inverts one system per layer and hop: a single system is the production
       // case, four systems show how the kernel scales when several layers are configured.
-      const unsigned nof_sys    = []() {
+      const unsigned nof_sys = []() {
         const char* env = std::getenv("OCUDU_INV_SYSTEMS");
         return (env != nullptr) ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 4U;
       }();
@@ -1496,9 +1509,9 @@ int main()
       // Wall time of the call against the GPU execution it reports: the difference is the host-side
       // cost of issuing the operation (buffer wrapping, encoding, submission), which dominates the
       // estimator in the OTA statistics ([mmse_time_sum] gpu_path against gpu_wait).
-      const auto t_inv0 = std::chrono::steady_clock::now();
-      const bool inv_ok = engine.invert(a.data(), n, nof_sys);
-      const auto t_inv1 = std::chrono::steady_clock::now();
+      const auto   t_inv0      = std::chrono::steady_clock::now();
+      const bool   inv_ok      = engine.invert(a.data(), n, nof_sys);
+      const auto   t_inv1      = std::chrono::steady_clock::now();
       const double inv_wall_us = std::chrono::duration<double, std::micro>(t_inv1 - t_inv0).count();
       if (!inv_ok) {
         std::printf("Test 4 FAIL: invert() refused the system\n");
@@ -1543,9 +1556,9 @@ int main()
         }
         for (unsigned r = 0; r != n; ++r) {
           for (unsigned c = 0; c != n; ++c) {
-            max_err = std::max(max_err,
-                               std::abs(static_cast<double>(a[(static_cast<std::size_t>(s) * n + r) * n + c]) -
-                                        m[r * 2 * n + n + c]));
+            max_err = std::max(
+                max_err,
+                std::abs(static_cast<double>(a[(static_cast<std::size_t>(s) * n + r) * n + c]) - m[r * 2 * n + n + c]));
           }
         }
       }
@@ -1562,9 +1575,9 @@ int main()
 
       // K2 golden.
       std::uniform_real_distribution<float> uni(-1.0F, 1.0F);
-      std::vector<float> w(static_cast<std::size_t>(nof_sys) * nout * L);
-      std::vector<float> y(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * L);
-      std::vector<float> h(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * nout);
+      std::vector<float>                    w(static_cast<std::size_t>(nof_sys) * nout * L);
+      std::vector<float>                    y(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * L);
+      std::vector<float>                    h(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * nout);
       for (auto& v : w) {
         v = uni(rng);
       }
@@ -1596,8 +1609,8 @@ int main()
         std::printf("Test 4 FAIL: GPU apply error %.3e\n", max_err2);
         return -1;
       }
-      std::printf("Test 4b PASS: GPU batched block matmul (max err %.2e, gpu %.1f us)\n",
-                  max_err2, engine.last_gpu_wait_us());
+      std::printf(
+          "Test 4b PASS: GPU batched block matmul (max err %.2e, gpu %.1f us)\n", max_err2, engine.last_gpu_wait_us());
     }
   }
 
@@ -1612,14 +1625,14 @@ int main()
   {
     metal::mmse_engine engine;
     if (engine.init()) {
-      const unsigned nof_sys = 2, nout = 504, L = 36, nof_blocks = 17;
+      const unsigned                        nof_sys = 2, nout = 504, L = 36, nof_blocks = 17;
       std::uniform_real_distribution<float> uni(-1.0F, 1.0F);
-      std::vector<float> a(static_cast<std::size_t>(nof_sys) * L * L);
-      std::vector<float> rp(static_cast<std::size_t>(nof_sys) * nout * L);
-      std::vector<float> w(static_cast<std::size_t>(nof_sys) * nout * L);
-      std::vector<float> y(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * L);
-      std::vector<float> h(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * nout);
-      std::vector<float> h_ref(h.size());
+      std::vector<float>                    a(static_cast<std::size_t>(nof_sys) * L * L);
+      std::vector<float>                    rp(static_cast<std::size_t>(nof_sys) * nout * L);
+      std::vector<float>                    w(static_cast<std::size_t>(nof_sys) * nout * L);
+      std::vector<float>                    y(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * L);
+      std::vector<float>                    h(static_cast<std::size_t>(nof_sys) * nof_blocks * 2 * nout);
+      std::vector<float>                    h_ref(h.size());
       for (auto& v : a) {
         v = uni(rng);
       }
@@ -1648,7 +1661,7 @@ int main()
       // 3000 deferred submissions. The synchronous call above waited, so the first async call has
       // nothing outstanding; every later one must wait for its predecessor before it can overwrite
       // the staging buffers, which is what keeps the queue bounded.
-      const unsigned nof_reps       = 3000;
+      const unsigned nof_reps        = 3000;
       unsigned       nof_outstanding = 0;
       for (unsigned rep = 0; rep != nof_reps; ++rep) {
         a = a_orig;
@@ -1686,19 +1699,19 @@ int main()
   // Test 5: steady-state latency of compute() (cpu vs metal_mmse), single thread.
   // -----------------------------------------------------------------------------------
   {
-    const unsigned n_slots = 200;
-    auto           cfg     = make_config();
-    auto           pilots  = make_pilots();
+    const unsigned                  n_slots = 200;
+    auto                            cfg     = make_config();
+    auto                            pilots  = make_pilots();
     std::normal_distribution<float> gauss(0.0F, 1.0F);
-    grid_fake grid(612);
-    std::vector<cf_t> rx_sym(612, {0.0F, 0.0F});
+    grid_fake                       grid(612);
+    std::vector<cf_t>               rx_sym(612, {0.0F, 0.0F});
 
-    auto cpu = std::make_unique<port_channel_estimator_average_impl>(
-        create_interpolator(),
-        make_ta_estimator(),
-        port_channel_estimator_fd_smoothing_strategy::filter,
-        port_channel_estimator_td_interpolation_strategy::average,
-        true);
+    auto cpu =
+        std::make_unique<port_channel_estimator_average_impl>(create_interpolator(),
+                                                              make_ta_estimator(),
+                                                              port_channel_estimator_fd_smoothing_strategy::filter,
+                                                              port_channel_estimator_td_interpolation_strategy::average,
+                                                              true);
     auto mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
         create_interpolator(),
         make_ta_estimator(),
@@ -1725,14 +1738,17 @@ int main()
     {
       metal::mmse_engine eng;
       if (eng.init()) {
-        const unsigned          L = 36, nout = 504, sys = 1, blocks = 17;
-        static std::vector<float> a(sys * L * L), rp(sys * nout * L), w(sys * nout * L);
-        static std::vector<float> y(sys * blocks * 2 * L), h(sys * blocks * 2 * nout);
-        std::mt19937               rr(7);
+        const unsigned                        L = 36, nout = 504, sys = 1, blocks = 17;
+        static std::vector<float>             a(sys * L * L), rp(sys * nout * L), w(sys * nout * L);
+        static std::vector<float>             y(sys * blocks * 2 * L), h(sys * blocks * 2 * nout);
+        std::mt19937                          rr(7);
         std::uniform_real_distribution<float> uni(-1.0F, 1.0F);
-        for (auto& v : a) v = uni(rr);
-        for (auto& v : rp) v = uni(rr);
-        for (auto& v : y) v = uni(rr);
+        for (auto& v : a)
+          v = uni(rr);
+        for (auto& v : rp)
+          v = uni(rr);
+        for (auto& v : y)
+          v = uni(rr);
         for (unsigned k = 0; k != 20; ++k) {
           eng.run(a.data(), rp.data(), w.data(), y.data(), h.data(), nout, L, sys, blocks);
         }
@@ -1742,7 +1758,8 @@ int main()
         }
         const auto t1 = std::chrono::steady_clock::now();
         std::printf("        engine.run() steady-state: %.1f us/call (gpu %.1f us)\n",
-                    std::chrono::duration<double, std::micro>(t1 - t0).count() / 500, eng.last_gpu_wait_us());
+                    std::chrono::duration<double, std::micro>(t1 - t0).count() / 500,
+                    eng.last_gpu_wait_us());
         // K1 alone
         for (unsigned k = 0; k != 20; ++k) {
           eng.invert(a.data(), L, sys);
@@ -1753,7 +1770,8 @@ int main()
         }
         const auto t3 = std::chrono::steady_clock::now();
         std::printf("        engine.invert() steady-state: %.1f us/call (gpu %.1f us)\n",
-                    std::chrono::duration<double, std::micro>(t3 - t2).count() / 500, eng.last_gpu_wait_us());
+                    std::chrono::duration<double, std::micro>(t3 - t2).count() / 500,
+                    eng.last_gpu_wait_us());
         // K2 alone
         for (unsigned k = 0; k != 20; ++k) {
           eng.apply(w.data(), y.data(), h.data(), nout, L, sys, blocks);
@@ -1764,19 +1782,23 @@ int main()
         }
         const auto t5 = std::chrono::steady_clock::now();
         std::printf("        engine.apply() steady-state: %.1f us/call (gpu %.1f us)\n",
-                    std::chrono::duration<double, std::micro>(t5 - t4).count() / 500, eng.last_gpu_wait_us());
+                    std::chrono::duration<double, std::micro>(t5 - t4).count() / 500,
+                    eng.last_gpu_wait_us());
         // L = 54 (3 DMRS symbols x 3 PRB, the E2E Msg3 case) weights+apply check.
         {
-          const unsigned          L54 = 54, nout54 = 504, sys54 = 1, blocks54 = 1;
+          const unsigned     L54 = 54, nout54 = 504, sys54 = 1, blocks54 = 1;
           std::vector<float> a54(sys54 * L54 * L54), rp54(sys54 * nout54 * L54), w54(sys54 * nout54 * L54);
           std::vector<float> y54(sys54 * blocks54 * 2 * L54), h54(sys54 * blocks54 * 2 * nout54);
-          std::mt19937                 rrr(11);
+          std::mt19937       rrr(11);
           std::uniform_real_distribution<float> uu(-1.0F, 1.0F);
-          for (auto& v : a54) v = uu(rrr);
-          for (auto& v : rp54) v = uu(rrr);
-          for (auto& v : y54) v = uu(rrr);
-          const bool ok54 = eng.run_weights_only(a54.data(), rp54.data(), w54.data(), y54.data(), h54.data(),
-                                                 nout54, L54, sys54, blocks54);
+          for (auto& v : a54)
+            v = uu(rrr);
+          for (auto& v : rp54)
+            v = uu(rrr);
+          for (auto& v : y54)
+            v = uu(rrr);
+          const bool ok54 = eng.run_weights_only(
+              a54.data(), rp54.data(), w54.data(), y54.data(), h54.data(), nout54, L54, sys54, blocks54);
           // CPU reference: W = R_hp . A^-1 needs A^-1; here just check W vs a direct product with A^-1 computed on CPU.
           // Build A^-1 via double GJ.
           std::vector<double> m(2 * L54 * L54, 0.0);
@@ -1790,22 +1812,30 @@ int main()
             unsigned pivot = col;
             double   pv    = std::abs(m[col * 2 * L54 + col]);
             for (unsigned r = col + 1; r != L54; ++r) {
-              if (std::abs(m[r * 2 * L54 + col]) > pv) { pv = std::abs(m[r * 2 * L54 + col]); pivot = r; }
+              if (std::abs(m[r * 2 * L54 + col]) > pv) {
+                pv    = std::abs(m[r * 2 * L54 + col]);
+                pivot = r;
+              }
             }
-            for (unsigned c = 0; c != 2 * L54; ++c) std::swap(m[col * 2 * L54 + c], m[pivot * 2 * L54 + c]);
+            for (unsigned c = 0; c != 2 * L54; ++c)
+              std::swap(m[col * 2 * L54 + c], m[pivot * 2 * L54 + c]);
             const double inv = 1.0 / m[col * 2 * L54 + col];
-            for (unsigned c = 0; c != 2 * L54; ++c) m[col * 2 * L54 + c] *= inv;
+            for (unsigned c = 0; c != 2 * L54; ++c)
+              m[col * 2 * L54 + c] *= inv;
             for (unsigned r = 0; r != L54; ++r) {
-              if (r == col) continue;
+              if (r == col)
+                continue;
               const double f = m[r * 2 * L54 + col];
-              for (unsigned c = 0; c != 2 * L54; ++c) m[r * 2 * L54 + c] -= f * m[col * 2 * L54 + c];
+              for (unsigned c = 0; c != 2 * L54; ++c)
+                m[r * 2 * L54 + c] -= f * m[col * 2 * L54 + c];
             }
           }
           double maxerr = 0.0;
           for (unsigned o = 0; o != nout54; ++o) {
             for (unsigned col = 0; col != L54; ++col) {
               double acc = 0.0;
-              for (unsigned k = 0; k != L54; ++k) acc += rp54[o * L54 + k] * m[k * 2 * L54 + L54 + col];
+              for (unsigned k = 0; k != L54; ++k)
+                acc += rp54[o * L54 + k] * m[k * 2 * L54 + L54 + col];
               maxerr = std::max(maxerr, std::abs(static_cast<double>(w54[o * L54 + col]) - acc));
             }
           }
@@ -1814,7 +1844,9 @@ int main()
       }
     }
     std::printf("Test 5: compute() latency: cpu %.1f us, metal_mmse %.1f us (x%.2f)\n",
-                us_cpu, us_mmse, us_mmse / std::max(us_cpu, 1e-9));
+                us_cpu,
+                us_mmse,
+                us_mmse / std::max(us_cpu, 1e-9));
     if (mmse->last_gpu_wait_us() >= 0.0) {
       std::printf("        metal_mmse engine GPU time (last call): %.1f us\n", mmse->last_gpu_wait_us());
     }
@@ -1827,12 +1859,12 @@ int main()
   {
     const std::array<std::pair<unsigned, unsigned>, 3> combos = {{{52, 2}, {52, 1}, {25, 2}}};
     for (const auto& [n_prb, n_sym] : combos) {
-      auto cfg    = make_config(n_prb, n_sym == 2);
-      auto pilots = make_pilots(n_prb, n_sym);
-      veha_channel ch(rng);
-      std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
-      grid_fake grid(n_prb * 12);
-      std::vector<cf_t> rx_sym(n_prb * 12, {0.0F, 0.0F});
+      auto                            cfg    = make_config(n_prb, n_sym == 2);
+      auto                            pilots = make_pilots(n_prb, n_sym);
+      veha_channel                    ch(rng);
+      std::vector<std::vector<cf_t>>  h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
+      grid_fake                       grid(n_prb * 12);
+      std::vector<cf_t>               rx_sym(n_prb * 12, {0.0F, 0.0F});
       std::normal_distribution<float> gauss(0.0F, 0.4F);
       for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
         for (unsigned k = 0; k != n_prb * 12; ++k) {
@@ -1877,26 +1909,33 @@ int main()
           for (unsigned k = 0; k != n_prb * 12; ++k) {
             const cf_t e = to_cf(est[k]) - h_true[l][k];
             err += std::real(e) * std::real(e) + std::imag(e) * std::imag(e);
-            sig += std::real(h_true[l][k]) * std::real(h_true[l][k]) + std::imag(h_true[l][k]) * std::imag(h_true[l][k]);
+            sig +=
+                std::real(h_true[l][k]) * std::real(h_true[l][k]) + std::imag(h_true[l][k]) * std::imag(h_true[l][k]);
           }
         }
         (void)cpu;
       }
-      const auto t_lat1  = std::chrono::steady_clock::now();
-      const double lat_us =
-          std::chrono::duration<double, std::micro>(t_lat1 - t_lat0).count() / 50.0;
+      const auto   t_lat1 = std::chrono::steady_clock::now();
+      const double lat_us = std::chrono::duration<double, std::micro>(t_lat1 - t_lat0).count() / 50.0;
       std::printf("Test 6 (%u PRB, %u DMRS): metal_mmse NMSE %.2f dB, %.1f us/hop (no crash)\n",
                   n_prb,
                   n_sym,
                   10.0 * std::log10(err / sig),
                   lat_us);
       if (n_sym == 1) {
-        const auto& res = mmse->compute(grid, 0, pilots, cfg);
+        const auto&          res = mmse->compute(grid, 0, pilots, cfg);
         std::vector<cbf16_t> est(n_prb * 12);
         res.get_symbol_ch_estimate(est, 2, 0);
-        std::fprintf(stderr, "[dbg1sym] est[0]=(%f,%f) truth[0]=(%f,%f) est[10]=(%f,%f) truth[10]=(%f,%f)\n",
-                     to_cf(est[0]).real(), to_cf(est[0]).imag(), h_true[2][0].real(), h_true[2][0].imag(),
-                     to_cf(est[10]).real(), to_cf(est[10]).imag(), h_true[2][10].real(), h_true[2][10].imag());
+        std::fprintf(stderr,
+                     "[dbg1sym] est[0]=(%f,%f) truth[0]=(%f,%f) est[10]=(%f,%f) truth[10]=(%f,%f)\n",
+                     to_cf(est[0]).real(),
+                     to_cf(est[0]).imag(),
+                     h_true[2][0].real(),
+                     h_true[2][0].imag(),
+                     to_cf(est[10]).real(),
+                     to_cf(est[10]).imag(),
+                     h_true[2][10].real(),
+                     h_true[2][10].imag());
       }
     }
   }
@@ -1909,13 +1948,13 @@ int main()
     const unsigned n_prb = 4, crb_offset = 8;
     // The grid must span the whole BWP from CRB 0 (the extractor indexes it by the absolute CRB
     // offset), i.e. (crb_offset + n_prb) * 12 subcarriers - not just n_prb * 12.
-    const unsigned nof_subc = (crb_offset + n_prb) * NOF_SUBCARRIERS_PER_RB;
-    auto cfg    = make_config(n_prb, true, crb_offset, /*three_dmrs_symbols=*/true);
-    auto pilots = make_pilots(n_prb, 3);
-    veha_channel ch(rng);
-    std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
-    grid_fake grid(nof_subc);
-    std::vector<cf_t> rx_sym(nof_subc, {0.0F, 0.0F});
+    const unsigned                  nof_subc = (crb_offset + n_prb) * NOF_SUBCARRIERS_PER_RB;
+    auto                            cfg      = make_config(n_prb, true, crb_offset, /*three_dmrs_symbols=*/true);
+    auto                            pilots   = make_pilots(n_prb, 3);
+    veha_channel                    ch(rng);
+    std::vector<std::vector<cf_t>>  h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
+    grid_fake                       grid(nof_subc);
+    std::vector<cf_t>               rx_sym(nof_subc, {0.0F, 0.0F});
     std::normal_distribution<float> gauss(0.0F, 0.4F);
     for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
       for (unsigned k = 0; k != n_prb * 12; ++k) {
@@ -1958,12 +1997,19 @@ int main()
     std::printf("Test 6b (Msg3: 4 PRB @ CRB 8, 3 DMRS): metal_mmse NMSE %.2f dB (no crash)\n",
                 10.0 * std::log10(err / sig));
     {
-      const auto& res = mmse->compute(grid, 0, pilots, cfg);
+      const auto&          res = mmse->compute(grid, 0, pilots, cfg);
       std::vector<cbf16_t> est(n_prb * 12);
       res.get_symbol_ch_estimate(est, 2, 0);
-      std::fprintf(stderr, "[dbg6b] est[0]=(%.3f,%.3f) truth=(%.3f,%.3f) est[20]=(%.3f,%.3f) truth=(%.3f,%.3f)\n",
-                   to_cf(est[0]).real(), to_cf(est[0]).imag(), h_true[2][0].real(), h_true[2][0].imag(),
-                   to_cf(est[20]).real(), to_cf(est[20]).imag(), h_true[2][20].real(), h_true[2][20].imag());
+      std::fprintf(stderr,
+                   "[dbg6b] est[0]=(%.3f,%.3f) truth=(%.3f,%.3f) est[20]=(%.3f,%.3f) truth=(%.3f,%.3f)\n",
+                   to_cf(est[0]).real(),
+                   to_cf(est[0]).imag(),
+                   h_true[2][0].real(),
+                   h_true[2][0].imag(),
+                   to_cf(est[20]).real(),
+                   to_cf(est[20]).imag(),
+                   h_true[2][20].real(),
+                   h_true[2][20].imag());
     }
   }
 
@@ -1974,10 +2020,10 @@ int main()
   {
     // Includes 1-2 PRB whole hops: narrower than block_prb (3 PRB), they must still run on
     // the engine (single tail block) instead of the CPU reference path.
-    const std::array<unsigned, 8> prb_seq    = {6, 52, 4, 52, 12, 25, 1, 2};
-    const std::array<unsigned, 8> sym_seq    = {1, 2, 1, 2, 1, 2, 2, 1};
+    const std::array<unsigned, 8> prb_seq = {6, 52, 4, 52, 12, 25, 1, 2};
+    const std::array<unsigned, 8> sym_seq = {1, 2, 1, 2, 1, 2, 2, 1};
     std::mt19937                  rr(99);
-    auto mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
+    auto                          mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
         create_interpolator(),
         make_ta_estimator(),
         std::make_shared<channel_statistics_estimator_fixed>(370e-9F, 0.0F),
@@ -1985,11 +2031,11 @@ int main()
         true);
     std::normal_distribution<float> gauss(0.0F, 0.5F);
     for (unsigned rep = 0; rep != 200; ++rep) {
-      const unsigned n_prb = prb_seq[rep % prb_seq.size()];
-      const unsigned n_sym = sym_seq[rep % sym_seq.size()];
-      auto           cfg   = make_config(n_prb, n_sym == 2);
-      auto           pilots = make_pilots(n_prb, n_sym);
-      grid_fake grid(n_prb * 12);
+      const unsigned    n_prb  = prb_seq[rep % prb_seq.size()];
+      const unsigned    n_sym  = sym_seq[rep % sym_seq.size()];
+      auto              cfg    = make_config(n_prb, n_sym == 2);
+      auto              pilots = make_pilots(n_prb, n_sym);
+      grid_fake         grid(n_prb * 12);
       std::vector<cf_t> rx_sym(n_prb * 12, {0.0F, 0.0F});
       for (unsigned s = 0; s != n_sym; ++s) {
         const unsigned l = (s == 0) ? 2U : 11U;
@@ -2003,7 +2049,7 @@ int main()
         }
         grid.set_symbol(l, rx_sym);
       }
-      const auto& res = mmse->compute(grid, 0, pilots, cfg);
+      const auto&          res = mmse->compute(grid, 0, pilots, cfg);
       std::vector<cbf16_t> est(n_prb * 12);
       res.get_symbol_ch_estimate(est, 2, 0);
       if (std::isnan(to_cf(est[0]).real())) {
@@ -2023,10 +2069,10 @@ int main()
   // -----------------------------------------------------------------------------------
   {
     const unsigned n_prb = 51; // 17 standard blocks of 3 PRB: 4 full quads + 1-block tail quad
-    auto cfg4 = make_config(n_prb, /*two_dmrs_symbols=*/true, 0, /*three=*/false, /*four=*/true);
-    auto pil4 = make_pilots(n_prb, 4);
-    auto cfg3 = make_config(n_prb, /*two_dmrs_symbols=*/true, 0, /*three=*/true);
-    auto pil3 = make_pilots(n_prb, 3);
+    auto           cfg4  = make_config(n_prb, /*two_dmrs_symbols=*/true, 0, /*three=*/false, /*four=*/true);
+    auto           pil4  = make_pilots(n_prb, 4);
+    auto           cfg3  = make_config(n_prb, /*two_dmrs_symbols=*/true, 0, /*three=*/true);
+    auto           pil3  = make_pilots(n_prb, 3);
 
     auto make_est = [](bool use_nn) {
       return std::make_unique<port_channel_estimator_metal_mmse_impl>(
@@ -2044,14 +2090,14 @@ int main()
       return -1;
     }
 
-    const double                            sigma2 = 0.1; // 10 dB SNR
-    std::normal_distribution<float>         gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
-    const std::vector<unsigned>             syms4 = {2, 7, 11, 12};
-    const std::vector<unsigned>             syms3 = {2, 7, 11};
-    std::vector<std::vector<cf_t>>          a(MAX_NSYMB_PER_SLOT), b(MAX_NSYMB_PER_SLOT);
-    std::vector<std::vector<cf_t>>          h_true(MAX_NSYMB_PER_SLOT);
-    std::vector<cf_t>                       rx_sym(n_prb * 12, {0.0F, 0.0F});
-    grid_fake                               grid(n_prb * 12);
+    const double                    sigma2 = 0.1; // 10 dB SNR
+    std::normal_distribution<float> gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
+    const std::vector<unsigned>     syms4 = {2, 7, 11, 12};
+    const std::vector<unsigned>     syms3 = {2, 7, 11};
+    std::vector<std::vector<cf_t>>  a(MAX_NSYMB_PER_SLOT), b(MAX_NSYMB_PER_SLOT);
+    std::vector<std::vector<cf_t>>  h_true(MAX_NSYMB_PER_SLOT);
+    std::vector<cf_t>               rx_sym(n_prb * 12, {0.0F, 0.0F});
+    grid_fake                       grid(n_prb * 12);
 
     auto build_scene = [&](const std::vector<unsigned>& syms, dmrs_symbol_list& pilots) {
       veha_channel ch(rng);
@@ -2067,7 +2113,8 @@ int main()
         unsigned j = 0;
         for (unsigned prb = 0; prb != n_prb; ++prb) {
           for (unsigned pos = 0; pos != 12; pos += 2) {
-            rx_sym[prb * 12 + pos] = h_true[l][prb * 12 + pos] * pilots.get_symbol(s, 0)[j] + cf_t{gauss(rng), gauss(rng)};
+            rx_sym[prb * 12 + pos] =
+                h_true[l][prb * 12 + pos] * pilots.get_symbol(s, 0)[j] + cf_t{gauss(rng), gauss(rng)};
             ++j;
           }
         }
@@ -2076,8 +2123,10 @@ int main()
       }
     };
 
-    auto collect = [&](port_channel_estimator& est, dmrs_symbol_list& pilots,
-                       port_channel_estimator::configuration& cfg, std::vector<std::vector<cf_t>>& out) {
+    auto collect = [&](port_channel_estimator&                est,
+                       dmrs_symbol_list&                      pilots,
+                       port_channel_estimator::configuration& cfg,
+                       std::vector<std::vector<cf_t>>&        out) {
       const auto& res = est.compute(grid, 0, pilots, cfg);
       for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
         std::vector<cbf16_t> sym(n_prb * 12);
@@ -2138,7 +2187,9 @@ int main()
     const double parity3_db = 10.0 * std::log10(diff3 / pwr3);
     const double nmse3_db   = 10.0 * std::log10(err3 / sig3);
     std::printf("Test 8: nn parity with L=54 zero-padded to 56 (3 DMRS): %.2f dB | NMSE %.2f dB | nn engaged %d\n",
-                parity3_db, nmse3_db, engaged ? 1 : 0);
+                parity3_db,
+                nmse3_db,
+                engaged ? 1 : 0);
     if (!engaged || parity3_db > -30.0 || nmse3_db > -3.0) {
       std::printf("Test 8 FAIL: L=54 must run the padded matrix kernels (nn=1) and match metal_mmse\n");
       return -1;
@@ -2148,31 +2199,31 @@ int main()
     // ceil8 tiling, pad-zeroing and the output truncation guards directly on the kernels,
     // against a CPU double reference and the legacy engine.
     {
-      const unsigned nout = 37, L = 13, nsys = 2, nblk = 5;
-      const unsigned Np = (nout + 7) & ~7u, Lp = (L + 7) & ~7u;
-      const unsigned nquads = (nblk + 3) / 4;
+      const unsigned                        nout = 37, L = 13, nsys = 2, nblk = 5;
+      const unsigned                        Np = (nout + 7) & ~7u, Lp = (L + 7) & ~7u;
+      const unsigned                        nquads = (nblk + 3) / 4;
       std::uniform_real_distribution<float> uni(-0.5F, 0.5F);
-      std::vector<float> r_hp_pad(static_cast<std::size_t>(nsys) * Np * Lp, 0.0F);
-      std::vector<float> a_inv_pad(static_cast<std::size_t>(nsys) * Lp * Lp, 0.0F);
-      std::vector<float> w_pad(static_cast<std::size_t>(nsys) * Np * Lp, 0.0F);
-      std::vector<float> y(static_cast<std::size_t>(nsys) * nblk * 2 * L, 0.0F);
-      std::vector<float> qy(static_cast<std::size_t>(nsys) * nquads * Lp * 8, 0.0F);
-      std::vector<float> h_nn(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0F);
-      std::vector<float> r_hp_c(static_cast<std::size_t>(nsys) * nout * L);
-      std::vector<float> a_inv_c(static_cast<std::size_t>(nsys) * L * L);
-      std::vector<float> w_c(static_cast<std::size_t>(nsys) * nout * L);
-      std::vector<float> h_c(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0F);
+      std::vector<float>                    r_hp_pad(static_cast<std::size_t>(nsys) * Np * Lp, 0.0F);
+      std::vector<float>                    a_inv_pad(static_cast<std::size_t>(nsys) * Lp * Lp, 0.0F);
+      std::vector<float>                    w_pad(static_cast<std::size_t>(nsys) * Np * Lp, 0.0F);
+      std::vector<float>                    y(static_cast<std::size_t>(nsys) * nblk * 2 * L, 0.0F);
+      std::vector<float>                    qy(static_cast<std::size_t>(nsys) * nquads * Lp * 8, 0.0F);
+      std::vector<float>                    h_nn(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0F);
+      std::vector<float>                    r_hp_c(static_cast<std::size_t>(nsys) * nout * L);
+      std::vector<float>                    a_inv_c(static_cast<std::size_t>(nsys) * L * L);
+      std::vector<float>                    w_c(static_cast<std::size_t>(nsys) * nout * L);
+      std::vector<float>                    h_c(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0F);
       for (unsigned s = 0; s != nsys; ++s) {
         for (unsigned o = 0; o != nout; ++o) {
           for (unsigned k = 0; k != L; ++k) {
-            const float v = uni(rng);
+            const float v                                             = uni(rng);
             r_hp_pad[(static_cast<std::size_t>(s) * Np + o) * Lp + k] = v;
             r_hp_c[(static_cast<std::size_t>(s) * nout + o) * L + k]  = v;
           }
         }
         for (unsigned r = 0; r != L; ++r) {
           for (unsigned c = 0; c != L; ++c) {
-            const float v = uni(rng);
+            const float v                                              = uni(rng);
             a_inv_pad[(static_cast<std::size_t>(s) * Lp + r) * Lp + c] = v;
             a_inv_c[(static_cast<std::size_t>(s) * L + r) * L + c]     = v;
           }
@@ -2185,20 +2236,22 @@ int main()
             y[(static_cast<std::size_t>(s) * nblk + blk) * 2 * L + 2 * k]     = re;
             y[(static_cast<std::size_t>(s) * nblk + blk) * 2 * L + 2 * k + 1] = im;
             const unsigned quad = blk / 4, bl = blk % 4;
-            float* qrow = &qy[((static_cast<std::size_t>(s) * nquads + quad) * Lp + k) * 8 + 2 * bl];
-            qrow[0] = re;
-            qrow[1] = im;
+            float*         qrow = &qy[((static_cast<std::size_t>(s) * nquads + quad) * Lp + k) * 8 + 2 * bl];
+            qrow[0]             = re;
+            qrow[1]             = im;
           }
         }
       }
       // CPU double reference.
-      std::vector<double> w_ref(static_cast<std::size_t>(nsys) * nout * L), h_ref(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0);
+      std::vector<double> w_ref(static_cast<std::size_t>(nsys) * nout * L),
+          h_ref(static_cast<std::size_t>(nsys) * nblk * 2 * nout, 0.0);
       for (unsigned s = 0; s != nsys; ++s) {
         for (unsigned o = 0; o != nout; ++o) {
           for (unsigned c = 0; c != L; ++c) {
             double acc = 0.0;
             for (unsigned k = 0; k != L; ++k) {
-              acc += r_hp_c[(static_cast<std::size_t>(s) * nout + o) * L + k] * a_inv_c[(static_cast<std::size_t>(s) * L + k) * L + c];
+              acc += r_hp_c[(static_cast<std::size_t>(s) * nout + o) * L + k] *
+                     a_inv_c[(static_cast<std::size_t>(s) * L + k) * L + c];
             }
             w_ref[(static_cast<std::size_t>(s) * nout + o) * L + c] = acc;
           }
@@ -2222,32 +2275,41 @@ int main()
       if (!eng.init() || !eng.init_matrix_pipelines()) {
         std::printf("Test 8c SKIPPED: Metal/matrix pipelines unavailable\n");
       } else {
-        const bool ok_nn = eng.run_nn(a_inv_pad.data(), r_hp_pad.data(), w_pad.data(), qy.data(), h_nn.data(), nout, L,
-                                      nsys, nblk);
-        const bool ok_legacy = eng.run_weights_only(a_inv_c.data(), r_hp_c.data(), w_c.data(), y.data(), h_c.data(),
-                                                    nout, L, nsys, nblk);
-        double wmax = 0.0, hmax = 0.0, hleg = 0.0;
+        const bool ok_nn =
+            eng.run_nn(a_inv_pad.data(), r_hp_pad.data(), w_pad.data(), qy.data(), h_nn.data(), nout, L, nsys, nblk);
+        const bool ok_legacy =
+            eng.run_weights_only(a_inv_c.data(), r_hp_c.data(), w_c.data(), y.data(), h_c.data(), nout, L, nsys, nblk);
+        double   wmax = 0.0, hmax = 0.0, hleg = 0.0;
         unsigned wbad = 0, hbad = 0, hlegbad = 0;
         for (unsigned s = 0; s != nsys; ++s) {
           for (unsigned o = 0; o != nout; ++o) {
             for (unsigned c = 0; c != L; ++c) {
               const double g = w_pad[(static_cast<std::size_t>(s) * Np + o) * Lp + c];
               const double d = std::abs(g - w_ref[(static_cast<std::size_t>(s) * nout + o) * L + c]);
-              wmax = std::max(wmax, d);
-              if (d > 1e-3) wbad++;
+              wmax           = std::max(wmax, d);
+              if (d > 1e-3)
+                wbad++;
             }
           }
         }
         for (std::size_t i = 0; i != h_nn.size(); ++i) {
           const double d  = std::abs(static_cast<double>(h_nn[i]) - h_ref[i]);
           const double dl = std::abs(static_cast<double>(h_c[i]) - h_ref[i]);
-          hmax = std::max(hmax, d);
-          hleg = std::max(hleg, dl);
-          if (d > 1e-3) hbad++;
-          if (dl > 1e-3) hlegbad++;
+          hmax            = std::max(hmax, d);
+          hleg            = std::max(hleg, dl);
+          if (d > 1e-3)
+            hbad++;
+          if (dl > 1e-3)
+            hlegbad++;
         }
         std::printf("Test 8c: odd dims nout=%u L=%u (padded %ux%u): nn W err %.2e h err %.2e | legacy h err %.2e\n",
-                    nout, L, Np, Lp, wmax, hmax, hleg);
+                    nout,
+                    L,
+                    Np,
+                    Lp,
+                    wmax,
+                    hmax,
+                    hleg);
         if (!ok_nn || !ok_legacy || wbad != 0 || hbad != 0 || hlegbad != 0) {
           std::printf("Test 8c FAIL: padded kernels deviate from the reference (wbad=%u hbad=%u)\n", wbad, hbad);
           return -1;
@@ -2272,7 +2334,7 @@ int main()
   // decoder trims the block and skips the decode.
   // -----------------------------------------------------------------------------------
   {
-    const double                snr_db = 20.0;
+    const double snr_db = 20.0;
     // The uplink runs its DFT output far below the unit-power levels a lab sweep usually uses:
     // the OTA reports DM-RS EPRE around -70 dBFS, i.e. pilot amplitudes near 1e-3.5. The sweep
     // therefore has to reach -100 dB, where a fixed absolute ridge (let alone an absolute sigma2)
@@ -2293,12 +2355,12 @@ int main()
                                             {true, 0.708F, "3 DMRS beta=0.708"},
                                             {false, 2.0F, "2 DMRS beta=2"}}};
 
-    auto cpu = std::make_unique<port_channel_estimator_average_impl>(
-        create_interpolator(),
-        make_ta_estimator(),
-        port_channel_estimator_fd_smoothing_strategy::filter,
-        port_channel_estimator_td_interpolation_strategy::average,
-        true);
+    auto cpu =
+        std::make_unique<port_channel_estimator_average_impl>(create_interpolator(),
+                                                              make_ta_estimator(),
+                                                              port_channel_estimator_fd_smoothing_strategy::filter,
+                                                              port_channel_estimator_td_interpolation_strategy::average,
+                                                              true);
     auto mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
         create_interpolator(),
         make_ta_estimator(),
@@ -2311,227 +2373,230 @@ int main()
       cfg.scaling = shape.scaling;
       auto pilots = make_pilots(51, shape.three_dmrs ? 3 : 2);
 
-    std::printf("Test 9 [%s]: level consistency (SNR %.0f dB), values normalized by level^2 / "
-                "level\n",
-                shape.name,
-                snr_db);
-    std::printf("  %-7s | %-13s %-13s %-9s %-9s %-9s %-9s %-11s %-11s\n",
-                "level",
-                "cpu nv/l^2",
-                "mmse nv/l^2",
-                "cpu snr",
-                "mmse snr",
-                "cpu rsrp/l^2",
-                "mmse rsrp/l^2",
-                "cpu |h|/l",
-                "mmse |h|/l");
+      std::printf("Test 9 [%s]: level consistency (SNR %.0f dB), values normalized by level^2 / "
+                  "level\n",
+                  shape.name,
+                  snr_db);
+      std::printf("  %-7s | %-13s %-13s %-9s %-9s %-9s %-9s %-11s %-11s\n",
+                  "level",
+                  "cpu nv/l^2",
+                  "mmse nv/l^2",
+                  "cpu snr",
+                  "mmse snr",
+                  "cpu rsrp/l^2",
+                  "mmse rsrp/l^2",
+                  "cpu |h|/l",
+                  "mmse |h|/l");
 
-    // Level invariance is the invariant that matters here: each quantity, normalized by its own
-    // level dependence (level^2 for powers, level for amplitudes), must be constant across the
-    // sweep. The two estimators are different algorithms and may legitimately differ from each
-    // other by a fraction of a dB, so the cross-path difference is reported, not asserted.
-    struct drift_t {
-      double lo = std::numeric_limits<double>::infinity();
-      double hi = 0.0;
-      void   add(double v)
-      {
-        if (v > 0.0) {
-          lo = std::min(lo, v);
-          hi = std::max(hi, v);
-        }
-      }
-      double ratio() const { return (lo > 0.0) ? hi / lo : std::numeric_limits<double>::infinity(); }
-    };
-    // Temporary diagnostic (the landmine): the per-realization noise variance, recorded in locals and
-    // printed ONLY when the sweep fails. An fprintf inside the loop would push the host work around and
-    // can hide the very race this is here to catch, so a clean run pays one store per realization and
-    // nothing else. The question it answers is which realization of the offending level is polluted -
-    // "the whole level moved" is what the mean shows, and that is consistent with several very
-    // different mechanisms (a stale read at a level boundary, one bad hop anywhere in the 40, or a
-    // systematic error that only some levels trigger).
-    std::array<std::array<double, 40>, 8> nv_series_cpu{};
-    std::array<std::array<double, 40>, 8> nv_series_mmse{};
-    // ... and the two OTHER quantities the same realization publishes, for the same reason: the
-    // residual K4 reduces is |rx - predicted(h)|^2, so a wrong h and a wrong rx both explode nv, and
-    // the way to tell them apart is whether rsrp (a reduction over |h|^2) and |h| moved with it.
-    std::array<std::array<double, 40>, 8> rsrp_series_mmse{};
-    std::array<std::array<double, 40>, 8> h_series_mmse{};
-    unsigned                              i_level = 0;
-
-    drift_t dr_nv_cpu;
-    drift_t dr_nv_mmse;
-    drift_t dr_snr_cpu;
-    drift_t dr_snr_mmse;
-    drift_t dr_h_cpu;
-    drift_t dr_h_mmse;
-    double  worst_cross_db = 0.0;
-    double  worst_cross_h  = 0.0;
-
-    for (double level : levels) {
-      // Alignment marker for the temporary per-hop diagnostics (OCUDU_CE_NV_CHECK): the estimator
-      // cannot know which sweep level a hop belongs to, so the sweep has to say where each level
-      // starts - otherwise the per-hop lines and the per-realization series cannot be lined up, and
-      // "which hop was the polluted one" stays a guess.
-      std::fprintf(stderr, "[test9] shape=%s level=%.3e realizations=%u\n", shape.name, level, n_real);
-      const double sigma2 = level * level * std::pow(10.0, -snr_db / 10.0);
-      std::normal_distribution<float> gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
-
-      double nv_cpu = 0.0;
-      double nv_mmse = 0.0;
-      double snr_cpu = 0.0;
-      double snr_mmse = 0.0;
-      double rsrp_cpu = 0.0;
-      double rsrp_mmse = 0.0;
-      double h_cpu = 0.0;
-      double h_mmse = 0.0;
-
-      for (unsigned r = 0; r != n_real; ++r) {
-        veha_channel                   ch(rng);
-        grid_fake                      grid(612);
-        std::vector<cf_t>              rx_sym(612, cf_t{0.0F, 0.0F});
-        std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(612));
-        for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
-          for (unsigned k = 0; k != 612; ++k) {
-            h_true[l][k] = ch(k);
+      // Level invariance is the invariant that matters here: each quantity, normalized by its own
+      // level dependence (level^2 for powers, level for amplitudes), must be constant across the
+      // sweep. The two estimators are different algorithms and may legitimately differ from each
+      // other by a fraction of a dB, so the cross-path difference is reported, not asserted.
+      struct drift_t {
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = 0.0;
+        void   add(double v)
+        {
+          if (v > 0.0) {
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
           }
         }
-        for (unsigned sym = 0; sym != 2; ++sym) {
-          const unsigned l = (sym == 0) ? 2U : 11U;
-          std::fill(rx_sym.begin(), rx_sym.end(), cf_t{0.0F, 0.0F});
-          unsigned j = 0;
-          for (unsigned prb = 0; prb != 51; ++prb) {
-            for (unsigned pos = 0; pos != 12; pos += 2) {
-              const unsigned k = prb * 12 + pos;
-              rx_sym[k]        = h_true[l][k] * pilots.get_symbol(sym, 0)[j] * static_cast<float>(level) +
-                          cf_t{gauss(rng), gauss(rng)};
-              ++j;
+        double ratio() const { return (lo > 0.0) ? hi / lo : std::numeric_limits<double>::infinity(); }
+      };
+      // Temporary diagnostic (the landmine): the per-realization noise variance, recorded in locals and
+      // printed ONLY when the sweep fails. An fprintf inside the loop would push the host work around and
+      // can hide the very race this is here to catch, so a clean run pays one store per realization and
+      // nothing else. The question it answers is which realization of the offending level is polluted -
+      // "the whole level moved" is what the mean shows, and that is consistent with several very
+      // different mechanisms (a stale read at a level boundary, one bad hop anywhere in the 40, or a
+      // systematic error that only some levels trigger).
+      std::array<std::array<double, 40>, 8> nv_series_cpu{};
+      std::array<std::array<double, 40>, 8> nv_series_mmse{};
+      // ... and the two OTHER quantities the same realization publishes, for the same reason: the
+      // residual K4 reduces is |rx - predicted(h)|^2, so a wrong h and a wrong rx both explode nv, and
+      // the way to tell them apart is whether rsrp (a reduction over |h|^2) and |h| moved with it.
+      std::array<std::array<double, 40>, 8> rsrp_series_mmse{};
+      std::array<std::array<double, 40>, 8> h_series_mmse{};
+      unsigned                              i_level = 0;
+
+      drift_t dr_nv_cpu;
+      drift_t dr_nv_mmse;
+      drift_t dr_snr_cpu;
+      drift_t dr_snr_mmse;
+      drift_t dr_h_cpu;
+      drift_t dr_h_mmse;
+      double  worst_cross_db = 0.0;
+      double  worst_cross_h  = 0.0;
+
+      for (double level : levels) {
+        // Alignment marker for the temporary per-hop diagnostics (OCUDU_CE_NV_CHECK): the estimator
+        // cannot know which sweep level a hop belongs to, so the sweep has to say where each level
+        // starts - otherwise the per-hop lines and the per-realization series cannot be lined up, and
+        // "which hop was the polluted one" stays a guess.
+        std::fprintf(stderr, "[test9] shape=%s level=%.3e realizations=%u\n", shape.name, level, n_real);
+        const double                    sigma2 = level * level * std::pow(10.0, -snr_db / 10.0);
+        std::normal_distribution<float> gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
+
+        double nv_cpu    = 0.0;
+        double nv_mmse   = 0.0;
+        double snr_cpu   = 0.0;
+        double snr_mmse  = 0.0;
+        double rsrp_cpu  = 0.0;
+        double rsrp_mmse = 0.0;
+        double h_cpu     = 0.0;
+        double h_mmse    = 0.0;
+
+        for (unsigned r = 0; r != n_real; ++r) {
+          veha_channel                   ch(rng);
+          grid_fake                      grid(612);
+          std::vector<cf_t>              rx_sym(612, cf_t{0.0F, 0.0F});
+          std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(612));
+          for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
+            for (unsigned k = 0; k != 612; ++k) {
+              h_true[l][k] = ch(k);
             }
           }
-          grid.set_symbol(l, rx_sym);
-        }
-
-        auto measure = [&](port_channel_estimator& est, double& nv_out, double& snr_out, double& rsrp_out,
-                           double& h_out, double* one) {
-          const port_channel_estimator_results& res = est.compute(grid, 0, pilots, cfg);
-          const double nv_this = static_cast<double>(res.get_noise_variance());
-          nv_out += nv_this;
-          if (one != nullptr) {
-            one[0] = nv_this;
-            one[1] = static_cast<double>(res.get_rsrp(0));
+          for (unsigned sym = 0; sym != 2; ++sym) {
+            const unsigned l = (sym == 0) ? 2U : 11U;
+            std::fill(rx_sym.begin(), rx_sym.end(), cf_t{0.0F, 0.0F});
+            unsigned j = 0;
+            for (unsigned prb = 0; prb != 51; ++prb) {
+              for (unsigned pos = 0; pos != 12; pos += 2) {
+                const unsigned k = prb * 12 + pos;
+                rx_sym[k]        = h_true[l][k] * pilots.get_symbol(sym, 0)[j] * static_cast<float>(level) +
+                            cf_t{gauss(rng), gauss(rng)};
+                ++j;
+              }
+            }
+            grid.set_symbol(l, rx_sym);
           }
-          snr_out += static_cast<double>(res.get_snr());
-          rsrp_out += static_cast<double>(res.get_rsrp(0));
-          std::vector<cbf16_t> est_sym(612);
-          res.get_symbol_ch_estimate(est_sym, 7, 0);
-          double acc = 0.0;
-          for (unsigned k = 0; k != 612; ++k) {
-            const cf_t e = to_cf(est_sym[k]);
-            acc += static_cast<double>(std::abs(e));
+
+          auto measure = [&](port_channel_estimator& est,
+                             double&                 nv_out,
+                             double&                 snr_out,
+                             double&                 rsrp_out,
+                             double&                 h_out,
+                             double*                 one) {
+            const port_channel_estimator_results& res     = est.compute(grid, 0, pilots, cfg);
+            const double                          nv_this = static_cast<double>(res.get_noise_variance());
+            nv_out += nv_this;
+            if (one != nullptr) {
+              one[0] = nv_this;
+              one[1] = static_cast<double>(res.get_rsrp(0));
+            }
+            snr_out += static_cast<double>(res.get_snr());
+            rsrp_out += static_cast<double>(res.get_rsrp(0));
+            std::vector<cbf16_t> est_sym(612);
+            res.get_symbol_ch_estimate(est_sym, 7, 0);
+            double acc = 0.0;
+            for (unsigned k = 0; k != 612; ++k) {
+              const cf_t e = to_cf(est_sym[k]);
+              acc += static_cast<double>(std::abs(e));
+            }
+            h_out += acc / 612.0;
+            if (one != nullptr) {
+              one[2] = acc / 612.0;
+            }
+          };
+
+          double one_cpu[3]  = {0.0, 0.0, 0.0};
+          double one_mmse[3] = {0.0, 0.0, 0.0};
+          measure(*cpu, nv_cpu, snr_cpu, rsrp_cpu, h_cpu, one_cpu);
+          measure(*mmse, nv_mmse, snr_mmse, rsrp_mmse, h_mmse, one_mmse);
+          nv_series_cpu[i_level][r]    = one_cpu[0];
+          nv_series_mmse[i_level][r]   = one_mmse[0];
+          rsrp_series_mmse[i_level][r] = one_mmse[1];
+          h_series_mmse[i_level][r]    = one_mmse[2];
+        }
+
+        const double n = static_cast<double>(n_real);
+        nv_cpu /= n;
+        nv_mmse /= n;
+        snr_cpu /= n;
+        snr_mmse /= n;
+        rsrp_cpu /= n;
+        rsrp_mmse /= n;
+        h_cpu /= n;
+        h_mmse /= n;
+
+        const double l2 = level * level;
+        std::printf("  %-7.3f | %-13.3e %-13.3e %-9.2f %-9.2f %-9.3e %-9.3e %-11.4f %-11.4f\n",
+                    level,
+                    nv_cpu / l2,
+                    nv_mmse / l2,
+                    snr_cpu,
+                    snr_mmse,
+                    rsrp_cpu / l2,
+                    rsrp_mmse / l2,
+                    h_cpu / level,
+                    h_mmse / level);
+
+        // The equalizer turns the CE's noise variance into the demapper's per-RE noise variance, so
+        // a relative difference between the two paths multiplies the soft bits by 1 + that error.
+        dr_nv_cpu.add(nv_cpu / l2);
+        dr_nv_mmse.add(nv_mmse / l2);
+        dr_snr_cpu.add(snr_cpu);
+        dr_snr_mmse.add(snr_mmse);
+        dr_h_cpu.add(h_cpu / level);
+        dr_h_mmse.add(h_mmse / level);
+        if ((nv_cpu > 0.0) && (nv_mmse > 0.0)) {
+          worst_cross_db = std::max(worst_cross_db, std::abs(10.0 * std::log10(nv_mmse / nv_cpu)));
+        }
+        if (h_cpu > 0.0) {
+          worst_cross_h = std::max(worst_cross_h, std::abs(h_mmse / h_cpu - 1.0));
+        }
+        ++i_level;
+      }
+
+      // A level-dependent estimator shows up as a huge drift of the normalized values (the defect
+      // fixed here made nv/level^2 move by five orders of magnitude over this sweep).
+      const double drift_nv_mmse = dr_nv_mmse.ratio();
+      const double drift_h_mmse  = dr_h_mmse.ratio();
+      std::printf("Test 9: drift across the sweep (max/min): nv/l^2 cpu %.3f mmse %.3f | snr cpu %.3f "
+                  "mmse %.3f | |h|/l cpu %.3f mmse %.3f\n",
+                  dr_nv_cpu.ratio(),
+                  drift_nv_mmse,
+                  dr_snr_cpu.ratio(),
+                  dr_snr_mmse.ratio(),
+                  dr_h_cpu.ratio(),
+                  drift_h_mmse);
+      std::printf("Test 9: worst cross-path noise variance difference %.2f dB on the soft-bit scale "
+                  "(the two estimators are different algorithms; this is not the invariant)\n",
+                  worst_cross_db);
+      // The |h| drift of the two paths is identical by construction (the input realizations are the
+      // same at every level), so only the noise variance has to be flat AND the two paths have to
+      // agree with each other at every level.
+      std::printf("Test 9: worst cross-path |h| difference %.3f%%\n", 100.0 * worst_cross_h);
+      if ((drift_nv_mmse > 1.5) || (dr_nv_cpu.ratio() > 1.5) || (worst_cross_h > 0.02)) {
+        // The dump this file's per-realization series exists for: only a FAILING sweep pays for it.
+        std::printf("Test 9 [%s] FAILING SWEEP - per-realization nv/level^2, one line per level\n", shape.name);
+        for (unsigned il = 0; il != levels.size(); ++il) {
+          std::printf("  lvl %.3e cpu :", levels[il]);
+          for (unsigned r = 0; r != n_real; ++r) {
+            std::printf(" %.4e", nv_series_cpu[il][r] / (levels[il] * levels[il]));
           }
-          h_out += acc / 612.0;
-          if (one != nullptr) {
-            one[2] = acc / 612.0;
+          std::printf("\n  lvl %.3e mmse:", levels[il]);
+          for (unsigned r = 0; r != n_real; ++r) {
+            std::printf(" %.4e", nv_series_mmse[il][r] / (levels[il] * levels[il]));
           }
-        };
-
-        double one_cpu[3] = {0.0, 0.0, 0.0};
-        double one_mmse[3] = {0.0, 0.0, 0.0};
-        measure(*cpu, nv_cpu, snr_cpu, rsrp_cpu, h_cpu, one_cpu);
-        measure(*mmse, nv_mmse, snr_mmse, rsrp_mmse, h_mmse, one_mmse);
-        nv_series_cpu[i_level][r]    = one_cpu[0];
-        nv_series_mmse[i_level][r]   = one_mmse[0];
-        rsrp_series_mmse[i_level][r] = one_mmse[1];
-        h_series_mmse[i_level][r]    = one_mmse[2];
-      }
-
-      const double n = static_cast<double>(n_real);
-      nv_cpu /= n;
-      nv_mmse /= n;
-      snr_cpu /= n;
-      snr_mmse /= n;
-      rsrp_cpu /= n;
-      rsrp_mmse /= n;
-      h_cpu /= n;
-      h_mmse /= n;
-
-      const double l2 = level * level;
-      std::printf("  %-7.3f | %-13.3e %-13.3e %-9.2f %-9.2f %-9.3e %-9.3e %-11.4f %-11.4f\n",
-                  level,
-                  nv_cpu / l2,
-                  nv_mmse / l2,
-                  snr_cpu,
-                  snr_mmse,
-                  rsrp_cpu / l2,
-                  rsrp_mmse / l2,
-                  h_cpu / level,
-                  h_mmse / level);
-
-      // The equalizer turns the CE's noise variance into the demapper's per-RE noise variance, so
-      // a relative difference between the two paths multiplies the soft bits by 1 + that error.
-      dr_nv_cpu.add(nv_cpu / l2);
-      dr_nv_mmse.add(nv_mmse / l2);
-      dr_snr_cpu.add(snr_cpu);
-      dr_snr_mmse.add(snr_mmse);
-      dr_h_cpu.add(h_cpu / level);
-      dr_h_mmse.add(h_mmse / level);
-      if ((nv_cpu > 0.0) && (nv_mmse > 0.0)) {
-        worst_cross_db = std::max(worst_cross_db, std::abs(10.0 * std::log10(nv_mmse / nv_cpu)));
-      }
-      if (h_cpu > 0.0) {
-        worst_cross_h = std::max(worst_cross_h, std::abs(h_mmse / h_cpu - 1.0));
-      }
-      ++i_level;
-    }
-
-    // A level-dependent estimator shows up as a huge drift of the normalized values (the defect
-    // fixed here made nv/level^2 move by five orders of magnitude over this sweep).
-    const double drift_nv_mmse = dr_nv_mmse.ratio();
-    const double drift_h_mmse  = dr_h_mmse.ratio();
-    std::printf("Test 9: drift across the sweep (max/min): nv/l^2 cpu %.3f mmse %.3f | snr cpu %.3f "
-                "mmse %.3f | |h|/l cpu %.3f mmse %.3f\n",
-                dr_nv_cpu.ratio(),
-                drift_nv_mmse,
-                dr_snr_cpu.ratio(),
-                dr_snr_mmse.ratio(),
-                dr_h_cpu.ratio(),
-                drift_h_mmse);
-    std::printf("Test 9: worst cross-path noise variance difference %.2f dB on the soft-bit scale "
-                "(the two estimators are different algorithms; this is not the invariant)\n",
-                worst_cross_db);
-    // The |h| drift of the two paths is identical by construction (the input realizations are the
-    // same at every level), so only the noise variance has to be flat AND the two paths have to
-    // agree with each other at every level.
-    std::printf("Test 9: worst cross-path |h| difference %.3f%%\n", 100.0 * worst_cross_h);
-    if ((drift_nv_mmse > 1.5) || (dr_nv_cpu.ratio() > 1.5) || (worst_cross_h > 0.02)) {
-      // The dump this file's per-realization series exists for: only a FAILING sweep pays for it.
-      std::printf("Test 9 [%s] FAILING SWEEP - per-realization nv/level^2, one line per level\n",
-                  shape.name);
-      for (unsigned il = 0; il != levels.size(); ++il) {
-        std::printf("  lvl %.3e cpu :", levels[il]);
-        for (unsigned r = 0; r != n_real; ++r) {
-          std::printf(" %.4e", nv_series_cpu[il][r] / (levels[il] * levels[il]));
+          // The two companions of every nv above: if the polluted realization's rsrp and |h| moved with
+          // it, the channel estimate is what went wrong and K4 only reported it; if they did not, K4's
+          // residual alone is wrong and the search is inside the noise reduction.
+          std::printf("\n  lvl %.3e mmse rsrp/l^2:", levels[il]);
+          for (unsigned r = 0; r != n_real; ++r) {
+            std::printf(" %.4e", rsrp_series_mmse[il][r] / (levels[il] * levels[il]));
+          }
+          std::printf("\n  lvl %.3e mmse |h|/l   :", levels[il]);
+          for (unsigned r = 0; r != n_real; ++r) {
+            std::printf(" %.4e", h_series_mmse[il][r] / levels[il]);
+          }
+          std::printf("\n");
         }
-        std::printf("\n  lvl %.3e mmse:", levels[il]);
-        for (unsigned r = 0; r != n_real; ++r) {
-          std::printf(" %.4e", nv_series_mmse[il][r] / (levels[il] * levels[il]));
-        }
-        // The two companions of every nv above: if the polluted realization's rsrp and |h| moved with
-        // it, the channel estimate is what went wrong and K4 only reported it; if they did not, K4's
-        // residual alone is wrong and the search is inside the noise reduction.
-        std::printf("\n  lvl %.3e mmse rsrp/l^2:", levels[il]);
-        for (unsigned r = 0; r != n_real; ++r) {
-          std::printf(" %.4e", rsrp_series_mmse[il][r] / (levels[il] * levels[il]));
-        }
-        std::printf("\n  lvl %.3e mmse |h|/l   :", levels[il]);
-        for (unsigned r = 0; r != n_real; ++r) {
-          std::printf(" %.4e", h_series_mmse[il][r] / levels[il]);
-        }
-        std::printf("\n");
+        std::printf("Test 9 FAIL: the estimator results follow the input level instead of the SNR, so "
+                    "the soft-bit scale of the uplink depends on the radio gain\n");
+        return -1;
       }
-      std::printf("Test 9 FAIL: the estimator results follow the input level instead of the SNR, so "
-                  "the soft-bit scale of the uplink depends on the radio gain\n");
-      return -1;
-    }
       std::printf("Test 9 [%s] PASS: level-consistent channel estimator results\n", shape.name);
     }
     std::printf("Test 9 PASS: level-consistent channel estimator results\n");
@@ -2556,19 +2621,25 @@ int main()
     // block, which is the geometry the pilot staging used to read from the wrong PRB: the merged
     // and the split path agreed with each other there (they share the staging), so this shape is
     // only caught by the NMSE against the synthetic truth below.
-    const std::array<merge_shape, 10> shapes = {{{52, 2, true}, {52, 1, true}, {25, 2, true},
-                                                {4, 3, true}, {51, 2, false}, {2, 2, false},
-                                                {23, 2, true}, {14, 2, true},
-                                                {23, 3, true}, {14, 3, true}}};
-    double   worst_rel_h  = 0.0;
-    double   worst_dn_db  = 0.0;
-    double   worst_nmse_edge_db = -1000.0;
-    unsigned n_tail_re    = 0;
+    const std::array<merge_shape, 10> shapes             = {{{52, 2, true},
+                                                             {52, 1, true},
+                                                             {25, 2, true},
+                                                             {4, 3, true},
+                                                             {51, 2, false},
+                                                             {2, 2, false},
+                                                             {23, 2, true},
+                                                             {14, 2, true},
+                                                             {23, 3, true},
+                                                             {14, 3, true}}};
+    double                            worst_rel_h        = 0.0;
+    double                            worst_dn_db        = 0.0;
+    double                            worst_nmse_edge_db = -1000.0;
+    unsigned                          n_tail_re          = 0;
 
     for (const merge_shape& shape : shapes) {
-      const unsigned n_prb = shape.n_prb;
-      const unsigned n_sym = shape.n_sym;
-      auto           cfg   = make_config(n_prb, n_sym != 1, 0, n_sym == 3, n_sym == 4);
+      const unsigned n_prb  = shape.n_prb;
+      const unsigned n_sym  = shape.n_sym;
+      auto           cfg    = make_config(n_prb, n_sym != 1, 0, n_sym == 3, n_sym == 4);
       auto           pilots = make_pilots(n_prb, n_sym);
       veha_channel   ch(rng);
 
@@ -2586,9 +2657,9 @@ int main()
         }
       }
 
-      std::vector<std::vector<cf_t>> h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
-      grid_fake                      grid(n_prb * 12);
-      std::vector<cf_t>              rx_sym(n_prb * 12, {0.0F, 0.0F});
+      std::vector<std::vector<cf_t>>  h_true(MAX_NSYMB_PER_SLOT, std::vector<cf_t>(n_prb * 12));
+      grid_fake                       grid(n_prb * 12);
+      std::vector<cf_t>               rx_sym(n_prb * 12, {0.0F, 0.0F});
       std::normal_distribution<float> gauss(0.0F, 0.4F);
       for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
         for (unsigned k = 0; k != n_prb * 12; ++k) {
@@ -2652,17 +2723,17 @@ int main()
       // Error of the merged path against the truth, split by region: the standard blocks and the
       // edge block. The two are compared with each other instead of with an absolute level,
       // because the achievable NMSE depends on the bf16 output and on the synthetic noise.
-      double err_m_edge = 0.0, err_m_std = 0.0, sig_edge = 0.0, sig_std = 0.0;
-      const unsigned tail_sc  = (n_prb - (n_prb / 3) * 3) * 12;
+      double         err_m_edge = 0.0, err_m_std = 0.0, sig_edge = 0.0, sig_std = 0.0;
+      const unsigned tail_sc       = (n_prb - (n_prb / 3) * 3) * 12;
       const unsigned edge_first_sc = n_prb * 12 - tail_sc;
       for (unsigned l = 0; l != MAX_NSYMB_PER_SLOT; ++l) {
         for (unsigned k = 0; k != n_prb * 12; ++k) {
-          const cf_t e = h_merged[l][k] - h_split[l][k];
+          const cf_t   e  = h_merged[l][k] - h_split[l][k];
           const double ad = std::sqrt(std::norm(e));
           // Only the edge block can differ at all: the standard blocks run the identical batch in
           // both paths. The gate below is a fraction of the signal RMS, so it is independent of
           // the channel gain.
-          worst = std::max(worst, ad);
+          worst         = std::max(worst, ad);
           const cf_t dm = h_merged[l][k] - h_true[l][k];
           const cf_t ds = h_split[l][k] - h_true[l][k];
           err_m += std::norm(dm);
@@ -2686,17 +2757,19 @@ int main()
               s2 += std::norm(h_true[l][k]);
             }
           }
-          std::printf("[edge_diag] %2u PRB: NMSE %7.2f dB%s\n", n_prb, 10.0 * std::log10(e2 / std::max(s2, 1e-30)),
+          std::printf("[edge_diag] %2u PRB: NMSE %7.2f dB%s\n",
+                      n_prb,
+                      10.0 * std::log10(e2 / std::max(s2, 1e-30)),
                       (prb * 12 >= static_cast<int>(edge_first_sc)) ? "  <- edge" : "");
         }
       }
       const double nmse_m_edge = 10.0 * std::log10(err_m_edge / std::max(sig_edge, 1e-30));
       const double nmse_m_std  = 10.0 * std::log10(err_m_std / std::max(sig_std, 1e-30));
-      const double rms      = std::sqrt(sig / (MAX_NSYMB_PER_SLOT * n_prb * 12));
-      const double rel      = (rms > 0.0) ? worst / rms : 0.0;
-      const double nmse_m   = 10.0 * std::log10(err_m / sig);
-      const double nmse_s   = 10.0 * std::log10(err_s / sig);
-      const double d_nmse   = std::abs(nmse_m - nmse_s);
+      const double rms         = std::sqrt(sig / (MAX_NSYMB_PER_SLOT * n_prb * 12));
+      const double rel         = (rms > 0.0) ? worst / rms : 0.0;
+      const double nmse_m      = 10.0 * std::log10(err_m / sig);
+      const double nmse_s      = 10.0 * std::log10(err_s / sig);
+      const double d_nmse      = std::abs(nmse_m - nmse_s);
       // The public estimate is bf16 (8-bit mantissa), so the comparison floor is one quantization
       // step: the two paths agree exactly unless a value lands on a rounding boundary.
       const double bf16_step = std::ldexp(1.0, -8);
@@ -2783,20 +2856,20 @@ int main()
   // -----------------------------------------------------------------------------------
   {
     struct device_shape {
-      unsigned                n_prb;
-      unsigned                n_sym;
+      unsigned n_prb;
+      unsigned n_sym;
       /// DC subcarrier of the hop (relative to its first subcarrier), when the allocation has one.
       std::optional<unsigned> dc;
     };
-    const std::array<device_shape, 6> shapes = {{{52, 2, {}},
-                                                 {25, 2, {}},
-                                                 {4, 3, {}},
-                                                 {51, 2, {}},
-                                                 {2, 2, {}},
-                                                 // The DC subcarrier carries no data: the producer
-                                                 // must write a zero estimate there for the
-                                                 // equalizer (see the host path's own erasure).
-                                                 {25, 2, 137}}};
+    const std::array<device_shape, 6> shapes        = {{{52, 2, {}},
+                                                        {25, 2, {}},
+                                                        {4, 3, {}},
+                                                        {51, 2, {}},
+                                                        {2, 2, {}},
+                                                        // The DC subcarrier carries no data: the producer
+                                                        // must write a zero estimate there for the
+                                                        // equalizer (see the host path's own erasure).
+                                                        {25, 2, 137}}};
     unsigned                          total_checked = 0;
     float                             worst_nv_rel  = 0.0F;
 
@@ -2811,9 +2884,9 @@ int main()
         true);
 
     for (const device_shape& shape : shapes) {
-      const unsigned                  n_prb  = shape.n_prb;
-      const unsigned                  n_sym  = shape.n_sym;
-      auto                            cfg    = make_config(n_prb, n_sym != 1, 0, n_sym == 3, n_sym == 4);
+      const unsigned n_prb                   = shape.n_prb;
+      const unsigned n_sym                   = shape.n_sym;
+      auto           cfg                     = make_config(n_prb, n_sym != 1, 0, n_sym == 3, n_sym == 4);
       cfg.dc_position                        = shape.dc;
       auto                            pilots = make_pilots(n_prb, n_sym);
       veha_channel                    ch(rng);
@@ -2861,11 +2934,11 @@ int main()
 
       // DM-RS REs within a PRB and the DM-RS symbols of the slot, as the demodulator sees them for
       // this configuration (the estimator's RE pattern is the type-1 single-CDM-group comb).
-      const re_prb_mask         dmrs_prb  = get_dmrs_prb_mask(dmrs_config_type::type1, 1);
-      const auto&               slot_dmrs = cfg.dmrs_pattern.front().symbols;
-      const span<const unsigned> offs     = mmse->device_estimate_offsets();
-      unsigned                  bad       = 0;
-      unsigned                  checked   = 0;
+      const re_prb_mask          dmrs_prb  = get_dmrs_prb_mask(dmrs_config_type::type1, 1);
+      const auto&                slot_dmrs = cfg.dmrs_pattern.front().symbols;
+      const span<const unsigned> offs      = mmse->device_estimate_offsets();
+      unsigned                   bad       = 0;
+      unsigned                   checked   = 0;
 
       for (unsigned i_layer = 0; i_layer != mmse->device_estimate_layers(); ++i_layer) {
         const cbf16_t* dev = mmse->device_estimate_layer(i_layer);
@@ -3056,9 +3129,9 @@ int main()
     /// The input of one hop, built once per shape so that every route sees the same samples.
     struct hop_input {
       port_channel_estimator::configuration cfg;
-      dmrs_symbol_list                     pilots;
-      grid_fake                            grid;
-      unsigned                             nof_subc;
+      dmrs_symbol_list                      pilots;
+      grid_fake                             grid;
+      unsigned                              nof_subc;
 
       explicit hop_input(unsigned n_prb, unsigned n_sym, std::mt19937& rng_) :
         cfg(make_config(n_prb, n_sym != 1, 0, n_sym == 3, n_sym == 4)),
@@ -3074,8 +3147,8 @@ int main()
             h_true[l][k] = ch(k);
           }
         }
-        std::vector<cf_t> rx_sym(nof_subc, cf_t{0.0F, 0.0F});
-        const std::array<unsigned, 4> dmrs_l = (n_sym == 4) ? std::array<unsigned, 4>{2, 7, 11, 12}
+        std::vector<cf_t>             rx_sym(nof_subc, cf_t{0.0F, 0.0F});
+        const std::array<unsigned, 4> dmrs_l = (n_sym == 4)   ? std::array<unsigned, 4>{2, 7, 11, 12}
                                                : (n_sym == 3) ? std::array<unsigned, 4>{2, 7, 11, 0}
                                                               : std::array<unsigned, 4>{2, 11, 0, 0};
         for (unsigned s = 0; s != n_sym; ++s) {
@@ -3113,7 +3186,7 @@ int main()
     setenv("OCUDU_CE_TA_CHECK", "1", 1);
     const unsigned ta_checks_before = port_channel_estimator_metal_mmse_impl::device_ta_probe_checks();
 
-    const std::array<std::pair<unsigned, unsigned>, 4> shapes = {{{51, 2}, {25, 2}, {4, 3}, {12, 4}}};
+    const std::array<std::pair<unsigned, unsigned>, 4> shapes    = {{{51, 2}, {25, 2}, {4, 3}, {12, 4}}};
     unsigned                                           n_checked = 0;
     for (const auto& [n_prb, n_sym] : shapes) {
       // A hopping slot is not covered here: only the LAST hop is left running, hop 0 completes
@@ -3157,7 +3230,7 @@ int main()
       // must still produce the same values in every order (the order may only change WHOSE command buffer
       // carries the work) and after a burst-order hop switched the adapter over.
       set_order("burst");
-      const published      sync_on_knob = read_back(mmse->compute(in.grid, 0, in.pilots, in.cfg), in.nof_subc, nof_layers);
+      const published sync_on_knob = read_back(mmse->compute(in.grid, 0, in.pilots, in.cfg), in.nof_subc, nof_layers);
       if (!(sync_on_knob == ref)) {
         std::printf("Test 13 FAIL (%s): compute() changed with OCUDU_CE_LANE_ORDER=burst set - the "
                     "synchronous route must never hand its work to the shared burst\n",
@@ -3177,9 +3250,9 @@ int main()
                     label.c_str());
         return -1;
       }
-      const unsigned burst_dispatches = metal::mmse_engine::burst_dispatch_count();
-      const bool     finish_ok        = mmse->finish(in.pilots);
-      const published host_read       = read_back(res_c, in.nof_subc, nof_layers);
+      const unsigned  burst_dispatches = metal::mmse_engine::burst_dispatch_count();
+      const bool      finish_ok        = mmse->finish(in.pilots);
+      const published host_read        = read_back(res_c, in.nof_subc, nof_layers);
       if (!finish_ok) {
         std::printf("Test 13 FAIL (%s): the burst-order hop's completion reported a failed command buffer\n",
                     label.c_str());
@@ -3220,17 +3293,16 @@ int main()
       // --- Route 3 (burst order): deferred, with the lane's commit in between - what the demodulator does
       // when the equalizer reads the estimates where the GPU wrote them. The completion must then find
       // nothing to do (a commit of its own would cut the lane's single command buffer in two).
-      const port_channel_estimator_results& res_d = mmse->submit(in.grid, 0, in.pilots, in.cfg);
-      const unsigned lane_dispatches = metal::mmse_engine::burst_dispatch_count();
-      const bool     lane_committed  = metal::mmse_engine::burst_commit_and_wait();
+      const port_channel_estimator_results& res_d           = mmse->submit(in.grid, 0, in.pilots, in.cfg);
+      const unsigned                        lane_dispatches = metal::mmse_engine::burst_dispatch_count();
+      const bool                            lane_committed  = metal::mmse_engine::burst_commit_and_wait();
       if (!lane_committed || (lane_dispatches == 0)) {
-        std::printf("Test 13 FAIL (%s): the lane found no burst to commit (%u dispatches)\n",
-                    label.c_str(),
-                    lane_dispatches);
+        std::printf(
+            "Test 13 FAIL (%s): the lane found no burst to commit (%u dispatches)\n", label.c_str(), lane_dispatches);
         return -1;
       }
-      const bool     finish_ok2  = mmse->finish(in.pilots);
-      const published in_place = read_back(res_d, in.nof_subc, nof_layers);
+      const bool      finish_ok2 = mmse->finish(in.pilots);
+      const published in_place   = read_back(res_d, in.nof_subc, nof_layers);
       if (!finish_ok2) {
         std::printf("Test 13 FAIL (%s): the completion after the lane's commit failed\n", label.c_str());
         return -1;
@@ -3265,8 +3337,9 @@ int main()
         return -1;
       }
 
-      set_order("event");      const uint64_t fence_before = metal::mmse_engine::lane_fence_generation();
-      const port_channel_estimator_results& res_e = mmse->submit(in.grid, 0, in.pilots, in.cfg);
+      set_order("event");
+      const uint64_t                        fence_before = metal::mmse_engine::lane_fence_generation();
+      const port_channel_estimator_results& res_e        = mmse->submit(in.grid, 0, in.pilots, in.cfg);
       if (metal::mmse_engine::burst_is_open()) {
         std::printf("Test 13 FAIL (%s): the default (event) hop dragged the lane's burst open - it must "
                     "own its command buffer\n",
@@ -3292,7 +3365,7 @@ int main()
                     lane_ok ? 1 : 0);
         return -1;
       }
-      const bool      event_ok     = mmse->finish(in.pilots);
+      const bool      event_ok      = mmse->finish(in.pilots);
       const published event_inplace = read_back(res_e, in.nof_subc, nof_layers);
       if (!event_ok || !(event_inplace == ref)) {
         std::printf("Test 13 FAIL (%s): the event-order hop does not match the synchronous route "
@@ -3307,9 +3380,9 @@ int main()
       // --- Route 5 (event order, host-read completion): the estimator completes the hop before anyone
       // committed anything on the lane. The engine has to collect its own command buffer here - the
       // completion is the ONLY thing that waits for it on this route (OCUDU_CE_CPU_CE, the dump).
-      const port_channel_estimator_results& res_e2 = mmse->submit(in.grid, 0, in.pilots, in.cfg);
-      const bool      event_ok2  = mmse->finish(in.pilots);
-      const published event_host = read_back(res_e2, in.nof_subc, nof_layers);
+      const port_channel_estimator_results& res_e2     = mmse->submit(in.grid, 0, in.pilots, in.cfg);
+      const bool                            event_ok2  = mmse->finish(in.pilots);
+      const published                       event_host = read_back(res_e2, in.nof_subc, nof_layers);
       if (!event_ok2 || !(event_host == ref)) {
         std::printf("Test 13 FAIL (%s): the event-order hop completed before the lane's commit does not "
                     "match the synchronous route (noise variance %.9e vs %.9e, completion %d)\n",
@@ -3345,8 +3418,8 @@ int main()
                     label.c_str());
         return -1;
       }
-      const bool     finish_ok3 = mmse->finish(in.pilots);
-      const published merged    = read_back(res_m, in.nof_subc, nof_layers);
+      const bool      finish_ok3 = mmse->finish(in.pilots);
+      const published merged     = read_back(res_m, in.nof_subc, nof_layers);
       if (!finish_ok3) {
         std::printf("Test 13 FAIL (%s): the merged-order hop's completion reported a failed command buffer\n",
                     label.c_str());
@@ -3375,7 +3448,7 @@ int main()
                   burst_dispatches);
       n_checked += burst_dispatches;
     }
-    set_order("wait");   // leave the process on the explicit escape-hatch value; the default is event anyway
+    set_order("wait"); // leave the process on the explicit escape-hatch value; the default is event anyway
     // The device time alignment, judged hop by hop against the host's own estimate of the same pilots.
     {
       const unsigned ta_checks = port_channel_estimator_metal_mmse_impl::device_ta_probe_checks() - ta_checks_before;
@@ -3438,16 +3511,16 @@ int main()
   // construction, every run. (a) to (c) catch everything else, including any future defect that shows
   // up in the numbers this path produces.
   {
-    const unsigned              block_prb = 3; // the production value (du_low_config.h:121)
-    const std::array<unsigned, 4> allocs   = {48, 49, 50, 51}; // rem 0, 1, 2, 0 with block_prb = 3
-    const std::array<double, 3>   levels   = {1.0, 0.1, 0.01};
-    const double                  snr_db   = 20.0;
-    const unsigned                n_real   = 40;
+    const unsigned                block_prb = 3;                // the production value (du_low_config.h:121)
+    const std::array<unsigned, 4> allocs    = {48, 49, 50, 51}; // rem 0, 1, 2, 0 with block_prb = 3
+    const std::array<double, 3>   levels    = {1.0, 0.1, 0.01};
+    const double                  snr_db    = 20.0;
+    const unsigned                n_real    = 40;
     // The two limits and the control's index pair (see the block comment for where they come from).
-    const double alloc_limit = 1.10; // (a) and (b): the bar the fix itself was gated at
-    const double real_limit  = 8.0;  // (c): clean 1.750, a polluted hop 14.7 to 160.1
-    const unsigned ctrl_lo = 0;      // 48 PRB, rem_prb = 0
-    const unsigned ctrl_hi = 3;      // 51 PRB, rem_prb = 0
+    const double   alloc_limit = 1.10; // (a) and (b): the bar the fix itself was gated at
+    const double   real_limit  = 8.0;  // (c): clean 1.750, a polluted hop 14.7 to 160.1
+    const unsigned ctrl_lo     = 0;    // 48 PRB, rem_prb = 0
+    const unsigned ctrl_hi     = 3;    // 51 PRB, rem_prb = 0
 
     // (d) Counts the waits encoded for a fenced correlation build (see the assertion at the end).
     const uint64_t waits_before = metal::mmse_engine::lane_fence_nof_waits();
@@ -3469,13 +3542,13 @@ int main()
     double mean_by_alloc[allocs.size()] = {};
     for (double level : levels) {
       for (unsigned ia = 0; ia != allocs.size(); ++ia) {
-        const unsigned n_prb = allocs[ia];
-        auto       cfg        = make_config(n_prb, /*two_dmrs_symbols=*/true);
-        auto       pilots     = make_pilots(n_prb, 2);
-        const unsigned nof_subc = n_prb * 12;
-        const double sigma2   = level * level * std::pow(10.0, -snr_db / 10.0);
+        const unsigned                  n_prb    = allocs[ia];
+        auto                            cfg      = make_config(n_prb, /*two_dmrs_symbols=*/true);
+        auto                            pilots   = make_pilots(n_prb, 2);
+        const unsigned                  nof_subc = n_prb * 12;
+        const double                    sigma2   = level * level * std::pow(10.0, -snr_db / 10.0);
         std::normal_distribution<float> gauss(0.0F, static_cast<float>(std::sqrt(sigma2 / 2.0)));
-        double acc  = 0.0;
+        double                          acc = 0.0;
         // Per-realization extremes. A mean over n_real realizations dilutes a single polluted hop by
         // 1/n_real, so the mean is the wrong statistic to hunt a rare blow-up with; the extremes see
         // every realization at full weight.
@@ -3502,7 +3575,7 @@ int main()
             for (unsigned prb = 0; prb != n_prb; ++prb) {
               for (unsigned pos = 0; pos != 12; pos += 2) {
                 const unsigned k = prb * 12 + pos;
-                rx[k] = h_true[l][k] * pilots.get_symbol(sym, 0)[j] * static_cast<float>(level) +
+                rx[k]            = h_true[l][k] * pilots.get_symbol(sym, 0)[j] * static_cast<float>(level) +
                         cf_t{gauss(rng), gauss(rng)};
                 ++j;
               }
@@ -3510,7 +3583,7 @@ int main()
             grid.set_symbol(l, rx);
           }
           const port_channel_estimator_results& res = mmse->compute(grid, 0, pilots, cfg);
-          const double nv = static_cast<double>(res.get_noise_variance()) / (level * level);
+          const double                          nv  = static_cast<double>(res.get_noise_variance()) / (level * level);
           acc += nv;
           vmin = std::min(vmin, nv);
           vmax = std::max(vmax, nv);
@@ -3639,27 +3712,27 @@ int main()
   }
 
   if (defer_s12_chain) {
-      // The sizes this machine can actually dispatch are named in the PASS line: a machine whose pipeline
-      // caps below one of them covers the rest, and the log has to say which, or "PASS" would claim more
-      // than was checked.
-      bool                  s12_ok = true;
-      std::vector<unsigned> s12_covered;
-      for (unsigned size : {128U, 256U, 2048U}) {
-        if (metal::dft_metal_engine::is_size_runnable(size)) {
-          s12_covered.push_back(size);
-        }
-        s12_ok = s12_device_idft_profile_matches(size, rng) && s12_ok;
+    // The sizes this machine can actually dispatch are named in the PASS line: a machine whose pipeline
+    // caps below one of them covers the rest, and the log has to say which, or "PASS" would claim more
+    // than was checked.
+    bool                  s12_ok = true;
+    std::vector<unsigned> s12_covered;
+    for (unsigned size : {128U, 256U, 2048U}) {
+      if (metal::dft_metal_engine::is_size_runnable(size)) {
+        s12_covered.push_back(size);
       }
-      if (!s12_ok) {
-        std::fprintf(stderr, "S12 FAIL: the device IDFT does not reproduce the host profile\n");
-        return 1;
-      }
-      std::printf("S12 PASS: the device IDFT reproduces the host power delay profile (of 128/256/2048, this "
-                  "device dispatched:");
-      for (unsigned covered : s12_covered) {
-        std::printf(" %u", covered);
-      }
-      std::printf(")\n");
+      s12_ok = s12_device_idft_profile_matches(size, rng) && s12_ok;
+    }
+    if (!s12_ok) {
+      std::fprintf(stderr, "S12 FAIL: the device IDFT does not reproduce the host profile\n");
+      return 1;
+    }
+    std::printf("S12 PASS: the device IDFT reproduces the host power delay profile (of 128/256/2048, this "
+                "device dispatched:");
+    for (unsigned covered : s12_covered) {
+      std::printf(" %u", covered);
+    }
+    std::printf(")\n");
   }
 
   // The deferred TA tail (see the note where it is set): run last, so its engine warm-up cannot perturb any

@@ -302,8 +302,8 @@ private:
   /// slots. The sentinel is deliberately not 0: slot 0 is a legal first slot, and treating it as "no slot
   /// yet" would drop its first hop.
   static constexpr uint64_t hop_count_no_slot = UINT64_MAX;
-  uint64_t                  hop_count_slot   = hop_count_no_slot;
-  uint64_t                  hop_count_hops   = 0;
+  uint64_t                  hop_count_slot    = hop_count_no_slot;
+  uint64_t                  hop_count_hops    = 0;
   /// Stop control source.
   rt_stop_event_source stop_control;
 };

@@ -25,9 +25,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace ocudu;
@@ -115,8 +115,8 @@ int main()
   // cost from the per-wait cost and decides whether S2 needs one giant command buffer or
   // only deferred waits.
   {
-    constexpr unsigned              max_burst = 16;
-    metal::equalizer_metal_engine   eng;
+    constexpr unsigned            max_burst = 16;
+    metal::equalizer_metal_engine eng;
     if (!eng.init()) {
       std::fprintf(stderr, "FAIL: engine init\n");
       return 1;
@@ -142,8 +142,8 @@ int main()
       static_cast<float*>(sb[i]->ptr)[0] = 0.01F;
     }
     for (unsigned i = 0; i != 8; ++i) { // warm-up
-      eng.equalize(hb[0]->ptr, yb[0]->ptr, sb[0]->ptr, eb[0]->ptr, nb[0]->ptr, nof_re, ports, layers, false, 0.01F,
-                   1.0F, 1.0F);
+      eng.equalize(
+          hb[0]->ptr, yb[0]->ptr, sb[0]->ptr, eb[0]->ptr, nb[0]->ptr, nof_re, ports, layers, false, 0.01F, 1.0F, 1.0F);
     }
     std::printf("\n[engine dispatch patterns, %ux%u, nof_re=%u]\n", ports, layers, nof_re);
     for (unsigned burst : {4u, 16u}) {
@@ -153,8 +153,18 @@ int main()
         auto t = std::chrono::steady_clock::now();
         for (unsigned k = 0; k != burst; ++k) {
           eng.begin_batch();
-          eng.enqueue(hb[k]->ptr, yb[k]->ptr, sb[k]->ptr, eb[k]->ptr, nb[k]->ptr, nof_re, ports, layers, false,
-                      0.01F, 1.0F, 1.0F);
+          eng.enqueue(hb[k]->ptr,
+                      yb[k]->ptr,
+                      sb[k]->ptr,
+                      eb[k]->ptr,
+                      nb[k]->ptr,
+                      nof_re,
+                      ports,
+                      layers,
+                      false,
+                      0.01F,
+                      1.0F,
+                      1.0F);
           eng.commit_batch();
         }
         eng.wait_committed();
@@ -162,20 +172,33 @@ int main()
       }
       std::sort(samples.begin(), samples.end());
       std::printf("  burst %2u: commit-per-dispatch, 1 wait  : min %7.1f  p50 %7.1f us/dispatch\n",
-                  burst, samples.front(), samples[samples.size() / 2]);
+                  burst,
+                  samples.front(),
+                  samples[samples.size() / 2]);
     }
     {
       std::vector<double> samples;
       constexpr unsigned  rounds = 400;
       for (unsigned r = 0; r != rounds; ++r) {
         auto t = std::chrono::steady_clock::now();
-        eng.equalize(hb[0]->ptr, yb[0]->ptr, sb[0]->ptr, eb[0]->ptr, nb[0]->ptr, nof_re, ports, layers, false, 0.01F,
-                     1.0F, 1.0F);
+        eng.equalize(hb[0]->ptr,
+                     yb[0]->ptr,
+                     sb[0]->ptr,
+                     eb[0]->ptr,
+                     nb[0]->ptr,
+                     nof_re,
+                     ports,
+                     layers,
+                     false,
+                     0.01F,
+                     1.0F,
+                     1.0F);
         samples.push_back(us_since(t));
       }
       std::sort(samples.begin(), samples.end());
       std::printf("  commit+wait per dispatch (sync)        : min %7.1f  p50 %7.1f us/dispatch\n",
-                  samples.front(), samples[samples.size() / 2]);
+                  samples.front(),
+                  samples[samples.size() / 2]);
     }
     {
       std::vector<double> samples;
@@ -185,15 +208,26 @@ int main()
         auto t = std::chrono::steady_clock::now();
         eng.begin_batch();
         for (unsigned k = 0; k != burst; ++k) {
-          eng.enqueue(hb[k]->ptr, yb[k]->ptr, sb[k]->ptr, eb[k]->ptr, nb[k]->ptr, nof_re, ports, layers, false,
-                      0.01F, 1.0F, 1.0F);
+          eng.enqueue(hb[k]->ptr,
+                      yb[k]->ptr,
+                      sb[k]->ptr,
+                      eb[k]->ptr,
+                      nb[k]->ptr,
+                      nof_re,
+                      ports,
+                      layers,
+                      false,
+                      0.01F,
+                      1.0F,
+                      1.0F);
         }
         eng.flush_batch();
         samples.push_back(us_since(t) / burst);
       }
       std::sort(samples.begin(), samples.end());
       std::printf("  burst 16 in ONE command buffer         : min %7.1f  p50 %7.1f us/dispatch\n",
-                  samples.front(), samples[samples.size() / 2]);
+                  samples.front(),
+                  samples[samples.size() / 2]);
     }
   }
 
@@ -225,8 +259,10 @@ int main()
   const auto staged = measure(false);
   const auto direct = measure(true);
 
-  std::printf("  staging outputs (heap)  : min %7.1f  p50 %7.1f  mean %7.1f us/call\n", staged[0], staged[1], staged[2]);
-  std::printf("  page-aligned (in-place) : min %7.1f  p50 %7.1f  mean %7.1f us/call\n", direct[0], direct[1], direct[2]);
+  std::printf(
+      "  staging outputs (heap)  : min %7.1f  p50 %7.1f  mean %7.1f us/call\n", staged[0], staged[1], staged[2]);
+  std::printf(
+      "  page-aligned (in-place) : min %7.1f  p50 %7.1f  mean %7.1f us/call\n", direct[0], direct[1], direct[2]);
   std::printf("  CPU-side delta (min)    : %+.1f us/call  (%.0f%%)\n",
               direct[0] - staged[0],
               100.0 * (direct[0] - staged[0]) / staged[0]);

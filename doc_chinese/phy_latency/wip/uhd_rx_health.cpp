@@ -35,38 +35,38 @@
 ///   clang++ -std=c++17 -O2 -I /opt/homebrew/include uhd_rx_health.cpp -L /opt/homebrew/lib -luhd \
 ///     -Wl,-rpath,/opt/homebrew/lib -o /tmp/uhd_rx_health
 
-#include <uhd/types/stream_cmd.hpp>
-#include <uhd/usrp/multi_usrp.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <atomic>
 #include <string>
 #include <thread>
+#include <uhd/types/stream_cmd.hpp>
+#include <uhd/usrp/multi_usrp.hpp>
 #include <vector>
 
 namespace {
 
 /// One error bucket per UHD receive error code, so the report separates the shapes a host can act on.
 struct error_counts {
-  unsigned long long none = 0;
-  unsigned long long overflow = 0;
-  unsigned long long late = 0;
-  unsigned long long timeout = 0;
+  unsigned long long none         = 0;
+  unsigned long long overflow     = 0;
+  unsigned long long late         = 0;
+  unsigned long long timeout      = 0;
   unsigned long long broken_chain = 0;
-  unsigned long long alignment = 0;
-  unsigned long long bad_packet = 0;
+  unsigned long long alignment    = 0;
+  unsigned long long bad_packet   = 0;
 
   // The transmit side reports through the ASYNC message queue, not per send: an underflow there is exactly
   // what the gNB's `[RF] Real-time failure in RF: underflow` line counts, so the bench can predict it.
   unsigned long long tx_underflow = 0;
-  unsigned long long tx_sequence = 0;
-  unsigned long long tx_time = 0;
+  unsigned long long tx_sequence  = 0;
+  unsigned long long tx_time      = 0;
   unsigned long long tx_burst_ack = 0;
-  unsigned long long tx_other = 0;
+  unsigned long long tx_other     = 0;
 
   void note_tx(const uhd::async_metadata_t& md)
   {
@@ -121,20 +121,20 @@ struct error_counts {
 
 int main(int argc, char** argv)
 {
-  std::string args     = "type=b200,num_recv_frames=256,num_send_frames=64";
-  double      seconds  = 10.0;
-  double      rate     = 23.04e6;
-  double      freq     = 3.13632e9; // band n78, ARFCN 627264 (the leg config's DL ARFCN)
-  double      gain     = 70.0;      // the leg config's rx_gain
-  std::string otw      = "sc12";    // the leg config's otw_format
-  double      block_ms = 0.5;       // one slot at 30 kHz
-  bool        with_tx  = false;     // stream TX as well (the leg runs both directions over one USB link)
-  bool        tx_paced = false;     // feed TX one block per block-time, as the gNB does, instead of back-to-back
-  double      tx_hiccup_ms    = 0.0; // every tx_hiccup_every blocks, stall the feeder for this long
+  std::string args            = "type=b200,num_recv_frames=256,num_send_frames=64";
+  double      seconds         = 10.0;
+  double      rate            = 23.04e6;
+  double      freq            = 3.13632e9; // band n78, ARFCN 627264 (the leg config's DL ARFCN)
+  double      gain            = 70.0;      // the leg config's rx_gain
+  std::string otw             = "sc12";    // the leg config's otw_format
+  double      block_ms        = 0.5;       // one slot at 30 kHz
+  bool        with_tx         = false;     // stream TX as well (the leg runs both directions over one USB link)
+  bool        tx_paced        = false;     // feed TX one block per block-time, as the gNB does, instead of back-to-back
+  double      tx_hiccup_ms    = 0.0;       // every tx_hiccup_every blocks, stall the feeder for this long
   unsigned    tx_hiccup_every = 200;
 
   for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
+    const std::string a    = argv[i];
     const auto        next = [&]() -> std::string { return (i + 1 < argc) ? argv[++i] : std::string(); };
     if (a == "--args") {
       args = next();
@@ -151,8 +151,8 @@ int main(int argc, char** argv)
     } else if (a == "--tx") {
       with_tx = true;
     } else if (a == "--tx-paced") {
-      with_tx   = true;
-      tx_paced  = true;
+      with_tx  = true;
+      tx_paced = true;
     } else if (a == "--tx-hiccup-ms") {
       tx_hiccup_ms = std::strtod(next().c_str(), nullptr);
     } else if (a == "--tx-hiccup-every") {
@@ -172,7 +172,7 @@ int main(int argc, char** argv)
 
   const unsigned block_samples = static_cast<unsigned>(rate * block_ms / 1000.0);
 
-  uhd::device_addr_t dev_addr(args);
+  uhd::device_addr_t          dev_addr(args);
   uhd::usrp::multi_usrp::sptr usrp = uhd::usrp::multi_usrp::make(dev_addr);
   usrp->set_rx_rate(rate);
   usrp->set_rx_freq(uhd::tune_request_t(freq));
@@ -195,22 +195,22 @@ int main(int argc, char** argv)
                block_ms);
 
   uhd::stream_args_t stream_args("sc16", otw);
-  stream_args.channels = {0};
-  stream_args.args     = dev_addr;
+  stream_args.channels          = {0};
+  stream_args.args              = dev_addr;
   uhd::rx_streamer::sptr stream = usrp->get_rx_stream(stream_args);
 
-  std::vector<std::complex<short>> buff(block_samples);
+  std::vector<std::complex<short>>  buff(block_samples);
   std::vector<std::complex<short>*> buffs{&buff[0]};
 
   // The transmit side is WHAT THE LEG ADDS and this probe otherwise does not: both directions share one USB
   // link, so an RX path that is perfect alone can still overflow while the radio is being fed. Zeros are
   // enough - the question is the transport's load, not the waveform.
-  error_counts                            tx_errors; // written by the TX thread, read after join
-  uhd::tx_streamer::sptr                  tx_stream;
-  std::atomic<bool>                       tx_run{false};
-  std::thread                             tx_thread;
-  std::vector<std::complex<short>>        tx_buff;
-  std::vector<std::complex<short>*>       tx_buffs;
+  error_counts                      tx_errors; // written by the TX thread, read after join
+  uhd::tx_streamer::sptr            tx_stream;
+  std::atomic<bool>                 tx_run{false};
+  std::thread                       tx_thread;
+  std::vector<std::complex<short>>  tx_buff;
+  std::vector<std::complex<short>*> tx_buffs;
   if (with_tx) {
     tx_stream = usrp->get_tx_stream(stream_args);
     tx_buff.assign(block_samples, std::complex<short>(0, 0));
@@ -220,9 +220,9 @@ int main(int argc, char** argv)
     // Its own thread, as the radio's own transmit path has: sending from the receive loop would serialize the
     // two directions and manufacture the very overflow this probe is looking for.
     tx_thread = std::thread([&]() {
-      bool   first = true;
-      auto   next_block = std::chrono::steady_clock::now();
-      unsigned n_blocks = 0;
+      bool     first      = true;
+      auto     next_block = std::chrono::steady_clock::now();
+      unsigned n_blocks   = 0;
       while (tx_run.load(std::memory_order_relaxed)) {
         // Paced mode feeds the radio the way the gNB does - one block per block-time, with the radio's own
         // clock as the pace - and every `tx_hiccup_every` blocks it stalls for `tx_hiccup_ms`, which is what a
@@ -242,7 +242,7 @@ int main(int argc, char** argv)
         tx_md.end_of_burst   = false;
         tx_md.has_time_spec  = false;
         first                = false;
-        const size_t sent = tx_stream->send(tx_buffs, block_samples, tx_md, 1.0);
+        const size_t sent    = tx_stream->send(tx_buffs, block_samples, tx_md, 1.0);
         (void)sent;
         uhd::async_metadata_t async_md;
         while (tx_stream->recv_async_msg(async_md, 0.0)) {
@@ -262,24 +262,23 @@ int main(int argc, char** argv)
   stream->issue_stream_cmd(cmd);
 
   error_counts       errors;
-  unsigned long long blocks = 0;
-  unsigned long long samples = 0;
-  unsigned long long gaps = 0;
-  unsigned long long gap_samples = 0;
+  unsigned long long blocks          = 0;
+  unsigned long long samples         = 0;
+  unsigned long long gaps            = 0;
+  unsigned long long gap_samples     = 0;
   unsigned long long max_gap_samples = 0;
-  unsigned long long recv_over_1ms = 0;
-  long long          recv_max_us = 0;
-  double             recv_sum_us = 0.0;
-  long long          expected_ticks = -1;
+  unsigned long long recv_over_1ms   = 0;
+  long long          recv_max_us     = 0;
+  double             recv_sum_us     = 0.0;
+  long long          expected_ticks  = -1;
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
   while (std::chrono::steady_clock::now() < deadline) {
     uhd::rx_metadata_t md;
-    const auto         begin = std::chrono::steady_clock::now();
-    const size_t       n     = stream->recv(buffs, block_samples, md, 1.0, false);
-    const auto         end   = std::chrono::steady_clock::now();
-    const long long    recv_us =
-        std::chrono::duration_cast<std::chrono::microseconds>(end - begin).count();
+    const auto         begin   = std::chrono::steady_clock::now();
+    const size_t       n       = stream->recv(buffs, block_samples, md, 1.0, false);
+    const auto         end     = std::chrono::steady_clock::now();
+    const long long    recv_us = std::chrono::duration_cast<std::chrono::microseconds>(end - begin).count();
     recv_sum_us += static_cast<double>(recv_us);
     recv_max_us = std::max(recv_max_us, recv_us);
     if (recv_us > 1000) {

@@ -144,8 +144,8 @@ public:
     nof_submitted = 0;
   }
 
-  unsigned pipeline_depth   = 1;
-  unsigned nof_submitted    = 0;
+  unsigned pipeline_depth    = 1;
+  unsigned nof_submitted     = 0;
   unsigned nof_notifications = 0;
 
   const ofdm_demodulator_configuration& get_configuration() const { return configuration; }
@@ -182,8 +182,8 @@ public:
   create_ofdm_symbol_demodulator(const ofdm_demodulator_configuration& config) override
   {
     std::unique_ptr<ofdm_symbol_demodulator_spy> ptr = std::make_unique<ofdm_symbol_demodulator_spy>(config);
-    ptr->pipeline_depth    = default_pipeline_depth;
-    ptr->defers_execution  = default_defers_execution;
+    ptr->pipeline_depth                              = default_pipeline_depth;
+    ptr->defers_execution                            = default_defers_execution;
     demodulators.push_back(ptr.get());
     return ptr;
   }

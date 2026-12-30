@@ -105,9 +105,9 @@ void udp_network_gateway_impl::handle_pdu_impl(span<udp_tx_pdu_t> pdus)
       }
     }
 
-    tx_ctx.mmsg[msg_index].msg_hdr.msg_iov        = tx_ctx.msgs[msg_index].data();
-    tx_ctx.mmsg[msg_index].msg_hdr.msg_iovlen     = segment_index;
-    tx_ctx.mmsg[msg_index].msg_hdr.msg_name       = (void*)&pdu.dst_addr;
+    tx_ctx.mmsg[msg_index].msg_hdr.msg_iov    = tx_ctx.msgs[msg_index].data();
+    tx_ctx.mmsg[msg_index].msg_hdr.msg_iovlen = segment_index;
+    tx_ctx.mmsg[msg_index].msg_hdr.msg_name   = (void*)&pdu.dst_addr;
     // Platform mapping lives in the compat layer: the family-specific length on macOS (sendmsg rejects the full
     // sockaddr_storage size for IPv6 destinations with EINVAL), sizeof(sockaddr_storage) on Linux.
     tx_ctx.mmsg[msg_index].msg_hdr.msg_namelen    = compat::sockaddr_length_for_send(pdu.dst_addr);
@@ -272,7 +272,8 @@ void udp_network_gateway_impl::receive()
     logger.log_error("Cannot receive on UDP gateway: Socket is not initialized.");
   }
 
-  int rx_msgs = compat::recvmmsg(sock_fd.value(), rx_context.rx_msghdr.data(), config.rx_max_mmsg, MSG_WAITFORONE, nullptr);
+  int rx_msgs =
+      compat::recvmmsg(sock_fd.value(), rx_context.rx_msghdr.data(), config.rx_max_mmsg, MSG_WAITFORONE, nullptr);
   ocudulog::fetch_basic_logger("IO-EPOLL").info("UDP rx {} packets, max is {}", rx_msgs, config.rx_max_mmsg);
   if (rx_msgs == -1 && errno != EAGAIN) {
     logger.log_error("Error reading from UDP socket: {}", ::strerror(errno));

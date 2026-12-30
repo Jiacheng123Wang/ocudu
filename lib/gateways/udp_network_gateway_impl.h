@@ -44,7 +44,7 @@ struct transmit_context {
     }
   }
 
-  std::vector<compat::mmsghdr>            mmsg;
+  std::vector<compat::mmsghdr>      mmsg;
   std::vector<std::vector<::iovec>> msgs;
 };
 

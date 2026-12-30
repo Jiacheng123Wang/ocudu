@@ -23,14 +23,14 @@ protected:
   /// Creates a task that runs on the worker thread and completes on the given continuation executor.
   async_task<pthread_t> run_on_worker(task_executor& continuation_exec)
   {
-    return launch_async([this, &continuation_exec, worker_id = pthread_t{}](
-                            coro_context<async_task<pthread_t>>& ctx) mutable {
-      CORO_BEGIN(ctx);
-      CORO_AWAIT(defer_on_blocking(worker_exec, timers));
-      worker_id = ::pthread_self();
-      CORO_AWAIT(defer_on_blocking(continuation_exec, timers));
-      CORO_RETURN(worker_id);
-    });
+    return launch_async(
+        [this, &continuation_exec, worker_id = pthread_t{}](coro_context<async_task<pthread_t>>& ctx) mutable {
+          CORO_BEGIN(ctx);
+          CORO_AWAIT(defer_on_blocking(worker_exec, timers));
+          worker_id = ::pthread_self();
+          CORO_AWAIT(defer_on_blocking(continuation_exec, timers));
+          CORO_RETURN(worker_id);
+        });
   }
 
   timer_manager        timers;
@@ -97,7 +97,7 @@ TEST_F(SyncWaitTest, CallsIdleHandlerUntilTaskCompletes)
 TEST_F(SyncWaitTest, ReturnsResultWithIdleHandler)
 {
   pthread_t worker_id = sync_wait([this](task_executor& exec) { return run_on_worker(exec); },
-                                        []() { std::this_thread::sleep_for(std::chrono::microseconds(100)); });
+                                  []() { std::this_thread::sleep_for(std::chrono::microseconds(100)); });
   ASSERT_EQ(worker_id, worker.native_handle());
 }
 

@@ -54,14 +54,15 @@ constexpr const char* ai_model = "/models/depth3.mlmodelc";
 phy_pipeline_effective resolve(const phy_pipeline_request&     request,
                                const phy_backend_availability& available = all_available)
 {
-  std::string           error;
-  const auto            effective = resolve_phy_pipeline(request, available, error);
+  std::string error;
+  const auto  effective = resolve_phy_pipeline(request, available, error);
   EXPECT_TRUE(effective.has_value()) << "unexpected conflict: " << error;
   return effective.value_or(phy_pipeline_effective{});
 }
 
 /// Resolves \c request and returns the conflict message (fails the test when the configuration is accepted).
-std::string resolve_conflict(const phy_pipeline_request& request, const phy_backend_availability& available = all_available)
+std::string resolve_conflict(const phy_pipeline_request&     request,
+                             const phy_backend_availability& available = all_available)
 {
   std::string error;
   const auto  effective = resolve_phy_pipeline(request, available, error);
@@ -171,8 +172,8 @@ TEST(phy_pipeline_mode_test, unavailable_backends_fall_back_to_the_cpu)
 {
   // Same policy as the PHY factories: a backend that is not linked in falls back instead of failing the whole
   // application (the effective-configuration log reports the substitution).
-  const phy_pipeline_effective effective = resolve(make_request("cpu_gpu", "metal", "metal_mmse", "metal", "metal"),
-                                                   none_available);
+  const phy_pipeline_effective effective =
+      resolve(make_request("cpu_gpu", "metal", "metal_mmse", "metal", "metal"), none_available);
   EXPECT_EQ(effective.dft, "cpu");
   EXPECT_EQ(effective.ch_est, "cpu");
   EXPECT_EQ(effective.equalizer, "cpu");
@@ -292,8 +293,7 @@ TEST(phy_pipeline_mode_test, device_resource_grid_is_rejected_by_the_cpu_pipelin
 {
   // Writing the grid from the device is an offload of the OFDM demodulation: the CPU pipeline has no DFT that can do
   // it, so asking for it there is a conflict rather than a silent no-op.
-  EXPECT_NE(resolve_conflict(make_request("cpu", "auto", "auto", "auto", "auto", "on"))
-                .find("--device_resource_grid"),
+  EXPECT_NE(resolve_conflict(make_request("cpu", "auto", "auto", "auto", "auto", "on")).find("--device_resource_grid"),
             std::string::npos);
   // ... while the CPU pipeline with the knob off (or on auto) is fine.
   EXPECT_FALSE(resolve(make_request("cpu", "auto", "auto", "auto", "auto", "off")).device_grid);
@@ -315,7 +315,7 @@ TEST(phy_pipeline_mode_test, invalid_mode_is_rejected)
 /// Parses \c args with the DU low command-line schema and returns the expert-phy configuration.
 du_low_unit_expert_upper_phy_config parse_expert_phy(std::initializer_list<std::string> args)
 {
-  CLI::App          app("du_low_phy_pipeline_test");
+  CLI::App           app("du_low_phy_pipeline_test");
   du_low_unit_config config;
   configure_cli11_with_du_low_config_schema(app, config);
 
@@ -349,12 +349,12 @@ TEST(phy_pipeline_cli_test, module_backends_accept_auto)
   EXPECT_EQ(defaults.ldpc_decoder_type, "auto");
 
   const du_low_unit_expert_upper_phy_config explicit_cpu = parse_expert_phy({"expert_phy",
-                                                                            "--pusch_dft_type",
-                                                                            "cpu",
-                                                                            "--pusch_channel_estimator_algo",
-                                                                            "cpu",
-                                                                            "--pusch_channel_equalizer_backend",
-                                                                            "cpu"});
+                                                                             "--pusch_dft_type",
+                                                                             "cpu",
+                                                                             "--pusch_channel_estimator_algo",
+                                                                             "cpu",
+                                                                             "--pusch_channel_equalizer_backend",
+                                                                             "cpu"});
   EXPECT_EQ(explicit_cpu.pusch_dft_type, "cpu");
   EXPECT_EQ(explicit_cpu.pusch_channel_estimator_algo, "cpu");
   EXPECT_EQ(explicit_cpu.pusch_channel_equalizer_backend, "cpu");
@@ -366,7 +366,6 @@ TEST(phy_pipeline_cli_test, module_backends_accept_auto)
   EXPECT_THROW(parse_expert_phy({"expert_phy", "--pusch_channel_equalizer_backend", "magic"}), CLI::ParseError);
   EXPECT_THROW(parse_expert_phy({"expert_phy", "--pusch_channel_estimator_algo", "magic"}), CLI::ParseError);
 }
-
 
 /// The per-modulation model slots are four independent knobs; the fallback keeps its own.
 ///
@@ -381,14 +380,13 @@ TEST(phy_pipeline_cli_test, the_per_modulation_model_slots_are_independent)
   }
   EXPECT_TRUE(defaults.pusch_receiver_model.empty());
 
-  const du_low_unit_expert_upper_phy_config explicit_slots =
-      parse_expert_phy({"expert_phy",
-                        "--pusch_receiver_model_qpsk",
-                        "/m/d3_qpsk.mlmodelc",
-                        "--pusch_receiver_model_256qam",
-                        "/m/d3_256qam.mlmodelc",
-                        "--pusch_receiver_model",
-                        "/m/fallback.mlmodelc"});
+  const du_low_unit_expert_upper_phy_config explicit_slots = parse_expert_phy({"expert_phy",
+                                                                               "--pusch_receiver_model_qpsk",
+                                                                               "/m/d3_qpsk.mlmodelc",
+                                                                               "--pusch_receiver_model_256qam",
+                                                                               "/m/d3_256qam.mlmodelc",
+                                                                               "--pusch_receiver_model",
+                                                                               "/m/fallback.mlmodelc"});
   EXPECT_EQ(explicit_slots.pusch_receiver_model_slots[0], "/m/d3_qpsk.mlmodelc");
   EXPECT_TRUE(explicit_slots.pusch_receiver_model_slots[1].empty());
   EXPECT_TRUE(explicit_slots.pusch_receiver_model_slots[2].empty());
@@ -494,10 +492,9 @@ TEST(phy_pipeline_mode_test, receiver_ai_is_carried_and_reported)
 {
   // An invalid value is a conflict of its own (the CLI check carries the same list).
   std::string error;
-  EXPECT_FALSE(resolve_phy_pipeline(make_request("gpu", "auto", "auto", "auto", "auto", "auto", "bogus"),
-                                    all_available,
-                                    error)
-                   .has_value());
+  EXPECT_FALSE(
+      resolve_phy_pipeline(make_request("gpu", "auto", "auto", "auto", "auto", "auto", "bogus"), all_available, error)
+          .has_value());
   EXPECT_NE(error.find("Accepted values [auto,classic,ai]"), std::string::npos) << error;
 }
 
@@ -530,9 +527,8 @@ TEST(phy_pipeline_mode_test, receiver_ai_conflicts_with_the_two_modes_that_canno
   std::string error;
 
   // cpu forbids every offload, so an AI receiver there is the same kind of conflict as a Metal DFT.
-  EXPECT_FALSE(resolve_phy_pipeline(make_request("cpu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model),
-                                    all_available,
-                                    error)
+  EXPECT_FALSE(resolve_phy_pipeline(
+                   make_request("cpu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model), all_available, error)
                    .has_value());
   EXPECT_NE(error.find("--pusch_receiver_backend"), std::string::npos) << error;
 
@@ -578,9 +574,8 @@ TEST(phy_pipeline_mode_test, receiver_ai_is_retired_in_gpu_mode)
   // classical chain rather than the CPU one the gNB runs (2026-11-05, 29.5% apart in delivered bits on the same
   // captures). The combination is refused and points at npu, so a run cannot silently keep measuring the old axis.
   std::string error;
-  EXPECT_FALSE(resolve_phy_pipeline(make_request("gpu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model),
-                                    all_available,
-                                    error)
+  EXPECT_FALSE(resolve_phy_pipeline(
+                   make_request("gpu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model), all_available, error)
                    .has_value());
   EXPECT_NE(error.find("npu"), std::string::npos) << error;
 }
@@ -592,8 +587,8 @@ TEST(phy_pipeline_mode_test, receiver_ai_without_a_model_takes_the_builds_defaul
   // the failure this matrix exists to refuse, and the one that cost the first flight of 2026-10-16. Which default
   // is a property of the BUILD (OCUDU_DEPTH3_DEFAULT_MODEL), so it is passed into the resolver here instead of
   // being read from a header by every consumer.
-  std::string  error;
-  const auto   effective = resolve_phy_pipeline(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai"),
+  std::string error;
+  const auto  effective = resolve_phy_pipeline(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai"),
                                               all_available,
                                               error,
                                               "/models/default.mlmodelc");
@@ -607,11 +602,9 @@ TEST(phy_pipeline_mode_test, receiver_ai_without_a_model_conflicts_when_the_buil
   // The one case that cannot be honoured: no model on the command line AND none in the build. There is nothing to
   // bind, so the run is refused rather than run as an identity arm under a name that promises a network.
   std::string error;
-  EXPECT_FALSE(resolve_phy_pipeline(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai"),
-                                    all_available,
-                                    error,
-                                    "")
-                   .has_value());
+  EXPECT_FALSE(
+      resolve_phy_pipeline(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai"), all_available, error, "")
+          .has_value());
   EXPECT_NE(error.find("carries no default"), std::string::npos) << error;
 }
 
@@ -620,8 +613,7 @@ TEST(phy_pipeline_mode_test, receiver_ai_keeps_the_model_it_was_given)
   // An explicit path wins over the default, and is carried to the consumer unopened: whether the bundle EXISTS is
   // the validator's question (it has a filesystem) and whether it BINDS is the arm's (it has the loader), and each
   // reports its own answer.
-  const auto effective =
-      resolve(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model));
+  const auto effective = resolve(make_request("npu", "auto", "auto", "auto", "auto", "auto", "ai", ai_model));
   EXPECT_EQ(effective.receiver, "ai");
   EXPECT_EQ(effective.receiver_model, ai_model);
 }

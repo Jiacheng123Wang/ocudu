@@ -19,7 +19,7 @@ using namespace resource_usage_utils;
 static long current_rss_kb()
 {
 #if defined(__APPLE__)
-  mach_task_basic_info info;
+  mach_task_basic_info   info;
   mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
   if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
     return static_cast<long>(info.resident_size / 1024);
@@ -45,9 +45,9 @@ static long total_system_memory_kb()
 {
   static const long total_kb = [] {
 #if defined(__APPLE__)
-    int mib[2] = {CTL_HW, HW_MEMSIZE};
+    int     mib[2]  = {CTL_HW, HW_MEMSIZE};
     int64_t memsize = 0;
-    size_t len = sizeof(memsize);
+    size_t  len     = sizeof(memsize);
     if (sysctl(mib, 2, &memsize, &len, NULL, 0) == 0) {
       return static_cast<long>(memsize / 1024);
     }

@@ -59,7 +59,7 @@ public:
 
   // See interface for documentation.
   span<const cf_t> run() override;
-  void              run(span<ci16_t> out) override;
+  void             run(span<ci16_t> out) override;
 
 private:
   /// Stores the DFT direction.

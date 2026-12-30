@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_uhd_rx_stream.h"
-#include "ocudu/support/executors/stall_site.h"
 #include "ocudu/ocuduvec/zero.h"
-
+#include "ocudu/support/executors/stall_site.h"
 #include <atomic>
 
 using namespace ocudu;
@@ -181,7 +180,8 @@ baseband_gateway_receiver::metadata radio_uhd_rx_stream::receive(baseband_gatewa
           // Counting the give-ups makes a dead radio one attributable line instead of a bare slogan.
           static std::atomic<uint64_t> no_sample_give_ups{0};
           fmt::println("Error: exceeded maximum number of timed out receive calls (stream {}, give-up {}).",
-                       id, ++no_sample_give_ups);
+                       id,
+                       ++no_sample_give_ups);
           ret.error = baseband_gateway_receiver::rx_error::no_data;
           return ret;
         }

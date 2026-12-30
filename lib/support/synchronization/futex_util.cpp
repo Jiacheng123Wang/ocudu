@@ -63,7 +63,7 @@ long futex_util::wake_all(std::atomic<uint32_t>& state)
   auto* addr = reinterpret_cast<int*>(&state);
   return ::syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, INT32_MAX, nullptr, nullptr, 0);
 #else
-  auto* addr = reinterpret_cast<void*>(&state);
+  auto* addr   = reinterpret_cast<void*>(&state);
   int   status = ::__ulock_wake(UL_COMPARE_AND_WAIT | ULF_WAKE_ALL | ULF_NO_ERRNO, addr, 0);
   if (status == 0 or status == -ENOENT) {
     // Success, or no threads were waiting. The syscall does not report the number of woken threads.

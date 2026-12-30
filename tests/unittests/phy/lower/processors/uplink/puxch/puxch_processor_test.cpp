@@ -929,16 +929,16 @@ protected:
     puxch_factory                         = create_puxch_processor_factory_sw(demod_factory);
     ASSERT_NE(puxch_factory, nullptr);
 
-    puxch_processor_configuration config = {.cp                     = cp,
-                                            .scs                    = scs,
-                                            .srate                  = srate,
-                                            .bandwidth_rb           = 25,
-                                            .dft_window_offset      = 0.5F,
-                                            .center_freq_Hz         = 1e9,
-                                            .nof_rx_ports           = nof_rx_ports,
-                                            .device_grid_write      = false,
+    puxch_processor_configuration config = {.cp                      = cp,
+                                            .scs                     = scs,
+                                            .srate                   = srate,
+                                            .bandwidth_rb            = 25,
+                                            .dft_window_offset       = 0.5F,
+                                            .center_freq_Hz          = 1e9,
+                                            .nof_rx_ports            = nof_rx_ports,
+                                            .device_grid_write       = false,
                                             .grid_consumed_on_device = false};
-    puxch_proc                            = puxch_factory->create(config, demodulation_executor);
+    puxch_proc                           = puxch_factory->create(config, demodulation_executor);
     ASSERT_NE(puxch_proc, nullptr);
     puxch_proc->connect(notifier);
 
@@ -1007,7 +1007,7 @@ TEST_F(LowerPhyPuxchPipelineFixture, PipelinedDemodulationNotifiesEachSymbolOnce
 TEST_F(LowerPhyPuxchPipelineFixture, PipelinedInputIsRetainedForDeferredBackend)
 {
   ofdm_symbol_demodulator_spy& demod = selected_demodulator();
-  demod.defers_execution              = true;
+  demod.defers_execution             = true;
 
   process_slot();
 

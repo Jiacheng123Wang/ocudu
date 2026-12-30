@@ -30,10 +30,10 @@ namespace ocudu {
 /// | field | macOS | Linux |
 /// |---|---|---|
 /// | cpu_ns | THREAD_BASIC_INFO (user_time + system_time, microsecond time_value_t) | RUSAGE_THREAD (utime+stime) |
-/// | nvcsw / ivcsw | **not available**: no Mach thread-info flavor carries context-switch counts | RUSAGE_THREAD (ru_nvcsw / ru_nivcsw) |
-/// | run_state | THREAD_BASIC_INFO.run_state (TH_STATE_*) | 0 (no equivalent) |
-/// | qos_class | pthread_get_qos_class_np | -1 (no equivalent notion) |
-/// | posix_policy / posix_prio | pthread_getschedparam (recorded by the kernel, not enforced) | pthread_getschedparam (ENFORCED) |
+/// | nvcsw / ivcsw | **not available**: no Mach thread-info flavor carries context-switch counts | RUSAGE_THREAD
+/// (ru_nvcsw / ru_nivcsw) | | run_state | THREAD_BASIC_INFO.run_state (TH_STATE_*) | 0 (no equivalent) | | qos_class |
+/// pthread_get_qos_class_np | -1 (no equivalent notion) | | posix_policy / posix_prio | pthread_getschedparam (recorded
+/// by the kernel, not enforced) | pthread_getschedparam (ENFORCED) |
 ///
 /// The unavailable fields are -1, never 0: this project's rule is that "no reading" must not be printable as
 /// "zero" (dev doc phy_latency 6.244/6.245, the `cpu=-` refusal).

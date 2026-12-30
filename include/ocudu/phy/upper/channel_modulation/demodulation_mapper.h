@@ -62,10 +62,8 @@ public:
   ///
   /// \note The LLRs are only valid after wait(). Backends whose supports_deferred_chain() returns
   ///       false execute synchronously, i.e. exactly like demodulate_soft().
-  virtual void submit(span<log_likelihood_ratio> llrs,
-                      span<const cf_t>           symbols,
-                      span<const float>          noise_vars,
-                      modulation_scheme          mod)
+  virtual void
+  submit(span<log_likelihood_ratio> llrs, span<const cf_t> symbols, span<const float> noise_vars, modulation_scheme mod)
   {
     demodulate_soft(llrs, symbols, noise_vars, mod);
   }

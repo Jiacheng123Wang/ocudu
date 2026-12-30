@@ -21,8 +21,8 @@
 ///       other half never touched.
 
 #include "ocudu/phy/phy_pipeline_mode.h"
-#include "ocudu/support/executors/ul_pipeline_probe.h"
 #include "ocudu/support/executors/stall_site.h"
+#include "ocudu/support/executors/ul_pipeline_probe.h"
 #include "ocudu/support/executors/ul_stall_watchdog.h"
 #include <array>
 #include <cctype>
@@ -73,8 +73,8 @@ TEST(ul_slot_completion_test, the_rule_and_the_one_it_replaced)
 
   // ★ REVERSE ARM. The rule this replaced, written out, must DISAGREE with the one above on BOTH measured
   // cases - so an edit that reintroduces it fails here instead of quietly emptying a leg's timeline.
-  const auto old_rule = [](uint64_t block_begin, unsigned nof_samples, unsigned samples_per_slot,
-                           uint64_t& out) -> bool {
+  const auto old_rule =
+      [](uint64_t block_begin, unsigned nof_samples, unsigned samples_per_slot, uint64_t& out) -> bool {
     const uint64_t offset           = block_begin % samples_per_slot;
     const uint64_t to_next_boundary = samples_per_slot - offset;
     if (to_next_boundary < nof_samples) {
@@ -145,7 +145,10 @@ std::array<long long, 5> dft_window_counts(const std::string& report)
     std::smatch m;
     return std::regex_search(report, m, std::regex(pat)) ? std::strtoll(m[1].str().c_str(), nullptr, 10) : -1LL;
   };
-  return {num(R"((\d+) slow of )"), num(R"(wait (\d+)/)"), num(R"(commit->end (\d+)/)"), num(R"(gpu (\d+)/)"),
+  return {num(R"((\d+) slow of )"),
+          num(R"(wait (\d+)/)"),
+          num(R"(commit->end (\d+)/)"),
+          num(R"(gpu (\d+)/)"),
           num(R"(offset last -?\d+us over (\d+) sample)")};
 }
 
@@ -291,10 +294,10 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     const size_t pos = report.find("[ul_slot_trace]");
     const size_t row = report.find("  400 ", pos);
     EXPECT_NE(row, std::string::npos) << report;
-    const std::string line = report.substr(row, report.find('\n', row) - row);
-    std::istringstream    is(line);
-    std::string           tok;
-    std::vector<double>   nums;
+    const std::string   line = report.substr(row, report.find('\n', row) - row);
+    std::istringstream  is(line);
+    std::string         tok;
+    std::vector<double> nums;
     while (is >> tok) {
       try {
         nums.push_back(std::stod(tok));
@@ -303,13 +306,13 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     }
     // columns: slot rxwait t2f ce ldpc crc_ok tf_from_done pipeline
     ASSERT_GE(nums.size(), 8u) << line;
-    EXPECT_NEAR(nums[0], 400.0, 1.0) << line;      // slot
-    EXPECT_NEAR(nums[1], 9000.0, 500.0) << line;   // rx wait of the block that completed it (~9 ms)
-    EXPECT_GE(nums[2], 500.0) << line;             // t2f after completion (>= the 1 ms sleep)
-    EXPECT_LT(nums[2], 5000.0) << line;            // ... and NOT the 21 ms from record_start()
-    EXPECT_GE(nums[3], nums[2]) << line;           // ce is later than t2f
-    EXPECT_GE(nums[4], nums[3]) << line;           // ldpc start is later than ce
-    EXPECT_GE(nums[5], nums[4]) << line;           // crc ok is later than the decode start
+    EXPECT_NEAR(nums[0], 400.0, 1.0) << line;    // slot
+    EXPECT_NEAR(nums[1], 9000.0, 500.0) << line; // rx wait of the block that completed it (~9 ms)
+    EXPECT_GE(nums[2], 500.0) << line;           // t2f after completion (>= the 1 ms sleep)
+    EXPECT_LT(nums[2], 5000.0) << line;          // ... and NOT the 21 ms from record_start()
+    EXPECT_GE(nums[3], nums[2]) << line;         // ce is later than t2f
+    EXPECT_GE(nums[4], nums[3]) << line;         // ldpc start is later than ce
+    EXPECT_GE(nums[5], nums[4]) << line;         // crc ok is later than the decode start
     // ... and it must not be NaN. crc_ok is the LAST landmark of a slot, so a rule that only writes the columns
     // of the landmark that CREATED the row leaves this one empty in every row - which is exactly what an early
     // `what != ldpc_start -> return` in front of the entry write did, for two review rounds, while t2f/ce/ldpc
@@ -317,7 +320,7 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     // a row the test does not inspect would not. This asserts the value is there.
     EXPECT_FALSE(std::isnan(nums[5])) << "the CRC landmark must land in an entry created earlier" << line;
     EXPECT_GE(nums[5], 0.0) << line;
-    EXPECT_GE(nums[7], 20000.0) << line;           // the series span really is ~21 ms from record_start()
+    EXPECT_GE(nums[7], 20000.0) << line; // the series span really is ~21 ms from record_start()
   }
   unsetenv("OCUDU_UL_SLOT_TRACE");
 
@@ -446,10 +449,10 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     const std::string report = capture_report();
     const size_t      pos    = report.find("  500 ");
     ASSERT_NE(pos, std::string::npos) << report;
-    const std::string line = report.substr(pos, report.find('\n', pos) - pos);
-    std::istringstream    is(line);
-    std::string           tok;
-    std::vector<double>   nums;
+    const std::string   line = report.substr(pos, report.find('\n', pos) - pos);
+    std::istringstream  is(line);
+    std::string         tok;
+    std::vector<double> nums;
     while (is >> tok) {
       try {
         nums.push_back(std::stod(tok));
@@ -457,9 +460,9 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
       }
     }
     ASSERT_GE(nums.size(), 8u) << line;
-    EXPECT_NEAR(nums[0], 500.0, 1.0) << line;     // the slot
-    EXPECT_NEAR(nums[1], 1500.0, 300.0) << line;  // its receive wait, carried by the same call
-    EXPECT_GE(nums[2], 500.0) << line;            // t2f from the completion, not from the slot's start
+    EXPECT_NEAR(nums[0], 500.0, 1.0) << line;    // the slot
+    EXPECT_NEAR(nums[1], 1500.0, 300.0) << line; // its receive wait, carried by the same call
+    EXPECT_GE(nums[2], 500.0) << line;           // t2f from the completion, not from the slot's start
     EXPECT_LT(nums[2], 5000.0) << line;
   }
   // ---- the bounded ring keeps the NEWEST slots, and an untraced slot produces no row -----------------------
@@ -480,12 +483,12 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     EXPECT_EQ(after.find("  900 "), std::string::npos)
         << "a slot with no samples-complete instant must not be reported as a timeline row";
 
-  // ---- the bounded ring, LAST: it EVICTS the rows every section above recorded -----------------------------
-  //
-  // It has to run after them: exceeding the cap deliberately drops the oldest traced slots, base and all, so any
-  // assertion about an earlier slot must come first. (It did not, and the symptom was a row whose CRC column read
-  // NaN - because the slot's samples-complete instant had been evicted by this very test, while the row itself
-  // survives as an entry with no base left to measure from.)
+    // ---- the bounded ring, LAST: it EVICTS the rows every section above recorded -----------------------------
+    //
+    // It has to run after them: exceeding the cap deliberately drops the oldest traced slots, base and all, so any
+    // assertion about an earlier slot must come first. (It did not, and the symptom was a row whose CRC column read
+    // NaN - because the slot's samples-complete instant had been evicted by this very test, while the row itself
+    // survives as an entry with no base left to measure from.)
     // The cap keeps the NEWEST completions: trace MORE slots than it allows and the first must fall out while
     // the last stays. Refusing new keys instead (the on-air defect) leaves exactly the opposite - the run's first
     // few milliseconds, which on an air leg is the attach phase. The number here must exceed the real cap, or the
@@ -539,7 +542,8 @@ TEST(ul_pipeline_probe_test, one_report_shape_per_pipeline_mode)
     probe.record_ldpc_start(hop_slot); // the hop that consumes it
     probe.record_slot_rx_wait(idle_slot, std::chrono::nanoseconds(std::chrono::milliseconds(4)).count());
     probe.record_start(startup_slot);
-    probe.record_slot_rx_wait(startup_slot, std::chrono::nanoseconds(std::chrono::milliseconds(101)).count(),
+    probe.record_slot_rx_wait(startup_slot,
+                              std::chrono::nanoseconds(std::chrono::milliseconds(101)).count(),
                               /*spans_stream_start=*/true);
     probe.record_ldpc_start(startup_slot);
     const std::string hop_report = capture_report();
@@ -595,7 +599,7 @@ TEST(ul_pipeline_probe_test, late_samples_are_counted_apart_from_the_series)
   probe.record_end_crc_ok(late_slot, 42);
   ::unsetenv("OCUDU_UL_STALE_US");
 
-  const std::string after   = capture_report();
+  const std::string after    = capture_report();
   const long        samples1 = count_of(after, "ul_pipeline", "samples=");
   const long        stale1   = count_of(after, "ul_pipeline", "stale=");
   ASSERT_GE(samples1, 0L) << after;
@@ -631,9 +635,9 @@ TEST(ul_slot_trace_test, the_requested_bound_is_the_one_enforced)
     probe.record_ldpc_start(slot);
   }
 
-  const std::string report = capture_report();
-  static constexpr const char* tag = "[ul_slot_trace] rows=";
-  const size_t                 pos = report.find(tag);
+  const std::string            report = capture_report();
+  static constexpr const char* tag    = "[ul_slot_trace] rows=";
+  const size_t                 pos    = report.find(tag);
   ASSERT_NE(pos, std::string::npos) << report;
   const long rows = std::strtol(report.c_str() + pos + sizeof("[ul_slot_trace] rows=") - 1, nullptr, 10);
   EXPECT_LE(rows, 2) << "the requested bound was not enforced (rows=" << rows << "):\n" << report;
@@ -667,14 +671,14 @@ TEST(ul_slot_trace_test, the_raw_instants_describe_the_same_frame_as_the_deltas)
   // per-slot completion instant and must NOT touch the row that is already on record.
   probe.record_slot_samples_complete(done, 7680, 0, std::chrono::high_resolution_clock::now());
 
-  const std::string report = capture_report();
-  bool              found  = false;
-  double            base   = 0.0;
-  double            mark   = 0.0;
+  const std::string  report = capture_report();
+  bool               found  = false;
+  double             base   = 0.0;
+  double             mark   = 0.0;
   std::istringstream lines(report);
   std::string        line;
   while (std::getline(lines, line)) {
-    std::istringstream fields(line);
+    std::istringstream       fields(line);
     std::vector<std::string> tok;
     std::string              field;
     while (fields >> field) {
@@ -716,7 +720,7 @@ TEST(ul_slot_trace_test, the_slowest_rows_survive_the_age_bound)
     probe.record_start(slot);
     std::this_thread::sleep_for(span);
     probe.record_slot_samples_complete(done, 7680, 0, std::chrono::high_resolution_clock::now());
-    probe.record_ldpc_start(slot);   // creates the row
+    probe.record_ldpc_start(slot);      // creates the row
     probe.record_end_crc_ok(slot, 100); // ... and gives it its pipeline span
   };
 
@@ -742,7 +746,7 @@ namespace {
 struct phase_observer_log {
   std::vector<uint64_t>               slots;
   std::vector<std::array<int64_t, 3>> ns;
-  void clear()
+  void                                clear()
   {
     slots.clear();
     ns.clear();
@@ -797,11 +801,11 @@ TEST(ul_pipeline_probe_test, phase_samples_are_announced_once_each_for_the_pairi
   // The series are read through (count, mean), which is enough to recover the sample a section just added:
   // x = mean_after * n_after - mean_before * n_before.
   const auto series_state = [](const std::string& report, const std::string& series) {
-    const int    n = samples(report, series);
+    const int    n    = samples(report, series);
     const double mean = mean_us(report, series);
     return std::pair<int, double>{std::max(n, 0), (n > 0) ? mean * n : 0.0};
   };
-  const std::string baseline_report = capture_report();
+  const std::string baseline_report         = capture_report();
   const auto [base_t2f_n, base_t2f_sum]     = series_state(baseline_report, "ul_time_frequency");
   const auto [base_ce_n, base_ce_sum]       = series_state(baseline_report, "ul_channel_estimation");
   const auto [base_eqdem_n, base_eqdem_sum] = series_state(baseline_report, "ul_equalization_demod");
@@ -834,7 +838,7 @@ TEST(ul_pipeline_probe_test, phase_samples_are_announced_once_each_for_the_pairi
   // event instead of two that can drift apart - and a hook that handed over the total, or another slot's numbers,
   // lands outside the tolerance whatever the absolute offset of the series is.
   {
-    const std::string report = capture_report();
+    const std::string report        = capture_report();
     const auto [t2f_n, t2f_sum]     = series_state(report, "ul_time_frequency");
     const auto [ce_n, ce_sum]       = series_state(report, "ul_channel_estimation");
     const auto [eqdem_n, eqdem_sum] = series_state(report, "ul_equalization_demod");
@@ -870,14 +874,11 @@ TEST(ul_pipeline_probe_test, phase_samples_are_announced_once_each_for_the_pairi
   // and no fewer (an announcement with no sample would pair a lane with a phase sample that does not exist).
   {
     const std::string report = capture_report();
-    EXPECT_EQ(samples(report, "ul_time_frequency") - base_t2f_n,
-              static_cast<int>(observer_log().slots.size()))
+    EXPECT_EQ(samples(report, "ul_time_frequency") - base_t2f_n, static_cast<int>(observer_log().slots.size()))
         << report;
-    EXPECT_EQ(samples(report, "ul_channel_estimation") - base_ce_n,
-              static_cast<int>(observer_log().slots.size()))
+    EXPECT_EQ(samples(report, "ul_channel_estimation") - base_ce_n, static_cast<int>(observer_log().slots.size()))
         << report;
-    EXPECT_EQ(samples(report, "ul_equalization_demod") - base_eqdem_n,
-              static_cast<int>(observer_log().slots.size()))
+    EXPECT_EQ(samples(report, "ul_equalization_demod") - base_eqdem_n, static_cast<int>(observer_log().slots.size()))
         << report;
   }
 
@@ -980,11 +981,11 @@ TEST(ul_pipeline_probe_test, the_three_submission_windows_are_counted_apart)
   const auto before = dft_window_counts(capture_report());
 
   // commit at t0, the wait runs t0+200us..t0+600us, and the GPU executes inside it (t0+250us..t0+450us).
-  const auto commit   = t0;
-  const auto w_begin  = t0 + std::chrono::microseconds(200);
-  const auto w_end    = t0 + std::chrono::microseconds(600);
-  const auto g_begin  = t0 + std::chrono::microseconds(250);
-  const auto g_end    = t0 + std::chrono::microseconds(450);
+  const auto commit  = t0;
+  const auto w_begin = t0 + std::chrono::microseconds(200);
+  const auto w_end   = t0 + std::chrono::microseconds(600);
+  const auto g_begin = t0 + std::chrono::microseconds(250);
+  const auto g_end   = t0 + std::chrono::microseconds(450);
   probe.record_dft_wait(std::chrono::nanoseconds(std::chrono::microseconds(400)).count(),
                         ns(w_begin),
                         ns(w_end),
@@ -1122,7 +1123,6 @@ TEST(ul_slot_trace_test, a_new_cycle_rebases_a_slot_instead_of_reusing_last_cycl
   ::unsetenv("OCUDU_UL_PHASE_SEGMENTS");
 }
 
-
 /// The worst receive waits and hand-over margins are printed WITH THEIR HOST WALL CLOCK, bounded, and only when
 /// asked for (dev doc 6.240/6.241).
 ///
@@ -1152,7 +1152,8 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     const int before_off = std::max(0, samples(capture_report(), "ul_rx_wait"));
     // ... and the SNAPSHOT is off with it: with the knob unset the receive path must not pay a getrusage call per
     // window, which is what this predicate is (the negative control below breaks exactly this line).
-    EXPECT_FALSE(probe.timing_event_snapshot_wanted(std::chrono::nanoseconds(std::chrono::steady_clock::now().time_since_epoch()).count()));
+    EXPECT_FALSE(probe.timing_event_snapshot_wanted(
+        std::chrono::nanoseconds(std::chrono::steady_clock::now().time_since_epoch()).count()));
     probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(12)).count());
     probe.record_tx_timing_event(-900, 1234, 0, 55);
     const std::string report = capture_report();
@@ -1171,7 +1172,7 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     const auto ms = [](int v) { return std::chrono::nanoseconds(std::chrono::milliseconds(v)).count(); };
     probe.record_rx_wait(ms(3), false, 100, 200, /*air_us=*/35, /*load1_x100=*/468);
     probe.record_rx_wait(ms(12), false, 300, 400, /*air_us=*/35, /*load1_x100=*/468);
-    probe.record_rx_wait(ms(1) / 10, false, 500, 600);  // BELOW the floor: must not be kept
+    probe.record_rx_wait(ms(1) / 10, false, 500, 600); // BELOW the floor: must not be kept
     probe.record_rx_wait(ms(5), false, 700, 800, /*air_us=*/36, /*load1_x100=*/120);
     const std::string report = capture_report();
 
@@ -1200,9 +1201,10 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     // patched, the control was not dropped).
     const auto rx_line = (events.find("  rx  #1 ") == std::string::npos)
                              ? std::string()
-                             : events.substr(events.find("  rx  #1 "), events.find('\n', events.find("  rx  #1 ")) -
-                                                                          events.find("  rx  #1 "));
-    EXPECT_TRUE(std::regex_search(rx_line, std::regex(R"(wall=20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})")))
+                             : events.substr(events.find("  rx  #1 "),
+                                             events.find('\n', events.find("  rx  #1 ")) - events.find("  rx  #1 "));
+    EXPECT_TRUE(std::regex_search(
+        rx_line, std::regex(R"(wall=20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})")))
         << rx_line;
     EXPECT_TRUE(std::regex_search(rx_line, std::regex(R"(epoch_ms=[1-9][0-9]{12,})"))) << rx_line;
     // Both ends of the stall, and the arithmetic between them, so an alignment against the `.log` cannot be off by
@@ -1216,8 +1218,8 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     EXPECT_NE(rx_line.find(" cpu=- tcpu=- ivcsw=- ivcsw_rate=- nvcsw=- win="), std::string::npos) << rx_line;
     EXPECT_NE(rx_line.find(" base_age=-"), std::string::npos) << rx_line;
     {
-      const std::regex  ends(R"(epoch_ms=([0-9]+) began_ms=([0-9]+))");
-      std::smatch       m;
+      const std::regex ends(R"(epoch_ms=([0-9]+) began_ms=([0-9]+))");
+      std::smatch      m;
       ASSERT_TRUE(std::regex_search(rx_line, m, ends)) << rx_line;
       EXPECT_EQ(std::stoll(m[1].str()) - std::stoll(m[2].str()), 12) << rx_line;
     }
@@ -1228,7 +1230,8 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     // decidable quantity is how many samples crossed the floor out of how many there were (dev doc 10.23).
     // The numerator here is the arm's kept events and the denominator the series' population, both printed.
     EXPECT_NE(events.find("receive(s) above the 1000 us floor = "), std::string::npos) << events;
-    EXPECT_TRUE(std::regex_search(events, std::regex(R"(rx  : \d+ of \d+ receive\(s\) above the 1000 us floor = [0-9.]+%)")))
+    EXPECT_TRUE(
+        std::regex_search(events, std::regex(R"(rx  : \d+ of \d+ receive\(s\) above the 1000 us floor = [0-9.]+%)")))
         << events;
   }
 
@@ -1238,7 +1241,7 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     probe.record_tx_timing_event(-100, 11, 0, 468);
     probe.record_tx_timing_event(-5000, 22, 0, 468);
     probe.record_tx_timing_event(-900, 33, 0, 468);
-    probe.record_tx_timing_event(700, 44, 0, 468);  // above the 500 us floor: not a candidate
+    probe.record_tx_timing_event(700, 44, 0, 468); // above the 500 us floor: not a candidate
     const std::string report = capture_report();
     const size_t      block  = report.find("[ul_timing_events] limit=2");
     ASSERT_NE(block, std::string::npos) << report;
@@ -1291,8 +1294,12 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
     // burn's own duration and failed under ctest when it came out below the 12 ms the arms above had recorded - the
     // assertion then read the wrong line). The burn above is what the CPU delta measures, and it is really inside
     // the window [begin_ns, end_ns].
-    probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(100)).count(), false, begin_ns, end_ns,
-                         /*air_us=*/35, /*load1_x100=*/468);
+    probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(100)).count(),
+                         false,
+                         begin_ns,
+                         end_ns,
+                         /*air_us=*/35,
+                         /*load1_x100=*/468);
     const std::string report = capture_report();
     // THE WIRING WARNING (dev doc 6.244). A baseline taken INSIDE the window cannot produce a delta and is refused;
     // on `p179-n78-stress` that happened to every receive event (the call site stamped it after the window began)
@@ -1302,13 +1309,17 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
       // Deterministic by construction: a FRESH baseline, then an event whose window began before it.
       const int64_t fresh = steady_now();
       probe.timing_event_snapshot(fresh);
-      probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(100)).count(), false,
-                           /*begin_ns=*/fresh - 1000000, fresh, 35, 468);
+      probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(100)).count(),
+                           false,
+                           /*begin_ns=*/fresh - 1000000,
+                           fresh,
+                           35,
+                           468);
       const std::string warned = capture_report();
       EXPECT_NE(warned.find("stamped INSIDE the window"), std::string::npos)
           << "a baseline inside the window must be reported, not silently turned into `-`: " << warned;
     }
-    const size_t      at     = report.find("  rx  #1 wait=100000us");
+    const size_t at = report.find("  rx  #1 wait=100000us");
     ASSERT_NE(at, std::string::npos) << report;
     const std::string line = report.substr(at, report.find('\n', at) - at);
     EXPECT_TRUE(std::regex_search(line, std::regex(R"(cpu=[0-9]+\.[0-9]{2}ms)")))
@@ -1320,8 +1331,8 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
         << "a kept receive event must print the width of the window its cpu covers: " << line;
     // The delta must also be PLAUSIBLE against its window: a 10-20 ms burn cannot read as 200 ms of CPU.
     {
-      std::smatch m;
-      const std::regex  parts(R"(wait=([0-9]+)us.*cpu=([0-9]+)\.([0-9]{2})ms)");
+      std::smatch      m;
+      const std::regex parts(R"(wait=([0-9]+)us.*cpu=([0-9]+)\.([0-9]{2})ms)");
       ASSERT_TRUE(std::regex_search(line, m, parts)) << line;
       const double wait_ms = std::stod(m[1].str()) / 1000.0;
       const double cpu_ms  = std::stod(m[2].str() + "." + m[3].str());
@@ -1330,7 +1341,9 @@ TEST(ul_pipeline_probe_test, worst_timing_events_carry_the_wall_clock_and_stay_b
       EXPECT_GT(cpu_ms, 0.2) << line;
       EXPECT_LT(cpu_ms, wait_ms + 5.0) << "the process cannot have used more CPU than the window plus 5 ms: " << line;
     }
-    EXPECT_TRUE(std::regex_search(line, std::regex(R"(ivcsw=\+[0-9]+ ivcsw_rate=[0-9]+\.[0-9]{2}/ms nvcsw=\+[0-9]+ win=[0-9]+us base_age=[0-9]+us)")))
+    EXPECT_TRUE(std::regex_search(
+        line,
+        std::regex(R"(ivcsw=\+[0-9]+ ivcsw_rate=[0-9]+\.[0-9]{2}/ms nvcsw=\+[0-9]+ win=[0-9]+us base_age=[0-9]+us)")))
         << "the switch counts, their normalized rate and the baseline's age must be printed, not implied: " << line;
   }
 
@@ -1369,7 +1382,8 @@ TEST(ul_pipeline_probe_test, timing_events_name_the_thread_and_carry_its_own_cpu
   }
   (void)sink;
   const int64_t end_ns = steady_now();
-  probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(200)).count(), false, begin_ns, end_ns, 35, 468);
+  probe.record_rx_wait(
+      std::chrono::nanoseconds(std::chrono::milliseconds(200)).count(), false, begin_ns, end_ns, 35, 468);
   {
     const std::string report = capture_report();
     const std::string line   = line_with(report, "  rx  #1 wait=200000us");
@@ -1395,8 +1409,8 @@ TEST(ul_pipeline_probe_test, timing_events_name_the_thread_and_carry_its_own_cpu
     std::thread worker([&]() {
       // ... and the event recorded by a DIFFERENT one, with a window after the baseline so the time-based
       // admission test passes and only the thread-identity test can refuse the delta.
-      probe.record_rx_wait(std::chrono::nanoseconds(std::chrono::milliseconds(150)).count(), false, fresh + 1,
-                           steady_now(), 35, 468);
+      probe.record_rx_wait(
+          std::chrono::nanoseconds(std::chrono::milliseconds(150)).count(), false, fresh + 1, steady_now(), 35, 468);
       worker_line = line_with(capture_report(), "wait=150000us");
     });
     worker.join();
@@ -1486,14 +1500,16 @@ TEST(ul_pipeline_probe_test, phase_segment_tails_are_ranked_and_attributed)
     // nothing" is a different statement from "the instrument was off". Asserted as a PATTERN and not as literal
     // zeros: the probe is a singleton and the earlier cases in this binary leave samples behind, so the
     // denominator depends on the run mode - which must not decide the verdict (the same trap as `ce #1` above).
-    EXPECT_TRUE(std::regex_search(events, std::regex(R"(t2f : \d+ of \d+ sample\(s\) above the 2000 us floor = ([0-9.]+%|-))")))
+    EXPECT_TRUE(
+        std::regex_search(events, std::regex(R"(t2f : \d+ of \d+ sample\(s\) above the 2000 us floor = ([0-9.]+%|-))")))
         << events;
     // ... while a series that DID keep events prints its own count and no "none" line. The denominator is 0 here
     // because this case calls the RECORDER directly and never goes through a CRC-OK completion, which is what
     // pushes the aggregate series - so the rate prints `-` (no population to divide by) and the line reads
     // `3 of 0`. That is the honest output for it, and it is also the one shape that tells a reader "these events
     // did not come from this series' population": in a real leg the two counts are equal by construction.
-    EXPECT_TRUE(std::regex_search(events, std::regex(R"(ce  : \d+ of \d+ sample\(s\) above the 1000 us floor = ([0-9.]+%|-))")))
+    EXPECT_TRUE(
+        std::regex_search(events, std::regex(R"(ce  : \d+ of \d+ sample\(s\) above the 1000 us floor = ([0-9.]+%|-))")))
         << events;
   }
   ::unsetenv("OCUDU_UL_TIMING_EVENTS");
@@ -1514,7 +1530,7 @@ TEST(ul_pipeline_probe_test, phase_segment_tails_are_ranked_and_attributed)
 ///  * ON: the `ce` and `ldpc` events must print a `cpu=` READING (a duration, not `-`) whose window is their own.
 TEST(ul_pipeline_probe_test, phase_events_carry_the_baseline_of_their_own_window)
 {
-  ocudu::ul_pipeline_probe& probe = ocudu::ul_pipeline_probe::get();
+  ocudu::ul_pipeline_probe& probe    = ocudu::ul_pipeline_probe::get();
   const auto                sleep_ms = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   // A slot number no other case uses: the registries are keyed by slot and the probe is a singleton.
   const uint64_t slot = 0x5A5A0000ull + 7;
@@ -1548,10 +1564,10 @@ TEST(ul_pipeline_probe_test, phase_events_carry_the_baseline_of_their_own_window
     const uint64_t before = probe.phase_baselines_taken;
     probe.record_start(slot);
     sleep_ms(4); // the t2f window (floor 2 ms; it keeps the shared baseline on purpose and may print `cpu=-`)
-    probe.record_t2f_end(slot); // <- the CE window's baseline
-    sleep_ms(3);                // ce ~3 ms, above its 1 ms floor, and its window starts at the t2f end
-    probe.record_ce_end(slot);  // <- the EQDEM window's baseline
-    sleep_ms(5);                // eqdem ~5 ms, above its 3 ms floor
+    probe.record_t2f_end(slot);    // <- the CE window's baseline
+    sleep_ms(3);                   // ce ~3 ms, above its 1 ms floor, and its window starts at the t2f end
+    probe.record_ce_end(slot);     // <- the EQDEM window's baseline
+    sleep_ms(5);                   // eqdem ~5 ms, above its 3 ms floor
     probe.record_ldpc_start(slot); // assembles t2f/ce/eqdem and takes the LDPC window's baseline
     sleep_ms(2);                   // ldpc ~2 ms, above its 500 us floor
     probe.record_end_crc_ok(slot, 1953);
@@ -1758,9 +1774,8 @@ TEST(ul_pipeline_probe_test, per_thread_cpu_accounting_files_one_window_per_slot
   {
     probe.reset_thread_cpu_accounting_for_test();
     for (int i = 0; i != 5; ++i) {
-      probe.record_thread_cpu_boundary_for_test(static_cast<uint64_t>(i),
-                                                static_cast<int64_t>(i) * 200000,
-                                                static_cast<int64_t>(i) * 2000000);
+      probe.record_thread_cpu_boundary_for_test(
+          static_cast<uint64_t>(i), static_cast<int64_t>(i) * 200000, static_cast<int64_t>(i) * 2000000);
     }
     const std::array<int64_t, 4> cpu  = probe.thread_cpu_account_values_for_test(0);
     const std::array<int64_t, 3> wall = probe.thread_cpu_account_wall_values_for_test(0);
@@ -1778,9 +1793,8 @@ TEST(ul_pipeline_probe_test, per_thread_cpu_accounting_files_one_window_per_slot
   {
     probe.reset_thread_cpu_accounting_for_test();
     for (int i = 0; i != 5; ++i) {
-      probe.record_thread_cpu_boundary_for_test(static_cast<uint64_t>(i),
-                                                static_cast<int64_t>(i) * 200000,
-                                                static_cast<int64_t>(i) * 200000);
+      probe.record_thread_cpu_boundary_for_test(
+          static_cast<uint64_t>(i), static_cast<int64_t>(i) * 200000, static_cast<int64_t>(i) * 200000);
     }
     const std::string out = capture_accounting();
     EXPECT_NE(out.find("duty=100.0%"), std::string::npos)
@@ -1884,13 +1898,12 @@ TEST(ul_pipeline_probe_test, window_counts_agree_with_the_floor_line)
       while ((i < body.size()) && (std::isdigit(static_cast<unsigned char>(body[i])) != 0)) {
         ++i;
       }
-    }
-    else {
+    } else {
       ++i;
     }
   }
-  EXPECT_EQ(total, 3) << "the window counts must add up to the floor line's 3 (a '>' implementation gives 0): ["
-                      << body << "]";
+  EXPECT_EQ(total, 3) << "the window counts must add up to the floor line's 3 (a '>' implementation gives 0): [" << body
+                      << "]";
 }
 
 /// \brief The wait-site table: the watchdog reads OTHER threads' sites, so the test does exactly that - one
@@ -1923,7 +1936,7 @@ TEST(ul_stall_watchdog_test, a_wait_site_published_on_one_thread_is_readable_fro
   bool seen = false;
   for (int i = 0; i != 200 && !seen; ++i) {
     ocudu::stall_site::site_count snap[8] = {};
-    const size_t                n         = ocudu::stall_site::snapshot(snap, 8);
+    const size_t                  n       = ocudu::stall_site::snapshot(snap, 8);
     for (size_t k = 0; k != n; ++k) {
       if ((snap[k].name != nullptr) && (std::strcmp(snap[k].name, "test.site") == 0)) {
         seen = true;
@@ -1939,7 +1952,7 @@ TEST(ul_stall_watchdog_test, a_wait_site_published_on_one_thread_is_readable_fro
   bool gone = false;
   for (int i = 0; i != 200 && !gone; ++i) {
     ocudu::stall_site::site_count snap[8] = {};
-    const size_t                n         = ocudu::stall_site::snapshot(snap, 8);
+    const size_t                  n       = ocudu::stall_site::snapshot(snap, 8);
     gone                                  = true;
     for (size_t k = 0; k != n; ++k) {
       if ((snap[k].name != nullptr) && (std::strcmp(snap[k].name, "test.site") == 0)) {
@@ -2129,7 +2142,8 @@ TEST(ul_pipeline_probe_test, slot_grid_separates_jitter_from_drift)
     // scatter around the fitted line rather than as an offset. The number is asserted exactly because it is what
     // the arithmetic must produce - and because the same property means a CONSTANT lateness is invisible here,
     // which is why the header says this measures relative cadence stability and not absolute deadline compliance.
-    EXPECT_NE(out.find("-67.0/133.0/133.0/133.0 us"), std::string::npos) << "the jitter must appear as a residual: " << out;
+    EXPECT_NE(out.find("-67.0/133.0/133.0/133.0 us"), std::string::npos)
+        << "the jitter must appear as a residual: " << out;
   }
 
   // ---- arm C: DRIFT - the grid is 0.5 us per slot too slow ---------------------------------
@@ -2176,8 +2190,7 @@ TEST(ul_pipeline_probe_test, slot_grid_counts_a_late_completion_instead_of_inven
       uint64_t raw = k % HYPERFRAME;
       if (one_completion_out_of_order && (k == 10000)) {
         raw = 10001; // slot 10001's work finished before slot 10000's
-      }
-      else if (one_completion_out_of_order && (k == 10001)) {
+      } else if (one_completion_out_of_order && (k == 10001)) {
         raw = 10000;
       }
       probe.record_slot_grid(raw, static_cast<int64_t>(k) * 500000);
@@ -2222,8 +2235,7 @@ TEST(ul_pipeline_probe_test, slot_grid_counts_a_late_completion_instead_of_inven
     // the leg is at 20479, and the instant is now. (The first version of this arm passed 2*HYPERFRAME-200, a
     // value the production counter can never take: it read as a huge FORWARD jump and tilted the fit instead of
     // being excluded - a test that fails while proving the opposite of what it claims.)
-    probe.record_slot_grid(static_cast<uint64_t>(HYPERFRAME - 1 - 200),
-                           static_cast<int64_t>(2 * HYPERFRAME) * 500000);
+    probe.record_slot_grid(static_cast<uint64_t>(HYPERFRAME - 1 - 200), static_cast<int64_t>(2 * HYPERFRAME) * 500000);
     const std::string out = capture_report();
     EXPECT_NE(out.find("fitted period=500.0us"), std::string::npos)
         << "one stale filing must not tilt the line: " << out;

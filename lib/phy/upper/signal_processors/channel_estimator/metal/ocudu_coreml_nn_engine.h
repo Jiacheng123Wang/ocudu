@@ -59,7 +59,7 @@ public:
     unsigned bits_per_symbol = 8;
   };
 
-  coreml_nn_engine()  = default;
+  coreml_nn_engine() = default;
   ~coreml_nn_engine();
 
   coreml_nn_engine(const coreml_nn_engine&)            = delete;
@@ -231,7 +231,7 @@ public:
   double last_predict_us() const { return last_predict_us_; }
 
 private:
-  void*  impl           = nullptr;
+  void*  impl             = nullptr;
   double last_predict_us_ = 0.0;
 };
 

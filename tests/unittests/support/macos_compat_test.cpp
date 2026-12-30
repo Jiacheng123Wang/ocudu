@@ -4,12 +4,12 @@
 
 #include "ocudu/support/macos_compat.h"
 #include "ocudu/support/scheduling/darwin_thread_scheduling.h" // ocudu::affinity_tag_from_cpu_mask / _from_thread_name
-#include "ocudu/support/scheduling/thread_sched_snapshot.h"    // this_thread_sched_snapshot / log_this_thread_scheduling
-#include <gtest/gtest.h>
+#include "ocudu/support/scheduling/thread_sched_snapshot.h" // this_thread_sched_snapshot / log_this_thread_scheduling
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <gtest/gtest.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -48,8 +48,7 @@ TEST_F(macos_compat_memory_test, alloc_alignment_covers_simd_and_page_sizes)
       ASSERT_NE(ptr, nullptr) << "alignment=" << alignment << " size=" << size;
       pending.push_back(ptr);
 
-      EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % alignment, 0)
-          << "alignment=" << alignment << " size=" << size;
+      EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % alignment, 0) << "alignment=" << alignment << " size=" << size;
 
       // Touch every byte of the requested range: with ASAN enabled, any
       // under-allocation is reported as a heap-buffer-overflow here.
@@ -74,9 +73,9 @@ TEST(macos_compat_alloc_test, non_power_of_two_alignment_fails)
 
 TEST_F(macos_compat_memory_test, many_blocks_do_not_overlap)
 {
-  constexpr size_t NOF_BLOCKS  = 256;
-  constexpr size_t BLOCK_SIZE  = 64;
-  constexpr size_t ALIGNMENT   = 4096;
+  constexpr size_t NOF_BLOCKS = 256;
+  constexpr size_t BLOCK_SIZE = 64;
+  constexpr size_t ALIGNMENT  = 4096;
 
   std::vector<void*> blocks(NOF_BLOCKS, nullptr);
   for (size_t i = 0; i != NOF_BLOCKS; ++i) {
@@ -136,8 +135,8 @@ TEST(macos_compat_time_test, clock_rate_matches_steady_clock)
   const auto     c1 = std::chrono::steady_clock::now();
   const uint64_t u1 = compat::get_monotonic_time_us();
 
-  const auto   steady_us = std::chrono::duration_cast<std::chrono::microseconds>(c1 - c0).count();
-  const int64_t drift_us = static_cast<int64_t>(u1 - u0) - steady_us;
+  const auto    steady_us = std::chrono::duration_cast<std::chrono::microseconds>(c1 - c0).count();
+  const int64_t drift_us  = static_cast<int64_t>(u1 - u0) - steady_us;
   EXPECT_NEAR(drift_us, 0, 10000); // 10 ms tolerance over a 100 ms window.
 }
 
@@ -243,9 +242,8 @@ TEST(macos_compat_sched_test, apply_worker_thread_scheduling_smoke)
   // Real-time intent on a short-lived thread. NOTE (2026-10-01): this no longer requests a Mach time constraint -
   // that was the 2026-09-01 arm, reverted, and it is now reachable only through OCUDU_SCHED_TIME_CONSTRAINT
   // (tested below). What the call does here is request the QoS class and the affinity tag.
-  std::thread rt_thread([]() {
-    compat::apply_worker_thread_scheduling(os_thread_realtime_priority::max(), {}, "compat_rt_smoke");
-  });
+  std::thread rt_thread(
+      []() { compat::apply_worker_thread_scheduling(os_thread_realtime_priority::max(), {}, "compat_rt_smoke"); });
   rt_thread.join();
 }
 
@@ -258,15 +256,15 @@ TEST(macos_compat_sched_test, apply_worker_thread_scheduling_smoke)
 TEST(macos_compat_sched_test, time_constraint_env_knob)
 {
   struct tc_case_result {
-    bool    constrained = false;
-    bool    readable    = false;
+    bool constrained = false;
+    bool readable    = false;
     /// The RAW field, in nanoseconds. -1 = this platform cannot read one, 0 = read and there is none, > 0 =
     /// constrained. It is kept raw on purpose: -1 / 1000 == 0 in C++, so a result struct that stored only
     /// microseconds would make "not applicable" and "no constraint" indistinguishable.
-    int64_t period_ns  = -2;
-    int64_t comp_us    = -1;
-    double  duty       = 0.0;
-    int32_t qos_class  = -1;
+    int64_t period_ns = -2;
+    int64_t comp_us   = -1;
+    double  duty      = 0.0;
+    int32_t qos_class = -1;
   };
 
   // spec == nullptr means "the knob is unset". rt flags a real-time scheduling intent, which the blanket arm
@@ -274,8 +272,7 @@ TEST(macos_compat_sched_test, time_constraint_env_knob)
   const auto run_case = [](const char* spec, const char* thread_name, bool rt) {
     if (spec == nullptr) {
       ::unsetenv("OCUDU_SCHED_TIME_CONSTRAINT");
-    }
-    else {
+    } else {
       ::setenv("OCUDU_SCHED_TIME_CONSTRAINT", spec, 1);
     }
     tc_case_result res{};
@@ -392,8 +389,7 @@ TEST(macos_compat_sched_test, time_constraint_env_knob)
     [[maybe_unused]] const auto capture_line = [](const char* spec, const char* name) {
       if (spec == nullptr) {
         ::unsetenv("OCUDU_SCHED_TIME_CONSTRAINT");
-      }
-      else {
+      } else {
         ::setenv("OCUDU_SCHED_TIME_CONSTRAINT", spec, 1);
       }
       std::string line;
@@ -501,10 +497,8 @@ TEST(macos_compat_sched_test, thread_sched_snapshot_is_a_per_thread_reading)
       << "a thread cannot burn more CPU than the wall time it had";
 
   // ... and a DIFFERENT thread has its own counter, which is the property the probe's `tcpu=` depends on.
-  int64_t other_cpu = -1;
-  std::thread other([&other_cpu]() {
-    other_cpu = this_thread_sched_snapshot().cpu_ns;
-  });
+  int64_t     other_cpu = -1;
+  std::thread other([&other_cpu]() { other_cpu = this_thread_sched_snapshot().cpu_ns; });
   other.join();
   EXPECT_GE(other_cpu, 0);
 
@@ -680,12 +674,12 @@ TEST(macos_compat_sched_test, lane_grid_filters_arrivals_instead_of_following_th
   {
     // A leg longer than one hyperframe: 20480 + 3 slots in, the distance must be 20483 and the target must be
     // 20483 slots after the anchor - not 3.
-    int64_t distance = 0;
-    uint64_t prev    = 0;
+    int64_t  distance = 0;
+    uint64_t prev     = 0;
     for (uint64_t k = 1; k <= WRAP + 3; ++k) {
       const uint64_t slot = k % WRAP;
-      distance = compat::lane_grid_unwrap_distance(prev, distance, slot, WRAP);
-      prev     = slot;
+      distance            = compat::lane_grid_unwrap_distance(prev, distance, slot, WRAP);
+      prev                = slot;
     }
     EXPECT_EQ(distance, static_cast<int64_t>(WRAP + 3))
         << "the distance must keep growing past the counter's wrap, or every reading after 10.24 s is a "
@@ -710,15 +704,13 @@ TEST(macos_compat_sched_test, lane_grid_filters_arrivals_instead_of_following_th
   //
   // Now the offset is FIXED at the anchor: neither a late nor an early arrival may move it. Only the RATE is
   // corrected, from the radio's own absolute time.
-  const compat::lane_grid_update late_obs =
-      compat::lane_grid_update_ns(5000000, 7, 8, 6200000, SLOT_NS, 16, WRAP);
+  const compat::lane_grid_update late_obs = compat::lane_grid_update_ns(5000000, 7, 8, 6200000, SLOT_NS, 16, WRAP);
   EXPECT_EQ(late_obs.anchor_host_ns, 5000000)
       << "a LATE arrival must NOT move the grid: moving it absorbs the very lag the grid exists to measure";
   EXPECT_EQ(late_obs.anchor_slot, 7);
   EXPECT_FALSE(late_obs.rearmed);
 
-  const compat::lane_grid_update early_obs =
-      compat::lane_grid_update_ns(5500000, 7, 8, 4800000, SLOT_NS, 16, WRAP);
+  const compat::lane_grid_update early_obs = compat::lane_grid_update_ns(5500000, 7, 8, 4800000, SLOT_NS, 16, WRAP);
   EXPECT_EQ(early_obs.anchor_host_ns, 5500000) << "and neither may an EARLY one: the offset is the anchor's";
   EXPECT_EQ(early_obs.anchor_slot, 7);
 

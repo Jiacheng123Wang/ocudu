@@ -13,9 +13,9 @@
 
 #pragma once
 
+#include "ocudu_equalizer_metal_engine.h"
 #include "ocudu/adt/span.h"
 #include "ocudu/phy/upper/equalization/channel_equalizer.h"
-#include "ocudu_equalizer_metal_engine.h"
 #include <memory>
 #include <vector>
 
@@ -158,20 +158,20 @@ private:
   /// \brief One submit() awaiting wait(): where its outputs must be copied back, plus the inputs it
   /// staged and that the kernel reads until its command buffer completes.
   struct pending_entry {
-    span<cf_t>  eq = {};
-    span<float> nv = {};
+    span<cf_t>  eq        = {};
+    span<float> nv        = {};
     void*       eq_ptr    = nullptr;
     void*       nv_ptr    = nullptr;
     bool        eq_direct = false;
     bool        nv_direct = false;
     /// True when the dispatch of this entry was the FUSED one: it writes the caller's LLRs and
     /// noise variances IN PLACE and never touches eq, so there is nothing to copy back.
-    bool        fused     = false;
-    staging     h;
-    staging     y;
-    staging     s;
-    staging     eq_stage;
-    staging     nv_stage;
+    bool    fused = false;
+    staging h;
+    staging y;
+    staging s;
+    staging eq_stage;
+    staging nv_stage;
 
     /// Batched path (submit_group): the outputs of every symbol of the run, in group order. Empty
     /// on the per-symbol path. The batched path only takes runs whose outputs are all written in
@@ -184,13 +184,13 @@ private:
   /// A group is split into runs that share a plan - and a geometry, and the output strides - so
   /// that one batched dispatch can serve every symbol of the run.
   struct symbol_plan {
-    unsigned                                                       nof_re          = 0;
-    unsigned                                                       nof_rx_ports    = 0;
-    unsigned                                                       nof_layers      = 0;
-    unsigned                                                       nof_used_ports  = 0;
-    bool                                                           single_layer    = false;
-    bool                                                           invalid_input   = false;
-    float                                                          noise_var       = 0.0F;
+    unsigned                                                       nof_re         = 0;
+    unsigned                                                       nof_rx_ports   = 0;
+    unsigned                                                       nof_layers     = 0;
+    unsigned                                                       nof_used_ports = 0;
+    bool                                                           single_layer   = false;
+    bool                                                           invalid_input  = false;
+    float                                                          noise_var      = 0.0F;
     std::array<unsigned, metal::equalizer_metal_engine::max_ports> port_map{};
   };
 
@@ -199,9 +199,9 @@ private:
   /// the kernel reads the noise variances off the device, so this must not read them (see
   /// consumes_device_estimates()).
   symbol_plan resolve_plan(const re_buffer_reader<cbf16_t>& ch_symbols,
-                                  const ch_est_list&               ch_estimates,
-                                  span<const float>                noise_var_estimates,
-                                  bool                             device_noise_variance = false);
+                           const ch_est_list&               ch_estimates,
+                           span<const float>                noise_var_estimates,
+                           bool                             device_noise_variance = false);
 
   /// Encodes one batched dispatch for a run of symbols that share \c plan, geometry and output
   /// strides, and registers the entry in the shared burst.

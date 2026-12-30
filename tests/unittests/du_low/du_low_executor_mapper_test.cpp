@@ -12,7 +12,8 @@
 using namespace ocudu;
 using namespace odu;
 
-// P0-6 of the latency workstream (doc_chinese/phy_latency/gpu_phy_latency_optimization_design_and_implementation.md 6.1).
+// P0-6 of the latency workstream
+// (doc_chinese/phy_latency/gpu_phy_latency_optimization_design_and_implementation.md 6.1).
 //
 // The resolved PUSCH/SRS concurrency decides whether the uplink LANE's executor is a serialising
 // STRAND or an N-way task fork limiter, and that distinction is the first question the latency work
@@ -32,23 +33,22 @@ using namespace odu;
 
 namespace {
 
-du_low_executor_mapper_config make_config(task_executor&                    base,
-                                          unsigned                          max_pusch_and_srs_concurrency,
-                                          unsigned                          medium_pool_concurrency)
+du_low_executor_mapper_config
+make_config(task_executor& base, unsigned max_pusch_and_srs_concurrency, unsigned medium_pool_concurrency)
 {
   du_low_executor_mapper_flexible_exec_config flexible;
-  flexible.rt_hi_prio_exec          = {&base, 1};
-  flexible.non_rt_hi_prio_exec      = {&base, 1};
-  flexible.non_rt_medium_prio_exec  = {&base, medium_pool_concurrency};
-  flexible.non_rt_low_prio_exec     = {&base, 1};
-  flexible.max_pucch_concurrency    = 0;
+  flexible.rt_hi_prio_exec               = {&base, 1};
+  flexible.non_rt_hi_prio_exec           = {&base, 1};
+  flexible.non_rt_medium_prio_exec       = {&base, medium_pool_concurrency};
+  flexible.non_rt_low_prio_exec          = {&base, 1};
+  flexible.max_pucch_concurrency         = 0;
   flexible.max_pusch_and_srs_concurrency = max_pusch_and_srs_concurrency;
-  flexible.max_pdsch_concurrency    = 0;
+  flexible.max_pdsch_concurrency         = 0;
 
   du_low_executor_mapper_config config;
-  config.executors                = flexible;
+  config.executors                     = flexible;
   config.exec_metrics_channel_registry = nullptr;
-  config.executor_tracing_enable      = false;
+  config.executor_tracing_enable       = false;
   return config;
 }
 

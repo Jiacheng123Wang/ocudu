@@ -4,20 +4,20 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "uplink_processor_impl.h"
-#include "ocudu/phy/phy_pipeline_grid_ready.h"
-#include "ocudu/phy/phy_pipeline_ul_slot_plan.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/adt/scope_exit.h"
-#include "ocudu/support/executors/handoff_probe.h"
 #include "ocudu/instrumentation/traces/du_traces.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/phy/phy_pipeline_grid_ready.h"
+#include "ocudu/phy/phy_pipeline_ul_slot_plan.h"
 #include "ocudu/phy/support/prach_buffer_context.h"
 #include "ocudu/phy/upper/unique_rx_buffer.h"
 #include "ocudu/phy/upper/upper_phy_rx_results_notifier.h"
 #include "ocudu/ran/sch/sch_segmentation.h"
-#include <chrono>
+#include "ocudu/support/executors/handoff_probe.h"
 #include "ocudu/support/rtsan.h"
 #include <algorithm>
+#include <chrono>
 
 using namespace ocudu;
 
@@ -95,7 +95,7 @@ uplink_processor_impl::uplink_processor_impl(std::unique_ptr<prach_detector>  pr
   // The early-measurement switch, read once: a run either hands the receiver its DM-RS on arrival or at the slot
   // boundary, and which one it was is visible in the log (design section 19.250).
   {
-    const char* env = std::getenv("OCUDU_DEPTH3_PREPARE_ON_SYMBOL");
+    const char* env           = std::getenv("OCUDU_DEPTH3_PREPARE_ON_SYMBOL");
     early_measurement_enabled = (env != nullptr) && (env[0] != '0');
     if (early_measurement_enabled) {
       logger.info("UL processor: the early measurement is ON - the receiver is handed each reception's DM-RS as "
@@ -125,12 +125,12 @@ void uplink_processor_impl::stop()
   //
   // MEASURED 2026-10-16, from a flown leg: the gNB could not be stopped. Ctrl+C entered the shutdown, printed the
   // reports and then sat in `o_du stop: lower_phy` for the entire 30-second termination timeout, after which the
-  // process was SIGKILLed; the operator's report was (translated) "kill is the only way out". The token this wait is about is transferred to the
-  // slot's PDU repository (see get_pdu_slot_repository), so a repository that is never destroyed holds it for good -
-  // and the same condition is visible DURING the run as "UL processor is busy for slot ...", of which that leg logged
-  // 6553. An unbounded wait here converts one leaked slot into a gNB that cannot be stopped and whose shutdown log is
-  // lost with the SIGKILL. The wait is bounded instead, and what did not come back is named: the caller can act on a
-  // number, and the log of the run that hung says what was in flight.
+  // process was SIGKILLed; the operator's report was (translated) "kill is the only way out". The token this wait is
+  // about is transferred to the slot's PDU repository (see get_pdu_slot_repository), so a repository that is never
+  // destroyed holds it for good - and the same condition is visible DURING the run as "UL processor is busy for slot
+  // ...", of which that leg logged 6553. An unbounded wait here converts one leaked slot into a gNB that cannot be
+  // stopped and whose shutdown log is lost with the SIGKILL. The wait is bounded instead, and what did not come back is
+  // named: the caller can act on a number, and the log of the run that hung says what was in flight.
   static constexpr std::chrono::seconds stop_timeout{2};
   if (!stop_control.stop_for(stop_timeout)) {
     logger.warning("UL processor stop: {} uplink resource grid(s) still in use after {} s (last slot {}); the "
@@ -213,7 +213,7 @@ void uplink_processor_impl::handle_rx_symbol(unsigned                    end_sym
     // when a PDU's LAST DM-RS symbol arrives, which for both patterns this tree flies is late in the slot. So the
     // three lines are taken from the late symbols, and each says whether that symbol matched a PDU.
     if ((end_symbol_index >= 10) && (early_diagnostics++ < 3)) {
-      unsigned nof_pdus = 0;
+      unsigned nof_pdus       = 0;
       unsigned last_dmrs_seen = 0;
       unsigned matches        = 0;
       for (unsigned end = 0; end != MAX_NSYMB_PER_SLOT; ++end) {
@@ -503,19 +503,17 @@ void uplink_processor_impl::process_pusch(const uplink_pdu_slot_repository::pusc
   // `computation` declaration is written from, which [ul_thread_cpu] cannot give (its windows aggregate several
   // activations and its `max` is a backlog reading).
   const uint64_t handoff_pushed_ns = handoff_probe_now_ns();
-  bool           success = task_executors.pusch_executor.defer(
-      [this, &processor_notifier, &ues, &pdu, stop_token, handoff_pushed_ns]() {
+  bool           success =
+      task_executors.pusch_executor.defer([this, &processor_notifier, &ues, &pdu, stop_token, handoff_pushed_ns]() {
         handoff_probe_note(handoff_site::ul_to_lane, handoff_pushed_ns);
         const uint64_t cpu_begin = handoff_probe_thread_cpu_ns();
-        auto           cpu_note  = make_scope_exit([cpu_begin]() {
-          handoff_probe_note_cpu(handoff_site::ul_to_lane, cpu_begin);
-        });
+        auto cpu_note = make_scope_exit([cpu_begin]() { handoff_probe_note_cpu(handoff_site::ul_to_lane, cpu_begin); });
         trace_point tp = l1_ul_tracer.now();
 
-    pusch_proc->process(processor_notifier, grid->get_reader(), pdu.common, ues);
+        pusch_proc->process(processor_notifier, grid->get_reader(), pdu.common, ues);
 
-    l1_ul_tracer << trace_event("process_pusch", tp);
-  });
+        l1_ul_tracer << trace_event("process_pusch", tp);
+      });
 
   // Report the execution failure.
   if (!success) {

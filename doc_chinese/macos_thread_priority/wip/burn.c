@@ -41,17 +41,16 @@ int main(int argc, char** argv)
   for (;;) {
     // One duty cycle: `duty` percent of a 10 ms window spinning, the rest asleep. duty==100 never sleeps.
     if (duty < 100) {
-      const int busy_us  = duty * 100;      // 10 ms * duty%
-      const int sleep_us = (100 - duty) * 100;
-      struct timespec b = {busy_us / 1000000, (busy_us % 1000000) * 1000};
-      struct timespec s = {sleep_us / 1000000, (sleep_us % 1000000) * 1000};
+      const int             busy_us    = duty * 100; // 10 ms * duty%
+      const int             sleep_us   = (100 - duty) * 100;
+      struct timespec       b          = {busy_us / 1000000, (busy_us % 1000000) * 1000};
+      struct timespec       s          = {sleep_us / 1000000, (sleep_us % 1000000) * 1000};
       const struct timespec spin_until = start;
       (void)spin_until;
       // spin for busy_us, then sleep
       struct timespec bs;
       clock_gettime(CLOCK_MONOTONIC, &bs);
-      const long long spin_end_ns =
-          (long long)bs.tv_sec * 1000000000LL + bs.tv_nsec + (long long)busy_us * 1000LL;
+      const long long spin_end_ns = (long long)bs.tv_sec * 1000000000LL + bs.tv_nsec + (long long)busy_us * 1000LL;
       do {
         for (int i = 0; i != 200; ++i) {
           x = x * 1.0000001 + 0.1;
@@ -59,8 +58,7 @@ int main(int argc, char** argv)
         clock_gettime(CLOCK_MONOTONIC, &now);
       } while (((long long)now.tv_sec * 1000000000LL + now.tv_nsec) < spin_end_ns);
       nanosleep(&s, NULL);
-    }
-    else {
+    } else {
       for (int i = 0; i != 2000; ++i) {
         x = x * 1.0000001 + 0.1;
       }

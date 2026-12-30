@@ -115,10 +115,10 @@ static o_du_low_unit_config generate_o_du_low_config(const du_low_unit_config&  
 }
 
 static flexible_o_du_ru_config generate_o_du_ru_config(span<const odu::du_cell_config> cells,
-                                                       unsigned                         max_processing_delay,
-                                                       unsigned                         prach_nof_ports,
+                                                       unsigned                        max_processing_delay,
+                                                       unsigned                        prach_nof_ports,
                                                        const std::string&              dft_processor_type,
-                                                       bool                             device_resource_grid)
+                                                       bool                            device_resource_grid)
 {
   flexible_o_du_ru_config out_cfg;
   out_cfg.prach_nof_ports      = prach_nof_ports;
@@ -285,15 +285,13 @@ o_du_unit flexible_o_du_factory::create_flexible_o_du(const o_du_unit_dependenci
   // The lower PHY DFT follows the uplink pipeline mode. The CPU backend comes from --dft_factory; the pipeline
   // resolver overrides it when the Metal DFT is selected.
   const phy_pipeline_effective uplink_pipeline = resolve_phy_pipeline_or_fatal(du_lo.expert_phy_cfg);
-  const bool                  dft_on_device    = (uplink_pipeline.dft == "metal") || (uplink_pipeline.dft == "gpu");
-  const std::string           lower_phy_dft_type =
-      dft_on_device ? std::string("metal") : du_lo.expert_phy_cfg.dft_processor_type;
-  flexible_o_du_ru_config ru_config =
-      generate_o_du_ru_config(du_cells,
-                              du_lo.expert_phy_cfg.max_processing_delay_slots,
-                              du_hi.cells_cfg.front().cell.prach_cfg.ports.size(),
-                              lower_phy_dft_type,
-                              uplink_pipeline.device_grid);
+  const bool                   dft_on_device   = (uplink_pipeline.dft == "metal") || (uplink_pipeline.dft == "gpu");
+  const std::string lower_phy_dft_type = dft_on_device ? std::string("metal") : du_lo.expert_phy_cfg.dft_processor_type;
+  flexible_o_du_ru_config       ru_config = generate_o_du_ru_config(du_cells,
+                                                              du_lo.expert_phy_cfg.max_processing_delay_slots,
+                                                              du_hi.cells_cfg.front().cell.prach_cfg.ports.size(),
+                                                              lower_phy_dft_type,
+                                                              uplink_pipeline.device_grid);
   flexible_o_du_ru_dependencies ru_dependencies{dependencies.workers,
                                                 du_impl->get_upper_ru_ul_adapter(),
                                                 du_impl->get_upper_ru_timing_adapter(),

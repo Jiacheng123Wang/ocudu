@@ -33,16 +33,16 @@
 /// \c ai_identity delegates both calls to the classical units and is bit-identical to the classical arm BY
 /// CONSTRUCTION; it is what runs when the arm is selected without a model. \c ai_network runs the network and
 /// answers \ref pusch_depth3_receiver::computes_itself with whether the forward pass it ran produced the soft
-/// bits. Whether an "ai" run was an AI result is therefore read off the arm and never off the request. That is deliberate, and it is the point of
-/// doing it first: it proves the seam has every input the unit needs, that the control variable is inert when
-/// not asked for, and that an AI arm which produces nothing cannot disturb the link -- because at this stage
-/// it produces nothing at all. Its output may NOT be reported as an AI result until a real forward pass
-/// replaces the delegation; \ref pusch_depth3_receiver::is_identity reports which one is running.
+/// bits. Whether an "ai" run was an AI result is therefore read off the arm and never off the request. That is
+/// deliberate, and it is the point of doing it first: it proves the seam has every input the unit needs, that the
+/// control variable is inert when not asked for, and that an AI arm which produces nothing cannot disturb the link --
+/// because at this stage it produces nothing at all. Its output may NOT be reported as an AI result until a real
+/// forward pass replaces the delegation; \ref pusch_depth3_receiver::is_identity reports which one is running.
 #pragma once
 
-#include "ocudu/phy/upper/signal_processors/pusch/dmrs_pusch_estimator.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_codeword_buffer.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_demodulator.h"
+#include "ocudu/phy/upper/signal_processors/pusch/dmrs_pusch_estimator.h"
 
 namespace ocudu {
 
@@ -73,16 +73,16 @@ enum class pusch_depth3_kind {
 /// One model the arm has bound, as the startup coverage line reports it.
 struct pusch_depth3_bound_model {
   /// The modulation the bundle declares (its main head's width divided by the slot's symbols).
-  unsigned    qm = 0;
+  unsigned qm = 0;
   /// The path it was bound from.
   std::string path;
   /// True when it came from the fallback knob rather than from a per-modulation slot.
-  bool        fallback = false;
+  bool fallback = false;
   /// Whether the bundle declares the SNR range its reporting heads were trained on (`depth3_snr_range`).
-  bool        has_snr_range = false;
+  bool has_snr_range = false;
   /// That range, in dB; meaningless when \c has_snr_range is false.
-  float       snr_min_db = 0.0F;
-  float       snr_max_db = 0.0F;
+  float snr_min_db = 0.0F;
+  float snr_max_db = 0.0F;
 };
 
 /// \brief The depth-3 unit: channel estimation + equalization + demapping, as one replaceable thing.
@@ -116,7 +116,7 @@ public:
   /// \param[in] grid       The slot's resource grid, which at this point may still be missing its later symbols.
   /// \param[in] est_config The DM-RS configuration: symbol positions, sequence, CDM groups, ports.
   /// \param[in] config     The demodulator's configuration: allocation, modulation.
-  virtual void prepare(const resource_grid_reader&               grid,
+  virtual void prepare(const resource_grid_reader&                grid,
                        const dmrs_pusch_estimator::configuration& est_config,
                        const pusch_demodulator::configuration&    config)
   {
@@ -204,7 +204,7 @@ public:
   /// \param[in] notifier Notifier to communicate the end of the estimation process.
   /// \param[in] grid     Received resource grid.
   /// \param[in] config   DM-RS configuration parameters.
-  virtual void estimate(dmrs_pusch_estimator_notifier&            notifier,
+  virtual void estimate(dmrs_pusch_estimator_notifier&             notifier,
                         const resource_grid_reader&                grid,
                         const dmrs_pusch_estimator::configuration& config) = 0;
 
@@ -215,10 +215,10 @@ public:
   /// \param[in]  est_results     Channel estimates, from THIS arm. In stage S-1 they are the classical
   ///                             estimator's; an AI arm that computes its own passes its own.
   /// \param[in]  config          Demodulation configuration parameters.
-  virtual void demodulate(pusch_codeword_buffer&                 codeword_buffer,
-                          pusch_demodulator_notifier&            notifier,
-                          const resource_grid_reader&            grid,
-                          const dmrs_pusch_estimator_results&    est_results,
+  virtual void demodulate(pusch_codeword_buffer&                  codeword_buffer,
+                          pusch_demodulator_notifier&             notifier,
+                          const resource_grid_reader&             grid,
+                          const dmrs_pusch_estimator_results&     est_results,
                           const pusch_demodulator::configuration& config) = 0;
 };
 

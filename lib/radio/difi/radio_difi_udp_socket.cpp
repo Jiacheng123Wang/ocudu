@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 OCUDU contributors
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
-#include "ocudu/support/macos_compat.h"
 #include "radio_difi_udp_socket.h"
 #include "ocudu/adt/static_vector.h"
 #include "ocudu/radio/radio_constants.h"
+#include "ocudu/support/macos_compat.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <algorithm>
 #include <arpa/inet.h>

@@ -33,9 +33,8 @@ constexpr uint32_t max_sctp_msg_len = 65535;
 
 /// Creates the platform SCTP socket and returns the fd the shared code works with.
 /// On macOS this is the read end of the bridge socketpair that wakes the io_broker.
-expected<unique_fd> create_socket(const sctp_socket_params& params,
-                                  const std::string&        if_name,
-                                  ocudulog::basic_logger&   logger);
+expected<unique_fd>
+create_socket(const sctp_socket_params& params, const std::string& if_name, ocudulog::basic_logger& logger);
 
 /// Prepares the fd for closing (macOS: graceful association shutdown + shim bookkeeping cleanup).
 /// The shared close() closes the fd itself afterwards.
@@ -71,20 +70,20 @@ bool set_ipv6_v6only(const unique_fd& fd, int ai_family, const std::string& if_n
 
 /// Applies the configured receive timeout. Linux: SO_RCVTIMEO on the kernel fd. macOS: logs that the timeout is
 /// emulated by the shim's sctp_recvmsg() (usrsctp ignores SO_RCVTIMEO).
-bool apply_receive_timeout(const unique_fd&        fd,
+bool apply_receive_timeout(const unique_fd&          fd,
                            const sctp_socket_params& params,
-                           const std::string&      if_name,
-                           ocudulog::basic_logger& logger);
+                           const std::string&        if_name,
+                           ocudulog::basic_logger&   logger);
 
 /// Applies SO_REUSEADDR. Linux: on the kernel fd. macOS: skipped (usrsctp manages port binding in user space).
 bool apply_reuse_addr(const unique_fd& fd, const sctp_socket_params& params, ocudulog::basic_logger& logger);
 
 // Socket state transitions.
 
-int  listen_socket(const unique_fd& fd);
-bool set_non_blocking(const unique_fd& fd, ocudulog::basic_logger& logger);
+int                     listen_socket(const unique_fd& fd);
+bool                    set_non_blocking(const unique_fd& fd, ocudulog::basic_logger& logger);
 std::optional<uint16_t> get_bound_port(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger);
-std::optional<int>      get_address_family(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger);
+std::optional<int> get_address_family(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger);
 
 // Gateway receive path.
 
@@ -96,12 +95,12 @@ std::optional<int>      get_address_family(const unique_fd& fd, const std::strin
 struct addrinfo make_sctp_addrinfo_hints();
 
 /// Sink invoked by receive_available() for every message read from the socket.
-using message_sink = void (*)(void*                              user,
-                              std::vector<uint8_t>               payload,
-                              const struct sctp_sndrcvinfo&      sri,
-                              int                                msg_flags,
-                              const sockaddr_storage&            src_addr,
-                              socklen_t                          src_addrlen);
+using message_sink = void (*)(void*                         user,
+                              std::vector<uint8_t>          payload,
+                              const struct sctp_sndrcvinfo& sri,
+                              int                           msg_flags,
+                              const sockaddr_storage&       src_addr,
+                              socklen_t                     src_addrlen);
 
 /// Reads the messages pending on the socket and invokes \p sink for each of them.
 ///
@@ -113,31 +112,31 @@ using message_sink = void (*)(void*                              user,
 int receive_available(int fd, message_sink sink, void* user);
 
 /// Single non-blocking read used by the drain loops inside receive_available().
-int recv_message_nowait(int                    fd,
-                        void*                 msg,
-                        size_t                len,
-                        struct sockaddr*      from,
-                        socklen_t*            fromlen,
+int recv_message_nowait(int                     fd,
+                        void*                   msg,
+                        size_t                  len,
+                        struct sockaddr*        from,
+                        socklen_t*              fromlen,
                         struct sctp_sndrcvinfo* sri,
-                        socklen_t*            sri_len,
-                        int*                  msg_flags);
+                        socklen_t*              sri_len,
+                        int*                    msg_flags);
 
 /// Sends a zero-length message with the SCTP_EOF flag to \p dest_addr.
 /// Linux: sendmsg with an SCTP_SNDINFO control message. macOS: sctp_sendmsg with SCTP_EOF through the shim.
 /// \return Bytes sent (-1 on error, errno set).
-int send_eof(int                       fd,
-             const struct sockaddr*    dest_addr,
-             socklen_t                 dest_addrlen,
-             uint32_t                  ppid /* network byte order */,
-             unsigned                  stream_no,
-             uint16_t                  snd_flags);
+int send_eof(int                    fd,
+             const struct sockaddr* dest_addr,
+             socklen_t              dest_addrlen,
+             uint32_t               ppid /* network byte order */,
+             unsigned               stream_no,
+             uint16_t               snd_flags);
 
 // Association handling (server).
 
 /// Result of peeling off a per-association socket.
 struct peel_off_result {
   /// Whether the platform implements per-association socket peeling.
-  bool      supported;
+  bool supported;
   /// The peeled-off fd (open only when \c supported and the peel-off succeeded).
   unique_fd fd;
 };

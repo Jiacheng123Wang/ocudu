@@ -5,8 +5,8 @@
 #include "ocudu/support/executors/unique_thread.h"
 #include "ocudu/adt/scope_exit.h"
 #include "ocudu/adt/static_vector.h"
+#include "ocudu/support/executors/ul_stall_watchdog.h" // 1 ms stall watchdog (two keys, default off)
 #include "ocudu/support/macos_compat.h"
-#include "ocudu/support/executors/ul_stall_watchdog.h"        // 1 ms stall watchdog (two keys, default off)
 #include "ocudu/support/scheduling/thread_sched_snapshot.h" // log_this_thread_scheduling (OCUDU_SCHED_VERBOSE)
 #include "fmt/std.h"
 #include <cstdio>
@@ -67,7 +67,7 @@ static void print_thread_priority(::pthread_t t, const char* tname)
 
   int           policy;
   ::sched_param param;
-  int sched_err = ::pthread_getschedparam(t, &policy, &param);
+  int           sched_err = ::pthread_getschedparam(t, &policy, &param);
   if (sched_err != 0) {
     fmt::println("error pthread_getschedparam: {}", ::strerror(sched_err));
   }

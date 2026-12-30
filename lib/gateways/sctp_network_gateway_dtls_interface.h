@@ -4,7 +4,6 @@
 
 #pragma once
 
-
 namespace ocudu {
 
 /// Interface for DTLS associations to communicate back to the SCTP server.

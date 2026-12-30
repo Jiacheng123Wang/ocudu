@@ -146,10 +146,8 @@ public:
   /// returns and an estimator that runs on the host is unaffected.
   /// \return The results of this estimation - the same reader compute() returns, whose host-visible
   ///         values are only complete after finish().
-  virtual const port_channel_estimator_results& submit(const resource_grid_reader& grid,
-                                                       unsigned                    port,
-                                                       const dmrs_symbol_list&     pilots,
-                                                       const configuration&        cfg)
+  virtual const port_channel_estimator_results&
+  submit(const resource_grid_reader& grid, unsigned port, const dmrs_symbol_list& pilots, const configuration& cfg)
   {
     return compute(grid, port, pilots, cfg);
   }

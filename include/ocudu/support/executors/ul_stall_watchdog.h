@@ -65,7 +65,8 @@ public:
   ///        derived the window from "now minus the value" and therefore blamed `radio.rx` for every `rx_loop`
   ///        - the receive scope ends exactly where the loop begins. Pass 0 for both to fall back to that
   ///        derivation; a series that has the window must pass it.
-  void notify_series_stall(int64_t value_us, const char* series, int64_t window_begin_ns = 0, int64_t window_end_ns = 0);
+  void
+  notify_series_stall(int64_t value_us, const char* series, int64_t window_begin_ns = 0, int64_t window_end_ns = 0);
 
   /// Prints the histogram and the classified stalls. Does nothing when the knob is off, so a delivery leg's
   /// report stays byte-identical.
@@ -73,8 +74,8 @@ public:
 
   /// Test hooks. The classification is arithmetic over four numbers and a trigger, so it is testable without
   /// a machine: feed it the numbers, read the verdict.
-  void reset_for_test();
-  void tick_for_test(int64_t lateness_ns);
+  void        reset_for_test();
+  void        tick_for_test(int64_t lateness_ns);
   const char* classify_for_test(bool watchdog_late, int sys_busy_pct, int n_running, int n_runnable, int n_blocked);
 
   /// Whether \p thread_name belongs to the set the verdict is computed over. Exposed because a filter that is

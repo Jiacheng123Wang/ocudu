@@ -19,7 +19,7 @@ using namespace ocudulog;
 static std::string strip_timestamp(const std::string& line)
 {
   static const std::regex ts_regex(R"(^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6} )");
-  std::smatch            m;
+  std::smatch             m;
   if (std::regex_search(line, m, ts_regex)) {
     return line.substr(m.length());
   }

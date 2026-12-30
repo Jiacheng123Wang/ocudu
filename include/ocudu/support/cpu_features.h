@@ -143,7 +143,7 @@ inline bool cpu_supports_feature(cpu_feature feature)
     case cpu_feature::pmull:
 #if defined(__APPLE__)
       return true;
-#else      
+#else
       return ::getauxval(AT_HWCAP) & HWCAP_PMULL;
 #endif
 #endif // __aarch64__

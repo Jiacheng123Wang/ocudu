@@ -13,7 +13,7 @@
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
-#include <mach/mach_time.h>    // mach_timebase_info: ticks -> ns for the time-constraint readback
+#include <mach/mach_time.h> // mach_timebase_info: ticks -> ns for the time-constraint readback
 #include <mach/thread_info.h>
 #include <mach/thread_policy.h> // THREAD_TIME_CONSTRAINT_POLICY readback
 #include <pthread/qos.h>
@@ -59,7 +59,7 @@ thread_sched_snapshot ocudu::this_thread_sched_snapshot()
   thread_sched_snapshot snap;
   snap.wall_ns = steady_now_ns();
 
-  int policy = -1;
+  int         policy = -1;
   sched_param param{};
   if (::pthread_getschedparam(::pthread_self(), &policy, &param) == 0) {
     snap.posix_policy = policy;
@@ -80,18 +80,16 @@ thread_sched_snapshot ocudu::this_thread_sched_snapshot()
   // THREAD_BASIC_INFO carries the thread's own CPU as two time_value_t (seconds + microseconds) and the run
   // state. This is the only per-thread CPU reading macOS exposes; note that it is NOT the same counter as
   // getrusage(RUSAGE_SELF), so the two must never be subtracted from one another.
-  mach_thread_port                port;
-  thread_basic_info_data_t        basic{};
-  mach_msg_type_number_t          basic_count = THREAD_BASIC_INFO_COUNT;
-  if (::thread_info(port.port,
-                    THREAD_BASIC_INFO,
-                    reinterpret_cast<thread_info_t>(&basic),
-                    &basic_count) == KERN_SUCCESS) {
-    snap.cpu_ns = (static_cast<int64_t>(basic.user_time.seconds) + static_cast<int64_t>(basic.system_time.seconds)) *
-                      1000000000LL +
-                  (static_cast<int64_t>(basic.user_time.microseconds) +
-                   static_cast<int64_t>(basic.system_time.microseconds)) *
-                      1000LL;
+  mach_thread_port         port;
+  thread_basic_info_data_t basic{};
+  mach_msg_type_number_t   basic_count = THREAD_BASIC_INFO_COUNT;
+  if (::thread_info(port.port, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&basic), &basic_count) ==
+      KERN_SUCCESS) {
+    snap.cpu_ns =
+        (static_cast<int64_t>(basic.user_time.seconds) + static_cast<int64_t>(basic.system_time.seconds)) *
+            1000000000LL +
+        (static_cast<int64_t>(basic.user_time.microseconds) + static_cast<int64_t>(basic.system_time.microseconds)) *
+            1000LL;
     snap.run_state = static_cast<int32_t>(basic.run_state);
     if (snap.posix_policy < 0) {
       snap.posix_policy = static_cast<int32_t>(basic.policy);
@@ -120,8 +118,7 @@ thread_sched_snapshot ocudu::this_thread_sched_snapshot()
         snap.tc_period_ns      = 0;
         snap.tc_computation_ns = 0;
         snap.tc_constraint_ns  = 0;
-      }
-      else {
+      } else {
         // Mach absolute time ticks, converted with the machine's own timebase (24 MHz => 125/3 ns per tick on
         // Apple Silicon), the same conversion darwin_thread_scheduling.cpp applies in the other direction.
         static const double ns_per_tick = [] {
@@ -129,9 +126,9 @@ thread_sched_snapshot ocudu::this_thread_sched_snapshot()
           ::mach_timebase_info(&tb);
           return (tb.denom != 0) ? (static_cast<double>(tb.numer) / static_cast<double>(tb.denom)) : 1.0;
         }();
-        snap.tc_period_ns = static_cast<int64_t>(static_cast<double>(tc.period) * ns_per_tick);
+        snap.tc_period_ns      = static_cast<int64_t>(static_cast<double>(tc.period) * ns_per_tick);
         snap.tc_computation_ns = static_cast<int64_t>(static_cast<double>(tc.computation) * ns_per_tick);
-        snap.tc_constraint_ns = static_cast<int64_t>(static_cast<double>(tc.constraint) * ns_per_tick);
+        snap.tc_constraint_ns  = static_cast<int64_t>(static_cast<double>(tc.constraint) * ns_per_tick);
       }
     }
   }
@@ -139,8 +136,7 @@ thread_sched_snapshot ocudu::this_thread_sched_snapshot()
   snap.thread_id = static_cast<uint64_t>(::syscall(SYS_gettid));
   rusage ru{};
   if (::getrusage(RUSAGE_THREAD, &ru) == 0) {
-    snap.cpu_ns = (static_cast<int64_t>(ru.ru_utime.tv_sec) + static_cast<int64_t>(ru.ru_stime.tv_sec)) *
-                      1000000000LL +
+    snap.cpu_ns = (static_cast<int64_t>(ru.ru_utime.tv_sec) + static_cast<int64_t>(ru.ru_stime.tv_sec)) * 1000000000LL +
                   (static_cast<int64_t>(ru.ru_utime.tv_usec) + static_cast<int64_t>(ru.ru_stime.tv_usec)) * 1000LL;
     snap.nvcsw = static_cast<int64_t>(ru.ru_nvcsw);
     snap.ivcsw = static_cast<int64_t>(ru.ru_nivcsw);
@@ -162,8 +158,7 @@ int64_t ocudu::this_thread_cpu_ns()
   }
   return (static_cast<int64_t>(basic.user_time.seconds) + static_cast<int64_t>(basic.system_time.seconds)) *
              1000000000LL +
-         (static_cast<int64_t>(basic.user_time.microseconds) +
-          static_cast<int64_t>(basic.system_time.microseconds)) *
+         (static_cast<int64_t>(basic.user_time.microseconds) + static_cast<int64_t>(basic.system_time.microseconds)) *
              1000LL;
 #elif !defined(_WIN32)
   rusage ru{};
@@ -275,11 +270,9 @@ void ocudu::log_this_thread_scheduling(const os_thread_realtime_priority& prio, 
   char tc_str[64];
   if (snap.tc_period_ns < 0) {
     std::snprintf(tc_str, sizeof(tc_str), "-");
-  }
-  else if (!snap.time_constrained()) {
+  } else if (!snap.time_constrained()) {
     std::snprintf(tc_str, sizeof(tc_str), "none");
-  }
-  else {
+  } else {
     std::snprintf(tc_str,
                   sizeof(tc_str),
                   "%lld/%lld/%lldus(duty=%.0f%%)",

@@ -204,8 +204,8 @@ void lower_phy_baseband_processor::ul_process()
     static std::atomic<bool> no_data_drop_logged{false};
     bool                     expected = false;
     if (no_data_drop_logged.compare_exchange_strong(expected, true, std::memory_order_relaxed)) {
-      ocudulog::fetch_basic_logger("PHY").error(
-          "Uplink block dropped: the transport did not deliver it ({} samples)", rx_buffer->get_nof_samples());
+      ocudulog::fetch_basic_logger("PHY").error("Uplink block dropped: the transport did not deliver it ({} samples)",
+                                                rx_buffer->get_nof_samples());
     }
 
     report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");

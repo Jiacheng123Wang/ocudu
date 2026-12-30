@@ -4,8 +4,8 @@
 
 #pragma once
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 
 namespace ocudu {
 
@@ -51,7 +51,7 @@ public:
   ///@{
   static constexpr size_t MAX_SITES = 16;
   struct site_count {
-    const char* name = nullptr;
+    const char* name  = nullptr;
     unsigned    count = 0;
   };
   /// Fills \p out with up to MAX_SITES entries and returns how many were written. Never allocates.

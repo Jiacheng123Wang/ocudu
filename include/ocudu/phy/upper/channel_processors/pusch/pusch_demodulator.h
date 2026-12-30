@@ -104,9 +104,8 @@ public:
   ///
   /// \note The default reports false, i.e. "the host would do the work": a demodulator that does not
   ///       answer is not one a strict caller may trust.
-  virtual bool serves_hop_in_place(const dmrs_pusch_estimator_results& est_results,
-                                   unsigned                           nof_ports,
-                                   unsigned                           nof_layers) const
+  virtual bool
+  serves_hop_in_place(const dmrs_pusch_estimator_results& est_results, unsigned nof_ports, unsigned nof_layers) const
   {
     return false;
   }

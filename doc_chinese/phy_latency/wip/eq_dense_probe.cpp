@@ -24,12 +24,14 @@
 ///
 /// Build (from `build/lib/phy/upper/channel_processors/metal/`, i.e. with the library's own link set -
 /// compiling the single .cpp on its own does NOT link, it needs the PHY support archives):
-///   clang++ -std=c++17 -I $ROOT/include -I $ROOT/external/fmt/include $ROOT/doc_chinese/phy_latency/wip/eq_dense_probe.cpp \
+///   clang++ -std=c++17 -I $ROOT/include -I $ROOT/external/fmt/include
+///   $ROOT/doc_chinese/phy_latency/wip/eq_dense_probe.cpp \
 ///     ../../equalization/libocudu_channel_equalizer.a ../../../../support/libocudu_support.a \
 ///     ../../../support/libocudu_phy_support.a ../../../../instrumentation/libocudu_instrumentation.a \
 ///     ../../../../../utils/macos_compat/libocudu_macos_compat.a ../../../../support/math/libocudu_support_math.a \
 ///     ../../../../ran/libocudu_ran.a -framework Metal -framework Foundation ../../../../ocuduvec/libocuduvec.a \
-///     ../../../../ocudulog/libocudulog.a ../../../../../external/fmt/libfmt.a -o /tmp/eq_dense_probe && /tmp/eq_dense_probe
+///     ../../../../ocudulog/libocudulog.a ../../../../../external/fmt/libfmt.a -o /tmp/eq_dense_probe &&
+///     /tmp/eq_dense_probe
 
 #include "ocudu/phy/upper/equalization/channel_equalizer_device_grid.h"
 #include "ocudu/support/macos_compat.h"
@@ -72,11 +74,8 @@ static void run(const char* name, const std::vector<unsigned>& prbs)
   std::printf("} plan_entries=%u\n", plan.size());
   for (unsigned i = 0; i != plan.nof_symbols; ++i) {
     const ch_gather_symbol& s = plan.symbols[i];
-    std::printf("   sym=%2u nof_entries=%3u subc_base=%3u dense=%d\n",
-                s.symbol,
-                s.nof_entries,
-                s.subc_base,
-                s.dense ? 1 : 0);
+    std::printf(
+        "   sym=%2u nof_entries=%3u subc_base=%3u dense=%d\n", s.symbol, s.nof_entries, s.subc_base, s.dense ? 1 : 0);
   }
   compat::aligned_free(buf);
 }

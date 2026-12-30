@@ -16,7 +16,6 @@
 #include "pusch_depth4_decoder.h"
 #include "ocudu/adt/bit_buffer.h"
 #include "ocudu/phy/upper/channel_coding/channel_coding_factories.h"
-
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -54,7 +53,7 @@ int main(int argc, char** argv)
     std::fclose(file);
     return 1;
   }
-  const unsigned z         = header[1];
+  const unsigned z          = header[1];
   const unsigned msg_length = header[2];
   const unsigned nof_filler = header[3];
   const unsigned crc_bits   = header[4];
@@ -99,7 +98,7 @@ int main(int argc, char** argv)
     }
     std::vector<uint8_t> bytes((msg_length + 7U) / 8U, 0);
     bit_buffer           cb_data = bit_buffer::from_bytes(bytes);
-    const bool           crc_ok = depth4_decode_bits(cb_data, llr, nof_filler, crc.get());
+    const bool           crc_ok  = depth4_decode_bits(cb_data, llr, nof_filler, crc.get());
 
     size_t mismatch = 0;
     for (unsigned i = 0; i != msg_length; ++i) {
@@ -111,7 +110,11 @@ int main(int argc, char** argv)
     for (unsigned i = 0; i != msg_length; ++i) {
       ones += cb_data.extract<uint8_t>(i, 1);
     }
-    std::printf("vector %u: bit_mismatch=%zu ones=%u/%u crc=%s first_actual=", v, mismatch, ones, msg_length,
+    std::printf("vector %u: bit_mismatch=%zu ones=%u/%u crc=%s first_actual=",
+                v,
+                mismatch,
+                ones,
+                msg_length,
                 crc_ok ? "ok" : "FAIL");
     for (unsigned i = 0; i != 8; ++i) {
       std::printf("%u", cb_data.extract<uint8_t>(i, 1));
@@ -124,7 +127,10 @@ int main(int argc, char** argv)
   }
   std::fclose(file);
   const bool pass = (total_mismatch == 0) && (crc_failures == 0);
-  std::printf("reference: %s (%u vectors, %zu mismatched bits, %zu CRC failures)\n", pass ? "PASS" : "FAIL", count,
-              total_mismatch, crc_failures);
+  std::printf("reference: %s (%u vectors, %zu mismatched bits, %zu CRC failures)\n",
+              pass ? "PASS" : "FAIL",
+              count,
+              total_mismatch,
+              crc_failures);
   return pass ? 0 : 1;
 }

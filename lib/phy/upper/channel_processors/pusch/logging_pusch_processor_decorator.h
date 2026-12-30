@@ -73,9 +73,7 @@ public:
   }
 
   // See pusch_processor interface for documentation.
-  void prepare(const resource_grid_reader& grid,
-               const common_parameters&     common_,
-               const ue_grant&              grant_) override
+  void prepare(const resource_grid_reader& grid, const common_parameters& common_, const ue_grant& grant_) override
   {
     // Forwarded like every other call: a decorator that swallows one entry point turns a working path into a silent
     // no-op, which is exactly what happened to the early measurement on 2026-10-20 (design section 19.262).

@@ -4,7 +4,6 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "port_channel_estimator_average_impl.h"
-#include <chrono>
 #include "port_channel_estimator_helpers.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ocuduvec/add.h"
@@ -19,6 +18,7 @@
 #include "ocudu/phy/support/re_buffer.h"
 #include "ocudu/phy/support/resource_grid_reader.h"
 #include "ocudu/support/transform_optional.h"
+#include <chrono>
 
 using namespace ocudu;
 
@@ -307,8 +307,8 @@ bool port_channel_estimator_average_impl::do_finish(const dmrs_symbol_list& pilo
   if (const float* device_noise_variance = get_device_noise_variance(); device_noise_variance != nullptr) {
     noise_var = *device_noise_variance;
   } else {
-    // Normalize the noise variance and bound it from below (this is needed mostly in synthetic testing environments with
-    // almost no noise).
+    // Normalize the noise variance and bound it from below (this is needed mostly in synthetic testing environments
+    // with almost no noise).
     noise_var /= static_cast<float>(nof_dmrs_pilots * nof_cdm - 1);
   }
   float min_noise_variance = rsrp_avg / convert_dB_to_power(MAX_SINR_DB);
@@ -324,8 +324,8 @@ bool port_channel_estimator_average_impl::do_finish(const dmrs_symbol_list& pilo
   if (const char* route_check = std::getenv("OCUDU_CE_NV_ROUTE"); route_check != nullptr) {
     const double band   = std::strtod(route_check, nullptr);
     const float* dev_nv = get_device_noise_variance();
-    const bool abnormal = (band <= 0.0) || (dev_nv == nullptr) ||
-                          ((*dev_nv > 0.0F) && (static_cast<double>(noise_var) / *dev_nv > band));
+    const bool   abnormal =
+        (band <= 0.0) || (dev_nv == nullptr) || ((*dev_nv > 0.0F) && (static_cast<double>(noise_var) / *dev_nv > band));
     if (abnormal) {
       // THE EXTRA FIELDS EXIST BECAUSE THE FIRST FORM COULD NOT SAY WHERE THE NaN CAME FROM (2026-11-01). It
       // reported a NaN average and a NaN published value, and stopped there: the average is taken over the
@@ -421,7 +421,8 @@ void port_channel_estimator_average_impl::compute_hop_submit(const ocudu::resour
   // this call returns, and the hop statistics read them (see pending_hop_state).
   static_re_measurement<cf_t, MAX_NOF_PILOTS_SYMBOL, MAX_NOF_DMRS_SYMBOLS, MAX_LAYERS>& enlarged_filtered_pilots_lse =
       pending_hop.enlarged_filtered_pilots_lse;
-  enlarged_filtered_pilots_lse.resize({.nof_subc = nof_symbol_pilots, .nof_symbols = nof_lse_symbols, .nof_slices = nof_tx_layers});
+  enlarged_filtered_pilots_lse.resize(
+      {.nof_subc = nof_symbol_pilots, .nof_symbols = nof_lse_symbols, .nof_slices = nof_tx_layers});
   pilots_lse.resize({.nof_subc = nof_symbol_pilots, .nof_symbols = nof_dmrs_symbols, .nof_slices = nof_tx_layers});
 
   setup_auxiliary_buffers(pilots_lse,
@@ -441,7 +442,7 @@ void port_channel_estimator_average_impl::compute_hop_submit(const ocudu::resour
 
   // Select the storage for the estimated frequency-domain channel coefficients.
   re_measurement<cf_t>& freq_response = (hop == 0) ? dynamic_cast<re_measurement<cf_t>&>(freq_response_hop0)
-                                                    : dynamic_cast<re_measurement<cf_t>&>(freq_response_hop1);
+                                                   : dynamic_cast<re_measurement<cf_t>&>(freq_response_hop1);
 
   // FD+TD estimation stage (default: FD smoothing + interpolation; the Metal 2D MMSE estimator overrides it).
   // The stage fills freq_response and filtered_pilots_lse.
@@ -457,32 +458,32 @@ void port_channel_estimator_average_impl::compute_hop_submit(const ocudu::resour
   // (stage_produces_hop_inputs(), which reads the same geometry the stage does). \c cfo_hop is filled
   // below by whichever side estimates it.
   fd_td_estimation_stage_args stage_args{
-      .grid                      = grid,
-      .port                      = port,
-      .slot                      = cfg_local.slot.count(),
-      .pilots                    = pilots,
-      .rx_pilots                 = rx_pilots,
-      .dmrs_patterns             = cfg_local.dmrs_pattern,
-      .pattern_symbols           = pattern_symbols,
-      .first_symbol              = first_symbol,
-      .last_symbol               = last_symbol,
-      .nof_dmrs_symbols          = nof_dmrs_symbols,
-      .nof_symbol_pilots         = nof_symbol_pilots,
-      .hop                       = hop,
-      .hop_offset                = stage_hop_offset,
-      .beta_scaling              = beta_scaling,
-      .cfo_hop                   = cfo_hop,
-      .symbol_start_epochs       = symbol_start_epochs,
-      .compensate_cfo_flag       = compensate_cfo,
-      .scs                       = cfg_local.scs,
-      .dc_position               = cfg_local.dc_position,
-      .pilots_lse_view           = pilots_lse,
-      .filtered_pilots_lse_view  = filtered_pilots_lse,
+      .grid                         = grid,
+      .port                         = port,
+      .slot                         = cfg_local.slot.count(),
+      .pilots                       = pilots,
+      .rx_pilots                    = rx_pilots,
+      .dmrs_patterns                = cfg_local.dmrs_pattern,
+      .pattern_symbols              = pattern_symbols,
+      .first_symbol                 = first_symbol,
+      .last_symbol                  = last_symbol,
+      .nof_dmrs_symbols             = nof_dmrs_symbols,
+      .nof_symbol_pilots            = nof_symbol_pilots,
+      .hop                          = hop,
+      .hop_offset                   = stage_hop_offset,
+      .beta_scaling                 = beta_scaling,
+      .cfo_hop                      = cfo_hop,
+      .symbol_start_epochs          = symbol_start_epochs,
+      .compensate_cfo_flag          = compensate_cfo,
+      .scs                          = cfg_local.scs,
+      .dc_position                  = cfg_local.dc_position,
+      .pilots_lse_view              = pilots_lse,
+      .filtered_pilots_lse_view     = filtered_pilots_lse,
       .enlarged_filtered_pilots_lse = enlarged_filtered_pilots_lse,
-      .freq_response             = freq_response,
+      .freq_response                = freq_response,
       // Whether the caller collects this hop later, instead of completing it in the call that
       // submits it (see fd_td_estimation_stage_args::deferred).
-      .deferred                  = deferred,
+      .deferred = deferred,
   };
 
   // The received DM-RS pilots of the hop: this pass extracts them - the device stages them, and the
@@ -505,7 +506,7 @@ void port_channel_estimator_average_impl::compute_hop_submit(const ocudu::resour
   // stage_produces_ls_pilots()) makes this a CPU step with no consumer - the buffer is overwritten
   // before any reader - so it is skipped and the CFO comes from the stage through account_hop_cfo().
   if (!stage_produces_ls_pilots(stage_args)) {
-    cfo_hop = run_ls_pre_stage(stage_args);
+    cfo_hop            = run_ls_pre_stage(stage_args);
     stage_args.cfo_hop = cfo_hop;
   }
   account_hop_cfo(cfo_hop);
@@ -542,9 +543,9 @@ void port_channel_estimator_average_impl::extract_hop_rx_pilots(const resource_g
   }
   pending_hop.host_inputs = true;
 
-  unsigned nof_tx_layers = cfg_local.dmrs_pattern.size();
+  unsigned nof_tx_layers                                              = cfg_local.dmrs_pattern.size();
   auto [pattern_symbols, first_symbol, last_symbol, nof_dmrs_symbols] = extract_common_pattern(cfg_local, hop);
-  (void) pattern_symbols;
+  (void)pattern_symbols;
 
   // We process layers in groups of two, since the DM-RS for layer 2n and layer 2n+1 are mapped onto the same REs.
   unsigned grid_re_read = 0;
@@ -586,13 +587,8 @@ std::optional<float> port_channel_estimator_average_impl::run_ls_pre_stage(const
 
     // Preprocess the pilots and compute the hop contribution to the CFO. Recall that this method updates pilot_products
     // and pilots_lse.
-    std::optional<float> cfo_hop_cdm = preprocess_pilots_and_estimate_cfo(args.pilots,
-                                                                         args.pattern_symbols,
-                                                                         args.first_symbol,
-                                                                         args.last_symbol,
-                                                                         hop_offset,
-                                                                         i_layer,
-                                                                         stop_layer);
+    std::optional<float> cfo_hop_cdm = preprocess_pilots_and_estimate_cfo(
+        args.pilots, args.pattern_symbols, args.first_symbol, args.last_symbol, hop_offset, i_layer, stop_layer);
     if (cfo_hop_cdm.has_value()) {
       cfo_hop = evaluate_or(cfo_hop, cfo_hop_cdm.value(), std::plus(), cfo_hop_cdm.value());
     }
@@ -624,12 +620,12 @@ bool port_channel_estimator_average_impl::compute_hop_finish(const dmrs_symbol_l
   const bool stage_ok = complete_fd_td_estimation_stage();
 
   auto [pattern_symbols, first_symbol, last_symbol, nof_dmrs_symbols] = extract_common_pattern(cfg_local, st.hop);
-  (void) pattern_symbols; // the statistics read the pattern from cfg_local
+  (void)pattern_symbols; // the statistics read the pattern from cfg_local
 
-  unsigned nof_tx_layers = cfg_local.dmrs_pattern.size();
-  unsigned nof_lse_symbols = st.nof_lse_symbols;
-  float    beta_scaling    = st.beta_scaling;
-  std::optional<float>& cfo_hop = pending_hop.cfo_hop;
+  unsigned              nof_tx_layers   = cfg_local.dmrs_pattern.size();
+  unsigned              nof_lse_symbols = st.nof_lse_symbols;
+  float                 beta_scaling    = st.beta_scaling;
+  std::optional<float>& cfo_hop         = pending_hop.cfo_hop;
 
   // RSrp accumulation. The host walks the filtered pilot estimates it unpacked; a backend that
   // reduced the same sum where the estimates live hands it over instead (see
@@ -646,10 +642,10 @@ bool port_channel_estimator_average_impl::compute_hop_finish(const dmrs_symbol_l
   // with an infinite SINR and a negative timing advance, while every device-side scalar probed normal.
   // Zero is the honest factor when the host has no symbols to normalize: the host loop it multiplies
   // is empty anyway, and the device route contributes nothing rather than infinity.
-  const float power_normalization_factor = (nof_lse_symbols == 0)
-                                               ? 0.0F
-                                               : beta_scaling * beta_scaling * static_cast<float>(nof_dmrs_symbols) /
-                                                     static_cast<float>(nof_lse_symbols);
+  const float power_normalization_factor =
+      (nof_lse_symbols == 0)
+          ? 0.0F
+          : beta_scaling * beta_scaling * static_cast<float>(nof_dmrs_symbols) / static_cast<float>(nof_lse_symbols);
   for (unsigned i_layer = 0; i_layer != nof_tx_layers; ++i_layer) {
     if (const std::optional<float> device_sum = get_device_rsrp_sum(i_layer); device_sum.has_value()) {
       rsrp[i_layer] += *device_sum * power_normalization_factor;
@@ -658,8 +654,11 @@ bool port_channel_estimator_average_impl::compute_hop_finish(const dmrs_symbol_l
         // goes wrong on the failing receptions -- EPRE beside it stays correct -- so the question is which of
         // the two routes fed it and what the two multiplicands were. Printed per layer and per route rather
         // than once, because a single hop can take both.
-        std::fprintf(stderr, "[rsrp_route] device layer=%u dev_sum=%.9e factor=%.9e product=%.9e\n", i_layer,
-                     static_cast<double>(*device_sum), static_cast<double>(power_normalization_factor),
+        std::fprintf(stderr,
+                     "[rsrp_route] device layer=%u dev_sum=%.9e factor=%.9e product=%.9e\n",
+                     i_layer,
+                     static_cast<double>(*device_sum),
+                     static_cast<double>(power_normalization_factor),
                      static_cast<double>(*device_sum) * static_cast<double>(power_normalization_factor));
       }
       continue;
@@ -669,15 +668,23 @@ bool port_channel_estimator_average_impl::compute_hop_finish(const dmrs_symbol_l
                   filtered_pilots_lse.get_symbol(i_symbol, i_layer).size();
       rsrp[i_layer] += avg * power_normalization_factor;
       if (std::getenv("OCUDU_CE_RSRP_ROUTE") != nullptr) {
-        std::fprintf(stderr, "[rsrp_route] host layer=%u symbol=%u avg=%.9e factor=%.9e product=%.9e\n", i_layer,
-                     i_symbol, static_cast<double>(avg), static_cast<double>(power_normalization_factor),
+        std::fprintf(stderr,
+                     "[rsrp_route] host layer=%u symbol=%u avg=%.9e factor=%.9e product=%.9e\n",
+                     i_layer,
+                     i_symbol,
+                     static_cast<double>(avg),
+                     static_cast<double>(power_normalization_factor),
                      static_cast<double>(avg) * static_cast<double>(power_normalization_factor));
       }
     }
   }
   if (std::getenv("OCUDU_CE_RSRP_ROUTE") != nullptr) {
-    std::fprintf(stderr, "[rsrp_route] context layers=%u lse_symbols=%u dmrs_symbols=%u beta=%.9e factor=%.9e\n",
-                 nof_tx_layers, nof_lse_symbols, nof_dmrs_symbols, static_cast<double>(beta_scaling),
+    std::fprintf(stderr,
+                 "[rsrp_route] context layers=%u lse_symbols=%u dmrs_symbols=%u beta=%.9e factor=%.9e\n",
+                 nof_tx_layers,
+                 nof_lse_symbols,
+                 nof_dmrs_symbols,
+                 static_cast<double>(beta_scaling),
                  static_cast<double>(power_normalization_factor));
   }
 
@@ -737,8 +744,8 @@ bool port_channel_estimator_average_impl::compute_hop_finish(const dmrs_symbol_l
   if (const std::optional<float> device_ta = get_device_ta_seconds(); device_ta.has_value()) {
     time_alignment_s += *device_ta;
   } else {
-    time_alignment_s +=
-        estimate_time_alignment(filtered_pilots_lse, cfg_local.dmrs_pattern.front(), st.hop, cfg_local.scs, *ta_estimator);
+    time_alignment_s += estimate_time_alignment(
+        filtered_pilots_lse, cfg_local.dmrs_pattern.front(), st.hop, cfg_local.scs, *ta_estimator);
   }
 
   pending_hop.valid = false;
@@ -1040,9 +1047,7 @@ static void average_pairs(re_measurement<cf_t>& values)
   }
 }
 
-
-__attribute__((noinline))
-static void
+__attribute__((noinline)) static void
 simd_vector_interpolate(span<cbf16_t> out, span<const cf_t> first, span<const cf_t> second, float weight)
 {
   unsigned size = out.size();
@@ -1072,10 +1077,9 @@ simd_vector_interpolate(span<cbf16_t> out, span<const cf_t> first, span<const cf
   }
 }
 
-
 void port_channel_estimator_average_impl::apply_fd_td_estimation_stage_classical(fd_td_estimation_stage_args& args)
 {
-  unsigned nof_tx_layers = args.dmrs_patterns.size();
+  unsigned nof_tx_layers   = args.dmrs_patterns.size();
   unsigned nof_lse_symbols = 1;
   if (td_interpolation_strategy != port_channel_estimator_td_interpolation_strategy::average) {
     nof_lse_symbols = args.nof_dmrs_symbols;
@@ -1123,4 +1127,3 @@ void port_channel_estimator_average_impl::apply_fd_td_estimation_stage_classical
     }
   }
 }
-

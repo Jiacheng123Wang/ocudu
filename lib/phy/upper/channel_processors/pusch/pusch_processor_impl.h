@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "pusch_depth3_receiver.h"
 #include "pusch_processor_notifier_adaptor.h"
 #include "pusch_uci_decoder_wrapper.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_decoder.h"
@@ -12,7 +13,6 @@
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_processor.h"
 #include "ocudu/phy/upper/channel_processors/pusch/ulsch_demultiplex.h"
 #include "ocudu/phy/upper/channel_processors/uci/uci_decoder.h"
-#include "pusch_depth3_receiver.h"
 #include "ocudu/phy/upper/signal_processors/pusch/dmrs_pusch_estimator.h"
 #include "ocudu/phy/upper/unique_rx_buffer.h"
 #include "ocudu/ran/pusch/pusch_constants.h"
@@ -81,10 +81,10 @@ public:
     bool depth3_refinement_bound() const { return (receiver != nullptr) && receiver->is_bound(); }
 
     /// The depth-3 unit. The two seam calls go through this; see pusch_depth3_receiver.h.
-    pusch_depth3_receiver&     get_depth3() { return *receiver; }
+    pusch_depth3_receiver& get_depth3() { return *receiver; }
     /// The classical estimator, kept OUTSIDE the seam for the strict policy's interrogation (see the
     /// constructor's note).
-    dmrs_pusch_estimator&      get_estimator() { return *estimator; }
+    dmrs_pusch_estimator& get_estimator() { return *estimator; }
     /// The classical demodulator, kept for the same reason.
     pusch_demodulator&         get_demodulator() { return *demodulator; }
     ulsch_demultiplex&         get_demultiplex() { return *demultiplex; }
@@ -147,9 +147,7 @@ public:
   /// The two configurations are built exactly as process() builds them -- from the same PDU, by the same rules --
   /// because a hint measured against a different configuration would be a second, disagreeing implementation of
   /// the reception's geometry (design section 19.241).
-  void prepare(const resource_grid_reader& grid,
-               const common_parameters&     common,
-               const ue_grant&              grant) override;
+  void prepare(const resource_grid_reader& grid, const common_parameters& common, const ue_grant& grant) override;
 
 private:
   /// \brief Notifier for the PUSCH channel estimator.
@@ -216,7 +214,6 @@ private:
     /// The classical path did not need this -- it held a reference to the estimator, which survives the move --
     /// but an arm chosen at the granularity of the whole unit has to reach the unit, and the unit lives here.
     concurrent_dependencies* get_dependencies() { return dependencies.get(); }
-
 
   private:
     // See interface for documentation.

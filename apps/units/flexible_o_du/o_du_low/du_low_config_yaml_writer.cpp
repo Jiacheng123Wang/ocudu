@@ -74,35 +74,35 @@ static void fill_du_low_expert_execution_section(YAML::Node node, const du_low_u
 
 static void fill_du_low_expert_section(YAML::Node node, const du_low_unit_expert_upper_phy_config& config)
 {
-  node["phy_pipeline"]                             = config.phy_pipeline;
-  node["device_resource_grid"]                     = config.device_resource_grid;
-  node["pusch_receiver_backend"]                   = config.pusch_receiver_backend;
-  node["max_proc_delay"]                           = config.max_processing_delay_slots;
-  node["prach_th_correction_factor"]               = config.prach_th_correction_factor;
-  node["pusch_dec_max_iterations"]                 = config.pusch_decoder_max_iterations;
-  node["pusch_dec_enable_early_stop"]              = config.pusch_decoder_early_stop;
-  node["pusch_decoder_force_decoding"]             = config.pusch_decoder_force_decoding;
-  node["pusch_sinr_calc_method"]                   = config.pusch_sinr_calc_method;
-  node["pusch_ldpc_decoder_type"]                  = config.ldpc_decoder_type;
-  node["pusch_ldpc_decoder_offset"]                = config.ldpc_decoder_offset;
-  node["pusch_channel_estimator_fd_strategy"]      = config.pusch_channel_estimator_fd_strategy;
-  node["pusch_channel_estimator_td_strategy"]      = config.pusch_channel_estimator_td_strategy;
-  node["pusch_channel_estimator_cfo_compensation"] = config.pusch_channel_estimator_cfo_compensation;
-  node["pusch_channel_estimator_algo"]              = config.pusch_channel_estimator_algo;
-  node["pusch_channel_estimator_mmse_tau_rms_us"]   = config.pusch_channel_estimator_mmse_tau_rms_us;
-  node["pusch_channel_estimator_mmse_fd_hz"]        = config.pusch_channel_estimator_mmse_fd_hz;
-  node["pusch_channel_estimator_mmse_block_prb"]    = config.pusch_channel_estimator_mmse_block_prb;
-  node["pusch_channel_estimator_helena_model_path"] = config.pusch_channel_estimator_helena_model_path;
-  node["pusch_channel_estimator_helena_model_path_52"] = config.pusch_channel_estimator_helena_model_path_52;
+  node["phy_pipeline"]                                  = config.phy_pipeline;
+  node["device_resource_grid"]                          = config.device_resource_grid;
+  node["pusch_receiver_backend"]                        = config.pusch_receiver_backend;
+  node["max_proc_delay"]                                = config.max_processing_delay_slots;
+  node["prach_th_correction_factor"]                    = config.prach_th_correction_factor;
+  node["pusch_dec_max_iterations"]                      = config.pusch_decoder_max_iterations;
+  node["pusch_dec_enable_early_stop"]                   = config.pusch_decoder_early_stop;
+  node["pusch_decoder_force_decoding"]                  = config.pusch_decoder_force_decoding;
+  node["pusch_sinr_calc_method"]                        = config.pusch_sinr_calc_method;
+  node["pusch_ldpc_decoder_type"]                       = config.ldpc_decoder_type;
+  node["pusch_ldpc_decoder_offset"]                     = config.ldpc_decoder_offset;
+  node["pusch_channel_estimator_fd_strategy"]           = config.pusch_channel_estimator_fd_strategy;
+  node["pusch_channel_estimator_td_strategy"]           = config.pusch_channel_estimator_td_strategy;
+  node["pusch_channel_estimator_cfo_compensation"]      = config.pusch_channel_estimator_cfo_compensation;
+  node["pusch_channel_estimator_algo"]                  = config.pusch_channel_estimator_algo;
+  node["pusch_channel_estimator_mmse_tau_rms_us"]       = config.pusch_channel_estimator_mmse_tau_rms_us;
+  node["pusch_channel_estimator_mmse_fd_hz"]            = config.pusch_channel_estimator_mmse_fd_hz;
+  node["pusch_channel_estimator_mmse_block_prb"]        = config.pusch_channel_estimator_mmse_block_prb;
+  node["pusch_channel_estimator_helena_model_path"]     = config.pusch_channel_estimator_helena_model_path;
+  node["pusch_channel_estimator_helena_model_path_52"]  = config.pusch_channel_estimator_helena_model_path_52;
   node["pusch_channel_estimator_helena_model_path_106"] = config.pusch_channel_estimator_helena_model_path_106;
-  node["pusch_channel_equalizer_algorithm"]        = config.pusch_channel_equalizer_algorithm;
-  node["pusch_channel_equalizer_backend"]          = config.pusch_channel_equalizer_backend;
-  node["pusch_dft_type"]                           = config.pusch_dft_type;
-  node["max_request_headroom_slots"]               = config.nof_slots_request_headroom;
-  node["allow_request_on_empty_uplink_slot"]       = config.allow_request_on_empty_uplink_slot;
-  node["enable_phy_tap"]                           = config.enable_phy_tap;
-  node["phy_tap_arguments"]                        = config.phy_tap_arguments;
-  node["dft_factory"]                              = config.dft_processor_type;
+  node["pusch_channel_equalizer_algorithm"]             = config.pusch_channel_equalizer_algorithm;
+  node["pusch_channel_equalizer_backend"]               = config.pusch_channel_equalizer_backend;
+  node["pusch_dft_type"]                                = config.pusch_dft_type;
+  node["max_request_headroom_slots"]                    = config.nof_slots_request_headroom;
+  node["allow_request_on_empty_uplink_slot"]            = config.allow_request_on_empty_uplink_slot;
+  node["enable_phy_tap"]                                = config.enable_phy_tap;
+  node["phy_tap_arguments"]                             = config.phy_tap_arguments;
+  node["dft_factory"]                                   = config.dft_processor_type;
 }
 
 static void fill_du_low_bbdev_pdsch_enc_section(YAML::Node node, const hwacc_pdsch_appconfig& config)

@@ -7,8 +7,8 @@
 
 #include "apps/helpers/metrics/metrics_config.h"
 #include "ocudu/ocudulog/logger.h"
-#include <optional>
 #include <array>
+#include <optional>
 #include <string>
 
 namespace ocudu {
@@ -44,8 +44,8 @@ struct du_low_unit_expert_upper_phy_config {
   ///   demodulator warns and falls back to the host write when either is missing), or
   /// - \c off: the host post-processes the transform output and writes the grid, as it always did.
   ///
-  /// \note This is the A/B control of the device grid: with \c auto the module-level offload path keeps writing the grid
-  /// from the host, so its measurements stay comparable with the runs recorded before the capability existed.
+  /// \note This is the A/B control of the device grid: with \c auto the module-level offload path keeps writing the
+  /// grid from the host, so its measurements stay comparable with the runs recorded before the capability existed.
   std::string device_resource_grid = "auto";
   /// \brief Which receiver computes the PUSCH depth-3 unit (channel estimation + equalization + demapping).
   ///

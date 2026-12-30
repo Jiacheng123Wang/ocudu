@@ -25,8 +25,8 @@ public:
   /// \brief Sets the dimensions of the list. Every (port, layer) entry must be set afterwards.
   void reset(unsigned nof_re_, unsigned nof_rx_ports_, unsigned nof_tx_layers_)
   {
-    nof_re      = nof_re_;
-    nof_layers  = nof_tx_layers_;
+    nof_re     = nof_re_;
+    nof_layers = nof_tx_layers_;
     channels.assign(static_cast<std::size_t>(nof_rx_ports_) * nof_tx_layers_, span<const cbf16_t>());
     device_bases.assign(channels.size(), nullptr);
     device_noise_vars.assign(nof_rx_ports_, nullptr);
@@ -84,13 +84,12 @@ public:
     }
 
     device_slice slice;
-    slice.base         = base;
-    slice.offset       = static_cast<std::size_t>(channels[base_index].data() - static_cast<const cbf16_t*>(base));
-    slice.nof_layers   = nof_layers;
-    slice.layer_stride = (nof_layers > 1) ? static_cast<unsigned>(channels[base_index + 1].data() -
-                                                                  channels[base_index].data())
-                                          : 0;
-    slice.noise_var    = device_noise_vars[i_rx_port];
+    slice.base       = base;
+    slice.offset     = static_cast<std::size_t>(channels[base_index].data() - static_cast<const cbf16_t*>(base));
+    slice.nof_layers = nof_layers;
+    slice.layer_stride =
+        (nof_layers > 1) ? static_cast<unsigned>(channels[base_index + 1].data() - channels[base_index].data()) : 0;
+    slice.noise_var = device_noise_vars[i_rx_port];
     // Every layer must sit in the same buffer, at the same distance from the previous one: the
     // slice describes the whole port with one base and one stride.
     for (unsigned i_layer = 1; i_layer != nof_layers; ++i_layer) {

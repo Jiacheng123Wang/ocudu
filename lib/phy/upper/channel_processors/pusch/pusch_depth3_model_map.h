@@ -55,15 +55,15 @@ public:
   /// One bound model and what it serves.
   struct entry {
     /// The modulation the model declares (its main head's width divided by the slot's symbols).
-    unsigned    qm = 0;
+    unsigned qm = 0;
     /// The path it was bound from, as given.
     std::string path;
     /// True when this model was bound from the fallback knob rather than from a per-modulation slot.
-    bool        fallback = false;
+    bool fallback = false;
     /// True when this model is the MODULATION-CONDITIONED contract: one artifact serving several modulations,
     /// whose Qm arrives as extra input channels. The coverage line says so, because "one bundle computes all
     /// four" and "four bundles compute one each" are different deployments with the same coverage.
-    bool        conditioned = false;
+    bool conditioned = false;
   };
 
   /// Whether a model was kept, refused, or dropped as redundant.
@@ -120,24 +120,21 @@ private:
   std::vector<entry> kept;
 };
 
-inline depth3_model_map::outcome depth3_model_map::add_slot(unsigned    slot_qm,
-                                                            unsigned    declared_qm,
-                                                            std::string path)
+inline depth3_model_map::outcome depth3_model_map::add_slot(unsigned slot_qm, unsigned declared_qm, std::string path)
 {
   if (declared_qm == 0) {
-    return {status::refused,
-            "the bundle did not load, so it declares no modulation and cannot be bound to a slot"};
+    return {status::refused, "the bundle did not load, so it declares no modulation and cannot be bound to a slot"};
   }
   if (declared_qm != slot_qm) {
     return {status::refused,
             "the slot asks for Qm=" + std::to_string(slot_qm) + " but the bundle declares Qm=" +
                 std::to_string(declared_qm) + " (the arm's envelope is the bundle's own declaration)"};
   }
-  if (std::none_of(candidate_qm.begin(), candidate_qm.end(), [declared_qm](unsigned qm) {
-        return qm == declared_qm;
-      })) {
-    return {status::refused, "the bundle declares Qm=" + std::to_string(declared_qm) +
-                                 ", which is not one of the four modulations the arm serves"};
+  if (std::none_of(
+          candidate_qm.begin(), candidate_qm.end(), [declared_qm](unsigned qm) { return qm == declared_qm; })) {
+    return {status::refused,
+            "the bundle declares Qm=" + std::to_string(declared_qm) +
+                ", which is not one of the four modulations the arm serves"};
   }
   if (find(declared_qm) != nullptr) {
     return {status::redundant, "another slot already serves Qm=" + std::to_string(declared_qm)};
@@ -172,9 +169,9 @@ inline depth3_model_map::outcome depth3_model_map::add_conditioned(const std::ve
   }
   if (added != declared_qm.size()) {
     // Partly redundant: not an error, but silent partial use is what this report exists to prevent.
-    return {status::redundant, "the bundle declares " + std::to_string(declared_qm.size()) +
-                                   " modulations and serves " + std::to_string(added) +
-                                   "; the rest are already bound to slots"};
+    return {status::redundant,
+            "the bundle declares " + std::to_string(declared_qm.size()) + " modulations and serves " +
+                std::to_string(added) + "; the rest are already bound to slots"};
   }
   return {};
 }
@@ -184,17 +181,17 @@ inline depth3_model_map::outcome depth3_model_map::add_fallback(unsigned declare
   if (declared_qm == 0) {
     return {status::refused, "the fallback bundle did not load, so it declares no modulation"};
   }
-  if (std::none_of(candidate_qm.begin(), candidate_qm.end(), [declared_qm](unsigned qm) {
-        return qm == declared_qm;
-      })) {
-    return {status::refused, "the fallback declares Qm=" + std::to_string(declared_qm) +
-                                 ", which is not one of the four modulations the arm serves"};
+  if (std::none_of(
+          candidate_qm.begin(), candidate_qm.end(), [declared_qm](unsigned qm) { return qm == declared_qm; })) {
+    return {status::refused,
+            "the fallback declares Qm=" + std::to_string(declared_qm) +
+                ", which is not one of the four modulations the arm serves"};
   }
   if (find(declared_qm) != nullptr) {
     // The slots win, and this is said rather than refused: the fallback is filled by the build's default, so it
     // can end up declaring a modulation a slot already serves without the operator having asked for anything.
-    return {status::redundant, "a slot already serves Qm=" + std::to_string(declared_qm) +
-                                   ", so the fallback model is not used"};
+    return {status::redundant,
+            "a slot already serves Qm=" + std::to_string(declared_qm) + ", so the fallback model is not used"};
   }
   kept.push_back(entry{declared_qm, std::move(path), true});
   return {};

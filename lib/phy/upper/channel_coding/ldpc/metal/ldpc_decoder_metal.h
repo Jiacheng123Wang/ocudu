@@ -9,9 +9,8 @@
 
 #pragma once
 
-#include "ocudu/phy/upper/channel_coding/ldpc/ldpc_decoder.h"
 #include "ocudu_metal_decoder_engine.h"
-
+#include "ocudu/phy/upper/channel_coding/ldpc/ldpc_decoder.h"
 #include <chrono>
 #include <map>
 #include <memory>
@@ -35,18 +34,21 @@ public:
   ///                                 layered 0.7, flooding 0.45).
   /// \param[in] beta_override       Offset min-sum parameter override (-1 = per-mode default).
   /// \param[in] enable_et           GPU-internal early termination (layered only; false for A/B).
-  ldpc_decoder_metal(bool force_decoding, bool early_stop_syndrome,
-                     metal::decoder_engine::algo mode = metal::decoder_engine::algo::layered,
-                     float factor_override = -1.0F, float beta_override = -1.0F, bool enable_et = true);
+  ldpc_decoder_metal(bool                        force_decoding,
+                     bool                        early_stop_syndrome,
+                     metal::decoder_engine::algo mode            = metal::decoder_engine::algo::layered,
+                     float                       factor_override = -1.0F,
+                     float                       beta_override   = -1.0F,
+                     bool                        enable_et       = true);
 
   // Out-of-line: the engine slots are defined in the implementation file only.
   ~ldpc_decoder_metal() override;
 
   // See interface for documentation.
-  std::optional<unsigned> decode(bit_buffer&                    output,
+  std::optional<unsigned> decode(bit_buffer&                      output,
                                  span<const log_likelihood_ratio> input,
-                                 crc_calculator*                crc,
-                                 const configuration&           cfg) override;
+                                 crc_calculator*                  crc,
+                                 const configuration&             cfg) override;
 
   /// See interface for documentation. Returns \c std::nullopt when the last decode did not invoke the GPU (e.g. a
   /// short input that bypassed the decoding) or when the GPU timestamps were unavailable.
@@ -71,12 +73,12 @@ private:
 
   engine_slot& get_slot(ldpc_base_graph_type bg, ldpc::lifting_size_t ls);
 
-  bool force_decoding;
-  bool early_stop_syndrome;
+  bool                        force_decoding;
+  bool                        early_stop_syndrome;
   metal::decoder_engine::algo mode;
-  float factor_override;
-  float beta_override;
-  bool enable_et;
+  float                       factor_override;
+  float                       beta_override;
+  bool                        enable_et;
 
   /// LLS tuning overrides (PLAN.md 4.15); inactive until set_lls_params() is called.
   metal::decoder_engine::lls_params lls_params_;

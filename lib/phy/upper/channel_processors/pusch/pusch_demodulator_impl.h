@@ -51,12 +51,12 @@ public:
     evm_calc(std::move(evm_calc_)),
     descrambler(std::move(descrambler_)),
     max_symbol_re(max_nof_rb * NOF_SUBCARRIERS_PER_RB),
-    eq_symbol_stride_re(round_up_to_page(static_cast<size_t>(max_symbol_re) * pusch_constants::MAX_NOF_LAYERS *
-                                         sizeof(cf_t)) /
-                        sizeof(cf_t)),
-    eq_symbol_stride_nv(round_up_to_page(static_cast<size_t>(max_symbol_re) * pusch_constants::MAX_NOF_LAYERS *
-                                         sizeof(float)) /
-                        sizeof(float)),
+    eq_symbol_stride_re(
+        round_up_to_page(static_cast<size_t>(max_symbol_re) * pusch_constants::MAX_NOF_LAYERS * sizeof(cf_t)) /
+        sizeof(cf_t)),
+    eq_symbol_stride_nv(
+        round_up_to_page(static_cast<size_t>(max_symbol_re) * pusch_constants::MAX_NOF_LAYERS * sizeof(float)) /
+        sizeof(float)),
     llr_symbol_stride(round_up_to_page(static_cast<size_t>(max_symbol_re) * pusch_constants::MAX_NOF_LAYERS *
                                        get_bits_per_symbol(modulation_scheme::QAM256))),
     ch_re_copy(MAX_PORTS, max_nof_rb * NOF_SUBCARRIERS_PER_RB),
@@ -81,8 +81,8 @@ public:
 
   // See the pusch_demodulator interface for the documentation.
   bool serves_hop_in_place(const dmrs_pusch_estimator_results& est_results,
-                           unsigned                           nof_ports,
-                           unsigned                           nof_layers) const override;
+                           unsigned                            nof_ports,
+                           unsigned                            nof_layers) const override;
 
 private:
   /// Data type for representing an RE mask within an OFDM symbol.
@@ -166,9 +166,8 @@ private:
   /// channel_equalizer::consumes_gathered_symbols()) reads those symbols where the GPU wrote them, so
   /// this pass neither gathers them nor owns the buffer: it hands over empty slices, which such a
   /// backend never reads.
-  modular_re_buffer_reader<cbf16_t, MAX_PORTS> ch_re_device_stub = modular_re_buffer_reader<cbf16_t, MAX_PORTS>(
-      MAX_PORTS,
-      0);
+  modular_re_buffer_reader<cbf16_t, MAX_PORTS> ch_re_device_stub =
+      modular_re_buffer_reader<cbf16_t, MAX_PORTS>(MAX_PORTS, 0);
   /// Buffer used to store channel modulation resource elements at the equalizer output: one
   /// page-aligned region per OFDM symbol of the deferred group, so a Metal equalizer can write all
   /// of them in place while the whole group is in flight.

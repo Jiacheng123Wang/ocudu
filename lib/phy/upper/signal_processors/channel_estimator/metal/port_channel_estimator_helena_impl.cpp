@@ -6,7 +6,6 @@
 #include "port_channel_estimator_helena_impl.h"
 #include "../port_channel_estimator_helpers.h"
 #include "ocudu/ocudulog/ocudulog.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -27,12 +26,12 @@ std::atomic<unsigned> g_dump_counter{0};
 } // namespace
 
 port_channel_estimator_helena_impl::port_channel_estimator_helena_impl(
-    std::unique_ptr<interpolator>                        interp,
-    std::unique_ptr<time_alignment_estimator>            ta_estimator,
-    std::string                                         modelc_path_,
-    std::string                                         modelc_path_52_,
-    std::string                                         modelc_path_106_,
-    bool                                                compensate_cfo_) :
+    std::unique_ptr<interpolator>             interp,
+    std::unique_ptr<time_alignment_estimator> ta_estimator,
+    std::string                               modelc_path_,
+    std::string                               modelc_path_52_,
+    std::string                               modelc_path_106_,
+    bool                                      compensate_cfo_) :
   port_channel_estimator_average_impl(std::move(interp),
                                       std::move(ta_estimator),
                                       port_channel_estimator_fd_smoothing_strategy::none,
@@ -83,8 +82,7 @@ bool port_channel_estimator_helena_impl::reload(const std::string& modelc_path_,
 {
   auto next = std::make_unique<metal::coreml_nn_engine>();
   if (!next->init(modelc_path_.c_str())) {
-    ocudulog::fetch_basic_logger("PHY").warning("AI-CE: reload failed - incumbent model kept ({})",
-                                                modelc_path_);
+    ocudulog::fetch_basic_logger("PHY").warning("AI-CE: reload failed - incumbent model kept ({})", modelc_path_);
     return false;
   }
   // Atomic swap into the width-matching bucket; the new engine serves from the next slot.
@@ -156,9 +154,9 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
   // below kHelenaMinPrb PRB or frequency hopping -> classical. The NN grid is
   // allocation-local (zero-padded to the bucket width) so any CRB works.
   constexpr unsigned kHelenaMinPrb = 6;
-  active_engine                     = nullptr;
-  active_engine_nsc                 = 0;
-  const bool nn_applicable = (alpha > 0.0F) && (args.hop == 0) && (nof_prb >= kHelenaMinPrb);
+  active_engine                    = nullptr;
+  active_engine_nsc                = 0;
+  const bool nn_applicable         = (alpha > 0.0F) && (args.hop == 0) && (nof_prb >= kHelenaMinPrb);
   if (nn_applicable) {
     if (nof_subc <= 624 && engine_52 != nullptr) {
       active_engine     = engine_52.get();
@@ -190,7 +188,7 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
   const unsigned engine_nsc = active_engine_nsc;
 
   grid_est.resize(nof_layers * MAX_NSYMB_PER_SLOT, nof_subc);
-  const auto& pattern = args.dmrs_patterns.front();
+  const auto&                                                          pattern = args.dmrs_patterns.front();
   modular_re_measurement<const cf_t, MAX_NOF_DMRS_SYMBOLS, MAX_LAYERS> freq_view =
       static_cast<const re_measurement<cf_t>&>(args.freq_response);
 
@@ -201,15 +199,9 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
     std::fill(nn_in.begin() + static_cast<size_t>(nof_subc) * MAX_NSYMB_PER_SLOT * 2, nn_in.end(), 0.0F);
     for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
       span<cbf16_t> scratch(td_scratch.data(), nof_subc);
-      apply_td_domain_strategy(scratch,
-                               pattern.symbols,
-                               freq_view,
-                               args.first_symbol,
-                               args.last_symbol,
-                               sym,
-                               i_layer);
+      apply_td_domain_strategy(scratch, pattern.symbols, freq_view, args.first_symbol, args.last_symbol, sym, i_layer);
       for (unsigned k = 0; k != nof_subc; ++k) {
-        const cf_t v                          = to_cf(scratch[k]);
+        const cf_t v                                  = to_cf(scratch[k]);
         nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym)]     = v.real();
         nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym) + 1] = v.imag();
       }
@@ -223,10 +215,7 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
       std::snprintf(path, sizeof(path), "%s/dump_%08u_prb%u.f32", std::getenv("OCUDU_HELENA_DUMP_DIR"), idx, nof_prb);
       FILE* f = std::fopen(path, "wb");
       if (f != nullptr) {
-        std::fwrite(nn_in.data(),
-                    sizeof(float),
-                    static_cast<size_t>(nof_subc) * MAX_NSYMB_PER_SLOT * 2,
-                    f);
+        std::fwrite(nn_in.data(), sizeof(float), static_cast<size_t>(nof_subc) * MAX_NSYMB_PER_SLOT * 2, f);
         std::fclose(f);
       }
       std::snprintf(path, sizeof(path), "%s/meta.csv", std::getenv("OCUDU_HELENA_DUMP_DIR"));
@@ -234,11 +223,11 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
       if (f != nullptr) {
         // Last column: steady-clock microseconds - the pairing key with the
         // decoder-side rx/tb dumps of the same slot.
-        const auto t_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                              std::chrono::steady_clock::now().time_since_epoch())
-                              .count();
-        std::fprintf(f, "%u,%u,%.2f,%.2f,%u,%lld\n", idx, nof_prb, snr_db, alpha, engine_nsc,
-                     static_cast<long long>(t_us));
+        const auto t_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        std::fprintf(
+            f, "%u,%u,%.2f,%.2f,%u,%lld\n", idx, nof_prb, snr_db, alpha, engine_nsc, static_cast<long long>(t_us));
         std::fclose(f);
       }
     }
@@ -257,14 +246,14 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
     // Normalize the active-region RMS to kHelenaInputRms before the NN and
     // restore the scale afterwards. The dumped grid (G-5 hook above) stays
     // unnormalized - it is the training-data format.
-    constexpr float  kHelenaInputRms = 0.15F;
-    const unsigned   active_len       = nof_subc * MAX_NSYMB_PER_SLOT * 2;
-    float            rms2             = 0.0F;
+    constexpr float kHelenaInputRms = 0.15F;
+    const unsigned  active_len      = nof_subc * MAX_NSYMB_PER_SLOT * 2;
+    float           rms2            = 0.0F;
     for (unsigned i = 0; i != active_len; ++i) {
       rms2 += nn_in[i] * nn_in[i];
     }
-    const float rms      = std::sqrt(rms2 / static_cast<float>(active_len));
-    const float nn_gain  = (rms > 1e-9F) ? (kHelenaInputRms / rms) : 1.0F;
+    const float rms     = std::sqrt(rms2 / static_cast<float>(active_len));
+    const float nn_gain = (rms > 1e-9F) ? (kHelenaInputRms / rms) : 1.0F;
     for (unsigned i = 0; i != active_len; ++i) {
       nn_in[i] *= nn_gain;
     }
@@ -280,26 +269,24 @@ void port_channel_estimator_helena_impl::apply_fd_td_estimation_stage(fd_td_esti
     last_predict_us_ = active_engine->last_predict_us();
     if (time_en) {
       const auto us = [](auto d) { return std::chrono::duration<double, std::micro>(d).count(); };
-      ocudulog::fetch_basic_logger("PHY").debug(
-          "[helena_time] prb={} subc={} engine={} alpha={:.2f} layer={} | classical={:.1f}us predict={:.1f}us (worker engine last={:.1f}us)",
-          nof_prb,
-          nof_subc,
-          engine_nsc,
-          alpha,
-          i_layer,
-          us(t_classical - t_begin),
-          us(std::chrono::steady_clock::now() - t_nn_begin),
-          last_predict_us_);
+      ocudulog::fetch_basic_logger("PHY").debug("[helena_time] prb={} subc={} engine={} alpha={:.2f} layer={} | "
+                                                "classical={:.1f}us predict={:.1f}us (worker engine last={:.1f}us)",
+                                                nof_prb,
+                                                nof_subc,
+                                                engine_nsc,
+                                                alpha,
+                                                i_layer,
+                                                us(t_classical - t_begin),
+                                                us(std::chrono::steady_clock::now() - t_nn_begin),
+                                                last_predict_us_);
     }
 
     // SNR-soft blend: grid = classical_input + alpha * (NN - classical_input).
     for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
       span<cf_t> dst = grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + sym);
       for (unsigned k = 0; k != nof_subc; ++k) {
-        const cf_t in{nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym)],
-                      nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym) + 1]};
-        const cf_t nn{nn_out[2 * (k * MAX_NSYMB_PER_SLOT + sym)],
-                      nn_out[2 * (k * MAX_NSYMB_PER_SLOT + sym) + 1]};
+        const cf_t in{nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym)], nn_in[2 * (k * MAX_NSYMB_PER_SLOT + sym) + 1]};
+        const cf_t nn{nn_out[2 * (k * MAX_NSYMB_PER_SLOT + sym)], nn_out[2 * (k * MAX_NSYMB_PER_SLOT + sym) + 1]};
         dst[k] = in + alpha * (nn - in);
       }
     }
@@ -322,10 +309,11 @@ void port_channel_estimator_helena_impl::get_symbol_ch_estimate(span<cbf16_t> sy
   }
 }
 
-void port_channel_estimator_helena_impl::get_symbol_ch_estimate(span<cbf16_t>                              symbol,
-                                                                unsigned                                   i_symbol,
-                                                                unsigned                                   tx_layer,
-                                                                const bounded_bitset<MAX_NOF_SUBCARRIERS>& re_mask) const
+void port_channel_estimator_helena_impl::get_symbol_ch_estimate(
+    span<cbf16_t>                              symbol,
+    unsigned                                   i_symbol,
+    unsigned                                   tx_layer,
+    const bounded_bitset<MAX_NOF_SUBCARRIERS>& re_mask) const
 {
   if (!nn_grid_valid) {
     port_channel_estimator_average_impl::get_symbol_ch_estimate(symbol, i_symbol, tx_layer, re_mask);

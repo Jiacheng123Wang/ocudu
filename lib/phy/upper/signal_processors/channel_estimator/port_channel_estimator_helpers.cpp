@@ -6,16 +6,16 @@
 #include "port_channel_estimator_helpers.h"
 #include "port_channel_estimator_average_impl.h"
 #include "ocudu/adt/format.h"
+#include "ocudu/ocuduvec/add.h"
 #include "ocudu/ocuduvec/conversion.h"
 #include "ocudu/ocuduvec/convolution.h"
 #include "ocudu/ocuduvec/dot_prod.h"
-#include "ocudu/ocuduvec/add.h"
-#include "ocudu/ocuduvec/prod.h"
-#include "ocudu/ocuduvec/subtract.h"
-#include "ocudu/support/math/math_utils.h"
 #include "ocudu/ocuduvec/mean.h"
+#include "ocudu/ocuduvec/prod.h"
 #include "ocudu/ocuduvec/sc_prod.h"
+#include "ocudu/ocuduvec/subtract.h"
 #include "ocudu/ocuduvec/unwrap.h"
+#include "ocudu/support/math/math_utils.h"
 
 #if defined(__AVX2__)
 #include <immintrin.h>

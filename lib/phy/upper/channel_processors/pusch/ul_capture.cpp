@@ -5,9 +5,7 @@
 
 #include "ul_capture.h"
 #include "ul_capture_frame.h"
-
 #include "ocudu/phy/support/resource_grid_writer.h"
-
 #include <atomic>
 #include <cerrno>
 #include <cmath>
@@ -15,8 +13,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
-#include <set>
 #include <optional>
+#include <set>
 #include <string>
 #include <sys/stat.h>
 #include <vector>
@@ -93,9 +91,10 @@ std::optional<unsigned> capture_rv()
 
 /// \brief The frame number made monotonic by counting wraps, so the name stays unique without changing its shape.
 ///
-/// `slot_point::sfn()` repeats every 1024 frames -- 10.24 seconds at 30 kHz -- and the capture name was built from it, so
-/// a longer leg overwrote its own earlier captures. Measured on 2026-10-26: twenty thousand announced, five thousand nine
-/// hundred and twenty-eight files on disk, a ratio of 3.4 that was exactly the number of ten-second cycles the leg ran.
+/// `slot_point::sfn()` repeats every 1024 frames -- 10.24 seconds at 30 kHz -- and the capture name was built from it,
+/// so a longer leg overwrote its own earlier captures. Measured on 2026-10-26: twenty thousand announced, five thousand
+/// nine hundred and twenty-eight files on disk, a ratio of 3.4 that was exactly the number of ten-second cycles the leg
+/// ran.
 ///
 /// The fix keeps the name's SHAPE (`cap_<frames>_<slot>_<rnti>`), because everything downstream treats it as an opaque
 /// prefix -- the dataset builder reads `prefix + ".bin"` and `prefix + "_ce.txt"`, the replay takes the base path, and
@@ -160,11 +159,12 @@ bool capture_directory_exists()
 void report_first_capture(const std::string& name)
 {
   // HEARTBEAT, OFF BY DEFAULT SINCE 2026-10-27. It exists because a silent stop is indistinguishable from a leg that is
-  // capturing nothing, and it earned its place by catching exactly that. But the leg-end check now prints the file count
-  // against the announced count on every exit, and a line every hundred captures floods a console whose job is to show
-  // the live MCS. `OCUDU_UL_CAPTURE_VERBOSE` brings it back for the next time a leg has to be watched while it runs.
+  // capturing nothing, and it earned its place by catching exactly that. But the leg-end check now prints the file
+  // count against the announced count on every exit, and a line every hundred captures floods a console whose job is to
+  // show the live MCS. `OCUDU_UL_CAPTURE_VERBOSE` brings it back for the next time a leg has to be watched while it
+  // runs.
   static std::atomic<unsigned> written{0};
-  const unsigned               nth = ++written;
+  const unsigned               nth               = ++written;
   static const bool            heartbeat_enabled = (std::getenv("OCUDU_UL_CAPTURE_VERBOSE") != nullptr);
   if (heartbeat_enabled && ((nth % 100) == 0)) {
     std::fprintf(stderr, "[ul_capture] heartbeat: %u capture(s) written, most recent %s\n", nth, name.c_str());
@@ -182,7 +182,7 @@ void report_first_capture(const std::string& name)
 /// Receptions selected for capture. The decision is taken once, by the grid capture, and the
 /// later stages (which may run on other threads) only check membership, so all three stage files
 /// of a reception exist together and the budget bounds the whole set.
-std::mutex&                      selected_mutex()
+std::mutex& selected_mutex()
 {
   static std::mutex m;
   return m;
@@ -215,8 +215,7 @@ void report_capture_plan()
                capture_rv().has_value() ? std::to_string(*capture_rv()).c_str() : "any");
 }
 
-bool select(const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+bool select(const pusch_processor::common_parameters& common, const pusch_processor::ue_grant& ue)
 {
   // The destination is checked ONCE, and before the budget is touched: a missing directory would otherwise
   // turn every selected reception into a file that is not written, silently and for the whole leg.
@@ -281,9 +280,9 @@ bool is_selected(slot_point slot, rnti_t rnti)
 /// Reception the captures belong to (the demodulator has no access to the PDU).
 struct current_pdu {
   slot_point  slot;
-  rnti_t      rnti = to_rnti(0);
+  rnti_t      rnti  = to_rnti(0);
   bool        valid = false;
-  std::string name;   // resolved once per reception, so grid, ce, h and llr all land on the same name
+  std::string name; // resolved once per reception, so grid, ce, h and llr all land on the same name
 };
 
 current_pdu& current()
@@ -308,14 +307,14 @@ std::string make_key()
 /// thousand nine hundred and twenty-eight files existed, a ratio of 3.4 that is exactly the number of ten-second cycles
 /// the leg ran through. Every earlier capture of the same slot had been overwritten by a later one.
 ///
-/// So uniqueness cannot come from the slot at all: it comes from knowing what has already been written. A reception whose
-/// name was used before gets a sequence suffix, which keeps every existing reader working and loses nothing.
+/// So uniqueness cannot come from the slot at all: it comes from knowing what has already been written. A reception
+/// whose name was used before gets a sequence suffix, which keeps every existing reader working and loses nothing.
 std::string resolve_name(slot_point slot, rnti_t rnti)
 {
-  static std::mutex          name_mutex;
+  static std::mutex            name_mutex;
   static std::set<std::string> used;
-  std::lock_guard            lock(name_mutex);
-  const std::string          base = make_key(slot, rnti);
+  std::lock_guard              lock(name_mutex);
+  const std::string            base = make_key(slot, rnti);
   if (used.insert(base).second) {
     return base;
   }
@@ -326,10 +325,11 @@ std::string resolve_name(slot_point slot, rnti_t rnti)
       // only evidence that the leg outlived one frame cycle.
       static std::atomic<bool> collision_reported{false};
       if (!collision_reported.exchange(true)) {
-        std::fprintf(stderr,
-                     "[ul_capture] name collision at %s: the frame number repeats every 1024 frames (10.24 s at 30 kHz), "
-                     "so later captures carry a sequence suffix instead of overwriting earlier ones\n",
-                     base.c_str());
+        std::fprintf(
+            stderr,
+            "[ul_capture] name collision at %s: the frame number repeats every 1024 frames (10.24 s at 30 kHz), "
+            "so later captures carry a sequence suffix instead of overwriting earlier ones\n",
+            base.c_str());
       }
       return candidate;
     }
@@ -352,8 +352,9 @@ bool ocudu::ul_capture::llr_enabled()
   return on;
 }
 
-void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+void ocudu::ul_capture::capture_grid(const resource_grid_reader&               grid,
+                                     const pusch_processor::common_parameters& common,
+                                     const pusch_processor::ue_grant&          ue)
 {
   if (!enabled() || !ue.codeword.has_value() || !select(common, ue)) {
     return;
@@ -426,16 +427,15 @@ void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pus
     });
     std::fprintf(f, "\n");
     std::fclose(f);
-  }
-  else {
+  } else {
     // The directory exists (checked in select()) but the file still could not be opened: a permission, a
     // full disk, a filename the filesystem refuses. Reported rather than swallowed, because the reception
     // has already spent the budget and the operator has no other way to find out.
     report_capture_failure((name + ".txt").c_str(), std::strerror(errno));
   }
 
-  const unsigned    nof_subc  = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
-  const unsigned    nof_ports = common.rx_ports.size();
+  const unsigned nof_subc  = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
+  const unsigned nof_ports = common.rx_ports.size();
   if (FILE* f = std::fopen((name + ".bin").c_str(), "wb")) {
     std::vector<cf_t> symbol(nof_subc);
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
@@ -448,9 +448,9 @@ void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pus
   }
 }
 
-void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results& est_results,
+void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results&       est_results,
                                    const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+                                   const pusch_processor::ue_grant&          ue)
 {
   if (!enabled() || !ue.codeword.has_value() || !is_selected(common.slot, ue.context.rnti)) {
     return;
@@ -483,14 +483,14 @@ void ocudu::ul_capture::set_current(slot_point slot, rnti_t rnti)
   current().name  = resolve_name(slot, rnti);
 }
 
-void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results& est_results,
+void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results&       est_results,
                                   const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+                                  const pusch_processor::ue_grant&          ue)
 {
   if (!enabled() || !ue.codeword.has_value() || !is_selected(common.slot, ue.context.rnti)) {
     return;
   }
-  const unsigned nof_subc = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
+  const unsigned nof_subc   = common.bwp_size_rb * NOF_SUBCARRIERS_PER_RB;
   const unsigned nof_layers = static_cast<unsigned>(ue.dmrs_ports.count());
   const unsigned nof_ports  = common.rx_ports.size();
 
@@ -555,20 +555,23 @@ bool ocudu::ul_capture::llr_enabled()
   return false;
 }
 
-void ocudu::ul_capture::capture_grid(const resource_grid_reader& grid, const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue) {}
+void ocudu::ul_capture::capture_grid(const resource_grid_reader&               grid,
+                                     const pusch_processor::common_parameters& common,
+                                     const pusch_processor::ue_grant&          ue)
+{
+}
 
-void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results& est_results,
+void ocudu::ul_capture::capture_ce(const dmrs_pusch_estimator_results&       est_results,
                                    const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+                                   const pusch_processor::ue_grant&          ue)
 {
 }
 
 void ocudu::ul_capture::set_current(slot_point slot, rnti_t rnti) {}
 
-void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results& est_results,
+void ocudu::ul_capture::capture_h(const dmrs_pusch_estimator_results&       est_results,
                                   const pusch_processor::common_parameters& common,
-                                   const pusch_processor::ue_grant& ue)
+                                  const pusch_processor::ue_grant&          ue)
 {
 }
 

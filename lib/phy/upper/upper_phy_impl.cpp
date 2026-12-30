@@ -149,8 +149,8 @@ void upper_phy_impl::stop()
     const auto t0 = std::chrono::steady_clock::now();
     step();
     phy_log.info("upper PHY stop: {} took {} ms",
-                what,
-                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+                 what,
+                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
   };
   stop_step("rx buffer pool", [&]() { rx_buf_pool->stop(); });
   stop_step("downlink processor pool", [&]() { dl_processor_pool->stop(); });

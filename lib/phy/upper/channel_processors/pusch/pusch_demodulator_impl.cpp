@@ -7,20 +7,19 @@
 /// \brief PUSCH demodulator implementation definition.
 
 #include "pusch_demodulator_impl.h"
+#include "ul_capture.h"
+#include "ocudu/adt/format.h"
+#include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/ocuduvec/simd.h"
 #include "ocudu/phy/phy_pipeline_contract.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
-
-#include "ul_capture.h"
-#include "ocudu/ocudulog/ocudulog.h"
-#include "ocudu/adt/format.h"
-#include "ocudu/ocuduvec/simd.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_codeword_buffer.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_demodulator_notifier.h"
 #include "ocudu/phy/upper/equalization/channel_equalizer_device_grid.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
-#include <array>
 #include <cstdlib>
 #include <cstring>
 
@@ -278,8 +277,8 @@ static float filter_infinite_and_accumulate(unsigned& count, span<const float> i
 }
 
 bool pusch_demodulator_impl::serves_hop_in_place(const dmrs_pusch_estimator_results& est_results,
-                                                  unsigned                           nof_ports,
-                                                  unsigned                           nof_layers) const
+                                                 unsigned                            nof_ports,
+                                                 unsigned                            nof_layers) const
 {
   // The three conditions demodulate() checks, in one place: the knob that forces the host, the topology
   // the equalizer's kernel can read out of the estimator's buffer, and whether the estimator covered the
@@ -348,7 +347,7 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
 
   // ONE definition, shared with serves_hop_in_place(): a strict caller asks the demodulator whether the
   // host would do the work, and the answer has to be what this function actually does.
-  const bool estimates_read_in_place  = serves_hop_in_place(est_results, nof_rx_ports, config.nof_tx_layers);
+  const bool estimates_read_in_place = serves_hop_in_place(est_results, nof_rx_ports, config.nof_tx_layers);
 #if defined(OCUDU_METAL_STATS)
   // Whether this pass reads the channel estimates and the noise variances where they were produced.
   // When it does, the estimation does not have to complete before the demodulation - the device
@@ -361,7 +360,7 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
   // -Werror=unused-variable, which is how Linux builds ocudu (measured on the Ubuntu build box,
   // 2026-09-21).
   const bool force_host_estimates_now = force_host_ch_estimates();
-  const bool equalizer_reads_device    = equalizer->consumes_device_estimates(nof_rx_ports, config.nof_tx_layers);
+  const bool equalizer_reads_device   = equalizer->consumes_device_estimates(nof_rx_ports, config.nof_tx_layers);
   const bool estimator_published      = est_results.device_results_cover_last_estimate();
   // One-shot routing report (info level, so it lands in the log file): reading the estimates where
   // they were produced is what lets the estimation stay deferred, and the three conditions are
@@ -418,13 +417,13 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
   static const ch_gather_desc no_gather_plan;
   if (device_gather) {
     device_gather_plan = std::make_unique<ch_gather_desc>(device_view,
-                        config.rb_mask,
-                        config.start_symbol_index,
-                        config.nof_symbols,
-                        nof_rx_ports,
-                        config.dmrs_symb_pos,
-                        active_re_per_prb.to_uint64(),
-                        active_re_per_prb_dmrs.to_uint64());
+                                                          config.rb_mask,
+                                                          config.start_symbol_index,
+                                                          config.nof_symbols,
+                                                          nof_rx_ports,
+                                                          config.dmrs_symb_pos,
+                                                          active_re_per_prb.to_uint64(),
+                                                          active_re_per_prb_dmrs.to_uint64());
   }
 
   // Calculate the number of bits per RE and port.
@@ -502,8 +501,7 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
   };
 
   // Process the OFDM symbols of the slot in groups.
-  for (unsigned group_begin = config.start_symbol_index,
-                group_stop  = config.start_symbol_index + config.nof_symbols;
+  for (unsigned group_begin = config.start_symbol_index, group_stop = config.start_symbol_index + config.nof_symbols;
        group_begin < group_stop;
        group_begin += group_size) {
     const unsigned group_end = std::min(group_begin + group_size, group_stop);
@@ -537,10 +535,10 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
       state.i_symbol         = i_symbol;
       state.nof_re           = nof_re_symbol;
       state.llr_offset       = llr_offset;
-      state.eq               = span<cf_t>(temp_eq_re).subspan(static_cast<size_t>(i_group) * eq_symbol_stride_re,
-                                                nof_re_symbol * config.nof_tx_layers);
-      state.nv = span<float>(temp_eq_noise_vars).subspan(static_cast<size_t>(i_group) * eq_symbol_stride_nv,
-                                                         nof_re_symbol * config.nof_tx_layers);
+      state.eq               = span<cf_t>(temp_eq_re)
+                     .subspan(static_cast<size_t>(i_group) * eq_symbol_stride_re, nof_re_symbol * config.nof_tx_layers);
+      state.nv = span<float>(temp_eq_noise_vars)
+                     .subspan(static_cast<size_t>(i_group) * eq_symbol_stride_nv, nof_re_symbol * config.nof_tx_layers);
       llr_offset += llr_symbol_stride;
 
       ocudu_assert(nof_re_symbol <= max_symbol_re,
@@ -555,8 +553,8 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
                    max_deferred_group_symbols * llr_symbol_stride);
 
       // Look for DC (Direct Current) subcarrier only with transform precoding disabled. This step is skipped when
-      // transform precoding is used, as forcing the DC to zero in that case may introduce non-linear distortion after the
-      // inverse transform. The issue is particularly pronounced for narrowband PUSCH transmissions.
+      // transform precoding is used, as forcing the DC to zero in that case may introduce non-linear distortion after
+      // the inverse transform. The issue is particularly pronounced for narrowband PUSCH transmissions.
       std::optional<unsigned> dc_position = config.enable_transform_precoding ? std::nullopt : config.dc_position;
 
       // Extract channel estimates from the resource grid.
@@ -599,15 +597,15 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
         // demapper, and the very slot pass 3 splay the codeword blocks out of. So pass 2 has nothing
         // left to do for this symbol and the demapper is not called at all (see the routing log).
         equalizer->set_device_grid(device_gather ? *device_gather_plan : no_gather_plan, i_symbol);
-        equalizer->submit_fused(span<log_likelihood_ratio>(temp_llr).subspan(state.llr_offset,
-                                                                            state.nof_re * nof_bits_per_re),
-                                state.eq,
-                                state.nv,
-                                *ch_re,
-                                ch_estimates,
-                                span<float>(noise_var_estimates).first(nof_rx_ports),
-                                1.0F,
-                                config.modulation);
+        equalizer->submit_fused(
+            span<log_likelihood_ratio>(temp_llr).subspan(state.llr_offset, state.nof_re * nof_bits_per_re),
+            state.eq,
+            state.nv,
+            *ch_re,
+            ch_estimates,
+            span<float>(noise_var_estimates).first(nof_rx_ports),
+            1.0F,
+            config.modulation);
       } else if (deferred_chain) {
         // Offer the backend the grid itself for this symbol. An empty plan is announced when this
         // symbol was gathered on the host, so a backend never keeps the plan of the previous one.
@@ -733,9 +731,9 @@ void pusch_demodulator_impl::demodulate(pusch_codeword_buffer&              code
         // Increment the number of processed RE within the OFDM symbol.
         count_re_symbol += nof_block_softbits / nof_bits_per_re;
 
-        // Update and notify statistics if it is the last processed block for the OFDM symbol. The provisional stats must
-        // be notified earlier than the new processed block to ensure the stats are available upon the notification of the
-        // results.
+        // Update and notify statistics if it is the last processed block for the OFDM symbol. The provisional stats
+        // must be notified earlier than the new processed block to ensure the stats are available upon the notification
+        // of the results.
         if (count_re_symbol == state.nof_re) {
           // Prepare OFDM symbol stats and report.
           pusch_demodulator_notifier::demodulation_stats stats;
@@ -852,7 +850,7 @@ struct demod_ch_est_stats {
 demod_ch_est_stats& demod_ch_est_counters()
 {
   static demod_ch_est_stats s;
-  static std::once_flag    flag;
+  static std::once_flag     flag;
   std::call_once(flag, []() {
     std::atexit([]() {
       const demod_ch_est_stats& c = demod_ch_est_counters();
@@ -872,30 +870,30 @@ demod_ch_est_stats& demod_ch_est_counters()
 /// that never publish a mode. What it catches is BOTH sides working: that is the S-7f-6a failure, in
 /// which the host silently covered for a device path that had gone missing.
 static const bool demod_ch_est_contract_registered = []() {
-  register_phy_pipeline_check(
-      {"ce device estimates", []() -> std::optional<bool> {
-         const demod_ch_est_stats& c = demod_ch_est_counters();
-         uint64_t device = c.device.load(std::memory_order_relaxed);
-         uint64_t host   = c.host.load(std::memory_order_relaxed);
-         std::fprintf(stderr,
-                      "%llu device, %llu host",
-                      static_cast<unsigned long long>(device),
-                      static_cast<unsigned long long>(host));
-         if ((device == 0 && host == 0) || !phy_pipeline_mode_registry::is_published()) {
-           // No channel estimate in this run, or a process that never selected a pipeline (a unit
-           // test, a tool): nothing to require.
-           return std::nullopt;
-         }
-         if (phy_pipeline_mode_registry::get() == phy_pipeline_mode::cpu) {
-           // The CPU mode claims the host estimates every hop: a device estimate means the CPU-mode
-           // configuration is not what actually ran.
-           return (host > 0) && (device == 0);
-         }
-         // An offloaded mode claims the device estimator. The host may still cover individual hops -
-         // a geometry the device path refuses is a legitimate fallback, and it is reported above - but
-         // none at all is the S-7f-6a failure, where the device path had gone missing unnoticed.
-         return device > 0;
-       }});
+  register_phy_pipeline_check({"ce device estimates", []() -> std::optional<bool> {
+                                 const demod_ch_est_stats& c      = demod_ch_est_counters();
+                                 uint64_t                  device = c.device.load(std::memory_order_relaxed);
+                                 uint64_t                  host   = c.host.load(std::memory_order_relaxed);
+                                 std::fprintf(stderr,
+                                              "%llu device, %llu host",
+                                              static_cast<unsigned long long>(device),
+                                              static_cast<unsigned long long>(host));
+                                 if ((device == 0 && host == 0) || !phy_pipeline_mode_registry::is_published()) {
+                                   // No channel estimate in this run, or a process that never selected a pipeline (a
+                                   // unit test, a tool): nothing to require.
+                                   return std::nullopt;
+                                 }
+                                 if (phy_pipeline_mode_registry::get() == phy_pipeline_mode::cpu) {
+                                   // The CPU mode claims the host estimates every hop: a device estimate means the
+                                   // CPU-mode configuration is not what actually ran.
+                                   return (host > 0) && (device == 0);
+                                 }
+                                 // An offloaded mode claims the device estimator. The host may still cover individual
+                                 // hops - a geometry the device path refuses is a legitimate fallback, and it is
+                                 // reported above - but none at all is the S-7f-6a failure, where the device path had
+                                 // gone missing unnoticed.
+                                 return device > 0;
+                               }});
   return true;
 }();
 

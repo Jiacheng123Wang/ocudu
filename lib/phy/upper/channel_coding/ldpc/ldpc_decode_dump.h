@@ -45,8 +45,8 @@ public:
   /// \param[in] soft_input      The same information in CODEWORD order, i.e. the decoder's own soft buffer right after
   ///                            derate matching and before the first iteration. depth4's message passing works on this
   ///                            domain -- the rate-matching permutation belongs to the assembler, not to the decoder --
-  ///                            so a training set that only holds the rate-matched order would force every experiment to
-  ///                            reimplement the dematcher.
+  ///                            so a training set that only holds the rate-matched order would force every experiment
+  ///                            to reimplement the dematcher.
   /// \param[in] soft_final      The soft values after the last iteration it ran, in the decoder's own sign convention.
   /// \param[in] soft_per_iter   One entry per iteration, each \c input.size() long, or empty when not requested.
   /// \param[in] syndrome_weight One entry per iteration.
@@ -68,11 +68,11 @@ public:
 private:
   ldpc_decode_dump();
 
-  bool          dumping_enabled = false;
-  bool          dump_iterations = false;
-  unsigned      max_blocks      = 0;
-  unsigned      written         = 0;
-  char          directory[512]  = {};
+  bool     dumping_enabled = false;
+  bool     dump_iterations = false;
+  unsigned max_blocks      = 0;
+  unsigned written         = 0;
+  char     directory[512]  = {};
 
   /// One predictable branch in the hot path: while false, nothing else is evaluated.
   static bool enabled_flag;

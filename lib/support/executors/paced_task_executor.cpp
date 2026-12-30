@@ -6,13 +6,12 @@
 #include "ocudu/support/executors/stall_site.h"
 #include "ocudu/support/macos_compat.h"
 #include "ocudu/support/scheduling/thread_sched_snapshot.h"
-
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <memory>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 using namespace ocudu;
@@ -105,7 +104,7 @@ paced_task_executor::~paced_task_executor()
   // find an object that is on its way out.
   {
     std::lock_guard<std::mutex> lock(live_mutex());
-    auto&                         v = live_executors();
+    auto&                       v = live_executors();
     for (auto it = v.begin(); it != v.end(); ++it) {
       if (*it == this) {
         v.erase(it);
@@ -315,8 +314,7 @@ void paced_task_executor::run()
         if (late_us > counters.late_max_us) {
           counters.late_max_us = late_us;
         }
-      }
-      else {
+      } else {
         ++counters.skipped;
       }
     }
@@ -352,9 +350,9 @@ void paced_task_executor::report() const
                static_cast<unsigned long long>(s.tasks),
                mean_us,
                static_cast<long long>(s.late_max_us));
-  const auto req_us = std::chrono::duration_cast<std::chrono::microseconds>(max_wait_requested).count();
-  const auto eff_us = std::chrono::duration_cast<std::chrono::microseconds>(max_wait).count();
-  const auto per_us = std::chrono::duration_cast<std::chrono::microseconds>(slot_duration).count();
+  const auto req_us  = std::chrono::duration_cast<std::chrono::microseconds>(max_wait_requested).count();
+  const auto eff_us  = std::chrono::duration_cast<std::chrono::microseconds>(max_wait).count();
+  const auto per_us  = std::chrono::duration_cast<std::chrono::microseconds>(slot_duration).count();
   const auto lead_us = std::chrono::duration_cast<std::chrono::microseconds>(lead).count();
   std::fprintf(stderr,
                "[paced_exec] %s: period=%lldus lead=%lldus band=%lldus%s threads=%u; ticks above are the SUM "

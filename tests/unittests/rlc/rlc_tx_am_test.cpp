@@ -24,7 +24,6 @@
 #define RLC_TEST_HOL_TOA_LE EXPECT_LT
 #endif
 
-
 using namespace ocudu;
 
 /// Mocking class of the surrounding layers invoked by the RLC AM Tx entity.

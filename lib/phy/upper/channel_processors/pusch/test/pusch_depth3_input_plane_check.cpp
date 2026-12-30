@@ -18,18 +18,17 @@
 ///
 /// Usage: pusch_depth3_input_plane_check <fixture.bin> [tolerance]
 
+#include "pusch_depth3_input_plane.h"
 #include "ocudu/phy/support/resource_grid.h"
 #include "ocudu/phy/support/support_factories.h"
-#include "pusch_depth3_input_plane.h"
 #include "ocudu/ran/slot_point.h"
 #include "ocudu/support/math/math_utils.h"
-
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -75,8 +74,7 @@ bool read_fixture(const char* path, fixture& out)
     std::printf("OPEN_FAIL %s\n", path);
     return false;
   }
-  if (std::fread(&out.header, sizeof(fixture_header), 1, handle) != 1 ||
-      out.header.magic != FIXTURE_MAGIC) {
+  if (std::fread(&out.header, sizeof(fixture_header), 1, handle) != 1 || out.header.magic != FIXTURE_MAGIC) {
     std::printf("BAD_HEADER %s\n", path);
     std::fclose(handle);
     return false;
@@ -92,7 +90,7 @@ bool read_fixture(const char* path, fixture& out)
   // The size is checked before the contents: a fixture written with a doubled or missing section
   // reads cleanly into short buffers otherwise, and the comparison then reports a mismatch that says
   // nothing about the code under test.
-  const size_t offset     = std::ftell(handle);
+  const size_t offset = std::ftell(handle);
   std::fseek(handle, 0, SEEK_END);
   const size_t file_size  = static_cast<size_t>(std::ftell(handle));
   const size_t want_bytes = offset + (nof_re * sizeof(cf_t)) + (out.expected.size() * sizeof(uint16_t));
@@ -103,8 +101,7 @@ bool read_fixture(const char* path, fixture& out)
   }
   std::fseek(handle, static_cast<long>(offset), SEEK_SET);
   const bool ok = std::fread(out.grid.data(), sizeof(cf_t), nof_re, handle) == nof_re &&
-                  std::fread(out.expected.data(), sizeof(uint16_t), out.expected.size(), handle) ==
-                      out.expected.size();
+                  std::fread(out.expected.data(), sizeof(uint16_t), out.expected.size(), handle) == out.expected.size();
   if (!ok) {
     std::printf("READ_FAIL %s\n", path);
   }
@@ -117,15 +114,15 @@ bool read_fixture(const char* path, fixture& out)
 pusch_demodulator::configuration configuration_of(const fixture_header& header)
 {
   pusch_demodulator::configuration config;
-  config.rnti                      = to_rnti(static_cast<uint16_t>(header.rnti));
-  config.modulation                = modulation_scheme::QAM256;
-  config.start_symbol_index        = 0;
-  config.nof_symbols               = header.nof_symbols;
-  config.dmrs_type                 = (header.dmrs_type == 2) ? dmrs_config_type::type2 : dmrs_config_type::type1;
+  config.rnti                        = to_rnti(static_cast<uint16_t>(header.rnti));
+  config.modulation                  = modulation_scheme::QAM256;
+  config.start_symbol_index          = 0;
+  config.nof_symbols                 = header.nof_symbols;
+  config.dmrs_type                   = (header.dmrs_type == 2) ? dmrs_config_type::type2 : dmrs_config_type::type1;
   config.nof_cdm_groups_without_data = header.nof_cdm_groups;
-  config.n_id                      = header.n_id;
-  config.nof_tx_layers             = 1;
-  config.enable_transform_precoding = false;
+  config.n_id                        = header.n_id;
+  config.nof_tx_layers               = 1;
+  config.enable_transform_precoding  = false;
   config.rx_ports.push_back(0);
   if (header.dc_position != 0xFFFFFFFFU) {
     config.dc_position = header.dc_position;
@@ -173,8 +170,8 @@ float fp16_ulp(float value)
 /// interface the receiver will use rather than through a special case.
 std::unique_ptr<resource_grid> grid_of(const fixture& data)
 {
-  std::unique_ptr<resource_grid> grid = create_resource_grid_factory()->create(
-      1, data.header.nof_symbols, data.header.nof_subcarriers);
+  std::unique_ptr<resource_grid> grid =
+      create_resource_grid_factory()->create(1, data.header.nof_symbols, data.header.nof_subcarriers);
   if (grid == nullptr) {
     return nullptr;
   }
@@ -203,8 +200,10 @@ int main(int argc, char** argv)
   if (data.header.nof_subcarriers != pusch_depth3_input_plane::NOF_SUBCARRIERS ||
       data.header.nof_symbols != pusch_depth3_input_plane::NOF_SYMBOLS ||
       data.header.nof_channels != pusch_depth3_input_plane::NOF_CHANNELS) {
-    std::printf("SHAPE_FAIL the fixture is %ux%ux%u\n", data.header.nof_subcarriers,
-                data.header.nof_symbols, data.header.nof_channels);
+    std::printf("SHAPE_FAIL the fixture is %ux%ux%u\n",
+                data.header.nof_subcarriers,
+                data.header.nof_symbols,
+                data.header.nof_channels);
     return 1;
   }
 
@@ -215,24 +214,31 @@ int main(int argc, char** argv)
   }
 
   std::printf("grid         %u subcarriers, %u symbols, %u ports (fixture says %u x %u)\n",
-              grid->get_reader().get_nof_subc(), grid->get_reader().get_nof_symbols(),
-              grid->get_reader().get_nof_ports(), data.header.nof_subcarriers,
+              grid->get_reader().get_nof_subc(),
+              grid->get_reader().get_nof_symbols(),
+              grid->get_reader().get_nof_ports(),
+              data.header.nof_subcarriers,
               data.header.nof_symbols);
 
-  pusch_depth3_input_plane        assembler;
-  std::vector<__fp16>             plane(data.expected.size());
-  const pusch_demodulator::configuration config = configuration_of(data.header);
-  const pusch_depth3_dmrs_context context       = context_of(data.header);
+  pusch_depth3_input_plane               assembler;
+  std::vector<__fp16>                    plane(data.expected.size());
+  const pusch_demodulator::configuration config  = configuration_of(data.header);
+  const pusch_depth3_dmrs_context        context = context_of(data.header);
 
   std::printf("config       rb_mask %u/%u bits, first %d, dmrs %u symbols, nof_symbols %u, "
               "layers %u, ports %u, cdm %u, type %u, low_papr %d\n",
-              static_cast<unsigned>(config.rb_mask.count()), static_cast<unsigned>(config.rb_mask.size()),
+              static_cast<unsigned>(config.rb_mask.count()),
+              static_cast<unsigned>(config.rb_mask.size()),
               config.rb_mask.find_lowest(),
-              static_cast<unsigned>(config.dmrs_symb_pos.count()), config.nof_symbols, config.nof_tx_layers,
-              static_cast<unsigned>(config.rx_ports.size()), config.nof_cdm_groups_without_data,
-              static_cast<unsigned>(config.dmrs_type), context.low_papr ? 1 : 0);
+              static_cast<unsigned>(config.dmrs_symb_pos.count()),
+              config.nof_symbols,
+              config.nof_tx_layers,
+              static_cast<unsigned>(config.rx_ports.size()),
+              config.nof_cdm_groups_without_data,
+              static_cast<unsigned>(config.dmrs_type),
+              context.low_papr ? 1 : 0);
 
-  float  reference_amplitude = 0.0F;
+  float                                  reference_amplitude = 0.0F;
   const pusch_depth3_input_plane::status status =
       assembler.assemble(plane, reference_amplitude, grid->get_reader(), config, context);
   if (status != pusch_depth3_input_plane::status::ok) {
@@ -242,13 +248,12 @@ int main(int argc, char** argv)
 
   // The reference amplitude first: it divides every field channel, so a wrong one would show up as a
   // uniform scale error that a tolerance on the plane alone could absorb.
-  const float amplitude_error =
-      std::abs(reference_amplitude - data.reference_amplitude) / data.reference_amplitude;
+  const float amplitude_error = std::abs(reference_amplitude - data.reference_amplitude) / data.reference_amplitude;
 
-  size_t  mismatched   = 0;
-  size_t  nonzero      = 0;
-  float   max_error    = 0.0F;
-  size_t  worst_index  = 0;
+  size_t mismatched  = 0;
+  size_t nonzero     = 0;
+  float  max_error   = 0.0F;
+  size_t worst_index = 0;
   for (size_t index = 0; index != plane.size(); ++index) {
     const float actual   = static_cast<float>(plane[index]);
     const float expected = static_cast<float>(*reinterpret_cast<const __fp16*>(&data.expected[index]));
@@ -268,9 +273,14 @@ int main(int argc, char** argv)
 
   std::printf("fixture      %s\n", argv[1]);
   std::printf("amplitude    %.6f vs python %.6f (relative error %.2e)\n",
-              reference_amplitude, data.reference_amplitude, amplitude_error);
+              reference_amplitude,
+              data.reference_amplitude,
+              amplitude_error);
   std::printf("plane        %zu values, %zu nonzero, %zu beyond one fp16 ulp (+%.1e)\n",
-              plane.size(), nonzero, mismatched, tolerance);
+              plane.size(),
+              nonzero,
+              mismatched,
+              tolerance);
   std::printf("worst        %.6f at flat index %zu\n", max_error, worst_index);
   // The five worst are decoded only when something FAILED: a passing run has nothing to explain, and
   // a diagnostic that always prints is a diagnostic nobody reads.
@@ -282,14 +292,17 @@ int main(int argc, char** argv)
       const float expected = static_cast<float>(*reinterpret_cast<const __fp16*>(&data.expected[index]));
       worst.emplace_back(std::abs(actual - expected), index);
     }
-    std::partial_sort(worst.begin(), worst.begin() + 5, worst.end(),
-                      [](const auto& lhs, const auto& rhs) { return lhs.first > rhs.first; });
+    std::partial_sort(worst.begin(), worst.begin() + 5, worst.end(), [](const auto& lhs, const auto& rhs) {
+      return lhs.first > rhs.first;
+    });
     for (unsigned rank = 0; rank != 5; ++rank) {
-      const size_t index = worst[rank].second;
-      const size_t channel = index % pusch_depth3_input_plane::NOF_CHANNELS;
+      const size_t index    = worst[rank].second;
+      const size_t channel  = index % pusch_depth3_input_plane::NOF_CHANNELS;
       const size_t position = index / pusch_depth3_input_plane::NOF_CHANNELS;
       std::printf("  worst %u   channel %zu at subcarrier %zu symbol %zu: c++ %.6f, python %.6f\n",
-                  rank, channel, position / pusch_depth3_input_plane::NOF_SYMBOLS,
+                  rank,
+                  channel,
+                  position / pusch_depth3_input_plane::NOF_SYMBOLS,
                   position % pusch_depth3_input_plane::NOF_SYMBOLS,
                   static_cast<float>(plane[index]),
                   static_cast<float>(*reinterpret_cast<const __fp16*>(&data.expected[index])));
@@ -301,12 +314,12 @@ int main(int argc, char** argv)
   // and how much of it the scheduler grants is not the arm's business.
   pusch_demodulator::configuration two_layers = config;
   two_layers.nof_tx_layers                    = 2;
-  float      ignored        = 0.0F;
-  const auto layers_status  = assembler.assemble(plane, ignored, grid->get_reader(), two_layers, context);
+  float      ignored                          = 0.0F;
+  const auto layers_status = assembler.assemble(plane, ignored, grid->get_reader(), two_layers, context);
 
   pusch_demodulator::configuration precoded = config;
   precoded.enable_transform_precoding       = true;
-  const auto precoded_status = assembler.assemble(plane, ignored, grid->get_reader(), precoded, context);
+  const auto precoded_status                = assembler.assemble(plane, ignored, grid->get_reader(), precoded, context);
 
   std::printf("negative     two layers returns '%s', transform precoding returns '%s'\n",
               pusch_depth3_input_plane::to_string(layers_status),

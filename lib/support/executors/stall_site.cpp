@@ -4,13 +4,12 @@
 
 #include "ocudu/support/executors/stall_site.h"
 #include "ocudu/support/ocudu_assert.h"
-
 #include <atomic>
 
 #if defined(OCUDU_FLOW_PROBES) && defined(__APPLE__)
-#include <pthread.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <pthread.h>
 #endif
 
 using namespace ocudu;
@@ -146,8 +145,8 @@ size_t stall_site::snapshot(site_count* out, size_t max)
 
 #else // not (OCUDU_FLOW_PROBES && __APPLE__)
 
-void stall_site::enter(const char*) {}
-void stall_site::leave() {}
+void        stall_site::enter(const char*) {}
+void        stall_site::leave() {}
 const char* stall_site::of(uint64_t)
 {
   return nullptr;

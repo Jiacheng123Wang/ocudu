@@ -470,8 +470,8 @@ TEST_F(sctp_network_client_test, when_client_sender_is_destroyed_then_client_sen
   // right after the association came up, a SHUTDOWN chunk is occasionally lost and has to be retransmitted by the
   // stack. The kernel stack on Linux delivers both notifications synchronously, so the single receive() calls below
   // are only used there; on macOS keep polling until the expected notification shows up (bounded).
-  const auto       deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-  auto             read_until = [&](int expected_type) {
+  const auto deadline   = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+  auto       read_until = [&](int expected_type) {
     for (;;) {
       auto recv = server.receive();
       if (recv.has_value()) {

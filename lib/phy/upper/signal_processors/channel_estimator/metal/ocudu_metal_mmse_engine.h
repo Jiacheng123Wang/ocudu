@@ -65,7 +65,7 @@ public:
   /// Maximum number of systems per slot (ports x layers x hops).
   static constexpr unsigned MAX_SYSTEMS = 8;
 
-  mmse_engine()  = default;
+  mmse_engine() = default;
   ~mmse_engine();
 
   mmse_engine(const mmse_engine&)            = delete;
@@ -91,9 +91,9 @@ public:
     void* dst = nullptr;
     /// Prefix RE counts: offsets[s] is the destination index of the first RE of symbol s and
     /// offsets[nof_symbols] == total_re. Only the first nof_symbols + 1 entries are read.
-    const uint32_t* offsets = nullptr;
-    unsigned nof_symbols    = 0;
-    unsigned total_re       = 0;
+    const uint32_t* offsets     = nullptr;
+    unsigned        nof_symbols = 0;
+    unsigned        total_re    = 0;
     /// Data REs per PRB of a symbol without (drpp) and with (drpp_dmrs) DM-RS, the DM-RS RE
     /// positions within a PRB (12 bits) and the DM-RS symbols of the slot (one bit per symbol).
     /// The destination index is derived from these arithmetically: the allocation is contiguous,
@@ -137,7 +137,7 @@ public:
       /// combs and each layer's rsrp is reduced over its OWN pilots.
       /// MAX_LAYERS (4) entries; the kernel's parameter block hard-codes that size, so it
       /// must stay in step with the estimator's own MAX_LAYERS.
-      static constexpr unsigned      max_layers = 4;
+      static constexpr unsigned        max_layers = 4;
       std::array<unsigned, max_layers> pilot_re_bits{};
     };
 
@@ -161,17 +161,17 @@ public:
       /// same values on the device instead - see ocudu_mmse_epochs.h.
       float    dmrs_epochs[4] = {};
       unsigned npt            = 0;
-      unsigned     nof_cdm_groups      = 0;
-      unsigned     npf                 = 0;
+      unsigned nof_cdm_groups = 0;
+      unsigned npf            = 0;
       /// Slot symbols carrying DM-RS in this hop, ascending. The kernel's parameter block hard-codes
       /// this size, so it must match the estimator's MAX_DMRS_SYMBOLS (4) exactly.
-      unsigned dmrs_slots[4] = {};
-      unsigned nof_prb                      = 0;
-      unsigned comb_size                    = 0;
-      unsigned dmrs_re_bits                 = 0;
-      float    beta                         = 1.0F;
-      float    cfo                          = 0.0F;
-      bool     compensate_cfo               = false;
+      unsigned dmrs_slots[4]  = {};
+      unsigned nof_prb        = 0;
+      unsigned comb_size      = 0;
+      unsigned dmrs_re_bits   = 0;
+      float    beta           = 1.0F;
+      float    cfo            = 0.0F;
+      bool     compensate_cfo = false;
       /// \brief Where the rotation's CFO comes from.
       ///
       /// The hop's CFO is produced in one of two places and the kernel has to be told which. When the
@@ -236,8 +236,8 @@ public:
       /// DM-RS symbols (the geometry carries those): a hop of a frequency-hopping slot covers only
       /// some of them, and using the slot's would transform the other hop's pilots as well.
       /// MAX_DMRS_SYMBOLS (4) entries; the kernel's parameter block hard-codes that size.
-      static constexpr unsigned max_dmrs_symbols = 4;
-      unsigned                  nof_dmrs_symbols = 0;
+      static constexpr unsigned max_dmrs_symbols             = 4;
+      unsigned                  nof_dmrs_symbols             = 0;
       unsigned                  dmrs_slots[max_dmrs_symbols] = {};
     };
 
@@ -301,9 +301,9 @@ public:
     float scs_hz = 0.0F;
     /// Statistics: maximum Doppler shift (time correlation), RMS delay spread (frequency
     /// correlation) and the noise variance that loads A's diagonal.
-    float fd_hz      = 0.0F;
-    float tau_rms_s  = 0.0F;
-    float sigma2     = 0.0F;
+    float fd_hz     = 0.0F;
+    float tau_rms_s = 0.0F;
+    float sigma2    = 0.0F;
     /// \brief BASE address of the caller's noise-variance buffer, or nullptr to load A's diagonal
     /// from \c sigma2 (the host's value).
     ///
@@ -388,7 +388,7 @@ public:
     /// already device-resident, so the kernels read it in place - nothing is brought over.
     const void* grid = nullptr;
     /// Whole storage of the grid view, in bytes (the zero-copy mapping needs the extent).
-    std::size_t grid_bytes = 0;
+    std::size_t grid_bytes       = 0;
     unsigned    grid_subc_stride = 0;
     unsigned    grid_symb_stride = 0;
     unsigned    grid_port_stride = 0;
@@ -417,7 +417,7 @@ public:
     /// (measured, batch 5g - see mmse_pilots_cfo). Derived by the estimator from the host array it has
     /// held all along: epoch[dmrs_symb[1]] - epoch[dmrs_symb[0]], the same expression the host's own
     /// estimator divides by.
-    float    epoch_span = 0.0F;
+    float epoch_span = 0.0F;
     /// Destination of the least-squares pilots, [symbol][layer][pilot] real/imag interleaved.
     float* lse = nullptr;
     /// Destination of the estimated CFO (a single float).
@@ -501,25 +501,25 @@ public:
     unsigned nof_cdm = 0;
     /// DM-RS to data amplitude scaling (the classical noise estimator scales by beta / nof_dmrs_symb),
     /// and whether the CFO is compensated in the pilots the noise is estimated from.
-    float    beta           = 1.0F;
+    float beta = 1.0F;
     /// 1 / beta: the smoothing below has to reproduce the host's, which smooths the pilots the caller
     /// has ALREADY scaled by this (estimate_sigma2(): "The caller has already applied the DM-RS to
     /// data scaling (1 / beta) to the LSE pilots"). The device reads the unscaled LSE.
-    float    inv_beta       = 1.0F;
-    bool     compensate_cfo = false;
+    float inv_beta       = 1.0F;
+    bool  compensate_cfo = false;
     /// \brief Number of pilots the mean-power reduction divides its sum by, i.e. the caller's own
     /// nof_power_pilots (nof_layers * nof_dmrs_symbols * nof_symbol_pilots). 0 means "no mean and no
     /// ratio wanted": both slots are then left at the value the caller's own fallback produces (0).
     ///
     /// Only the \c sigma2 buffer's third and fourth slots use it (see there).
     unsigned nof_power_pilots = 0;
-    unsigned nof_dmrs_symb = 0;
-    unsigned nof_layers    = 0;
-    unsigned nof_pilots    = 0;
-    unsigned ncomb         = 0;
-    unsigned nof_prb       = 0;
-    unsigned first_prb     = 0;
-    unsigned port          = 0;
+    unsigned nof_dmrs_symb    = 0;
+    unsigned nof_layers       = 0;
+    unsigned nof_pilots       = 0;
+    unsigned ncomb            = 0;
+    unsigned nof_prb          = 0;
+    unsigned first_prb        = 0;
+    unsigned port             = 0;
     /// Slot symbol index of each hop DM-RS symbol, in hop order (at most 4).
     unsigned dmrs_symb[4] = {};
     /// Pilot positions within a PRB, ascending (at most 12).
@@ -677,8 +677,8 @@ public:
     /// Subcarriers of the edge block (0 when the hop has none).
     unsigned nf_tail = 0;
     /// First system of the edge block (== nof_layers).
-    unsigned sys_tail = 0;
-    unsigned nof_layers = 0;
+    unsigned sys_tail    = 0;
+    unsigned nof_layers  = 0;
     unsigned nof_symbols = 0;
     /// DC subcarrier of the hop (>= the hop's span when there is none). K5 leaves it out of its sum;
     /// K7 does not (the host's TA input includes it) - see ocudu_mmse_ta.metal.
@@ -731,11 +731,7 @@ public:
   /// \param[out] dst        [nof_slices][dft_size] complex pairs, \c nof_slices = nof_symbols x
   ///                        nof_layers. Every position of every slice is written.
   /// \return True when the placement was encoded and completed.
-  bool run_ta_place(const void*         h,
-                    const hop_geometry& geometry,
-                    unsigned            dft_size,
-                    unsigned            stride,
-                    void*               dst);
+  bool run_ta_place(const void* h, const hop_geometry& geometry, unsigned dft_size, unsigned stride, void* dst);
 
   /// Whether the metallib carries the placement kernel, and the DFT kernel it feeds, for \c dft_size.
   bool ta_place_available(unsigned dft_size);
@@ -805,8 +801,8 @@ public:
   /// \param[in]  nof_systems Number of systems (<= MAX_SYSTEMS).
   /// \param[in]  nof_blocks  Number of time-frequency blocks.
   /// \return True on success.
-  bool apply(const float* w, const float* y, float* h, unsigned nout, unsigned L, unsigned nof_systems,
-             unsigned nof_blocks);
+  bool
+  apply(const float* w, const float* y, float* h, unsigned nout, unsigned L, unsigned nof_systems, unsigned nof_blocks);
 
   /// \brief Combined K1 + K1b + K2 pipeline in ONE command buffer (single commit/wait):
   /// A^-1 (in place), W = R_hp . A^-1, h = W . y. This is the per-slot hot path.
@@ -826,9 +822,18 @@ public:
   /// \return True on success.
   /// \param scatter Optional glue #2 stage encoded FIRST in the same command buffer (see
   ///                run_async()): the device writes the y slots this call is about to read.
-  bool run(float* a, const float* r_hp, float* w, const float* y, float* h, unsigned nout, unsigned L,
-           unsigned nof_systems, unsigned nof_blocks, const reformat_stage* reformat = nullptr,
-           const pilots_scatter* scatter = nullptr, unsigned nof_scatter = 0);
+  bool run(float*                a,
+           const float*          r_hp,
+           float*                w,
+           const float*          y,
+           float*                h,
+           unsigned              nout,
+           unsigned              L,
+           unsigned              nof_systems,
+           unsigned              nof_blocks,
+           const reformat_stage* reformat    = nullptr,
+           const pilots_scatter* scatter     = nullptr,
+           unsigned              nof_scatter = 0);
 
   /// \brief Hot path (v1): the weights (K2) with a pre-inverted A, in ONE command buffer.
   /// The A^-1 inversion itself is the CALLER's: it either runs the host Gauss-Jordan or has the
@@ -843,10 +848,19 @@ public:
   ///                     runs (54) build the matrices with build_correlation(), invert them on the
   ///                     host, and call this entry point with corr == nullptr instead (which is what
   ///                     the estimator does).
-  bool run_weights_only(const float* a_inv, const float* r_hp, float* w, const float* y, float* h, unsigned nout,
-                        unsigned L, unsigned nof_systems, unsigned nof_blocks,
-                        const reformat_stage* reformat = nullptr, const corr_stage* corr = nullptr,
-                        const pilots_scatter* scatter = nullptr, unsigned nof_scatter = 0);
+  bool run_weights_only(const float*          a_inv,
+                        const float*          r_hp,
+                        float*                w,
+                        const float*          y,
+                        float*                h,
+                        unsigned              nout,
+                        unsigned              L,
+                        unsigned              nof_systems,
+                        unsigned              nof_blocks,
+                        const reformat_stage* reformat    = nullptr,
+                        const corr_stage*     corr        = nullptr,
+                        const pilots_scatter* scatter     = nullptr,
+                        unsigned              nof_scatter = 0);
 
   /// \brief As run_weights_only(), but commits WITHOUT waiting for the GPU.
   ///
@@ -858,18 +872,18 @@ public:
   /// it has nothing else to do (the receiving chain's demodulation runs inside that window).
   ///
   /// \return False when the encoding failed and nothing was submitted.
-  bool run_weights_only_async(const float* a_inv,
-                              const float* r_hp,
-                              float*       w,
-                              const float* y,
-                              float*       h,
-                              unsigned     nout,
-                              unsigned     L,
-                              unsigned     nof_systems,
-                              unsigned     nof_blocks,
-                              const reformat_stage* reformat = nullptr,
-                              const corr_stage*     corr     = nullptr,
-                              const pilots_scatter* scatter  = nullptr,
+  bool run_weights_only_async(const float*          a_inv,
+                              const float*          r_hp,
+                              float*                w,
+                              const float*          y,
+                              float*                h,
+                              unsigned              nout,
+                              unsigned              L,
+                              unsigned              nof_systems,
+                              unsigned              nof_blocks,
+                              const reformat_stage* reformat    = nullptr,
+                              const corr_stage*     corr        = nullptr,
+                              const pilots_scatter* scatter     = nullptr,
                               unsigned              nof_scatter = 0);
 
   /// \brief Compiles the simdgroup_matrix 8x8 pipelines of the metal_nn_mmse variant
@@ -932,15 +946,15 @@ public:
   ///             failure is reported like every other failure here - nothing is committed, the
   ///             caller falls back - but note the caller's fallback must not read y, because the
   ///             host did not stage it (the CPU block path does not).
-  bool run_async(float*       a,
-                 const float* r_hp,
-                 float*       w,
-                 const float* y,
-                 float*       h,
-                 unsigned     nout,
-                 unsigned     L,
-                 unsigned     nof_systems,
-                 unsigned     nof_blocks,
+  bool run_async(float*                a,
+                 const float*          r_hp,
+                 float*                w,
+                 const float*          y,
+                 float*                h,
+                 unsigned              nout,
+                 unsigned              L,
+                 unsigned              nof_systems,
+                 unsigned              nof_blocks,
                  const reformat_stage* reformat    = nullptr,
                  const corr_stage*     corr        = nullptr,
                  const pilots_scatter* scatter     = nullptr,

@@ -34,7 +34,6 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-
 #include <cstdint>
 
 namespace ocudu {
@@ -118,9 +117,9 @@ public:
   ///            when it has one (the lane's stages name it, see install_lane_slot_accessors()).
   static constexpr uint64_t no_slot = ~static_cast<uint64_t>(0);
   static void               arm_gpu_time(id<MTLCommandBuffer> command_buffer,
-                                         queue_kind          kind,
-                                         const char*         label = nullptr,
-                                         uint64_t            slot  = no_slot);
+                                         queue_kind           kind,
+                                         const char*          label = nullptr,
+                                         uint64_t             slot  = no_slot);
 
   /// \brief Reports a wrap request whose slice offset does not satisfy the alignment its binding needs.
   ///
@@ -221,9 +220,9 @@ public:
   /// reported as 0, which is what the unit tests and the replay tool read.
   static void install_lane_slot_accessors(bool (*has_slot)(), uint64_t (*slot)());
 
-  static uint64_t nof_fence_waits_before_signaller();
-  static uint64_t nof_fence_waits_after_signaller();
-  static uint64_t fence_wait_after_max_us();
+  static uint64_t    nof_fence_waits_before_signaller();
+  static uint64_t    nof_fence_waits_after_signaller();
+  static uint64_t    fence_wait_after_max_us();
   static const char* fence_wait_after_worst_kind(uint64_t& slot);
   ///@}
 

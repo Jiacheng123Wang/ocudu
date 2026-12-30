@@ -520,11 +520,11 @@ void pusch_decoder_impl::join_and_notify()
   if (stats.tb_crc_ok) {
     if (const char* dump_dir = std::getenv("OCUDU_HELENA_DUMP_DIR"); dump_dir != nullptr) {
       static std::atomic<unsigned> dd_idx{0};
-      const unsigned               idx  = dd_idx.fetch_add(1, std::memory_order_relaxed);
-      const auto                   t_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                             std::chrono::steady_clock::now().time_since_epoch())
-                                             .count();
-      char                         path[512];
+      const unsigned               idx = dd_idx.fetch_add(1, std::memory_order_relaxed);
+      const auto                   t_us =
+          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count();
+      char           path[512];
       const unsigned tb_bits = transport_block.size() * BITS_PER_BYTE;
       std::snprintf(path, sizeof(path), "%s/tb_%08u_tbs%u.bits", dump_dir, idx, tb_bits);
       FILE* f = std::fopen(path, "wb");
@@ -553,9 +553,16 @@ void pusch_decoder_impl::join_and_notify()
         const unsigned iterations_mean =
             (nof_iterations != 0) ? static_cast<unsigned>(stats.ldpc_decoder_stats.get_mean()) : 0;
         const unsigned iterations_max = (nof_iterations != 0) ? stats.ldpc_decoder_stats.get_max() : 0;
-        std::fprintf(f, "%u,%lld,%u,%u,%u,%llu,%u,%u\n", idx, static_cast<long long>(t_us), tb_bits,
-                     stats.nof_codeblocks_total, extended_frame(current_config.slot),
-                     static_cast<unsigned long long>(current_config.slot.count()), iterations_mean, iterations_max);
+        std::fprintf(f,
+                     "%u,%lld,%u,%u,%u,%llu,%u,%u\n",
+                     idx,
+                     static_cast<long long>(t_us),
+                     tb_bits,
+                     stats.nof_codeblocks_total,
+                     extended_frame(current_config.slot),
+                     static_cast<unsigned long long>(current_config.slot.count()),
+                     iterations_mean,
+                     iterations_max);
         std::fclose(f);
       }
     }

@@ -56,7 +56,7 @@ void dmrs_pusch_estimator_impl::estimate(dmrs_pusch_estimator_notifier& notifier
   // Generate symbols and allocation patterns.
   generate(temp_symbols, coordinates, config);
 
-  est_cfg.slot         = config.slot;
+  est_cfg.slot = config.slot;
   est_cfg.dmrs_pattern.assign(coordinates.begin(), coordinates.end());
   est_cfg.scs          = to_subcarrier_spacing(config.slot.numerology());
   est_cfg.first_symbol = config.first_symbol;
@@ -66,7 +66,7 @@ void dmrs_pusch_estimator_impl::estimate(dmrs_pusch_estimator_notifier& notifier
   est_cfg.dc_position  = config.dc_position;
 
   ch_est_result.resize(nof_rx_ports);
-  pending_ports     = nof_rx_ports;
+  pending_ports      = nof_rx_ports;
   estimates_complete = false;
   for (unsigned i_port = 0; i_port != nof_rx_ports; ++i_port) {
     auto estimator_callback = [this, &grid, i_port, &notifier]() {
@@ -237,9 +237,8 @@ void dmrs_pusch_estimator_impl::generate(dmrs_symbol_list&        symbols,
   }
 }
 
-std::optional<ch_est_device_view> dmrs_pusch_estimator_impl::get_device_ch_estimates(unsigned i_symbol,
-                                                                                        unsigned rx_port,
-                                                                                        unsigned tx_layer) const
+std::optional<ch_est_device_view>
+dmrs_pusch_estimator_impl::get_device_ch_estimates(unsigned i_symbol, unsigned rx_port, unsigned tx_layer) const
 {
   if ((rx_port >= ch_est_result.size()) || (ch_est_result[rx_port] == nullptr)) {
     return std::nullopt;

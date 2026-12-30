@@ -4,11 +4,10 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/phy/phy_pipeline_report.h"
-
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <vector>
 
@@ -25,12 +24,12 @@ namespace {
 /// filled up and `register_p0_report` dropped the last registrations on the floor without a word. An instrument
 /// that disappears quietly is worse than one that was never built, because the reading is then taken from a
 /// number that is not there. The capacity is now checked out loud.
-constexpr size_t          max_reports = 64;
-void (*                   reports[max_reports])() = {};
-std::atomic<size_t>       nof_registered{0};
-std::mutex                dump_mutex;
-std::atomic<uint64_t>     dump_count{0};
-std::atomic<int64_t>      last_dump_ns{0};
+constexpr size_t max_reports   = 64;
+void (*reports[max_reports])() = {};
+std::atomic<size_t>   nof_registered{0};
+std::mutex            dump_mutex;
+std::atomic<uint64_t> dump_count{0};
+std::atomic<int64_t>  last_dump_ns{0};
 
 int64_t steady_ns()
 {
@@ -69,9 +68,9 @@ void ocudu::register_exit_report(void (*fn)())
   }
   // Registration happens while the PHY is being built, so a mutex here costs nothing - and the alternative
   // (an atomic flag per call site) cannot answer "was THIS function already registered".
-  static std::mutex                  once_mutex;
-  static std::vector<void (*)()>     already;
-  std::lock_guard<std::mutex>        lock(once_mutex);
+  static std::mutex              once_mutex;
+  static std::vector<void (*)()> already;
+  std::lock_guard<std::mutex>    lock(once_mutex);
   for (void (*f)() : already) {
     if (f == fn) {
       return;
@@ -86,7 +85,7 @@ bool ocudu::p0_dump_reports(const char* reason, uint64_t min_interval_ms)
 {
   // The rate limit is taken FIRST and without the lock, so a storm of calls (a parked thread looping every
   // few hundred microseconds) cannot serialize on the dump mutex.
-  const int64_t now = steady_ns();
+  const int64_t now      = steady_ns();
   const int64_t previous = last_dump_ns.load(std::memory_order_relaxed);
   if ((min_interval_ms != 0) && (previous != 0) &&
       ((now - previous) < static_cast<int64_t>(min_interval_ms) * 1000000)) {

@@ -47,7 +47,8 @@ public:
 
     double dt = std::chrono::duration<double>(now - last_report).count();
     if (dt > 0) {
-      logger.debug("[flow_probe:{}] {:.1f} ev/s, {:.0f} samples/s, avg {:.0f} samples/ev, avg wait {:.0f} us, totals {} ev / {} samples",
+      logger.debug("[flow_probe:{}] {:.1f} ev/s, {:.0f} samples/s, avg {:.0f} samples/ev, avg wait {:.0f} us, totals "
+                   "{} ev / {} samples",
                    label,
                    static_cast<double>(events) / dt,
                    static_cast<double>(samples) / dt,
@@ -74,7 +75,7 @@ private:
   uint64_t                              total_events  = 0;
   uint64_t                              total_samples = 0;
   std::chrono::steady_clock::time_point last_report   = std::chrono::steady_clock::now();
-  std::chrono::steady_clock::time_point next_report = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  std::chrono::steady_clock::time_point next_report   = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 };
 
 /// \brief Per-event inter-arrival gap statistics (min/avg/max per second), for timing jitter measurement.
@@ -132,13 +133,13 @@ public:
   }
 
 private:
-  std::string                                        label;
+  std::string                                          label;
   std::optional<std::chrono::steady_clock::time_point> last_event;
-  uint64_t                                           events     = 0;
-  double                                             sum_gap_us = 0;
-  double                                             min_gap_us = -1;
-  double                                             max_gap_us = 0;
-  std::chrono::steady_clock::time_point              last_report = std::chrono::steady_clock::now();
+  uint64_t                                             events      = 0;
+  double                                               sum_gap_us  = 0;
+  double                                               min_gap_us  = -1;
+  double                                               max_gap_us  = 0;
+  std::chrono::steady_clock::time_point                last_report = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point next_report = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 };
 

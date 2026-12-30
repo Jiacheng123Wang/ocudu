@@ -15,8 +15,8 @@
 /// delivers every association through the parent-socket receive() path, so
 /// these members are declared but never referenced there.
 
-#include "sctp_network_server_impl.h"
 #include "sctp_dtls_ssl.h"
+#include "sctp_network_server_impl.h"
 #include "ocudu/gateways/sctp_socket.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include <array>
@@ -35,8 +35,8 @@ void sctp_network_server_impl::sctp_associaton_context::receive()
 
 void sctp_network_server_impl::sctp_associaton_context::receive_plain()
 {
-  struct sctp_sndrcvinfo                            sri       = {};
-  int                                               msg_flags = 0;
+  struct sctp_sndrcvinfo                                                                      sri       = {};
+  int                                                                                         msg_flags = 0;
   alignas(alignof(union sctp_notification)) std::array<uint8_t, network_gateway_sctp_max_len> temp_recv_buffer;
 
   // fromlen is an in/out variable in sctp_recvmsg.

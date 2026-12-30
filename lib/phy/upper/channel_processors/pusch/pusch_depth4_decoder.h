@@ -21,10 +21,10 @@ namespace ocudu {
 ///
 /// \return True when the model ran AND the CRC matches; false on a model failure or a CRC mismatch (the caller
 ///         must fall back to the classical LDPC decoder on the same rate-matched buffer).
-bool depth4_decode_bits(bit_buffer&                       cb_data,
-                        span<const log_likelihood_ratio>  rm_buffer,
-                        unsigned                          nof_filler_bits,
-                        crc_calculator*                   crc);
+bool depth4_decode_bits(bit_buffer&                      cb_data,
+                        span<const log_likelihood_ratio> rm_buffer,
+                        unsigned                         nof_filler_bits,
+                        crc_calculator*                  crc);
 
 /// \brief Whether the depth-4 model could be bound from `OCUDU_DEPTH4_MODEL` (loads on first call).
 bool depth4_model_ready();

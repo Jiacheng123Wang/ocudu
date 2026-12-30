@@ -24,9 +24,8 @@
 //     --subcarriers      grid width for a depth-1 bundle (default 612)
 //     --repeat-batch     call predict this many times per timed sample and report the per-call time (default 1)
 
-#include "ocudu_coreml_nn_engine.h"
 #include "coreml_compute_plan.h"
-
+#include "ocudu_coreml_nn_engine.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -45,8 +44,7 @@ double percentile(const std::vector<double>& sorted, double fraction)
   if (sorted.empty()) {
     return 0.0;
   }
-  const size_t index = std::min(static_cast<size_t>(fraction * static_cast<double>(sorted.size())),
-                                sorted.size() - 1);
+  const size_t index = std::min(static_cast<size_t>(fraction * static_cast<double>(sorted.size())), sorted.size() - 1);
   return sorted[index];
 }
 
@@ -57,9 +55,14 @@ void report(const char* what, std::vector<double> samples)
   for (double value : samples) {
     sum += value;
   }
-  std::printf("%-14s n=%zu  p50=%.1fus  p90=%.1fus  p99=%.1fus  max=%.1fus  mean=%.1fus\n", what, samples.size(),
-              percentile(samples, 0.50), percentile(samples, 0.90), percentile(samples, 0.99),
-              samples.empty() ? 0.0 : samples.back(), sum / static_cast<double>(std::max<size_t>(samples.size(), 1)));
+  std::printf("%-14s n=%zu  p50=%.1fus  p90=%.1fus  p99=%.1fus  max=%.1fus  mean=%.1fus\n",
+              what,
+              samples.size(),
+              percentile(samples, 0.50),
+              percentile(samples, 0.90),
+              percentile(samples, 0.99),
+              samples.empty() ? 0.0 : samples.back(),
+              sum / static_cast<double>(std::max<size_t>(samples.size(), 1)));
 }
 
 } // namespace
@@ -87,8 +90,9 @@ int main(int argc, char** argv)
     } else if ((arg == "--gap-ms") && (i + 1 < argc)) {
       gap_ms = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
     } else {
-      std::fprintf(stderr, "usage: %s --model <bundle.mlmodelc> [--iterations N] [--warmup M] "
-                           "[--subcarriers N] [--repeat-batch N]\n",
+      std::fprintf(stderr,
+                   "usage: %s --model <bundle.mlmodelc> [--iterations N] [--warmup M] "
+                   "[--subcarriers N] [--repeat-batch N]\n",
                    argv[0]);
       return 1;
     }
@@ -102,23 +106,25 @@ int main(int argc, char** argv)
   // Depth-3 first: a depth-3 bundle and a depth-1 bundle are told apart by which entry point accepts them, and a
   // probe that guessed wrong would time the wrong network.
   if (engine.init_depth3(model_path.c_str())) {
-    std::printf("bundle %s: DEPTH-3 (plane %u channels, %u subcarrier(s))\n", model_path.c_str(),
-                engine.depth3_input_channels(), engine.depth3_nsc());
-    const unsigned channels = engine.depth3_input_channels();
-    const unsigned nsc      = (engine.depth3_nsc() != 0) ? engine.depth3_nsc() : subcarriers;
+    std::printf("bundle %s: DEPTH-3 (plane %u channels, %u subcarrier(s))\n",
+                model_path.c_str(),
+                engine.depth3_input_channels(),
+                engine.depth3_nsc());
+    const unsigned      channels = engine.depth3_input_channels();
+    const unsigned      nsc      = (engine.depth3_nsc() != 0) ? engine.depth3_nsc() : subcarriers;
     std::vector<__fp16> plane(static_cast<size_t>(nsc) * 14 * channels, 0.0F);
     std::vector<__fp16> llr(static_cast<size_t>(nsc) * 14 * 8);
     std::vector<__fp16> noise(static_cast<size_t>(nsc) * 14);
     std::vector<__fp16> ch(static_cast<size_t>(nsc) * 28);
-    __fp16              dmrs = 0.0F;
+    __fp16 dmrs = 0.0F;
     // A non-zero, non-degenerate input: an all-zero plane can take a different path through a fused convolution,
     // and the timing would then describe a graph nobody runs.
     for (size_t i = 0; i != plane.size(); ++i) {
       plane[i] = static_cast<__fp16>(0.01F * static_cast<float>(i % 101));
     }
     coreml_nn_engine::depth3_input in;
-    in.plane            = reinterpret_cast<const uint16_t*>(plane.data());
-    in.nof_subcarriers  = nsc;
+    in.plane           = reinterpret_cast<const uint16_t*>(plane.data());
+    in.nof_subcarriers = nsc;
     coreml_nn_engine::depth3_output out;
     out.llr             = reinterpret_cast<uint16_t*>(llr.data());
     out.post_eq_noise   = reinterpret_cast<uint16_t*>(noise.data());
@@ -151,14 +157,17 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(gap_ms));
       }
     }
-    const auto whole_stop = std::chrono::steady_clock::now();
-    const double wall_us  = std::chrono::duration<double, std::micro>(whole_stop - whole_start).count();
+    const auto   whole_stop = std::chrono::steady_clock::now();
+    const double wall_us    = std::chrono::duration<double, std::micro>(whole_stop - whole_start).count();
     report("predict", samples);
     // WHERE THIS PROCESS GRAPH WENT. The state being hunted is a placement, so it has to be read
     // from the process that measured it, right after the measurement (design section 19.348).
     ocudu_print_compute_plan(model_path.c_str());
     std::printf("%-14s wall %.1f ms for %u call(s) => %.1f us/call (includes the loop, so it is an upper bound)\n",
-                "process", wall_us / 1000.0, iterations * repeat, wall_us / static_cast<double>(iterations * repeat));
+                "process",
+                wall_us / 1000.0,
+                iterations * repeat,
+                wall_us / static_cast<double>(iterations * repeat));
     return 0;
   }
 

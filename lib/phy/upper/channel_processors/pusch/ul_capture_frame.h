@@ -24,7 +24,7 @@
 namespace ocudu {
 namespace detail {
 
-inline std::atomic<uint32_t> extended_frame_base{0};      //!< Cycles counted so far, times 1024.
+inline std::atomic<uint32_t> extended_frame_base{0}; //!< Cycles counted so far, times 1024.
 inline std::atomic<uint32_t> extended_frame_last_sfn{0xFFFFFFFFu};
 
 } // namespace detail

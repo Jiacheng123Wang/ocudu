@@ -72,9 +72,9 @@ public:
 
   // See the port_channel_estimator interface for documentation.
   const port_channel_estimator_results& submit(const resource_grid_reader& grid,
-                                              unsigned                    port,
-                                              const dmrs_symbol_list&     pilots,
-                                              const configuration&        cfg) override
+                                               unsigned                    port,
+                                               const dmrs_symbol_list&     pilots,
+                                               const configuration&        cfg) override
   {
     cfg_local = cfg;
     // The caller will collect the last hop through finish(), and the receiving chain runs in
@@ -106,7 +106,6 @@ protected:
   float get_snr() const override { return snr_linear; }
 
 private:
-
   // See the port_channel_estimator_results interface for documentation.
   float get_epre() const override { return epre; }
 
@@ -213,8 +212,7 @@ protected:
     modular_re_measurement<cf_t, MAX_NOF_DMRS_SYMBOLS, MAX_LAYERS>& filtered_pilots_lse_view;
     /// Enlarged filtered-pilots buffer (per LSE symbol per layer; includes virtual-pilot
     /// headroom, see the default stage implementation).
-    static_re_measurement<cf_t, MAX_NOF_PILOTS_SYMBOL, MAX_NOF_DMRS_SYMBOLS, MAX_LAYERS>&
-        enlarged_filtered_pilots_lse;
+    static_re_measurement<cf_t, MAX_NOF_PILOTS_SYMBOL, MAX_NOF_DMRS_SYMBOLS, MAX_LAYERS>& enlarged_filtered_pilots_lse;
     /// Frequency-response output buffer (per LSE symbol per layer).
     re_measurement<cf_t>& freq_response;
     /// \brief CPU time spent in this hop before the stage (pilot extraction from the grid, EPRE, LSE, CFO and the
@@ -260,7 +258,7 @@ protected:
   ///         statistics are switched off).
   virtual std::optional<float> get_device_rsrp_sum(unsigned i_layer) const
   {
-    (void) i_layer;
+    (void)i_layer;
     return std::nullopt;
   }
 
@@ -343,7 +341,7 @@ protected:
   /// The default is false: the classical estimator and every host-side backend keep the extraction.
   virtual bool stage_produces_hop_inputs(const fd_td_estimation_stage_args& args) const
   {
-    (void) args;
+    (void)args;
     return false;
   }
 
@@ -450,8 +448,8 @@ protected:
                                 unsigned                          hop_last_symbol,
                                 unsigned                          i_symbol,
                                 unsigned                          i_layer) const;
-private:
 
+private:
   /// Specializes \ref compute for one hop.
   void compute_hop(const resource_grid_reader& grid, unsigned port, const dmrs_symbol_list& pilots, unsigned hop);
 
@@ -482,15 +480,15 @@ private:
   /// statistics need is derived again from \c cfg_local and the pilots.
   struct pending_hop_state {
     /// True while a hop is waiting for compute_hop_finish().
-    bool                 valid = false;
+    bool valid = false;
     /// Index of the pending hop (0 or 1).
-    unsigned             hop = 0;
+    unsigned hop = 0;
     /// Number of LSE symbols of the pending hop.
-    unsigned             nof_lse_symbols = 0;
+    unsigned nof_lse_symbols = 0;
     /// Offset of the hop within the DM-RS symbols of the slot (see fd_td_estimation_stage_args).
-    unsigned             stage_hop_offset = 0;
+    unsigned stage_hop_offset = 0;
     /// DM-RS to data amplitude scaling of the pending hop.
-    float                beta_scaling = 0.0F;
+    float beta_scaling = 0.0F;
     /// Estimated CFO of the pending hop (empty when unavailable).
     std::optional<float> cfo_hop;
     /// \brief Whether the HOST extracted this hop's received pilots (batch S13-P2).
@@ -499,7 +497,7 @@ private:
     /// not build them (and, as a fallback, from the stage's cold path or from compute_hop_finish()).
     /// The EPRE statistic and the classical noise estimate both read the pilots, and the two sides must
     /// not contribute the same hop twice.
-    bool                 host_inputs = false;
+    bool host_inputs = false;
     /// Grid and port the pending hop was submitted with: kept so that a hop whose received pilots the
     /// stage was supposed to build and did not can still have them extracted, after the fact, from the
     /// same grid (see compute_hop_finish()). The grid outlives the hop: the caller holds it for the
@@ -558,10 +556,7 @@ private:
   /// The symbol starting time is computed from the start of the slot and is expressed in units of OFDM symbol duration.
   void initialize_symbol_start_epochs(cyclic_prefix cp, subcarrier_spacing scs);
 
-
-
 private:
-
   /// Frequency domain smoothing strategy.
   port_channel_estimator_fd_smoothing_strategy fd_smoothing_strategy;
 

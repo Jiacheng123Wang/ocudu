@@ -48,12 +48,11 @@ public:
   unsigned get_pipeline_depth() const override { return base->get_pipeline_depth(); }
 
   // See the interface for documentation.
-  void
-  submit_symbol(resource_grid_writer& grid,
-                span<const ci16_t>    input,
-                unsigned              port_index,
-                unsigned              symbol_index,
-                unsigned              slot) override
+  void submit_symbol(resource_grid_writer& grid,
+                     span<const ci16_t>    input,
+                     unsigned              port_index,
+                     unsigned              symbol_index,
+                     unsigned              slot) override
   {
     forward_center_frequency();
     base->submit_symbol(grid, input, port_index, symbol_index, slot);

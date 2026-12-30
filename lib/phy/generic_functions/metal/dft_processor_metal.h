@@ -66,7 +66,7 @@ public:
 
   // See interface for documentation.
   span<const cf_t> run() override;
-  void              run(span<ci16_t> out) override;
+  void             run(span<ci16_t> out) override;
 
   /// Number of transforms executed by one run_batch() dispatch (one threadgroup each, so they
   /// run concurrently on different GPU cores). Covers a whole slot worth of OFDM symbols.
@@ -145,10 +145,7 @@ public:
   void wait_slot(unsigned slot) override { (void)engine->wait_slot(slot); }
 
   // See interface for documentation.
-  span<const cf_t> get_output_batch() override
-  {
-    return {output.get(), static_cast<size_t>(cfg.size) * max_batch};
-  }
+  span<const cf_t> get_output_batch() override { return {output.get(), static_cast<size_t>(cfg.size) * max_batch}; }
 
   // See interface for documentation.
   dft_processor_grid_write* get_grid_write() override { return valid ? this : nullptr; }
@@ -170,12 +167,12 @@ private:
     void operator()(cf_t* p) const { compat::aligned_free(p); }
   };
 
-  configuration                              cfg;
-  direction                                  dir;
-  std::unique_ptr<cf_t, aligned_free>        input;
-  std::unique_ptr<cf_t, aligned_free>        output;
-  std::unique_ptr<metal::dft_metal_engine>   engine;
-  bool                                       valid = false;
+  configuration                            cfg;
+  direction                                dir;
+  std::unique_ptr<cf_t, aligned_free>      input;
+  std::unique_ptr<cf_t, aligned_free>      output;
+  std::unique_ptr<metal::dft_metal_engine> engine;
+  bool                                     valid = false;
 };
 
 } // namespace ocudu

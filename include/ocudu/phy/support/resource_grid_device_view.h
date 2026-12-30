@@ -42,10 +42,7 @@ struct resource_grid_device_view {
 
   /// \brief Byte offset of an OFDM symbol of a port, i.e. the start of the run of \c nof_subc subcarriers a device
   /// writer fills at once.
-  unsigned get_symbol_offset(unsigned port, unsigned symbol) const
-  {
-    return port * port_stride + symbol * symb_stride;
-  }
+  unsigned get_symbol_offset(unsigned port, unsigned symbol) const { return port * port_stride + symbol * symb_stride; }
 };
 
 /// \brief Builds the device view of a grid storage buffer.
@@ -59,10 +56,8 @@ struct resource_grid_device_view {
 /// \param[in] nof_ports  Number of ports of the grid.
 /// \return The device view, invalid when \c storage is empty or its base is not page-aligned (a device engine cannot
 /// map it without a copy, so its writers keep running on the host).
-inline resource_grid_device_view make_resource_grid_device_view(span<cbf16_t> storage,
-                                                               unsigned       nof_subc,
-                                                               unsigned       nof_symb,
-                                                               unsigned       nof_ports)
+inline resource_grid_device_view
+make_resource_grid_device_view(span<cbf16_t> storage, unsigned nof_subc, unsigned nof_symb, unsigned nof_ports)
 {
   resource_grid_device_view view;
   if (storage.empty()) {

@@ -150,8 +150,8 @@ struct addrinfo sctp_backend::make_sctp_addrinfo_hints()
 }
 
 expected<unique_fd> sctp_backend::create_socket(const sctp_socket_params& params,
-                                               const std::string&        if_name,
-                                               ocudulog::basic_logger&   logger)
+                                                const std::string&        if_name,
+                                                ocudulog::basic_logger&   logger)
 {
   unique_fd sock_fd{::socket(params.ai_family, params.ai_socktype, IPPROTO_SCTP)};
   if (not sock_fd.is_open()) {
@@ -218,7 +218,10 @@ bool sctp_backend::get_init_msg_opts(const unique_fd&        fd,
   return true;
 }
 
-bool sctp_backend::set_ipv6_v6only(const unique_fd& fd, int ai_family, const std::string& if_name, ocudulog::basic_logger& logger)
+bool sctp_backend::set_ipv6_v6only(const unique_fd&        fd,
+                                   int                     ai_family,
+                                   const std::string&      if_name,
+                                   ocudulog::basic_logger& logger)
 {
   if (ai_family != AF_INET6) {
     // Only applicable to IPv6 sockets
@@ -235,10 +238,10 @@ bool sctp_backend::set_ipv6_v6only(const unique_fd& fd, int ai_family, const std
   return true;
 }
 
-bool sctp_backend::apply_receive_timeout(const unique_fd&         fd,
+bool sctp_backend::apply_receive_timeout(const unique_fd&          fd,
                                          const sctp_socket_params& params,
-                                         const std::string&       if_name,
-                                         ocudulog::basic_logger&  logger)
+                                         const std::string&        if_name,
+                                         ocudulog::basic_logger&   logger)
 {
   if (params.rx_timeout.count() > 0) {
     if (not set_receive_timeout(fd, params.rx_timeout, logger)) {
@@ -249,9 +252,9 @@ bool sctp_backend::apply_receive_timeout(const unique_fd&         fd,
   return true;
 }
 
-bool sctp_backend::apply_reuse_addr(const unique_fd&         fd,
+bool sctp_backend::apply_reuse_addr(const unique_fd&          fd,
                                     const sctp_socket_params& params,
-                                    ocudulog::basic_logger&  logger)
+                                    ocudulog::basic_logger&   logger)
 {
   if (params.reuse_addr) {
     if (not set_reuse_addr(fd, logger)) {
@@ -271,9 +274,8 @@ bool sctp_backend::set_non_blocking(const unique_fd& fd, ocudulog::basic_logger&
   return ocudu::set_non_blocking(fd, logger);
 }
 
-std::optional<uint16_t> sctp_backend::get_bound_port(const unique_fd&      fd,
-                                                     const std::string&    if_name,
-                                                     ocudulog::basic_logger& logger)
+std::optional<uint16_t>
+sctp_backend::get_bound_port(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger)
 {
   sockaddr_storage gw_addr_storage;
   sockaddr*        gw_addr     = (sockaddr*)&gw_addr_storage;
@@ -281,10 +283,8 @@ std::optional<uint16_t> sctp_backend::get_bound_port(const unique_fd&      fd,
 
   int ret = ::getsockname(fd.value(), gw_addr, &gw_addr_len);
   if (ret != 0) {
-    logger.error("{}: Failed `getsockname` in SCTP network gateway with sock_fd={}: {}",
-                 if_name,
-                 fd.value(),
-                 ::strerror(errno));
+    logger.error(
+        "{}: Failed `getsockname` in SCTP network gateway with sock_fd={}: {}", if_name, fd.value(), ::strerror(errno));
     return {};
   }
 
@@ -304,9 +304,8 @@ std::optional<uint16_t> sctp_backend::get_bound_port(const unique_fd&      fd,
   return gw_bound_port;
 }
 
-std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
-                                                    const std::string&    if_name,
-                                                    ocudulog::basic_logger& logger)
+std::optional<int>
+sctp_backend::get_address_family(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger)
 {
   sockaddr_storage gw_addr_storage;
   sockaddr*        gw_addr     = (sockaddr*)&gw_addr_storage;
@@ -314,10 +313,8 @@ std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
 
   int ret = ::getsockname(fd.value(), gw_addr, &gw_addr_len);
   if (ret != 0) {
-    logger.error("{}: Failed `getsockname` in SCTP network gateway with sock_fd={}: {}",
-                 if_name,
-                 fd.value(),
-                 ::strerror(errno));
+    logger.error(
+        "{}: Failed `getsockname` in SCTP network gateway with sock_fd={}: {}", if_name, fd.value(), ::strerror(errno));
     return {};
   }
 
@@ -332,8 +329,8 @@ int sctp_backend::receive_available(int fd, message_sink sink, void* user)
 {
   // One message per broker wake-up: the kernel delivers one event per peeled-off association fd.
   alignas(alignof(union sctp_notification)) std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
-  struct sctp_sndrcvinfo sri       = {};
-  int                    msg_flags = 0;
+  struct sctp_sndrcvinfo                                                                        sri       = {};
+  int                                                                                           msg_flags = 0;
 
   // fromlen is an in/out variable in sctp_recvmsg.
   sockaddr_storage msg_src_addr;
@@ -356,22 +353,22 @@ int sctp_backend::receive_available(int fd, message_sink sink, void* user)
   return 1;
 }
 
-int sctp_backend::recv_message_nowait(int                      fd,
+int sctp_backend::recv_message_nowait(int                     fd,
                                       void*                   msg,
                                       size_t                  len,
                                       struct sockaddr*        from,
                                       socklen_t*              fromlen,
                                       struct sctp_sndrcvinfo* sri,
-                                      socklen_t*              /*sri_len*/,
-                                      int*                    msg_flags)
+                                      socklen_t* /*sri_len*/,
+                                      int* msg_flags)
 {
   // The drain loops behind one broker wake-up are only needed on the single-bridge-fd model (macOS); on Linux the
   // kernel delivers one event per peeled-off fd, so receive_available() never calls this. Kept for API symmetry:
   // implement it with a temporary O_NONBLOCK toggle, since lksctp's sctp_recvmsg() cannot pass MSG_DONTWAIT through.
   const int orig_flags = ::fcntl(fd, F_GETFL, 0);
   ::fcntl(fd, F_SETFL, orig_flags | O_NONBLOCK);
-  int ret            = ::sctp_recvmsg(fd, msg, len, from, fromlen, sri, msg_flags);
-  int saved_errno    = errno;
+  int ret         = ::sctp_recvmsg(fd, msg, len, from, fromlen, sri, msg_flags);
+  int saved_errno = errno;
   ::fcntl(fd, F_SETFL, orig_flags);
   errno = saved_errno;
   return ret;

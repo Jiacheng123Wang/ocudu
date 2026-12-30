@@ -181,9 +181,8 @@ public:
 
     bool operator==(const geometry_t& o) const
     {
-      return (rb_words == o.rb_words) && (first_symbol == o.first_symbol) &&
-             (dmrs_sym_bits == o.dmrs_sym_bits) && (active_re_per_prb == o.active_re_per_prb) &&
-             (active_re_per_prb_dmrs == o.active_re_per_prb_dmrs);
+      return (rb_words == o.rb_words) && (first_symbol == o.first_symbol) && (dmrs_sym_bits == o.dmrs_sym_bits) &&
+             (active_re_per_prb == o.active_re_per_prb) && (active_re_per_prb_dmrs == o.active_re_per_prb_dmrs);
     }
     bool operator!=(const geometry_t& o) const { return !(*this == o); }
   };

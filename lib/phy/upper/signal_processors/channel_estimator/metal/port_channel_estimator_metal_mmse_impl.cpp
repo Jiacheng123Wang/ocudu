@@ -15,21 +15,21 @@
 
 using ocudu::metal::mmse_refusal;
 using ocudu::metal::mmse_refusals;
+#include "ocudu_metal_lane_clock.h"
+#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/ocuduvec/copy.h"
 #include "ocudu/ocuduvec/sc_prod.h"
-#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/phy/phy_pipeline_report.h"
-#include "ocudu_metal_lane_clock.h"
 #include "ocudu/support/math/math_utils.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
-#include <string>
 #include <map>
-#include <algorithm>
 #include <mutex>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace {
@@ -57,28 +57,28 @@ namespace {
 /// OFF BY DEFAULT (OCUDU_CE_MATRIX_CACHE=1 turns it on), and only for the plain kernel flavor: the matrix
 /// (nn) flavor has its own entry point and is left alone.
 struct mmse_matrix_cache {
-  bool     valid = false;
-  uint64_t hits  = 0;
+  bool     valid  = false;
+  uint64_t hits   = 0;
   uint64_t misses = 0;
   // key
-  unsigned L = 0;
-  unsigned nout = 0;
-  unsigned nf = 0;
-  unsigned l_key = 0;
-  unsigned npf = 0;
-  unsigned ncomb = 0;
-  unsigned nof_blocks = 0;
-  unsigned a_stride = 0;
-  unsigned r_stride = 0;
+  unsigned L           = 0;
+  unsigned nout        = 0;
+  unsigned nf          = 0;
+  unsigned l_key       = 0;
+  unsigned npf         = 0;
+  unsigned ncomb       = 0;
+  unsigned nof_blocks  = 0;
+  unsigned a_stride    = 0;
+  unsigned r_stride    = 0;
   unsigned nof_systems = 0;
-  unsigned nof_prb = 0;
-  float    fd_hz = 0.0F;
-  float    tau_rms_s = 0.0F;
-  float    ts = 0.0F;
-  float    scs_hz = 0.0F;
+  unsigned nof_prb     = 0;
+  float    fd_hz       = 0.0F;
+  float    tau_rms_s   = 0.0F;
+  float    ts          = 0.0F;
+  float    scs_hz      = 0.0F;
   /// The sigma2 the cached matrices were built with. Logged, because the whole trade is about how far
   /// this drifts from the per-hop value over the reuse window (dev doc 6.169).
-  float    sigma2 = 0.0F;
+  float sigma2 = 0.0F;
 };
 
 mmse_matrix_cache& matrix_cache()
@@ -113,8 +113,8 @@ sigma2_spread& sigma2_stats()
 /// noise level move across a leg", and four numbers answer it without a distribution's memory.
 void note_sigma2(float value)
 {
-  sigma2_spread& s = sigma2_stats();
-  uint32_t bits = 0;
+  sigma2_spread& s    = sigma2_stats();
+  uint32_t       bits = 0;
   std::memcpy(&bits, &value, sizeof(bits));
   s.samples.fetch_add(1, std::memory_order_relaxed);
   uint64_t prev = s.first_bits.load(std::memory_order_relaxed);
@@ -208,8 +208,8 @@ struct mmse_time_stats {
   /// this term's 835.6us, and the leg's slow hops differ from its fast ones in NOTHING else (same rx wait, same
   /// transport block size, a lane whose own maximum is 1285us, a 71us decode). A mean cannot say whether the
   /// stalls that make up the tail are waits of this kind; a p95 can.
-  mutable std::mutex   deferred_mutex;
-  std::vector<double>  deferred_wait_samples_us;
+  mutable std::mutex  deferred_mutex;
+  std::vector<double> deferred_wait_samples_us;
 };
 
 mmse_time_stats& mmse_stats()
@@ -227,38 +227,40 @@ void mmse_stats_register_atexit()
   std::call_once(flag, []() {
     std::atexit([]() {
       const mmse_time_stats& s = mmse_stats();
-      const uint64_t          n = s.calls.load(std::memory_order_relaxed);
+      const uint64_t         n = s.calls.load(std::memory_order_relaxed);
       if (n == 0) {
         return;
       }
       const auto avg = [n](const std::atomic<uint64_t>& v) {
         return static_cast<double>(v.load(std::memory_order_relaxed)) / static_cast<double>(n);
       };
-      std::fprintf(stderr,
-                   "[mmse_time_sum] calls=%llu hops_gpu=%llu hops_no_gpu=%llu hops_nn=%llu fb_blocks=%llu | "
-                   "mean total=%.1fus pre=%.2fus stage=%.2fus submit=%.2fus unpack=%.2fus cpl_wait=%.1fus cpl_unpack=%.1fus cpl_fill=%.1fus sigma2=%.1fus corr=%.1fus gpu_path=%.1fus (gpu_wait=%.1fus) "
-                   "cpu_blocks=%.1fus defer_wait=%.1fus | device_hops=%llu max total=%lluus\n",
-                   static_cast<unsigned long long>(n),
-                   static_cast<unsigned long long>(s.hops_gpu.load(std::memory_order_relaxed)),
-                   static_cast<unsigned long long>(s.hops_no_gpu.load(std::memory_order_relaxed)),
-                   static_cast<unsigned long long>(s.hops_nn.load(std::memory_order_relaxed)),
-                   static_cast<unsigned long long>(s.fallback_blocks.load(std::memory_order_relaxed)),
-                   avg(s.total_us),
-                   static_cast<double>(s.pre_stage_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.stage_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.submit_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.unpack_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.completion_wait_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.completion_unpack_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   static_cast<double>(s.completion_fill_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
-                   avg(s.sigma2_us),
-                   avg(s.corr_us),
-                   avg(s.gpu_path_us),
-                   avg(s.gpu_wait_us),
-                   avg(s.cpu_blocks_us),
-                   avg(s.deferred_wait_us),
-                   static_cast<unsigned long long>(s.device_hops.load(std::memory_order_relaxed)),
-                   static_cast<unsigned long long>(s.max_total_us.load(std::memory_order_relaxed)));
+      std::fprintf(
+          stderr,
+          "[mmse_time_sum] calls=%llu hops_gpu=%llu hops_no_gpu=%llu hops_nn=%llu fb_blocks=%llu | "
+          "mean total=%.1fus pre=%.2fus stage=%.2fus submit=%.2fus unpack=%.2fus cpl_wait=%.1fus cpl_unpack=%.1fus "
+          "cpl_fill=%.1fus sigma2=%.1fus corr=%.1fus gpu_path=%.1fus (gpu_wait=%.1fus) "
+          "cpu_blocks=%.1fus defer_wait=%.1fus | device_hops=%llu max total=%lluus\n",
+          static_cast<unsigned long long>(n),
+          static_cast<unsigned long long>(s.hops_gpu.load(std::memory_order_relaxed)),
+          static_cast<unsigned long long>(s.hops_no_gpu.load(std::memory_order_relaxed)),
+          static_cast<unsigned long long>(s.hops_nn.load(std::memory_order_relaxed)),
+          static_cast<unsigned long long>(s.fallback_blocks.load(std::memory_order_relaxed)),
+          avg(s.total_us),
+          static_cast<double>(s.pre_stage_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.stage_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.submit_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.unpack_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.completion_wait_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.completion_unpack_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          static_cast<double>(s.completion_fill_ns.load(std::memory_order_relaxed)) / static_cast<double>(n) / 1e3,
+          avg(s.sigma2_us),
+          avg(s.corr_us),
+          avg(s.gpu_path_us),
+          avg(s.gpu_wait_us),
+          avg(s.cpu_blocks_us),
+          avg(s.deferred_wait_us),
+          static_cast<unsigned long long>(s.device_hops.load(std::memory_order_relaxed)),
+          static_cast<unsigned long long>(s.max_total_us.load(std::memory_order_relaxed)));
 
       // The DISTRIBUTION of the deferred wait, not only its mean. It is the one term in this budget large enough
       // to BE a hop's whole span - measured on `s59-stall` (2026-09-23): the median [ul_pipeline] span of 1906us
@@ -351,8 +353,8 @@ void mmse_stats_accumulate(unsigned nof_prb,
       s.deferred_wait_samples_us.push_back(deferred_wait_us);
     }
   }
-  uint64_t prev = s.max_total_us.load(std::memory_order_relaxed);
-  const auto cur = static_cast<uint64_t>(total_us);
+  uint64_t   prev = s.max_total_us.load(std::memory_order_relaxed);
+  const auto cur  = static_cast<uint64_t>(total_us);
   while (cur > prev && !s.max_total_us.compare_exchange_weak(prev, cur, std::memory_order_relaxed)) {
   }
 }
@@ -385,8 +387,8 @@ static unsigned rsrp_region_slots(unsigned n_std, bool has_tail, unsigned nf_std
 /// ({sum, count}) a slot holds per layer. THIS is the single definition the reservation, the wrap
 /// length in the engine and the readback all use, so "the device wrote past the mapping" and "the
 /// host read the wrong offset" cannot happen one without the other.
-static unsigned rsrp_region_floats(unsigned n_std, bool has_tail, unsigned nf_std, unsigned nf_tail,
-                                   unsigned nof_layers)
+static unsigned
+rsrp_region_floats(unsigned n_std, bool has_tail, unsigned nf_std, unsigned nf_tail, unsigned nof_layers)
 {
   return rsrp_region_slots(n_std, has_tail, nf_std, nf_tail) * nof_layers * 2U;
 }
@@ -419,7 +421,7 @@ T* alloc_aligned(std::size_t n)
 template <typename T>
 T* alloc_aligned_pages(std::size_t n)
 {
-  constexpr std::size_t page = 4096;
+  constexpr std::size_t page  = 4096;
   const std::size_t     bytes = ((n * sizeof(T) + page - 1) / page) * page;
   return new (std::align_val_t(4096)) T[bytes / sizeof(T)]();
 }
@@ -508,9 +510,7 @@ bool corr_check_enabled()
 /// check_edge_slots()). Unset is the product.
 bool edge_slot_check_enabled()
 {
-  static const bool value = []() {
-    return std::getenv("OCUDU_CE_EDGE_CHECK") != nullptr;
-  }();
+  static const bool value = []() { return std::getenv("OCUDU_CE_EDGE_CHECK") != nullptr; }();
   return value;
 }
 
@@ -876,13 +876,13 @@ bool host_clears_y_pads()
 } // namespace
 
 port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
-    std::unique_ptr<interpolator>                        interp,
-    std::unique_ptr<time_alignment_estimator>            ta_estimator_,
-    std::shared_ptr<const channel_statistics_estimator>  stats_estimator_,
-    unsigned                                             block_prb_,
-    bool                                                 compensate_cfo_,
-    bool                                                 use_matrix_engine_,
-    bool                                                 force_cpu_path) :
+    std::unique_ptr<interpolator>                       interp,
+    std::unique_ptr<time_alignment_estimator>           ta_estimator_,
+    std::shared_ptr<const channel_statistics_estimator> stats_estimator_,
+    unsigned                                            block_prb_,
+    bool                                                compensate_cfo_,
+    bool                                                use_matrix_engine_,
+    bool                                                force_cpu_path) :
   port_channel_estimator_average_impl(std::move(interp),
                                       std::move(ta_estimator_),
                                       port_channel_estimator_fd_smoothing_strategy::none,
@@ -937,30 +937,30 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
   // The demodulator consumes these estimates (S-6b), so the device path is the default;
   // OCUDU_CE_CPU_CE=1 keeps both sides on the per-symbol host gather for A/B.
   device_ce_enabled = (std::getenv("OCUDU_CE_CPU_CE") == nullptr);
-  gpu_ce    = alloc_aligned_pages<uint16_t>(static_cast<std::size_t>(MAX_LAYERS) * MAX_NOF_PRBS *
-                                         NOF_SUBCARRIERS_PER_RB * MAX_NSYMB_PER_SLOT * 2);
+  gpu_ce = alloc_aligned_pages<uint16_t>(static_cast<std::size_t>(MAX_LAYERS) * MAX_NOF_PRBS * NOF_SUBCARRIERS_PER_RB *
+                                         MAX_NSYMB_PER_SLOT * 2);
   // K4 (S-6c-0): the device noise variance and its pilot inputs (2 floats per complex sample).
-  gpu_nv        = alloc_aligned_pages<float>(1);
-  gpu_pilots    = alloc_aligned<float>(2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_LAYERS *
-                                    MAX_NOF_PILOTS_SYMBOL);
+  gpu_nv = alloc_aligned_pages<float>(1);
+  gpu_pilots =
+      alloc_aligned<float>(2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_LAYERS * MAX_NOF_PILOTS_SYMBOL);
   // One CDM group per pair of layers (type-1 DM-RS), so at most MAX_LAYERS / 2 of them.
   static constexpr unsigned MAX_CDM_GROUPS = MAX_LAYERS / 2;
-  gpu_rx_pilots = alloc_aligned<float>(2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_CDM_GROUPS *
-                                       MAX_NOF_PILOTS_SYMBOL);
+  gpu_rx_pilots =
+      alloc_aligned<float>(2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_CDM_GROUPS * MAX_NOF_PILOTS_SYMBOL);
   // Batch 5g: no gpu_epochs buffer. The symbol start epochs are a function of (numerology, cp) and the
   // kernels derive them; the 56-byte upload that used to fill this array was the lane's last host ->
   // device write (see epoch_geometry_of and ocudu_mmse_epochs.h).
-  gpu_ls_ref    = alloc_aligned<float>(k_ls_floats);
-  gpu_ls_out    = alloc_aligned<float>(k_ls_floats);
+  gpu_ls_ref = alloc_aligned<float>(k_ls_floats);
+  gpu_ls_out = alloc_aligned<float>(k_ls_floats);
   // The hop's CFO, in kCfoSlots rotating slots (see the member's note): the extraction writes the
   // current one, the noise reformat reads it back on the device, and the slot outlives both because a
   // later hop on this same pooled instance must not overwrite it before that read happens.
-  gpu_ls_cfo    = alloc_aligned<float>(kCfoSlots);
+  gpu_ls_cfo = alloc_aligned<float>(kCfoSlots);
   // S13-P2: the hop's EPRE sum, reduced by the extraction's own command buffer from the received
   // pilots that same buffer produces. Rotating slots for the same reason as the CFO's above: the host
   // reads it much later, when the hop completes, by which time a pooled instance may have started
   // later hops.
-  gpu_ls_epre   = alloc_aligned<float>(kEpreSlots);
+  gpu_ls_epre = alloc_aligned<float>(kEpreSlots);
   // S-7f-5w: the frequency-smoothed copy of the hop's pilots and the noise variance the device
   // leaves behind. Both are read in the SAME command buffer that produces the LSE.
   gpu_ls_smoothed = alloc_aligned<float>(k_ls_floats);
@@ -969,11 +969,11 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
   // from - all four written by the extraction's own command buffer (mmse_pilots_power). The host
   // derives the ratio it uses from [0] and [1]; the device may load A's diagonal straight from
   // kRatioSlot, which is the same float as long as ocudu_mmse_pilots.metal keeps -fno-fast-math.
-  gpu_ls_sigma2   = alloc_aligned<float>(kSigma2Blocks * kSigma2Slots);
+  gpu_ls_sigma2 = alloc_aligned<float>(kSigma2Blocks * kSigma2Slots);
   // K5 (batch 5a): the hop's per-layer rsrp, reduced on the device. Rotating blocks for the same
   // reason as the sigma2 block above. The ring is exported through the process-wide zero-copy cache,
   // whose mapping rounds the length up to a whole page, so the allocation owns whole pages.
-  gpu_rsrp        = alloc_aligned_pages<float>(kRsrpBlocks * kRsrpSlots);
+  gpu_rsrp = alloc_aligned_pages<float>(kRsrpBlocks * kRsrpSlots);
   // K7+K6 (batch 5b): the hop's time alignment, produced on the device. ONE PAGE PER SLOT, because
   // the engine binds the destination with a zero-copy wrap and a wrap needs a page-aligned base - a
   // slot at a float offset would be refused (see the member's note).
@@ -1008,7 +1008,7 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
   matrix_ready = false;
   if (engine_ready && use_matrix_engine) {
     const std::size_t qy_quads = (static_cast<std::size_t>(max_blocks) + 3u) / 4u;
-    gpu_qy = alloc_aligned<float>(static_cast<std::size_t>(MAX_LAYERS) * qy_quads * MAX_BLOCK_PILOTS * 8);
+    gpu_qy       = alloc_aligned<float>(static_cast<std::size_t>(MAX_LAYERS) * qy_quads * MAX_BLOCK_PILOTS * 8);
     matrix_ready = engine->init_matrix_pipelines();
     // INFO level (no env needed): confirms which GPU kernels the A/B flavor runs. The nn
     // path is taken on EVERY standard-block hop - nout/L that are not multiples of 8 are
@@ -1036,14 +1036,14 @@ port_channel_estimator_metal_mmse_impl::port_channel_estimator_metal_mmse_impl(
   // stage binds the same Metal buffer object these kernels wrote through.
   if (engine_ready) {
     (void)engine->reserve_shared_buffer(gpu_ce,
-                                        static_cast<std::size_t>(MAX_LAYERS) * MAX_NOF_PRBS *
-                                            NOF_SUBCARRIERS_PER_RB * MAX_NSYMB_PER_SLOT * 2 * sizeof(uint16_t));
-    (void)engine->reserve_buffer(
-        gpu_pilots,
-        2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_LAYERS * MAX_NOF_PILOTS_SYMBOL * sizeof(float));
-    (void)engine->reserve_buffer(
-        gpu_rx_pilots,
-        2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * (MAX_LAYERS / 2) * MAX_NOF_PILOTS_SYMBOL * sizeof(float));
+                                        static_cast<std::size_t>(MAX_LAYERS) * MAX_NOF_PRBS * NOF_SUBCARRIERS_PER_RB *
+                                            MAX_NSYMB_PER_SLOT * 2 * sizeof(uint16_t));
+    (void)engine->reserve_buffer(gpu_pilots,
+                                 2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_LAYERS * MAX_NOF_PILOTS_SYMBOL *
+                                     sizeof(float));
+    (void)engine->reserve_buffer(gpu_rx_pilots,
+                                 2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * (MAX_LAYERS / 2) *
+                                     MAX_NOF_PILOTS_SYMBOL * sizeof(float));
     (void)engine->reserve_shared_buffer(gpu_nv, sizeof(float));
     // S13-P2: the EPRE sum the extraction's command buffer writes, and the HOST reads when the hop
     // completes. Reserved for the same reason as the two above: the wrap cache is pointer-keyed and a
@@ -1086,16 +1086,16 @@ port_channel_estimator_metal_mmse_impl::~port_channel_estimator_metal_mmse_impl(
 }
 
 unsigned port_channel_estimator_metal_mmse_impl::stage_device_noise_inputs(const fd_td_estimation_stage_args& args,
-                                                                             unsigned                           npt,
-                                                                             bool device_builds_pilots)
+                                                                           unsigned                           npt,
+                                                                           bool device_builds_pilots)
 {
   const unsigned npf         = args.nof_symbol_pilots;
   const unsigned nof_cdm_hop = args.rx_pilots.size().nof_slices;
   // \note The caps are the BUFFERS' (gpu_rx_pilots is allocated for MAX_LAYERS / 2 CDM groups), and
   //       they are a superset of K4's own gate - which now keys on this call's answer instead of
   //       re-deriving it, so a geometry that does not fit cannot leave K4 reading unstaged pilots.
-  if ((npf == 0) || (nof_cdm_hop == 0) || (npt == 0) || (npt > MAX_DMRS_SYMBOLS) ||
-      (nof_cdm_hop > MAX_LAYERS / 2) || (npf > MAX_NOF_PILOTS_SYMBOL)) {
+  if ((npf == 0) || (nof_cdm_hop == 0) || (npt == 0) || (npt > MAX_DMRS_SYMBOLS) || (nof_cdm_hop > MAX_LAYERS / 2) ||
+      (npf > MAX_NOF_PILOTS_SYMBOL)) {
     return 0;
   }
   // The hops the DEVICE builds for are not staged: the extraction kernel stores the received pilots it
@@ -1108,7 +1108,7 @@ unsigned port_channel_estimator_metal_mmse_impl::stage_device_noise_inputs(const
   for (unsigned i_dmrs = 0; i_dmrs != npt; ++i_dmrs) {
     for (unsigned i_group = 0; i_group != nof_cdm_hop; ++i_group) {
       span<const cf_t> src = args.rx_pilots.get_symbol(i_dmrs, i_group);
-      float* dst = gpu_rx_pilots + ((static_cast<std::size_t>(i_dmrs) * nof_cdm_hop + i_group) * npf) * 2;
+      float*           dst = gpu_rx_pilots + ((static_cast<std::size_t>(i_dmrs) * nof_cdm_hop + i_group) * npf) * 2;
       for (unsigned j = 0; j != npf; ++j) {
         dst[2 * j]     = src[j].real();
         dst[2 * j + 1] = src[j].imag();
@@ -1120,9 +1120,8 @@ unsigned port_channel_estimator_metal_mmse_impl::stage_device_noise_inputs(const
   // reads. Only counted when that grid really is the device's: on a host-built grid (a CPU pipeline,
   // or a lane whose DFT ran on the host) the host is writing its OWN data, which is not a crossing.
   if (args.grid.get_device_view().is_valid()) {
-    phy_pipeline_crossings::count_host_write_site(
-        "ce: rx pilots staged (host)",
-        static_cast<uint64_t>(npt) * nof_cdm_hop * npf * sizeof(cf_t));
+    phy_pipeline_crossings::count_host_write_site("ce: rx pilots staged (host)",
+                                                  static_cast<uint64_t>(npt) * nof_cdm_hop * npf * sizeof(cf_t));
   }
   // Symbol start times: the CFO phasors of both the noise reduction and K4 read them, but since batch
   // 5g they are not staged - the kernels derive them from (numerology, cp), and the geometry that says
@@ -1135,10 +1134,9 @@ float port_channel_estimator_metal_mmse_impl::estimate_sigma2(const fd_td_estima
   const unsigned nof_layers        = args.dmrs_patterns.size();
   const unsigned nof_symbol_pilots = args.nof_symbol_pilots;
   const unsigned nof_dmrs_symbols  = args.nof_dmrs_symbols;
-  const auto&    hop_rb_mask =
-      (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
-  const unsigned nof_prb = hop_rb_mask.count();
-  const unsigned stride  = configure_interpolator(args.dmrs_patterns.front().re_pattern).stride;
+  const auto& hop_rb_mask = (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
+  const unsigned nof_prb  = hop_rb_mask.count();
+  const unsigned stride   = configure_interpolator(args.dmrs_patterns.front().re_pattern).stride;
 
   const unsigned enlarged_size = nof_symbol_pilots + 2 * MAX_V_PILOTS;
   tmp_lse_enlarged.resize({.nof_subc = enlarged_size, .nof_symbols = nof_dmrs_symbols, .nof_slices = nof_layers});
@@ -1157,9 +1155,9 @@ float port_channel_estimator_metal_mmse_impl::estimate_sigma2(const fd_td_estima
   // (OCUDU_CE_DEV_SIGMA2=0, or a geometry the device reduction refused), and the read is named so a
   // fallback hop can be attributed to it (S13-P1).
   if (device_ls_valid) {
-    phy_pipeline_crossings::count_host_read_site(
-        "ce: sigma2 from the device LSE",
-        static_cast<uint64_t>(nof_layers) * nof_dmrs_symbols * nof_symbol_pilots * sizeof(cf_t));
+    phy_pipeline_crossings::count_host_read_site("ce: sigma2 from the device LSE",
+                                                 static_cast<uint64_t>(nof_layers) * nof_dmrs_symbols *
+                                                     nof_symbol_pilots * sizeof(cf_t));
   }
   for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
     for (unsigned i_symbol = 0; i_symbol != nof_dmrs_symbols; ++i_symbol) {
@@ -1187,9 +1185,8 @@ float port_channel_estimator_metal_mmse_impl::estimate_sigma2(const fd_td_estima
     phy_pipeline_crossings::count_host_read_site("ce: cfo scalar (host read)",
                                                  sizeof(float)); // CROSSING: device-produced.
   }
-  const std::optional<float> cfo_ref = (device_ls_valid && host_reads_device_scalars())
-                                           ? std::optional<float>(gpu_ls_cfo[cfo_slot_])
-                                           : args.cfo_hop;
+  const std::optional<float> cfo_ref =
+      (device_ls_valid && host_reads_device_scalars()) ? std::optional<float>(gpu_ls_cfo[cfo_slot_]) : args.cfo_hop;
 
   // Noise variance from the existing classical estimator, averaged over the CDM layer pairs.
   float    sigma2  = 0.0F;
@@ -1197,35 +1194,35 @@ float port_channel_estimator_metal_mmse_impl::estimate_sigma2(const fd_td_estima
   for (unsigned i_layer = 0; i_layer < nof_layers; i_layer += 2U) {
     const unsigned stop_layer = std::min(i_layer + 2U, nof_layers);
     const float    energy     = ocudu::estimate_noise(args.pilots,
-                                                   args.rx_pilots,
-                                                   tmp_filtered,
-                                                   args.beta_scaling,
-                                                   args.pattern_symbols,
-                                                   cfo_ref,
-                                                   args.symbol_start_epochs,
-                                                   args.compensate_cfo_flag,
-                                                   args.first_symbol,
-                                                   args.last_symbol,
-                                                   args.hop_offset,
-                                                   i_layer,
-                                                   stop_layer);
+                                               args.rx_pilots,
+                                               tmp_filtered,
+                                               args.beta_scaling,
+                                               args.pattern_symbols,
+                                               cfo_ref,
+                                               args.symbol_start_epochs,
+                                               args.compensate_cfo_flag,
+                                               args.first_symbol,
+                                               args.last_symbol,
+                                               args.hop_offset,
+                                               i_layer,
+                                               stop_layer);
     sigma2 += energy / static_cast<float>(nof_symbol_pilots * nof_dmrs_symbols * (stop_layer - i_layer));
     ++n_pairs;
   }
   return n_pairs == 0 ? 0.0F : sigma2 / static_cast<float>(n_pairs);
 }
 
-metal::mmse_engine::corr_stage port_channel_estimator_metal_mmse_impl::correlation_stage(
-    const channel_statistics&                     stats,
-    const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-    unsigned                                       b_prb,
-    span<const unsigned>                           dmrs_slot_symbols,
-    unsigned                                       scs_khz,
-    unsigned                                       sys_offset,
-    unsigned&                                      nout,
-    unsigned&                                      L,
-    unsigned                                       a_stride,
-    unsigned                                       r_stride)
+metal::mmse_engine::corr_stage
+port_channel_estimator_metal_mmse_impl::correlation_stage(const channel_statistics&                     stats,
+                                                          const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
+                                                          unsigned                                      b_prb,
+                                                          span<const unsigned> dmrs_slot_symbols,
+                                                          unsigned             scs_khz,
+                                                          unsigned             sys_offset,
+                                                          unsigned&            nout,
+                                                          unsigned&            L,
+                                                          unsigned             a_stride,
+                                                          unsigned             r_stride)
 {
   const unsigned nf  = b_prb * NOF_SUBCARRIERS_PER_RB;
   const unsigned npt = dmrs_slot_symbols.size();
@@ -1247,14 +1244,14 @@ metal::mmse_engine::corr_stage port_channel_estimator_metal_mmse_impl::correlati
   c.a_sys_stride = a_stride * a_stride;
   c.r_sys_stride = r_stride * a_stride;
   c.l            = L;
-  c.nf         = nf;
-  c.npf        = npf;
-  c.ncomb      = re_pattern.count();
-  c.ts         = 1.0F / (static_cast<float>(scs_khz) * 1000.0F * MAX_NSYMB_PER_SLOT);
-  c.scs_hz     = static_cast<float>(scs_khz) * 1000.0F;
-  c.fd_hz      = stats.fd_hz;
-  c.tau_rms_s  = stats.tau_rms_s;
-  c.sigma2     = stats.sigma2;
+  c.nf           = nf;
+  c.npf          = npf;
+  c.ncomb        = re_pattern.count();
+  c.ts           = 1.0F / (static_cast<float>(scs_khz) * 1000.0F * MAX_NSYMB_PER_SLOT);
+  c.scs_hz       = static_cast<float>(scs_khz) * 1000.0F;
+  c.fd_hz        = stats.fd_hz;
+  c.tau_rms_s    = stats.tau_rms_s;
+  c.sigma2       = stats.sigma2;
   // S-7g-20 (K0-a fusion), first half: A's diagonal is loaded from the extraction's own command buffer
   // output instead of from \c stats.sigma2 (see device_sigma2_rel and k0a_ratio_from_device_enabled()).
   // The BASE goes over, with the slot the ratio lives in - the kernel indexes the base, so passing the
@@ -1281,14 +1278,14 @@ metal::mmse_engine::corr_stage port_channel_estimator_metal_mmse_impl::correlati
 bool port_channel_estimator_metal_mmse_impl::build_correlation_matrices_device(
     const channel_statistics&                     stats,
     const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-    unsigned                                       b_prb,
-    unsigned                                       gb_start,
-    span<const unsigned>                           dmrs_slot_symbols,
-    unsigned                                       scs_khz,
-    unsigned                                       sys_offset,
-    unsigned                                       n_layers,
-    unsigned&                                      nout,
-    unsigned&                                      L)
+    unsigned                                      b_prb,
+    unsigned                                      gb_start,
+    span<const unsigned>                          dmrs_slot_symbols,
+    unsigned                                      scs_khz,
+    unsigned                                      sys_offset,
+    unsigned                                      n_layers,
+    unsigned&                                     nout,
+    unsigned&                                     L)
 {
   const unsigned nf  = b_prb * NOF_SUBCARRIERS_PER_RB;
   const unsigned npt = dmrs_slot_symbols.size();
@@ -1299,22 +1296,22 @@ bool port_channel_estimator_metal_mmse_impl::build_correlation_matrices_device(
   metal::mmse_engine::corr_stage c{};
   // The slots are addressed exactly as stage_engine_group() writes them, so a system built here is
   // the one K1 (or the weights kernels) reads.
-  c.a                = gpu_a + static_cast<std::size_t>(sys_offset) * L * L;
-  c.r_hp             = gpu_r_hp + static_cast<std::size_t>(sys_offset) * nout * L;
+  c.a    = gpu_a + static_cast<std::size_t>(sys_offset) * L * L;
+  c.r_hp = gpu_r_hp + static_cast<std::size_t>(sys_offset) * nout * L;
   // The kernel writes the PACKED L x L and nout x L regions, one system after another, exactly
   // where the host staging copies used to put them: the row stride it steps by is L, not the slot's
   // stride (the pad beyond L is the caller's, and the device build never touches it).
-  c.a_l_stride       = L;
-  c.r_stride         = nout;
-  c.l                = L;
-  c.nf               = nf;
-  c.npf              = npf;
-  c.ncomb            = re_pattern.count();
-  c.ts               = 1.0F / (static_cast<float>(scs_khz) * 1000.0F * MAX_NSYMB_PER_SLOT);
-  c.scs_hz           = static_cast<float>(scs_khz) * 1000.0F;
-  c.fd_hz            = stats.fd_hz;
-  c.tau_rms_s        = stats.tau_rms_s;
-  c.sigma2           = stats.sigma2;
+  c.a_l_stride = L;
+  c.r_stride   = nout;
+  c.l          = L;
+  c.nf         = nf;
+  c.npf        = npf;
+  c.ncomb      = re_pattern.count();
+  c.ts         = 1.0F / (static_cast<float>(scs_khz) * 1000.0F * MAX_NSYMB_PER_SLOT);
+  c.scs_hz     = static_cast<float>(scs_khz) * 1000.0F;
+  c.fd_hz      = stats.fd_hz;
+  c.tau_rms_s  = stats.tau_rms_s;
+  c.sigma2     = stats.sigma2;
   // A1 (dev doc 6.169): THIS is the noise loading the matrices are built with, so this is where the
   // spread that the reuse window trades against is measured. It used to be sampled from
   // corr_stage::sigma2 at the call site, which read 0 because this field is not filled on every route.
@@ -1338,13 +1335,13 @@ bool port_channel_estimator_metal_mmse_impl::build_correlation_matrices_device(
 void port_channel_estimator_metal_mmse_impl::build_correlation_matrices(
     const channel_statistics&                     stats,
     const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-    unsigned                                       n_prb,
-    span<const unsigned>                           dmrs_slot_symbols,
-    unsigned                                       scs_khz,
-    span<float>                                    a_out,
-    span<float>                                    r_hp_out,
-    unsigned&                                      nout,
-    unsigned&                                      L)
+    unsigned                                      n_prb,
+    span<const unsigned>                          dmrs_slot_symbols,
+    unsigned                                      scs_khz,
+    span<float>                                   a_out,
+    span<float>                                   r_hp_out,
+    unsigned&                                     nout,
+    unsigned&                                     L)
 {
   const unsigned nf  = n_prb * NOF_SUBCARRIERS_PER_RB;
   const unsigned npt = dmrs_slot_symbols.size();
@@ -1355,9 +1352,8 @@ void port_channel_estimator_metal_mmse_impl::build_correlation_matrices(
   // Pilot subcarrier positions within the block (symbol-major pilot ordering).
   static_vector<unsigned, MAX_BLOCK_PILOTS> pilot_sc;
   for (unsigned prb = 0; prb != n_prb; ++prb) {
-    re_pattern.for_each(0, re_pattern.size(), [&](unsigned pos) {
-      pilot_sc.push_back(prb * NOF_SUBCARRIERS_PER_RB + pos);
-    });
+    re_pattern.for_each(
+        0, re_pattern.size(), [&](unsigned pos) { pilot_sc.push_back(prb * NOF_SUBCARRIERS_PER_RB + pos); });
   }
 
   const float scs_hz = static_cast<float>(scs_khz) * 1000.0F;
@@ -1372,7 +1368,7 @@ void port_channel_estimator_metal_mmse_impl::build_correlation_matrices(
   // 1e-2 changed the published LLR in 221 of them (SINR moved only 0.01-0.31 dB, which is why the
   // knob looked harmless at first). It therefore changes what the receiver decides, and is not a
   // way to buy the device inversion back - see the plan.
-  const float ridge  = 1e-6F;
+  const float ridge = 1e-6F;
 
   // --- A = R_pp + sigma2_rel I + ridge I = kron(R_t_pp, R_f_pp) + (sigma2_rel + ridge) I ---
   // R_pp is the correlation of unit-power pilots (its diagonal is one), while the pilots the
@@ -1383,10 +1379,9 @@ void port_channel_estimator_metal_mmse_impl::build_correlation_matrices(
   std::fill(a_out.begin(), a_out.begin() + L * L, 0.0F);
   for (unsigned t1 = 0; t1 != npt; ++t1) {
     for (unsigned t2 = 0; t2 != npt; ++t2) {
-      const float rt = rt_corr(std::abs(static_cast<int>(dmrs_slot_symbols[t1]) -
-                                        static_cast<int>(dmrs_slot_symbols[t2])) *
-                                   ts,
-                               stats.fd_hz);
+      const float rt =
+          rt_corr(std::abs(static_cast<int>(dmrs_slot_symbols[t1]) - static_cast<int>(dmrs_slot_symbols[t2])) * ts,
+                  stats.fd_hz);
       for (unsigned f1 = 0; f1 != npf; ++f1) {
         for (unsigned f2 = 0; f2 != npf; ++f2) {
           const float rf = rf_corr(std::abs(static_cast<int>(pilot_sc[f1]) - static_cast<int>(pilot_sc[f2])) * scs_hz,
@@ -1405,11 +1400,11 @@ void port_channel_estimator_metal_mmse_impl::build_correlation_matrices(
     for (unsigned sc = 0; sc != nf; ++sc) {
       const unsigned o = sym * nf + sc;
       for (unsigned t2 = 0; t2 != npt; ++t2) {
-        const float rt = rt_corr(std::abs(static_cast<int>(sym) - static_cast<int>(dmrs_slot_symbols[t2])) * ts,
-                                 stats.fd_hz);
+        const float rt =
+            rt_corr(std::abs(static_cast<int>(sym) - static_cast<int>(dmrs_slot_symbols[t2])) * ts, stats.fd_hz);
         for (unsigned f2 = 0; f2 != npf; ++f2) {
-          const float rf = rf_corr(std::abs(static_cast<int>(sc) - static_cast<int>(pilot_sc[f2])) * scs_hz,
-                                   stats.tau_rms_s);
+          const float rf =
+              rf_corr(std::abs(static_cast<int>(sc) - static_cast<int>(pilot_sc[f2])) * scs_hz, stats.tau_rms_s);
           r_hp_out[o * L + (t2 * npf + f2)] = rt * rf;
         }
       }
@@ -1469,13 +1464,12 @@ port_channel_estimator_metal_mmse_impl::ls_geometry_of(const fd_td_estimation_st
     return geom;
   }
 
-  const auto& hop_rb_mask =
-      (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
-  const unsigned nof_prb = hop_rb_mask.count();
-  const unsigned comb    = args.dmrs_patterns.front().re_pattern.count();
-  geom.nof_prb           = nof_prb;
-  geom.ncomb             = comb;
-  geom.nof_pilots        = nof_prb * comb;
+  const auto& hop_rb_mask = (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
+  const unsigned nof_prb  = hop_rb_mask.count();
+  const unsigned comb     = args.dmrs_patterns.front().re_pattern.count();
+  geom.nof_prb            = nof_prb;
+  geom.ncomb              = comb;
+  geom.nof_pilots         = nof_prb * comb;
 
   // DM-RS symbols of the hop, counted exactly like the stage's own loop.
   unsigned npt = 0;
@@ -1484,9 +1478,8 @@ port_channel_estimator_metal_mmse_impl::ls_geometry_of(const fd_td_estimation_st
   // A contiguous allocation only: the kernels index the hop as first_prb + k/ncomb, which is the
   // same restriction the device gather of the equalizer works under. The rest is the kernels'
   // compile-time contract and the staging buffers' capacity.
-  const bool contiguous =
-      (nof_prb != 0) && ((hop_rb_mask.find_highest() + 1 - hop_rb_mask.find_lowest()) == nof_prb);
-  geom.ok = (npt != 0) && (npt == args.nof_dmrs_symbols) && contiguous && (comb != 0) &&
+  const bool contiguous = (nof_prb != 0) && ((hop_rb_mask.find_highest() + 1 - hop_rb_mask.find_lowest()) == nof_prb);
+  geom.ok               = (npt != 0) && (npt == args.nof_dmrs_symbols) && contiguous && (comb != 0) &&
             (geom.nof_pilots == args.nof_symbol_pilots) && (geom.nof_pilots <= MAX_NOF_PILOTS_SYMBOL) &&
             args.grid.get_device_view().is_valid();
   return geom;
@@ -1551,20 +1544,19 @@ std::optional<float> port_channel_estimator_metal_mmse_impl::get_device_epre_sum
 }
 
 cf_t port_channel_estimator_metal_mmse_impl::ls_pilot(const fd_td_estimation_stage_args& args,
-                                                     unsigned                        i_symbol,
-                                                     unsigned                        i_layer,
-                                                     unsigned                        j,
-                                                     bool                            scaled) const
+                                                      unsigned                           i_symbol,
+                                                      unsigned                           i_layer,
+                                                      unsigned                           j,
+                                                      bool                               scaled) const
 {
   const float scale = scaled ? (1.0F / args.beta_scaling) : 1.0F;
 
   if (device_ls_valid) {
     // [symbol][layer][pilot], real/imag interleaved, nof_symbol_pilots per (symbol, layer) - the
     // layout K0-a staged (its gate makes its nof_pilots == args.nof_symbol_pilots).
-    const float* p = gpu_ls_out +
-                     ((static_cast<std::size_t>(i_symbol) * args.dmrs_patterns.size() + i_layer) *
-                          args.nof_symbol_pilots +
-                      j) * 2;
+    const float* p =
+        gpu_ls_out +
+        ((static_cast<std::size_t>(i_symbol) * args.dmrs_patterns.size() + i_layer) * args.nof_symbol_pilots + j) * 2;
     return cf_t(p[0] * scale, p[1] * scale);
   }
 
@@ -1679,8 +1671,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // \c merged (S13-P3) rides the lane's burst too - the difference is WHICH command buffer that
   // burst continues in (the extraction's, held open for the weights: see
   // pilots_stage::hold_for_weights) - so the completion is the same one.
-  fused_burst_hop = args.deferred && ((order == metal::ce_lane_order::burst) ||
-                                      (order == metal::ce_lane_order::merged));
+  fused_burst_hop =
+      args.deferred && ((order == metal::ce_lane_order::burst) || (order == metal::ce_lane_order::merged));
   if (engine != nullptr) {
     // A hop the caller left running takes the selected order. A hop that COMPLETES INSIDE ITS OWN SUBMIT
     // never joins the lane's burst, whatever the knob says, and the engine cannot make that call: its
@@ -1699,10 +1691,9 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   }
 
   const unsigned nof_layers = args.dmrs_patterns.size();
-  const auto&    hop_rb_mask =
-      (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
-  const unsigned nof_prb = hop_rb_mask.count();
-  const unsigned scs_khz = scs_to_khz(args.scs);
+  const auto& hop_rb_mask = (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
+  const unsigned nof_prb  = hop_rb_mask.count();
+  const unsigned scs_khz  = scs_to_khz(args.scs);
 
   // DM-RS slot symbol indices of the current hop (ascending).
   static_vector<unsigned, MAX_NOF_DMRS_SYMBOLS> dmrs_sym;
@@ -1741,8 +1732,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   if (args.grid.get_device_view().is_valid()) {
     phy_pipeline_crossings::count_device_hop();
   }
-  const ls_geometry geom                  = ls_geometry_of(args);
-  const bool        device_builds_pilots  = device_ls_enabled() && geom.ok;
+  const ls_geometry geom                 = ls_geometry_of(args);
+  const bool        device_builds_pilots = device_ls_enabled() && geom.ok;
   // WHY the device did not build them, when it did not (batch S13-P1): a knob is a deliberate arm and
   // a refused geometry is an applicability limit - two different findings that "the device did not
   // run" would merge. Counted once per hop, here, where all three answers exist.
@@ -1781,325 +1772,324 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // S13-P2: whether THIS hop's EPRE sum was reduced by the extraction's command buffer. Reset with
   // the other per-hop device state, so a hop that fails K0-a cannot hand a later hop's reader a value
   // from an earlier one.
-  device_epre_valid   = false;
+  device_epre_valid = false;
   // S-7g-20: and the device ratio of the previous hop, for the same reason - it addresses the
   // extraction's own output slot, which this hop has not filled yet.
-  device_sigma2_rel   = nullptr;
-  nof_device_y_stage  = 0;
+  device_sigma2_rel  = nullptr;
+  nof_device_y_stage = 0;
   if (device_builds_pilots) {
     const resource_grid_device_view dv         = args.grid.get_device_view();
     const unsigned                  comb       = geom.ncomb;
     const unsigned                  nof_pilots = geom.nof_pilots;
     for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
       for (unsigned i_symb = 0; i_symb != npt; ++i_symb) {
-          span<const cf_t> src = args.pilots.get_symbol(args.hop_offset + i_symb, i_layer);
-          float*           dst = gpu_ls_ref + (static_cast<std::size_t>(i_symb) * nof_layers + i_layer) * nof_pilots * 2;
-          for (unsigned j = 0; j != nof_pilots; ++j) {
-            dst[2 * j]     = src[j].real();
-            dst[2 * j + 1] = src[j].imag();
-          }
+        span<const cf_t> src = args.pilots.get_symbol(args.hop_offset + i_symb, i_layer);
+        float*           dst = gpu_ls_ref + (static_cast<std::size_t>(i_symb) * nof_layers + i_layer) * nof_pilots * 2;
+        for (unsigned j = 0; j != nof_pilots; ++j) {
+          dst[2 * j]     = src[j].real();
+          dst[2 * j + 1] = src[j].imag();
         }
       }
-      // The symbol start times used to be uploaded here; since batch 5g the kernels derive them from
-      // the geometry the stage is built with (see epoch_geometry_of).
+    }
+    // The symbol start times used to be uploaded here; since batch 5g the kernels derive them from
+    // the geometry the stage is built with (see epoch_geometry_of).
 
-      // The raised-cosine coefficients of the FD smoothing: they depend on the hop's geometry only, so
-      // the host hands them over (with how many virtual pilots the edges take, including
-      // apply_fd_smoothing()'s nof_rb == 1 special case).
-      const unsigned stride = configure_interpolator(args.dmrs_patterns.front().re_pattern).stride;
-      fd_filter_len         = get_fd_smoothing_filter(span<float>(fd_filter), nof_prb, stride);
-      unsigned nof_v_pilots = std::min<unsigned>(MAX_V_PILOTS, fd_filter_len / 2);
-      if (nof_prb == 1) {
-        nof_v_pilots = nof_pilots;
-      }
+    // The raised-cosine coefficients of the FD smoothing: they depend on the hop's geometry only, so
+    // the host hands them over (with how many virtual pilots the edges take, including
+    // apply_fd_smoothing()'s nof_rb == 1 special case).
+    const unsigned stride = configure_interpolator(args.dmrs_patterns.front().re_pattern).stride;
+    fd_filter_len         = get_fd_smoothing_filter(span<float>(fd_filter), nof_prb, stride);
+    unsigned nof_v_pilots = std::min<unsigned>(MAX_V_PILOTS, fd_filter_len / 2);
+    if (nof_prb == 1) {
+      nof_v_pilots = nof_pilots;
+    }
 
-      // ---- This hop's CFO slot (see kCfoSlots in the header) --------------------------------------
-      //
-      // Advance the rotation. The invariant the consumers depend on is "every slot holds the most
-      // recently written value": the kernel cannot estimate a CFO from fewer than two DM-RS symbols,
-      // so a hop with one of them has nothing to write, and the next consumer of its slot must still
-      // find the last value that WAS estimated.
-      //
-      // WHO keeps that invariant is what this decides (OCUDU_CE_CFO_CARRY_HOST):
-      //   * the DEVICE (the default): the kernel is handed the previous slot (pilots_stage::cfo_prev)
-      //     and writes the carry itself when it has nothing to estimate. The host never touches the
-      //     array, so there is no crossing at all;
-      //   * the HOST (the A/B arm, and what every leg before this ran): copy the previous slot into
-      //     this one before the extraction is submitted. That is a device -> host read and a host ->
-      //     device write in one statement, paid on EVERY hop because it has to happen before the
-      //     command buffer is even encoded - whether or not the kernel was going to overwrite it.
-      cfo_slot_ = (cfo_slot_ + 1) % kCfoSlots;
-      const unsigned cfo_prev_slot = (cfo_slot_ + kCfoSlots - 1) % kCfoSlots;
-      // S13-P2: the EPRE slot rotates with it, one per hop in flight (the host reads it when the hop
-      // completes, see get_device_epre_sum()).
-      epre_slot_ = (epre_slot_ + 1) % kEpreSlots;
-      if (host_carries_cfo_forward()) {
-        // CROSSING: the carry-forward reads the previous slot of a zero-copy mapping and writes
-        // another slot of it.
-        phy_pipeline_crossings::count_host_read();
-        phy_pipeline_crossings::count_host_write_site("ce: cfo slot carried forward (host)", sizeof(float));
-        gpu_ls_cfo[cfo_slot_] = gpu_ls_cfo[cfo_prev_slot];
-      }
-      // The sigma2 block rotates with it, and for the same reason (see kSigma2Blocks). Unlike the CFO
-      // it needs no carry-forward: every slot of the block is written unconditionally when the stage
-      // runs at all, and when it does not the caller is told (pilots_stage::sigma2_done) and reads
-      // neither the host's copy nor the device's.
-      // The block this advance leaves behind: the one the PREVIOUS hop's extraction command buffer
-      // has written AND completed, so the correlation stage can load A's diagonal from it without an
-      // ordering the platform does not provide inside a single command buffer (see the header).
-      sigma2_prev_base_           = sigma2_base_;
-      sigma2_base_                = (sigma2_base_ + kSigma2Slots) % (kSigma2Blocks * kSigma2Slots);
+    // ---- This hop's CFO slot (see kCfoSlots in the header) --------------------------------------
+    //
+    // Advance the rotation. The invariant the consumers depend on is "every slot holds the most
+    // recently written value": the kernel cannot estimate a CFO from fewer than two DM-RS symbols,
+    // so a hop with one of them has nothing to write, and the next consumer of its slot must still
+    // find the last value that WAS estimated.
+    //
+    // WHO keeps that invariant is what this decides (OCUDU_CE_CFO_CARRY_HOST):
+    //   * the DEVICE (the default): the kernel is handed the previous slot (pilots_stage::cfo_prev)
+    //     and writes the carry itself when it has nothing to estimate. The host never touches the
+    //     array, so there is no crossing at all;
+    //   * the HOST (the A/B arm, and what every leg before this ran): copy the previous slot into
+    //     this one before the extraction is submitted. That is a device -> host read and a host ->
+    //     device write in one statement, paid on EVERY hop because it has to happen before the
+    //     command buffer is even encoded - whether or not the kernel was going to overwrite it.
+    cfo_slot_                    = (cfo_slot_ + 1) % kCfoSlots;
+    const unsigned cfo_prev_slot = (cfo_slot_ + kCfoSlots - 1) % kCfoSlots;
+    // S13-P2: the EPRE slot rotates with it, one per hop in flight (the host reads it when the hop
+    // completes, see get_device_epre_sum()).
+    epre_slot_ = (epre_slot_ + 1) % kEpreSlots;
+    if (host_carries_cfo_forward()) {
+      // CROSSING: the carry-forward reads the previous slot of a zero-copy mapping and writes
+      // another slot of it.
+      phy_pipeline_crossings::count_host_read();
+      phy_pipeline_crossings::count_host_write_site("ce: cfo slot carried forward (host)", sizeof(float));
+      gpu_ls_cfo[cfo_slot_] = gpu_ls_cfo[cfo_prev_slot];
+    }
+    // The sigma2 block rotates with it, and for the same reason (see kSigma2Blocks). Unlike the CFO
+    // it needs no carry-forward: every slot of the block is written unconditionally when the stage
+    // runs at all, and when it does not the caller is told (pilots_stage::sigma2_done) and reads
+    // neither the host's copy nor the device's.
+    // The block this advance leaves behind: the one the PREVIOUS hop's extraction command buffer
+    // has written AND completed, so the correlation stage can load A's diagonal from it without an
+    // ordering the platform does not provide inside a single command buffer (see the header).
+    sigma2_prev_base_ = sigma2_base_;
+    sigma2_base_      = (sigma2_base_ + kSigma2Slots) % (kSigma2Blocks * kSigma2Slots);
 
-      metal::mmse_engine::pilots_stage st{};
-      // The engine skips the noise-variance stage - leaving the destination untouched - for a geometry
-      // outside the kernels' contract, and the build still succeeds: see pilots_stage::sigma2_done.
-      bool sigma2_done = false;
-      st.sigma2_done   = &sigma2_done;
-      st.grid              = dv.base;
-      st.grid_bytes        = (static_cast<std::size_t>(dv.nof_ports - 1) * dv.port_stride +
-                       static_cast<std::size_t>(dv.nof_symb - 1) * dv.symb_stride +
-                       static_cast<std::size_t>(dv.nof_subc - 1) * dv.subc_stride + 1) * sizeof(cbf16_t);
-      st.grid_subc_stride  = dv.subc_stride;
-      st.grid_symb_stride  = dv.symb_stride;
-      st.grid_port_stride  = dv.port_stride;
-      st.ref               = gpu_ls_ref;
-      st.buf_bytes         = k_ls_floats * sizeof(float);
-      st.lse               = gpu_ls_out;
-      st.cfo               = &gpu_ls_cfo[cfo_slot_];
-      // The kernel carries the previous value forward when it has nothing to estimate; only
-      // on the device route, since the host route above has already written this slot.
-      st.cfo_prev          = host_carries_cfo_forward() ? nullptr : &gpu_ls_cfo[cfo_prev_slot];
-      // S-7f-5w: the noise variance of this hop, computed in this same command buffer when the host
-      // is not the one computing it (OCUDU_CE_DEV_SIGMA2=0).
-      st.rx_pilots         = gpu_rx_pilots;
-      st.rx_bytes          = 2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * (MAX_LAYERS / 2) *
-                             MAX_NOF_PILOTS_SYMBOL * sizeof(float);
-      st.smoothed          = gpu_ls_smoothed;
-      st.sigma2            = device_sigma2_enabled ? (gpu_ls_sigma2 + sigma2_base_) : nullptr;
-      // S-7g-20: the divisor of that stage's mean power, i.e. the host's own nof_power_pilots - the
-      // kernel turns it into out[3] (the mean) and out[2] (the device's ratio; see
-      // mmse_pilots_power). Only meaningful when the sigma2 block runs at all, and 0 is its "neither
-      // wanted" value.
-      st.nof_power_pilots  = (st.sigma2 != nullptr)
-                                 ? static_cast<unsigned>(static_cast<std::size_t>(nof_layers) *
-                                                         args.nof_dmrs_symbols * args.nof_symbol_pilots)
-                                 : 0;
-      // S13-P2: the EPRE sum, reduced by this same command buffer from the received pilots the LSE
-      // kernel stores. Only asked for when the base class relied on the device for it - i.e. when it
-      // skipped its own extraction - which is the same hop set this stage is building.
-      st.epre              = device_builds_pilots ? (gpu_ls_epre + epre_slot_) : nullptr;
-      // ---- S13-P2 (phase P2): hand the extraction's command buffer to the weights stage -------------
-      //
-      // The condition is exactly "nothing on the host reads what this call produces before the weights
-      // stage is encoded", and it is a PROMISE, not an optimization: see pilots_stage::hold_for_weights.
-      // The three conjuncts:
-      //   * device_builds_pilots - the host pre-stage did not run, the received pilots were not extracted
-      //     on the host, and ls_geometry_of() (which this shares through stage_produces_ls_pilots()) has
-      //     already required a VALID device grid view, so stage_engine_group() stages y from the device
-      //     instead of reading ls_pilot() for it;
-      //   * !ls_check_enabled() - the tolerance probe reads the device LSE against the host's right after
-      //     the call, and the probe also forces the host pre-stage (see stage_produces_ls_pilots());
-      //   * !host_reads_device_scalars() - the CFO escape hatch reads the device's slot on the spot.
-      //
-      // Everything else the host consumes from the extraction (the noise variance, the pilots' power, the
-      // EPRE sum, the LSE in the fallback paths) is read at the hop's COMPLETION, by which time the
-      // weights have committed the buffer - and on a hop whose weights never come, wait_pending() commits
-      // it (see mmse_engine_impl::held_cb). What this buys: two estimator submissions per hop become one
-      // (measured on air in phase P2). OCUDU_CE_HOLD_EXTRACTION=0 is the phase's rollback and its A/B arm.
-      st.hold_for_weights  = hold_extraction_for_weights() && device_builds_pilots && !ls_check_enabled() &&
-                            !host_reads_device_scalars();
-      // ONE-SHOT DIAGNOSTIC (dev doc 6.187, remove once the answer is in): WHICH of the four conditions
-      // decides whether the hop commits ONE estimator submission or two. The design (ce_lane_order_from_env)
-      // says `merged` is one submission per hop; the legs read two (`ce_weights` + `merged_hop`), so one of
-      // these four is false and nothing in the report says which.
-      // COUNTERS, not a first-N print (dev doc 6.188): the first version printed the first four hops,
-      // which all read `hold=1 geom.ok=1` - and that made the mechanism look sound while `ce_weights
-      // n=19885` said the weights still committed everywhere. A distribution cannot be read off a prefix.
-      if (std::getenv("OCUDU_CE_HOLD_DEBUG") != nullptr) {
-        static std::atomic<uint64_t> n_hops{0};
-        static std::atomic<uint64_t> n_hold{0};
-        static std::atomic<uint64_t> n_geom_bad{0};
-        static std::atomic<uint64_t> n_pilots_bad{0};
-        n_hops.fetch_add(1, std::memory_order_relaxed);
-        if (st.hold_for_weights) {
-          n_hold.fetch_add(1, std::memory_order_relaxed);
-        } else {
-          if (!geom.ok) {
-            n_geom_bad.fetch_add(1, std::memory_order_relaxed);
-          }
-          if (!device_builds_pilots) {
-            n_pilots_bad.fetch_add(1, std::memory_order_relaxed);
-          }
+    metal::mmse_engine::pilots_stage st{};
+    // The engine skips the noise-variance stage - leaving the destination untouched - for a geometry
+    // outside the kernels' contract, and the build still succeeds: see pilots_stage::sigma2_done.
+    bool sigma2_done = false;
+    st.sigma2_done   = &sigma2_done;
+    st.grid          = dv.base;
+    st.grid_bytes    = (static_cast<std::size_t>(dv.nof_ports - 1) * dv.port_stride +
+                     static_cast<std::size_t>(dv.nof_symb - 1) * dv.symb_stride +
+                     static_cast<std::size_t>(dv.nof_subc - 1) * dv.subc_stride + 1) *
+                    sizeof(cbf16_t);
+    st.grid_subc_stride = dv.subc_stride;
+    st.grid_symb_stride = dv.symb_stride;
+    st.grid_port_stride = dv.port_stride;
+    st.ref              = gpu_ls_ref;
+    st.buf_bytes        = k_ls_floats * sizeof(float);
+    st.lse              = gpu_ls_out;
+    st.cfo              = &gpu_ls_cfo[cfo_slot_];
+    // The kernel carries the previous value forward when it has nothing to estimate; only
+    // on the device route, since the host route above has already written this slot.
+    st.cfo_prev = host_carries_cfo_forward() ? nullptr : &gpu_ls_cfo[cfo_prev_slot];
+    // S-7f-5w: the noise variance of this hop, computed in this same command buffer when the host
+    // is not the one computing it (OCUDU_CE_DEV_SIGMA2=0).
+    st.rx_pilots = gpu_rx_pilots;
+    st.rx_bytes =
+        2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * (MAX_LAYERS / 2) * MAX_NOF_PILOTS_SYMBOL * sizeof(float);
+    st.smoothed = gpu_ls_smoothed;
+    st.sigma2   = device_sigma2_enabled ? (gpu_ls_sigma2 + sigma2_base_) : nullptr;
+    // S-7g-20: the divisor of that stage's mean power, i.e. the host's own nof_power_pilots - the
+    // kernel turns it into out[3] (the mean) and out[2] (the device's ratio; see
+    // mmse_pilots_power). Only meaningful when the sigma2 block runs at all, and 0 is its "neither
+    // wanted" value.
+    st.nof_power_pilots = (st.sigma2 != nullptr) ? static_cast<unsigned>(static_cast<std::size_t>(nof_layers) *
+                                                                         args.nof_dmrs_symbols * args.nof_symbol_pilots)
+                                                 : 0;
+    // S13-P2: the EPRE sum, reduced by this same command buffer from the received pilots the LSE
+    // kernel stores. Only asked for when the base class relied on the device for it - i.e. when it
+    // skipped its own extraction - which is the same hop set this stage is building.
+    st.epre = device_builds_pilots ? (gpu_ls_epre + epre_slot_) : nullptr;
+    // ---- S13-P2 (phase P2): hand the extraction's command buffer to the weights stage -------------
+    //
+    // The condition is exactly "nothing on the host reads what this call produces before the weights
+    // stage is encoded", and it is a PROMISE, not an optimization: see pilots_stage::hold_for_weights.
+    // The three conjuncts:
+    //   * device_builds_pilots - the host pre-stage did not run, the received pilots were not extracted
+    //     on the host, and ls_geometry_of() (which this shares through stage_produces_ls_pilots()) has
+    //     already required a VALID device grid view, so stage_engine_group() stages y from the device
+    //     instead of reading ls_pilot() for it;
+    //   * !ls_check_enabled() - the tolerance probe reads the device LSE against the host's right after
+    //     the call, and the probe also forces the host pre-stage (see stage_produces_ls_pilots());
+    //   * !host_reads_device_scalars() - the CFO escape hatch reads the device's slot on the spot.
+    //
+    // Everything else the host consumes from the extraction (the noise variance, the pilots' power, the
+    // EPRE sum, the LSE in the fallback paths) is read at the hop's COMPLETION, by which time the
+    // weights have committed the buffer - and on a hop whose weights never come, wait_pending() commits
+    // it (see mmse_engine_impl::held_cb). What this buys: two estimator submissions per hop become one
+    // (measured on air in phase P2). OCUDU_CE_HOLD_EXTRACTION=0 is the phase's rollback and its A/B arm.
+    st.hold_for_weights =
+        hold_extraction_for_weights() && device_builds_pilots && !ls_check_enabled() && !host_reads_device_scalars();
+    // ONE-SHOT DIAGNOSTIC (dev doc 6.187, remove once the answer is in): WHICH of the four conditions
+    // decides whether the hop commits ONE estimator submission or two. The design (ce_lane_order_from_env)
+    // says `merged` is one submission per hop; the legs read two (`ce_weights` + `merged_hop`), so one of
+    // these four is false and nothing in the report says which.
+    // COUNTERS, not a first-N print (dev doc 6.188): the first version printed the first four hops,
+    // which all read `hold=1 geom.ok=1` - and that made the mechanism look sound while `ce_weights
+    // n=19885` said the weights still committed everywhere. A distribution cannot be read off a prefix.
+    if (std::getenv("OCUDU_CE_HOLD_DEBUG") != nullptr) {
+      static std::atomic<uint64_t> n_hops{0};
+      static std::atomic<uint64_t> n_hold{0};
+      static std::atomic<uint64_t> n_geom_bad{0};
+      static std::atomic<uint64_t> n_pilots_bad{0};
+      n_hops.fetch_add(1, std::memory_order_relaxed);
+      if (st.hold_for_weights) {
+        n_hold.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        if (!geom.ok) {
+          n_geom_bad.fetch_add(1, std::memory_order_relaxed);
         }
-        if ((n_hops.load(std::memory_order_relaxed) % 4096u) == 0u) {
-          std::fprintf(stderr,
-                       "[ce_hold_dbg] hops=%llu hold=%llu NOT-hold: geom_bad=%llu pilots_bad=%llu\n",
-                       static_cast<unsigned long long>(n_hops.load(std::memory_order_relaxed)),
-                       static_cast<unsigned long long>(n_hold.load(std::memory_order_relaxed)),
-                       static_cast<unsigned long long>(n_geom_bad.load(std::memory_order_relaxed)),
-                       static_cast<unsigned long long>(n_pilots_bad.load(std::memory_order_relaxed)));
+        if (!device_builds_pilots) {
+          n_pilots_bad.fetch_add(1, std::memory_order_relaxed);
         }
       }
-      st.fd_filter         = fd_filter.data();
-      st.fd_filter_bytes   = sizeof(fd_filter);
-      st.fd_filter_len     = fd_filter_len;
-      st.nof_v_pilots      = nof_v_pilots;
-      st.nof_cdm           = staged_cdm_groups;
-      st.beta              = args.beta_scaling;
-      st.inv_beta          = 1.0F / args.beta_scaling;
-      st.compensate_cfo    = args.compensate_cfo_flag;
-      st.nof_dmrs_symb     = npt;
-      st.nof_layers        = nof_layers;
-      st.nof_pilots        = nof_pilots;
-      st.ncomb             = comb;
-      st.nof_prb           = nof_prb;
-      st.first_prb         = hop_rb_mask.find_lowest();
-      st.port              = args.port;
-      for (unsigned k = 0; k != npt; ++k) {
-        st.dmrs_symb[k] = dmrs_sym[k];
+      if ((n_hops.load(std::memory_order_relaxed) % 4096u) == 0u) {
+        std::fprintf(stderr,
+                     "[ce_hold_dbg] hops=%llu hold=%llu NOT-hold: geom_bad=%llu pilots_bad=%llu\n",
+                     static_cast<unsigned long long>(n_hops.load(std::memory_order_relaxed)),
+                     static_cast<unsigned long long>(n_hold.load(std::memory_order_relaxed)),
+                     static_cast<unsigned long long>(n_geom_bad.load(std::memory_order_relaxed)),
+                     static_cast<unsigned long long>(n_pilots_bad.load(std::memory_order_relaxed)));
       }
-      // Batch 5g: the CFO kernels derive the hop's symbol start epochs from this geometry instead of
-      // reading the array the host used to upload (this call also runs the bit-for-bit check against
-      // that array, once per distinct geometry).
-      const epoch_geometry epochs_geom = epoch_geometry_of(args);
-      st.numerology                    = epochs_geom.numerology;
-      st.cp_extended                   = epochs_geom.cp_extended;
-      // ... except the CFO estimator, which takes the SPAN of its two DM-RS symbols as a parameter:
-      // its answer is a phase read out of a long accumulation, and computing the epochs inside that
-      // kernel recompiled the accumulation and moved the published CFO by 1 ulp. The span is the
-      // difference of two entries of the host array this port has held all along (no restatement), and
-      // it is only used when the hop has two DM-RS symbols at all - the same condition the kernel's
-      // carry branch tests.
-      st.epoch_span = 0.0F;
-      if ((npt >= 2) && (dmrs_sym[1] < args.symbol_start_epochs.size())) {
-        st.epoch_span = args.symbol_start_epochs[dmrs_sym[1]] - args.symbol_start_epochs[dmrs_sym[0]];
-      }
-      {
-        unsigned n = 0;
-        const auto& re_pattern = args.dmrs_patterns.front().re_pattern;
-        for (unsigned pos = 0; (pos != NOF_SUBCARRIERS_PER_RB) && (n != comb); ++pos) {
-          if (re_pattern.test(pos)) {
-            st.pilot_re[n++] = pos;
-          }
+    }
+    st.fd_filter       = fd_filter.data();
+    st.fd_filter_bytes = sizeof(fd_filter);
+    st.fd_filter_len   = fd_filter_len;
+    st.nof_v_pilots    = nof_v_pilots;
+    st.nof_cdm         = staged_cdm_groups;
+    st.beta            = args.beta_scaling;
+    st.inv_beta        = 1.0F / args.beta_scaling;
+    st.compensate_cfo  = args.compensate_cfo_flag;
+    st.nof_dmrs_symb   = npt;
+    st.nof_layers      = nof_layers;
+    st.nof_pilots      = nof_pilots;
+    st.ncomb           = comb;
+    st.nof_prb         = nof_prb;
+    st.first_prb       = hop_rb_mask.find_lowest();
+    st.port            = args.port;
+    for (unsigned k = 0; k != npt; ++k) {
+      st.dmrs_symb[k] = dmrs_sym[k];
+    }
+    // Batch 5g: the CFO kernels derive the hop's symbol start epochs from this geometry instead of
+    // reading the array the host used to upload (this call also runs the bit-for-bit check against
+    // that array, once per distinct geometry).
+    const epoch_geometry epochs_geom = epoch_geometry_of(args);
+    st.numerology                    = epochs_geom.numerology;
+    st.cp_extended                   = epochs_geom.cp_extended;
+    // ... except the CFO estimator, which takes the SPAN of its two DM-RS symbols as a parameter:
+    // its answer is a phase read out of a long accumulation, and computing the epochs inside that
+    // kernel recompiled the accumulation and moved the published CFO by 1 ulp. The span is the
+    // difference of two entries of the host array this port has held all along (no restatement), and
+    // it is only used when the hop has two DM-RS symbols at all - the same condition the kernel's
+    // carry branch tests.
+    st.epoch_span = 0.0F;
+    if ((npt >= 2) && (dmrs_sym[1] < args.symbol_start_epochs.size())) {
+      st.epoch_span = args.symbol_start_epochs[dmrs_sym[1]] - args.symbol_start_epochs[dmrs_sym[0]];
+    }
+    {
+      unsigned    n          = 0;
+      const auto& re_pattern = args.dmrs_patterns.front().re_pattern;
+      for (unsigned pos = 0; (pos != NOF_SUBCARRIERS_PER_RB) && (n != comb); ++pos) {
+        if (re_pattern.test(pos)) {
+          st.pilot_re[n++] = pos;
         }
       }
+    }
 
-      const bool ls_ok = engine->build_pilots_lse(st);
-      if (!ls_ok) {
-        mmse_refusals::count(mmse_refusal::ls_build);
+    const bool ls_ok = engine->build_pilots_lse(st);
+    if (!ls_ok) {
+      mmse_refusals::count(mmse_refusal::ls_build);
+    }
+    if (ls_ok) {
+      // K0-a produced THIS hop's pilots: from here on the device may also write the engine's
+      // pilot vectors out of them (glue #2, see record_device_y_stage()).
+      device_ls_valid = true;
+      // The CFO that goes with those pilots comes from the device too: the host pre-stage that
+      // estimated it did not run for this hop. It is the rotation the statistics have to use with
+      // the device's filtered pilots (see account_hop_cfo()), what the caller reports, and - as
+      // args.cfo_hop - what the noise reformat below compensates when it reduces the variance the
+      // equalizer reads. The kernel reproduces the host's estimate bit for bit (measured: both are
+      // the same float on every capture tried), but the host value is not available here.
+      // CROSSING: the device produced this scalar in the extraction's command buffer; taking it
+      // back to the host is one of the legs the fused lane is supposed to remove. The A/B
+      // (OCUDU_CE_HOST_SCALARS=0) reports it as "not measured" instead of reading it, which is what
+      // the mode's own accounting would do - see host_reads_device_scalars().
+      if (host_reads_device_scalars()) {
+        phy_pipeline_crossings::count_host_read_site("ce: cfo scalar (host read)", sizeof(float));
+        args.cfo_hop = std::optional<float>(gpu_ls_cfo[cfo_slot_]);
+      } else {
+        args.cfo_hop = std::nullopt;
       }
-      if (ls_ok) {
-        // K0-a produced THIS hop's pilots: from here on the device may also write the engine's
-        // pilot vectors out of them (glue #2, see record_device_y_stage()).
-        device_ls_valid = true;
-        // The CFO that goes with those pilots comes from the device too: the host pre-stage that
-        // estimated it did not run for this hop. It is the rotation the statistics have to use with
-        // the device's filtered pilots (see account_hop_cfo()), what the caller reports, and - as
-        // args.cfo_hop - what the noise reformat below compensates when it reduces the variance the
-        // equalizer reads. The kernel reproduces the host's estimate bit for bit (measured: both are
-        // the same float on every capture tried), but the host value is not available here.
-        // CROSSING: the device produced this scalar in the extraction's command buffer; taking it
-        // back to the host is one of the legs the fused lane is supposed to remove. The A/B
-        // (OCUDU_CE_HOST_SCALARS=0) reports it as "not measured" instead of reading it, which is what
-        // the mode's own accounting would do - see host_reads_device_scalars().
-        if (host_reads_device_scalars()) {
-          phy_pipeline_crossings::count_host_read_site("ce: cfo scalar (host read)", sizeof(float));
-          args.cfo_hop = std::optional<float>(gpu_ls_cfo[cfo_slot_]);
-        } else {
-          args.cfo_hop = std::nullopt;
-        }
-        account_hop_cfo(args.cfo_hop);
-        // S-7f-5w: and it computed this hop's noise variance, in the command buffer that just
-        // completed - so the scalar is valid now, with no extra synchronisation. NOT "sigma2 != nullptr":
-        // that pointer stays non-null when the engine skipped the stage, and the buffer then holds the
-        // previous hop's value (or nothing). The engine reports it through sigma2_done.
-        device_sigma2_valid = (st.sigma2 != nullptr) && sigma2_done;
-        // WHY there is no device noise variance for this hop (batch S13-P1): the knob, or a geometry
-        // the engine refused (it logs the geometry once - this counts it on every hop).
-        if (!device_sigma2_valid) {
-          mmse_refusals::count(!device_sigma2_enabled ? mmse_refusal::sigma2_disabled
-                                                      : mmse_refusal::sigma2_geometry);
-        }
-        // S13-P2: and the EPRE sum, when this hop asked for it and the engine encoded the kernel (a
-        // build that could not encode it returns false, so reaching here means it did).
-        device_epre_valid   = (st.epre != nullptr);
-        // Tolerance probe (OCUDU_CE_LS_CHECK=1): the device LSE against the host's, BEFORE the
-        // overwrite. It is what makes stage_produces_ls_pilots() keep the host pre-stage when it is
-        // on. Tolerance, not bit-exactness: the pilots enter h = W . y linearly, so a relative error
-        // carries no amplification factor (see ocudu_mmse_pilots.metal).
-        if (ls_check_enabled()) {
-          double   max_rel = 0.0;
-          unsigned nof_bad = 0;
-          for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
-            for (unsigned i_symb = 0; i_symb != npt; ++i_symb) {
-              span<const cf_t> ref_lse = args.pilots_lse_view.get_symbol(i_symb, i_layer);
-              const float*     d = gpu_ls_out + (static_cast<std::size_t>(i_symb) * nof_layers + i_layer) * nof_pilots * 2;
-              for (unsigned j = 0; j != nof_pilots; ++j) {
-                const double dr = static_cast<double>(d[2 * j]) - ref_lse[j].real();
-                const double di = static_cast<double>(d[2 * j + 1]) - ref_lse[j].imag();
-                const double mag = static_cast<double>(std::abs(ref_lse[j]));
-                const double rel = (mag > 1e-12) ? std::sqrt(dr * dr + di * di) / mag : std::sqrt(dr * dr + di * di);
-                if (rel > 1e-5) {
-                  ++nof_bad;
-                }
-                max_rel = std::max(max_rel, rel);
+      account_hop_cfo(args.cfo_hop);
+      // S-7f-5w: and it computed this hop's noise variance, in the command buffer that just
+      // completed - so the scalar is valid now, with no extra synchronisation. NOT "sigma2 != nullptr":
+      // that pointer stays non-null when the engine skipped the stage, and the buffer then holds the
+      // previous hop's value (or nothing). The engine reports it through sigma2_done.
+      device_sigma2_valid = (st.sigma2 != nullptr) && sigma2_done;
+      // WHY there is no device noise variance for this hop (batch S13-P1): the knob, or a geometry
+      // the engine refused (it logs the geometry once - this counts it on every hop).
+      if (!device_sigma2_valid) {
+        mmse_refusals::count(!device_sigma2_enabled ? mmse_refusal::sigma2_disabled : mmse_refusal::sigma2_geometry);
+      }
+      // S13-P2: and the EPRE sum, when this hop asked for it and the engine encoded the kernel (a
+      // build that could not encode it returns false, so reaching here means it did).
+      device_epre_valid = (st.epre != nullptr);
+      // Tolerance probe (OCUDU_CE_LS_CHECK=1): the device LSE against the host's, BEFORE the
+      // overwrite. It is what makes stage_produces_ls_pilots() keep the host pre-stage when it is
+      // on. Tolerance, not bit-exactness: the pilots enter h = W . y linearly, so a relative error
+      // carries no amplification factor (see ocudu_mmse_pilots.metal).
+      if (ls_check_enabled()) {
+        double   max_rel = 0.0;
+        unsigned nof_bad = 0;
+        for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
+          for (unsigned i_symb = 0; i_symb != npt; ++i_symb) {
+            span<const cf_t> ref_lse = args.pilots_lse_view.get_symbol(i_symb, i_layer);
+            const float* d = gpu_ls_out + (static_cast<std::size_t>(i_symb) * nof_layers + i_layer) * nof_pilots * 2;
+            for (unsigned j = 0; j != nof_pilots; ++j) {
+              const double dr  = static_cast<double>(d[2 * j]) - ref_lse[j].real();
+              const double di  = static_cast<double>(d[2 * j + 1]) - ref_lse[j].imag();
+              const double mag = static_cast<double>(std::abs(ref_lse[j]));
+              const double rel = (mag > 1e-12) ? std::sqrt(dr * dr + di * di) / mag : std::sqrt(dr * dr + di * di);
+              if (rel > 1e-5) {
+                ++nof_bad;
               }
+              max_rel = std::max(max_rel, rel);
             }
           }
+        }
+        std::fprintf(stderr,
+                     "[ls_check] L=%u symb=%u pilots=%u layers=%u max_rel=%.3e bad(>1e-5)=%u cfo=%g host_cfo=%g\n",
+                     nof_pilots,
+                     npt,
+                     nof_pilots,
+                     nof_layers,
+                     max_rel,
+                     nof_bad,
+                     static_cast<double>(gpu_ls_cfo[cfo_slot_]),
+                     args.cfo_hop.has_value() ? static_cast<double>(*args.cfo_hop) : 0.0);
+        // Per-symbol/per-pilot detail: a small relative error on EVERY pilot is the signature of a
+        // neighbouring-subcarrier read (adjacent channel values are similar), while a rotation-like
+        // error points at the CFO phasors. Printed for the first few pilots of each symbol.
+        for (unsigned i_symb = 0; i_symb != npt; ++i_symb) {
+          span<const cf_t> ref_lse = args.pilots_lse_view.get_symbol(i_symb, 0);
+          const float*     d       = gpu_ls_out + static_cast<std::size_t>(i_symb) * nof_layers * nof_pilots * 2;
           std::fprintf(stderr,
-                       "[ls_check] L=%u symb=%u pilots=%u layers=%u max_rel=%.3e bad(>1e-5)=%u cfo=%g host_cfo=%g\n",
-                       nof_pilots,
-                       npt,
-                       nof_pilots,
-                       nof_layers,
-                       max_rel,
-                       nof_bad,
-                       static_cast<double>(gpu_ls_cfo[cfo_slot_]),
-                       args.cfo_hop.has_value() ? static_cast<double>(*args.cfo_hop) : 0.0);
-          // Per-symbol/per-pilot detail: a small relative error on EVERY pilot is the signature of a
-          // neighbouring-subcarrier read (adjacent channel values are similar), while a rotation-like
-          // error points at the CFO phasors. Printed for the first few pilots of each symbol.
-          for (unsigned i_symb = 0; i_symb != npt; ++i_symb) {
-            span<const cf_t> ref_lse = args.pilots_lse_view.get_symbol(i_symb, 0);
-            const float*     d = gpu_ls_out + static_cast<std::size_t>(i_symb) * nof_layers * nof_pilots * 2;
-            std::fprintf(stderr,
-                         "[ls_sym] symb=%u slot_sym=%u ep=%.6g dev[0]=(%.6g,%.6g) host[0]=(%.6g,%.6g) dev[1]=(%.6g,%.6g) "
-                         "host[1]=(%.6g,%.6g)\n",
-                         i_symb,
-                         dmrs_sym[i_symb],
-                         static_cast<double>(args.symbol_start_epochs[dmrs_sym[i_symb]]),
-                         static_cast<double>(d[0]),
-                         static_cast<double>(d[1]),
-                         static_cast<double>(ref_lse[0].real()),
-                         static_cast<double>(ref_lse[0].imag()),
-                         static_cast<double>(d[2]),
-                         static_cast<double>(d[3]),
-                         static_cast<double>(ref_lse[1].real()),
-                         static_cast<double>(ref_lse[1].imag()));
-          }
+                       "[ls_sym] symb=%u slot_sym=%u ep=%.6g dev[0]=(%.6g,%.6g) host[0]=(%.6g,%.6g) dev[1]=(%.6g,%.6g) "
+                       "host[1]=(%.6g,%.6g)\n",
+                       i_symb,
+                       dmrs_sym[i_symb],
+                       static_cast<double>(args.symbol_start_epochs[dmrs_sym[i_symb]]),
+                       static_cast<double>(d[0]),
+                       static_cast<double>(d[1]),
+                       static_cast<double>(ref_lse[0].real()),
+                       static_cast<double>(ref_lse[0].imag()),
+                       static_cast<double>(d[2]),
+                       static_cast<double>(d[3]),
+                       static_cast<double>(ref_lse[1].real()),
+                       static_cast<double>(ref_lse[1].imag()));
         }
-
-        // The device result is NOT copied back: the host consumers read it where the device left it
-        // (see ls_pilot()). What used to be here was a full copy of the hop into pilots_lse_view
-        // plus an in-place 1/beta scaling of it, for readers that each need the domain they need.
-      } else {
-        // Cold path: this hop qualified for the device build, so the base class SKIPPED the host
-        // pre-stage (stage_produces_ls_pilots()) and the least-squares pilots and the CFO have to
-        // come from the host now - exactly as if the hop had not qualified. It cannot run every
-        // hop: the answer above must not depend on this call's outcome.
-        //
-        // S13-P2: the same answer also stopped the base class from extracting the received pilots,
-        // which the host pre-stage reads. They are extracted HERE, after the fact, from the same grid
-        // - the fallback the promise was allowed to have, and the read is reported as the crossing it
-        // is (see extract_hop_rx_pilots()).
-        logger.warning("[mmse_ce] device LSE build failed: running the host pre-stage for this hop");
-        if (!host_hop_pilots_ready()) {
-          (void)extract_hop_rx_pilots(args.grid, args.port, args.hop);
-        }
-        std::optional<float> host_cfo = run_ls_pre_stage(args);
-        account_hop_cfo(host_cfo);
-        args.cfo_hop = host_cfo;
       }
+
+      // The device result is NOT copied back: the host consumers read it where the device left it
+      // (see ls_pilot()). What used to be here was a full copy of the hop into pilots_lse_view
+      // plus an in-place 1/beta scaling of it, for readers that each need the domain they need.
+    } else {
+      // Cold path: this hop qualified for the device build, so the base class SKIPPED the host
+      // pre-stage (stage_produces_ls_pilots()) and the least-squares pilots and the CFO have to
+      // come from the host now - exactly as if the hop had not qualified. It cannot run every
+      // hop: the answer above must not depend on this call's outcome.
+      //
+      // S13-P2: the same answer also stopped the base class from extracting the received pilots,
+      // which the host pre-stage reads. They are extracted HERE, after the fact, from the same grid
+      // - the fallback the promise was allowed to have, and the read is reported as the crossing it
+      // is (see extract_hop_rx_pilots()).
+      logger.warning("[mmse_ce] device LSE build failed: running the host pre-stage for this hop");
+      if (!host_hop_pilots_ready()) {
+        (void)extract_hop_rx_pilots(args.grid, args.port, args.hop);
+      }
+      std::optional<float> host_cfo = run_ls_pre_stage(args);
+      account_hop_cfo(host_cfo);
+      args.cfo_hop = host_cfo;
+    }
   }
 
   // Per-phase timing (compile-time debug aid, ENABLE_CE_TIME=ON defines OCUDU_CE_TIME):
@@ -2115,9 +2105,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // returns the residual in that domain, so this is the reference that turns sigma2 into the
   // noise-to-signal ratio the unit-normalized correlation model needs. It is a reduction over the
   // device's own pilots when the device built them (no copy, see ls_pilot()).
-  const size_t nof_power_pilots =
-      static_cast<size_t>(nof_layers) * args.nof_dmrs_symbols * args.nof_symbol_pilots;
-  float pilots_power = 0.0F;
+  const size_t nof_power_pilots = static_cast<size_t>(nof_layers) * args.nof_dmrs_symbols * args.nof_symbol_pilots;
+  float        pilots_power     = 0.0F;
   if (device_sigma2_valid && device_sigma2_enabled && (nof_power_pilots != 0)) {
     // The device reduced the pilots it extracted (mmse_pilots_power rides the sigma2 block), so the
     // host turns the sum into the mean instead of reading every pilot back: the loop below is the
@@ -2138,8 +2127,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         }
       }
     }
-    host_pilots_power =
-        (nof_power_pilots == 0) ? 0.0F : host_pilots_power / static_cast<float>(nof_power_pilots);
+    host_pilots_power = (nof_power_pilots == 0) ? 0.0F : host_pilots_power / static_cast<float>(nof_power_pilots);
     if (std::getenv("OCUDU_CE_PP_CHECK") != nullptr) {
       // Tolerance probe (like OCUDU_CE_SIGMA2_CHECK): the two reductions differ only in their
       // summation order, so the difference is expected in the last bits, not in kind.
@@ -2184,14 +2172,14 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     phy_pipeline_crossings::count_host_read_site("ce: sigma2 scalar (host read)",
                                                  sizeof(float)); // CROSSING: device-produced.
   }
-  float sigma2 = take_device_sigma2 ? gpu_ls_sigma2[sigma2_base_ + kSigma2]
+  float sigma2 = take_device_sigma2                               ? gpu_ls_sigma2[sigma2_base_ + kSigma2]
                  : (device_sigma2_valid && device_sigma2_enabled) ? 0.0F
                                                                   : estimate_sigma2(args);
   if (std::getenv("OCUDU_CE_SIGMA2_CHECK") != nullptr) {
     // Tolerance probe: sigma2 enters A's diagonal with a weight of ~1e-3, so the two are expected to
     // differ in the last bits, not in kind (see ocudu_mmse_pilots.metal).
-    const float host_sigma2 = estimate_sigma2(args);
-    const double rel        = (host_sigma2 != 0.0F) ? (static_cast<double>(sigma2) - host_sigma2) / host_sigma2 : 0.0;
+    const float  host_sigma2 = estimate_sigma2(args);
+    const double rel         = (host_sigma2 != 0.0F) ? (static_cast<double>(sigma2) - host_sigma2) / host_sigma2 : 0.0;
     std::fprintf(stderr,
                  "[sigma2_check] dev=%g host=%g rel=%.3e device=%d\n",
                  static_cast<double>(sigma2),
@@ -2227,9 +2215,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   //
   // OCUDU_CE_PP_PERTURB forces the host route: it perturbs the host's ratio for a sensitivity probe,
   // and a perturbed value exists nowhere on the device.
-  const bool sigma2_from_device = device_sigma2_valid && device_sigma2_enabled &&
-                                  (nof_power_pilots != 0) && k0a_ratio_from_device_enabled() &&
-                                  (std::getenv("OCUDU_CE_PP_PERTURB") == nullptr);
+  const bool sigma2_from_device = device_sigma2_valid && device_sigma2_enabled && (nof_power_pilots != 0) &&
+                                  k0a_ratio_from_device_enabled() && (std::getenv("OCUDU_CE_PP_PERTURB") == nullptr);
   // The BASE, not the element: the kernel indexes it with corr_stage::sigma2_slot.
   // The base of THIS hop's block, not of the whole buffer: the kernel indexes it with
   // corr_stage::sigma2_slot, which is an offset within one block.
@@ -2238,9 +2225,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // not deliver that write on this platform (commit 5.9.89). The first hop of the process has no
   // previous block and runs the standalone edge form instead, so its own block is ordered by a command
   // buffer boundary - which is what the fallback below relies on.
-  device_sigma2_rel = sigma2_from_device
-                          ? (gpu_ls_sigma2 + (sigma2_prev_valid_ ? sigma2_prev_base_ : sigma2_base_))
-                          : nullptr;
+  device_sigma2_rel =
+      sigma2_from_device ? (gpu_ls_sigma2 + (sigma2_prev_valid_ ? sigma2_prev_base_ : sigma2_base_)) : nullptr;
   // OCUDU_CE_K0A_RATIO_CHECK=1: the two quotients, in bits, with every operand they were computed
   // from - the device's slot against the host's own two operations on the same two scalars. It is
   // what turned "same expression, same operands, so the same float" into the refutation above, and it
@@ -2287,7 +2273,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   if (std::getenv("OCUDU_CE_DEBUG") != nullptr) {
     static std::atomic<uint32_t> debug_counter{0};
     if ((debug_counter.fetch_add(1, std::memory_order_relaxed) % 1000U) == 0U) {
-      std::fprintf(stderr, "[ce_debug] pilots_power=%.6e sigma2=%.6e sigma2_rel=%.6e\n",
+      std::fprintf(stderr,
+                   "[ce_debug] pilots_power=%.6e sigma2=%.6e sigma2_rel=%.6e\n",
                    static_cast<double>(pilots_power),
                    static_cast<double>(sigma2),
                    static_cast<double>(sigma2_rel));
@@ -2299,10 +2286,9 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
 
   // Estimated full grid and classical frequency-response buffers.
   grid_est.resize(nof_layers * MAX_NSYMB_PER_SLOT, nof_prb * NOF_SUBCARRIERS_PER_RB);
-  args.freq_response.resize(
-      {.nof_subc = static_cast<unsigned>(nof_prb * NOF_SUBCARRIERS_PER_RB),
-       .nof_symbols = args.nof_dmrs_symbols,
-       .nof_slices = nof_layers});
+  args.freq_response.resize({.nof_subc    = static_cast<unsigned>(nof_prb * NOF_SUBCARRIERS_PER_RB),
+                             .nof_symbols = args.nof_dmrs_symbols,
+                             .nof_slices  = nof_layers});
 
   const unsigned n_std_blocks = nof_prb / block_prb;
   const unsigned rem_prb      = nof_prb - n_std_blocks * block_prb;
@@ -2329,8 +2315,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // (a 36x36 Gauss-Jordan is ~23k FLOPs). Only consulted by the OCUDU_CE_TAIL_CPU A/B knob.
   static constexpr unsigned MAX_CPU_TAIL_ORDER = 36;
   const unsigned            tail_L_est         = rem_prb * 6U * npt;
-  const bool                tail_on_cpu        = (rem_prb != 0) && (tail_L_est <= MAX_CPU_TAIL_ORDER) &&
-                                 (std::getenv("OCUDU_CE_TAIL_CPU") != nullptr);
+  const bool                tail_on_cpu =
+      (rem_prb != 0) && (tail_L_est <= MAX_CPU_TAIL_ORDER) && (std::getenv("OCUDU_CE_TAIL_CPU") != nullptr);
   const bool merge_tail = (rem_prb != 0) && (n_std_blocks != 0) && !matrix_on && !tail_on_cpu &&
                           (2 * nof_layers <= MAX_LAYERS) && (std::getenv("OCUDU_CE_SPLIT_TAIL") == nullptr);
   // (device_corr_enabled() is a file-scope helper: the refusal counter in run_engine_blocks() asks
@@ -2341,7 +2327,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // ... and on the merged route, which needs the device to invert for the same reason every prefix
   // does: with a host inversion the host has to READ the device's A before K1, so the build cannot
   // ride the engine's command buffer.
-  const bool gpu_invert_std = !matrix_on && device_inverts(L_std_geom);
+  const bool gpu_invert_std      = !matrix_on && device_inverts(L_std_geom);
   const bool dev_corr_std_merged = device_corr_enabled() && merge_tail && gpu_invert_std;
   // Whether the host still builds the standard matrices: only when it also stages them. The matrix
   // flavor always does (its slots are ceil8-padded, so the device's packed block is not the whole
@@ -2496,13 +2482,13 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   //       those slots, so those decisions have to exist before the build (S-7f-5v).
   nof_pending_unpacks = 0;
   stage_pending       = false;
-  bool     hop_gpu = false; // engine processed this hop (any block)
-  bool     hop_nn  = false; // the simdgroup 8x8 (matrix) kernels were the ones used
-  unsigned hop_pad = 0;     // ceil8(L) - L of the last matrix batch (A/B pad overhead)
+  bool     hop_gpu    = false; // engine processed this hop (any block)
+  bool     hop_nn     = false; // the simdgroup 8x8 (matrix) kernels were the ones used
+  unsigned hop_pad    = 0;     // ceil8(L) - L of the last matrix batch (A/B pad overhead)
   // Written on the data path, read only by the timing report below (hence maybe_unused).
-  [[maybe_unused]] unsigned tail_L = 0; // block L of the tail batch (log aid for std-less hops)
-  bool       std_blocks_ok = true; // standard-block engine batch succeeded (CPU fallback otherwise)
-  bool       tail_ok       = true; // tail/edge-block engine batch succeeded
+  [[maybe_unused]] unsigned tail_L        = 0;    // block L of the tail batch (log aid for std-less hops)
+  bool                      std_blocks_ok = true; // standard-block engine batch succeeded (CPU fallback otherwise)
+  bool                      tail_ok       = true; // tail/edge-block engine batch succeeded
   if (engine_ready) {
     // Merged batch (S-5c): the standard blocks AND the tail block in ONE engine call, i.e. one
     // command buffer and one wait per hop instead of two. The tail rides as an extra SYSTEM of the
@@ -2556,8 +2542,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     unsigned dc_sc = ~0u;
     if (args.dc_position.has_value()) {
       const unsigned first_sc = hop_rb_mask.find_lowest() * NOF_SUBCARRIERS_PER_RB;
-      if ((*args.dc_position >= first_sc) &&
-          (*args.dc_position < first_sc + nof_prb * NOF_SUBCARRIERS_PER_RB)) {
+      if ((*args.dc_position >= first_sc) && (*args.dc_position < first_sc + nof_prb * NOF_SUBCARRIERS_PER_RB)) {
         dc_sc = *args.dc_position - first_sc;
       }
     }
@@ -2565,20 +2550,20 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     // the estimates at the pilot positions and the transmitted/received pilots. The latter two are
     // inputs the host already holds, copied into the staging buffers in the [npt][slices][npf]
     // layout the kernel indexes by.
-    gpu_nv_ready          = false;
+    gpu_nv_ready            = false;
     unsigned nof_cdm_groups = 0;
     if (nof_re_total != 0) {
       const unsigned npf = args.nof_symbol_pilots;
       // The received pilots were staged before the extraction (S-7f-5w); use that answer rather than
       // re-deriving it, or a geometry the staging refused would leave K4 reading unstaged pilots.
-      nof_cdm_groups     = staged_cdm_groups;
+      nof_cdm_groups = staged_cdm_groups;
       if ((npf != 0) && (nof_cdm_groups != 0) && (npt <= MAX_DMRS_SYMBOLS)) {
         // Only the TRANSMITTED pilots here: the received ones and the epochs were staged before the
         // extraction (S-7f-5w), which is what the device noise variance reads.
         for (unsigned i_dmrs = 0; i_dmrs != npt; ++i_dmrs) {
           for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
             span<const cf_t> src = args.pilots.get_symbol(args.hop_offset + i_dmrs, i_layer);
-            float* dst = gpu_pilots + ((static_cast<std::size_t>(i_dmrs) * nof_layers + i_layer) * npf) * 2;
+            float*           dst = gpu_pilots + ((static_cast<std::size_t>(i_dmrs) * nof_layers + i_layer) * npf) * 2;
             // The kernel reads the reference as interleaved re/im floats, which is bit for bit the
             // layout of a contiguous array of cf_t (the standard guarantees it), so the staging is one
             // bulk copy per (symbol, layer) instead of a copy per element: measured 0.129 -> 0.081 us
@@ -2594,7 +2579,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     }
 
     metal::mmse_engine::reformat_stage reformat{};
-    reformat.dst         = gpu_ce;
+    reformat.dst = gpu_ce;
     // K5 (batch 5a): this hop's rsrp block on the device. The pilot combs are the LAYER's own, not
     // the union reformat.dmrs_re_bits carries - that union exists so K3 can skip every pilot RE; a
     // layer's power must be reduced over its own pilots only.
@@ -2615,7 +2600,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         });
       }
       gpu_ce_pilot_re_bits[l] = bits;
-      static bool comb_once = false;
+      static bool comb_once   = false;
       if (!comb_once && (std::getenv("OCUDU_CE_RSRP_CHECK") != nullptr)) {
         comb_once = true;
         std::fprintf(stderr,
@@ -2638,8 +2623,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     for (unsigned l = 0; l != reformat.rsrp.max_layers; ++l) {
       reformat.rsrp.pilot_re_bits[l] = gpu_ce_pilot_re_bits[l];
     }
-    reformat.offsets     = re_offsets.data();
-    reformat.nof_symbols = MAX_NSYMB_PER_SLOT;
+    reformat.offsets       = re_offsets.data();
+    reformat.nof_symbols   = MAX_NSYMB_PER_SLOT;
     reformat.drpp          = gpu_ce_drpp;
     reformat.drpp_dmrs     = gpu_ce_drpp_dmrs;
     reformat.dmrs_re_bits  = gpu_ce_dmrs_re_bits;
@@ -2648,27 +2633,26 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     // K4 is attached only when the whole hop is covered (same rule as K3) and the pilot inputs were
     // staged: it reads the estimates at the pilot positions out of the same h.
     if ((nof_cdm_groups != 0) && (nof_re_total != 0)) {
-      reformat.noise.nv         = gpu_nv;
-      reformat.noise.pilots     = gpu_pilots;
-      reformat.noise.rx_pilots  = gpu_rx_pilots;
+      reformat.noise.nv        = gpu_nv;
+      reformat.noise.pilots    = gpu_pilots;
+      reformat.noise.rx_pilots = gpu_rx_pilots;
       // Batch 5g: the start epoch of each of the hop's DM-RS symbols, out of the host array this port
       // has always held - the array the device used to be fed through a buffer, and the one
       // epoch_geometry_of() checks the device's own derivation against. K4 takes the values rather
       // than deriving them because its answer is a reduction (see noise_stage_t::dmrs_epochs).
       for (unsigned i = 0; i != 4; ++i) {
-        reformat.noise.dmrs_epochs[i] =
-            ((i < npt) && (dmrs_sym[i] < args.symbol_start_epochs.size()))
-                ? args.symbol_start_epochs[dmrs_sym[i]]
-                : 0.0F;
+        reformat.noise.dmrs_epochs[i] = ((i < npt) && (dmrs_sym[i] < args.symbol_start_epochs.size()))
+                                            ? args.symbol_start_epochs[dmrs_sym[i]]
+                                            : 0.0F;
       }
-      reformat.noise.npt                 = npt;
-      reformat.noise.nof_cdm_groups      = nof_cdm_groups;
-      reformat.noise.npf                 = args.nof_symbol_pilots;
-      reformat.noise.nof_prb             = nof_prb;
-      reformat.noise.comb_size           = static_cast<unsigned>(__builtin_popcount(gpu_ce_dmrs_re_bits));
-      reformat.noise.dmrs_re_bits        = gpu_ce_dmrs_re_bits;
-      reformat.noise.beta                = args.beta_scaling;
-      reformat.noise.compensate_cfo      = args.compensate_cfo_flag;
+      reformat.noise.npt            = npt;
+      reformat.noise.nof_cdm_groups = nof_cdm_groups;
+      reformat.noise.npf            = args.nof_symbol_pilots;
+      reformat.noise.nof_prb        = nof_prb;
+      reformat.noise.comb_size      = static_cast<unsigned>(__builtin_popcount(gpu_ce_dmrs_re_bits));
+      reformat.noise.dmrs_re_bits   = gpu_ce_dmrs_re_bits;
+      reformat.noise.beta           = args.beta_scaling;
+      reformat.noise.compensate_cfo = args.compensate_cfo_flag;
       // Where K4's rotation takes its CFO from (see noise_stage_t). The extraction wrote this hop's
       // own estimate into the slot reserved for it, and the kernel reads it there - which is what
       // keeps the scalar out of the host's hands and lets the weights command buffer be encoded
@@ -2678,9 +2662,9 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
       reformat.noise.cfo_dev         = &gpu_ls_cfo[cfo_slot_];
       reformat.noise.cfo_from_device = device_ls_valid;
       // The same normalization and SINR ceiling the host applies to the variance it reports.
-      reformat.noise.nof_dmrs_pilots     = args.nof_symbol_pilots * npt;
-      reformat.noise.nof_cdm             = divide_ceil(nof_layers, 2);
-      reformat.noise.min_snr_power       = convert_dB_to_power(MAX_SINR_DB);
+      reformat.noise.nof_dmrs_pilots = args.nof_symbol_pilots * npt;
+      reformat.noise.nof_cdm         = divide_ceil(nof_layers, 2);
+      reformat.noise.min_snr_power   = convert_dB_to_power(MAX_SINR_DB);
       if (args.cfo_hop.has_value() && args.compensate_cfo_flag) {
         reformat.noise.cfo = *args.cfo_hop;
       }
@@ -2692,21 +2676,21 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         reformat.noise.nv = nullptr;
       }
     }
-    reformat.total_re       = nof_re_total;
-    reformat.dc_sc          = dc_sc;
+    reformat.total_re = nof_re_total;
+    reformat.dc_sc    = dc_sc;
     // Standard blocks cover subcarriers [0, nf_std * nof_blocks) of the batch; the edge block, when
     // the batch carries one, sits in the systems [sys_tail, ...) at block 0.
     const auto reformat_for = [&](unsigned nf_std, unsigned nf_tail, unsigned sys_tail) {
-      reformat.nf_std   = nf_std;
-      reformat.nf_tail  = nf_tail;
-      reformat.sys_tail = sys_tail;
-      reformat.has_tail = (nf_tail != 0);
+      reformat.nf_std     = nf_std;
+      reformat.nf_tail    = nf_tail;
+      reformat.sys_tail   = sys_tail;
+      reformat.has_tail   = (nf_tail != 0);
       reformat.nof_layers = nof_layers;
       // K5 reduces over the batch's block slots, the same count the apply kernel strides by: the
       // merged tail group carries the standard count with one real block, and its pad slots reduce to
       // zero (the kernel detects them and writes 0 rather than summing another block's rows).
-      reformat.rsrp.n_blk   = n_std_blocks;
-      reformat_blocks_last  = n_std_blocks;
+      reformat.rsrp.n_blk  = n_std_blocks;
+      reformat_blocks_last = n_std_blocks;
       // K5's ring region: one block slot per standard block plus the edge block's own run, so the
       // two geometries of a merged batch cannot land in the same slot (see ocudu_mmse_rsrp.metal
       // and rsrp_region_slots()). Reserved HERE because this is the first point that knows the
@@ -2716,12 +2700,12 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
       // Same rule for the device time alignment: the flag describes THIS hop, so it is cleared before
       // the stage that may set it - a hop the kernel does not cover must not inherit its predecessor's
       // value (the mistake would be a published alignment from another hop, which no counter sees).
-      device_ta_valid   = false;
-      device_ta_s_      = std::nullopt;
+      device_ta_valid = false;
+      device_ta_s_    = std::nullopt;
       // K7+K6 (batch 5b): the hop's time alignment, produced in this same command buffer out of the
       // same h K5 reads. Attached here, next to the rsrp stage, because this is the one place that
       // knows the batch geometry the kernel indexes h with.
-      reformat.ta       = ta_attach_stage(args);
+      reformat.ta = ta_attach_stage(args);
       for (unsigned i_dmrs = 0; (i_dmrs != npt) && (i_dmrs != reformat.ta.max_dmrs_symbols); ++i_dmrs) {
         reformat.ta.dmrs_slots[i_dmrs] = dmrs_sym[i_dmrs];
       }
@@ -2765,18 +2749,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         // prefix of the engine's own command buffer (below), the host must not touch these slots at
         // all - not even to stage them - or the write would land on the device's matrices. The y
         // descriptors are recorded either way: they are not part of that gate.
-        stage_engine_group(args,
-                           0,
-                           n_std_blocks,
-                           block_prb,
-                           npt,
-                           nout_std,
-                           L_std,
-                           0,
-                           st,
-                           matrix_on,
-                           gpu_invert,
-                           dev_corr_std_merged);
+        stage_engine_group(
+            args, 0, n_std_blocks, block_prb, npt, nout_std, L_std, 0, st, matrix_on, gpu_invert, dev_corr_std_merged);
       }
 #if defined(OCUDU_CE_TIME)
       stage_us_local += std::chrono::duration<double, std::micro>(steady_clock::now() - t_stage_begin).count();
@@ -2804,8 +2778,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
       std::optional<metal::mmse_engine::corr_stage> edge_corr;
       if (edge_build_on_device()) {
         static_vector<unsigned, MAX_NOF_DMRS_SYMBOLS> edge_dmrs;
-        args.pattern_symbols.for_each(args.first_symbol, args.last_symbol,
-                                      [&](unsigned s) { edge_dmrs.push_back(s); });
+        args.pattern_symbols.for_each(args.first_symbol, args.last_symbol, [&](unsigned s) { edge_dmrs.push_back(s); });
         // Geometry first: correlation_stage() is pure packing, and nout_e / L_e are needed for the
         // staging and the unpack whether the device builds or the host does. The stride assert inside
         // it is also the cheapest way to refuse a geometry the slots cannot hold.
@@ -2835,7 +2808,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         // moment (the hop's completion) for both routes, otherwise "the fused one differs" can be an
         // artefact of checking it after the inversion and the standalone one before it.
         const bool check_edge_fused = edge_slot_check_enabled();
-        edge_on_device = build_slots_on_device(stats,
+        edge_on_device              = build_slots_on_device(stats,
                                                args.dmrs_patterns.front().re_pattern,
                                                rem_prb,
                                                span<const unsigned>(edge_dmrs.begin(), edge_dmrs.size()),
@@ -2851,16 +2824,16 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
           pending_corr_check check;
           check.which       = "edge";
           check.stats       = stats;
-          check.re_pattern = args.dmrs_patterns.front().re_pattern;
-          check.b_prb      = rem_prb;
-          check.scs_khz    = scs_khz;
-          check.nout       = nout_e;
-          check.l          = L_e;
-          check.sys_offset = nof_layers;
+          check.re_pattern  = args.dmrs_patterns.front().re_pattern;
+          check.b_prb       = rem_prb;
+          check.scs_khz     = scs_khz;
+          check.nout        = nout_e;
+          check.l           = L_e;
+          check.sys_offset  = nof_layers;
           check.nof_systems = nof_layers;
-          check.a_stride   = st.L;
-          check.r_stride   = st.nout;
-          check.nof_blocks = n_std_blocks;
+          check.a_stride    = st.L;
+          check.r_stride    = st.nout;
+          check.nof_blocks  = n_std_blocks;
           // Same reason as the merged standard group above: this route leaves A^-1 in the slot.
           check.device_inverted = gpu_invert;
           for (unsigned sym : edge_dmrs) {
@@ -2909,9 +2882,9 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
       // establish that the scatter's slot count and the apply kernel's slot stride agree for the
       // merged tail group. See the branch in stage_engine_group().
       if (host_clears_y_pads()) {
-        phy_pipeline_crossings::count_host_write_site(
-            "ce: y pad slots cleared (host)",
-            static_cast<uint64_t>(nof_layers) * n_std_blocks * 2 * L_std * sizeof(float));
+        phy_pipeline_crossings::count_host_write_site("ce: y pad slots cleared (host)",
+                                                      static_cast<uint64_t>(nof_layers) * n_std_blocks * 2 * L_std *
+                                                          sizeof(float));
         std::memset(gpu_y + static_cast<std::size_t>(nof_layers) * n_std_blocks * 2 * L_std,
                     0,
                     static_cast<std::size_t>(nof_layers) * n_std_blocks * 2 * L_std * sizeof(float));
@@ -2982,31 +2955,30 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
 #if defined(OCUDU_CE_TIME)
       const auto t_submit_begin = steady_clock::now();
 #endif
-      const bool merged_ok = engine_run(std_corr_prefix.has_value() ? &std_corr_prefix.value() : nullptr,
-                                        nout_std,
-                                        L_std,
-                                        2 * nof_layers,
-                                        n_std_blocks,
-                                        false,
-                                        gpu_invert,
-                                        reformat_for(block_prb * NOF_SUBCARRIERS_PER_RB,
-                                                     rem_prb * NOF_SUBCARRIERS_PER_RB,
-                                                     nof_layers),
-                                        merged_defer,
-                                        st,
-                                        0,
-                                        edge_corr.has_value() ? &edge_corr.value() : nullptr);
+      const bool merged_ok =
+          engine_run(std_corr_prefix.has_value() ? &std_corr_prefix.value() : nullptr,
+                     nout_std,
+                     L_std,
+                     2 * nof_layers,
+                     n_std_blocks,
+                     false,
+                     gpu_invert,
+                     reformat_for(block_prb * NOF_SUBCARRIERS_PER_RB, rem_prb * NOF_SUBCARRIERS_PER_RB, nof_layers),
+                     merged_defer,
+                     st,
+                     0,
+                     edge_corr.has_value() ? &edge_corr.value() : nullptr);
 #if defined(OCUDU_CE_TIME)
       submit_us_local += std::chrono::duration<double, std::micro>(steady_clock::now() - t_submit_begin).count();
 #endif
-      std_blocks_ok        = merged_ok;
-      tail_ok              = merged_ok;
-      hop_gpu              = merged_ok;
-      hop_nn               = false;
-      gpu_ce_ready         = merged_ok && (nof_re_total != 0);
-      gpu_ce_layers        = nof_layers;
-      gpu_ce_total_re      = nof_re_total;
-      gpu_nv_ready         = gpu_ce_ready && (reformat.noise.nv != nullptr);
+      std_blocks_ok   = merged_ok;
+      tail_ok         = merged_ok;
+      hop_gpu         = merged_ok;
+      hop_nn          = false;
+      gpu_ce_ready    = merged_ok && (nof_re_total != 0);
+      gpu_ce_layers   = nof_layers;
+      gpu_ce_total_re = nof_re_total;
+      gpu_nv_ready    = gpu_ce_ready && (reformat.noise.nv != nullptr);
       if (merged_ok) {
 #if defined(OCUDU_CE_TIME)
         const auto t_unpack_begin = steady_clock::now();
@@ -3015,13 +2987,15 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
           // Both unpacks describe ONE merged staging, so both name its one reduction slot. The tail
           // batch shares the merged command buffer and the same reformat stage.
           defer_unpack(0, n_std_blocks, block_prb, nout_std, nof_layers, 0, st, rsrp_stage_, rsrp_stage_slots_);
-          defer_unpack(n_std_blocks * block_prb, 1, rem_prb, nout_e, nof_layers, nof_layers, st, rsrp_stage_, rsrp_stage_slots_);
+          defer_unpack(
+              n_std_blocks * block_prb, 1, rem_prb, nout_e, nof_layers, nof_layers, st, rsrp_stage_, rsrp_stage_slots_);
         } else {
           // Inline (non-deferred) route: this is the synchronous fallback, where the caller wants
           // the results now and the host consumers are the point - so the whole grid is unpacked,
           // exactly as before S-7f-6a. Only the deferred completion below is lazy.
           unpack_engine_group(0, n_std_blocks, block_prb, nout_std, nof_layers, 0, st, /*all_symbols=*/true);
-          unpack_engine_group(n_std_blocks * block_prb, 1, rem_prb, nout_e, nof_layers, nof_layers, st, /*all_symbols=*/true);
+          unpack_engine_group(
+              n_std_blocks * block_prb, 1, rem_prb, nout_e, nof_layers, nof_layers, st, /*all_symbols=*/true);
         }
 #if defined(OCUDU_CE_TIME)
         unpack_us_local += std::chrono::duration<double, std::micro>(steady_clock::now() - t_unpack_begin).count();
@@ -3038,26 +3012,25 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
         // run_engine_blocks() for a hop narrower than the block size), and the host then inverted
         // them in place. So this call carries no correlation stage: the slots already hold A^-1 and
         // the weights read exactly that.
-        std_blocks_ok         = run_engine_blocks(args,
-                                         0,
-                                         n_std_blocks,
-                                         block_prb,
-                                         nout_std,
-                                         L_std,
-                                         npt,
-                                         matrix_on,
-                                         covers_hop ? reformat_for(block_prb * NOF_SUBCARRIERS_PER_RB, 0, 0)
-                                                    : nullptr,
-                                         defer,
-                                         std_slots_filled ? &stats : nullptr);
-        hop_gpu               = std_blocks_ok;
-        hop_nn                = std_blocks_ok && matrix_on;
-        hop_pad               = (std_blocks_ok && matrix_on) ? static_cast<unsigned>(((L_std + 7u) & ~7u) - L_std) : 0;
-        gpu_ce_ready          = std_blocks_ok && covers_hop && (nof_re_total != 0);
-        gpu_ce_layers         = nof_layers;
-        gpu_ce_total_re       = nof_re_total;
-        gpu_nv_ready          = gpu_ce_ready && (reformat.noise.nv != nullptr);
-       }
+        std_blocks_ok   = run_engine_blocks(args,
+                                          0,
+                                          n_std_blocks,
+                                          block_prb,
+                                          nout_std,
+                                          L_std,
+                                          npt,
+                                          matrix_on,
+                                          covers_hop ? reformat_for(block_prb * NOF_SUBCARRIERS_PER_RB, 0, 0) : nullptr,
+                                          defer,
+                                          std_slots_filled ? &stats : nullptr);
+        hop_gpu         = std_blocks_ok;
+        hop_nn          = std_blocks_ok && matrix_on;
+        hop_pad         = (std_blocks_ok && matrix_on) ? static_cast<unsigned>(((L_std + 7u) & ~7u) - L_std) : 0;
+        gpu_ce_ready    = std_blocks_ok && covers_hop && (nof_re_total != 0);
+        gpu_ce_layers   = nof_layers;
+        gpu_ce_total_re = nof_re_total;
+        gpu_nv_ready    = gpu_ce_ready && (reformat.noise.nv != nullptr);
+      }
       if (rem_prb != 0) {
         // Tail/edge block - and when nof_prb < block_prb this is the WHOLE hop (single block).
         //
@@ -3103,8 +3076,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
           //          not the cropped captures - cropping a 3 PRB grid changes the DM-RS sequence the
           //          demodulator regenerates, so the CPU reference fails on them too (-11.6 dB, all KO).
           const bool tail_slots_on_device = std_slots_filled || (device_corr_enabled() && (n_std_blocks == 0));
-          unsigned nout_e = 0;
-          unsigned L_e    = 0;
+          unsigned   nout_e               = 0;
+          unsigned   L_e                  = 0;
           build_correlation_matrices(stats,
                                      args.dmrs_patterns.front().re_pattern,
                                      rem_prb,
@@ -3114,7 +3087,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
                                      span<float>(w_r_hp.data(), MAX_BLOCK_OUT * MAX_BLOCK_PILOTS),
                                      nout_e,
                                      L_e);
-          tail_L  = L_e;
+          tail_L = L_e;
           // A hop narrower than block_prb is this single narrow-block batch, so it covers the whole
           // allocation too (see the standard-block batch above).
           const bool covers_hop = (n_std_blocks == 0);
@@ -3149,8 +3122,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     }
     // A/B observability: whether the last stage engaged the matrix kernels (nn=1) - or the
     // legacy kernels (nn=0, only when the matrix pipelines are unavailable/stale).
-    last_stage_nn     = matrix_on;
-    last_stage_merged = merge_tail;
+    last_stage_nn         = matrix_on;
+    last_stage_merged     = merge_tail;
     last_estimate_hopping = (args.hop != 0);
     // The batches have been submitted: if any of them was not waited for, the stage is pending and
     // complete_fd_td_estimation_stage() must unpack it before its results are read.
@@ -3188,7 +3161,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   // CPU reference path: blocks whose engine batch failed (or the whole hop when the engine is
   // unavailable). The per-batch fallback is the S-1 audit fix: an engine failure must never
   // leave stale estimates in the grid while hop_gpu=1 is reported.
-  const unsigned n_blocks = n_std_blocks + (rem_prb == 0 ? 0U : 1U);
+  const unsigned n_blocks       = n_std_blocks + (rem_prb == 0 ? 0U : 1U);
   const auto     block_gpu_done = [&](unsigned b) {
     if (!engine_ready) {
       return false;
@@ -3271,8 +3244,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
       }
       // Write the block into the full grid (symbol-major within the block).
       for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
-        span<cf_t> dst =
-            grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + sym).subspan(b_start_prb * 12, b_nf);
+        span<cf_t> dst = grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + sym).subspan(b_start_prb * 12, b_nf);
         for (unsigned sc = 0; sc != b_nf; ++sc) {
           dst[sc] = {h_block[2 * (sym * b_nf + sc)], h_block[2 * (sym * b_nf + sc) + 1]};
         }
@@ -3313,7 +3285,7 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
       fill.re_pattern[i_layer] = args.dmrs_patterns[i_layer].re_pattern;
       for (unsigned i_symbol = 0; i_symbol != npt; ++i_symbol) {
-        fill.dmrs_sym[i_symbol]                                                       = dmrs_sym[i_symbol];
+        fill.dmrs_sym[i_symbol] = dmrs_sym[i_symbol];
         fill.filtered_dst[i_layer * MAX_NOF_DMRS_SYMBOLS + i_symbol] =
             args.filtered_pilots_lse_view.get_symbol(i_symbol, i_layer);
       }
@@ -3325,7 +3297,8 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
   {
     const auto t_finish = steady_clock::now();
     const auto us       = [](auto d) { return std::chrono::duration<double, std::micro>(d).count(); };
-    logger.debug("[mmse_time] prb={} npt={} L={} n_std={} gpu={} nn={} pad={} fb={} | pre={:.1f}us stage={:.1f}us sigma2={:.1f}us corr_std={:.1f}us "
+    logger.debug("[mmse_time] prb={} npt={} L={} n_std={} gpu={} nn={} pad={} fb={} | pre={:.1f}us stage={:.1f}us "
+                 "sigma2={:.1f}us corr_std={:.1f}us "
                  "gpu_path={:.1f}us (gpu_wait={:.1f}us) cpu_blocks={:.1f}us finish={:.1f}us | total={:.1f}us",
                  nof_prb,
                  npt,
@@ -3352,21 +3325,21 @@ void port_channel_estimator_metal_mmse_impl::apply_fd_td_estimation_stage(fd_td_
     // this call and its GPU busy time is only known then, so the accounting is finished by
     // complete_fd_td_estimation_stage(); until it runs, the measurements wait here.
     if (stage_pending) {
-      deferred_stats = {true,
-                        nof_prb,
-                        npt,
-                        hop_gpu,
-                        hop_nn,
-                        cpu_fallback_blocks,
-                        args.pre_stage_us,
-                        stage_us_local,
-                        submit_us_local,
-                        unpack_us_local,
-                        us(t_sigma2 - t_begin),
-                        us(t_corr_std - t_sigma2),
-                        us(t_gpu_end - t_corr_std),
-                        us(t_cpu_end - t_gpu_end),
-                        us(t_finish - t_begin)};
+      deferred_stats      = {true,
+                             nof_prb,
+                             npt,
+                             hop_gpu,
+                             hop_nn,
+                             cpu_fallback_blocks,
+                             args.pre_stage_us,
+                             stage_us_local,
+                             submit_us_local,
+                             unpack_us_local,
+                             us(t_sigma2 - t_begin),
+                             us(t_corr_std - t_sigma2),
+                             us(t_gpu_end - t_corr_std),
+                             us(t_cpu_end - t_gpu_end),
+                             us(t_finish - t_begin)};
       deferred_wait_begin = steady_clock::now();
     } else {
       mmse_stats_accumulate(nof_prb,
@@ -3491,19 +3464,17 @@ bool port_channel_estimator_metal_mmse_impl::record_device_y_stage(const fd_td_e
     return false;
   }
   const unsigned nof_layers = args.dmrs_patterns.size();
-  const auto&    hop_rb_mask =
-      (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
-  const unsigned comb = args.dmrs_patterns.front().re_pattern.count();
+  const auto& hop_rb_mask = (args.hop == 0) ? args.dmrs_patterns.front().rb_mask : args.dmrs_patterns.front().rb_mask2;
+  const unsigned comb     = args.dmrs_patterns.front().re_pattern.count();
   // The HOP layout of gpu_ls_out, as K0-a built it: nof_prb * comb pilots per (symbol, layer).
   // K0-a refuses a geometry whose pilot count disagrees with the caller's, so this is the same
   // number it produced - but it is checked again rather than assumed, because a mismatch here
   // would read past the hop's pilots instead of failing.
   const unsigned nof_hop_pilots = hop_rb_mask.count() * comb;
   const unsigned npf            = b_prb * comb;
-  if ((comb == 0) || (nof_hop_pilots == 0) || (nof_hop_pilots != args.nof_symbol_pilots) || (npf == 0) ||
-      (npt == 0) || (npt > MAX_DMRS_SYMBOLS) || (nof_layers == 0) || (nof_layers > MAX_LAYERS) ||
-      (n_blk == 0) || (st.n_blk == 0) || (st.L == 0) || (L == 0) || (L > MAX_BLOCK_PILOTS) ||
-      (st.L > MAX_BLOCK_PILOTS) || (npt * npf > st.L)) {
+  if ((comb == 0) || (nof_hop_pilots == 0) || (nof_hop_pilots != args.nof_symbol_pilots) || (npf == 0) || (npt == 0) ||
+      (npt > MAX_DMRS_SYMBOLS) || (nof_layers == 0) || (nof_layers > MAX_LAYERS) || (n_blk == 0) || (st.n_blk == 0) ||
+      (st.L == 0) || (L == 0) || (L > MAX_BLOCK_PILOTS) || (st.L > MAX_BLOCK_PILOTS) || (npt * npf > st.L)) {
     mmse_refusals::count(mmse_refusal::y_geometry);
     return false;
   }
@@ -3513,8 +3484,7 @@ bool port_channel_estimator_metal_mmse_impl::record_device_y_stage(const fd_td_e
   }
   // The destination must fit the buffer the engine call binds: the group's systems start at
   // sys_offset and each carries st.n_blk block slots of 2 * st.L floats.
-  const std::size_t y_floats =
-      static_cast<std::size_t>(MAX_LAYERS) * max_blocks * 2 * MAX_BLOCK_PILOTS;
+  const std::size_t y_floats = static_cast<std::size_t>(MAX_LAYERS) * max_blocks * 2 * MAX_BLOCK_PILOTS;
   if ((static_cast<std::size_t>(sys_offset) + nof_layers) * st.n_blk * 2 * st.L > y_floats) {
     mmse_refusals::count(mmse_refusal::y_capacity);
     return false;
@@ -3578,10 +3548,10 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
   // group starts past PRB 0 AND carries more than one PRB - the edge block of a hop whose
   // allocation is not a multiple of the block size, which is where the air interface spent most of
   // its failed grants.
-  const unsigned comb       = args.dmrs_patterns.front().re_pattern.count();
-  const unsigned npf        = b_prb * comb;
-  const unsigned Ls         = st.L;
-  const unsigned Ns         = st.nout;
+  const unsigned comb = args.dmrs_patterns.front().re_pattern.count();
+  const unsigned npf  = b_prb * comb;
+  const unsigned Ls   = st.L;
+  const unsigned Ns   = st.nout;
   ocudu_assert((L <= Ls) && (nout <= Ns), "Engine slot strides must cover the block geometry.");
 
   // A per system: K1 inverts it in place (gpu_invert), otherwise the CPU inverse is staged.
@@ -3649,9 +3619,7 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
     for (unsigned o = 0; o != Ns; ++o) {
       float* row = rp_slot + static_cast<std::size_t>(o) * Ls;
       if (o < nout) {
-        std::memcpy(row,
-                    w_r_hp.data() + static_cast<std::size_t>(o) * L,
-                    static_cast<std::size_t>(L) * sizeof(float));
+        std::memcpy(row, w_r_hp.data() + static_cast<std::size_t>(o) * L, static_cast<std::size_t>(L) * sizeof(float));
         if (Ls > L) {
           std::memset(row + L, 0, static_cast<std::size_t>(Ls - L) * sizeof(float));
         }
@@ -3684,9 +3652,7 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
           std::memset(qbase, 0, static_cast<std::size_t>(Ls) * 8 * sizeof(float));
         } else if (Ls > L) {
           // Full quad: only the pad rows k in [L, Ls) are not written by the pack.
-          std::memset(qbase + static_cast<std::size_t>(L) * 8,
-                      0,
-                      static_cast<std::size_t>(Ls - L) * 8 * sizeof(float));
+          std::memset(qbase + static_cast<std::size_t>(L) * 8, 0, static_cast<std::size_t>(Ls - L) * 8 * sizeof(float));
         }
       }
       for (unsigned b = 0; b != n_blk; ++b) {
@@ -3707,10 +3673,10 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
     // same loop, into a quad-interleaved layout): only the metal_nn_mmse backend takes it, so it is
     // counted with its own site rather than folded into the other one.
     if (device_ls_valid && args.grid.get_device_view().is_valid()) {
-      phy_pipeline_crossings::count_host_read_site(
-          "ce: qy staged from the device LSE", static_cast<uint64_t>(nof_layers) * n_blk * L * sizeof(cf_t));
-      phy_pipeline_crossings::count_host_write_site(
-          "ce: qy staged (host)", static_cast<uint64_t>(nof_layers) * n_blk * L * sizeof(cf_t));
+      phy_pipeline_crossings::count_host_read_site("ce: qy staged from the device LSE",
+                                                   static_cast<uint64_t>(nof_layers) * n_blk * L * sizeof(cf_t));
+      phy_pipeline_crossings::count_host_write_site("ce: qy staged (host)",
+                                                    static_cast<uint64_t>(nof_layers) * n_blk * L * sizeof(cf_t));
     }
   } else {
     // Glue #2 (S-7f-5u): the DEVICE is the writer of these slots whenever it can be - it re-indexes
@@ -3745,13 +3711,11 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
         // convention (n_std_blocks / L_std) and the two are only equal while st.n_blk == n_std_blocks
         // and st.L == L_std; taking the caller's number would leave this write and its own base
         // pointer measuring the region in different units if that ever stopped holding.
-        const std::size_t pad_floats = static_cast<std::size_t>(nof_layers) * (st.n_blk - n_blk) *
-                                       2 * st.L;
+        const std::size_t pad_floats = static_cast<std::size_t>(nof_layers) * (st.n_blk - n_blk) * 2 * st.L;
         if (pad_floats != 0) {
           phy_pipeline_crossings::count_host_write_site("ce: y pad rows cleared (host)", pad_floats * sizeof(float));
-          std::memset(gpu_y + static_cast<std::size_t>(nof_layers) * st.n_blk * 2 * st.L,
-                      0,
-                      pad_floats * sizeof(float));
+          std::memset(
+              gpu_y + static_cast<std::size_t>(nof_layers) * st.n_blk * 2 * st.L, 0, pad_floats * sizeof(float));
         }
       }
       // CROSSING (device -> host -> device): this loop is the host's y fallback (S13-P1 blind spot 3).
@@ -3808,18 +3772,18 @@ void port_channel_estimator_metal_mmse_impl::stage_engine_group(const fd_td_esti
   }
 }
 
-bool port_channel_estimator_metal_mmse_impl::engine_run(const metal::mmse_engine::corr_stage* corr,
-                                                        unsigned nout,
-                                                        unsigned L,
-                                                        unsigned nof_systems,
-                                                        unsigned nof_blocks,
-                                                        bool     matrix,
-                                                        bool     gpu_invert,
+bool port_channel_estimator_metal_mmse_impl::engine_run(const metal::mmse_engine::corr_stage*     corr,
+                                                        unsigned                                  nout,
+                                                        unsigned                                  L,
+                                                        unsigned                                  nof_systems,
+                                                        unsigned                                  nof_blocks,
+                                                        bool                                      matrix,
+                                                        bool                                      gpu_invert,
                                                         const metal::mmse_engine::reformat_stage* reformat,
-                                                        bool     defer,
-                                                        const engine_strides& st,
-                                                        unsigned sys_offset,
-                                                        const metal::mmse_engine::corr_stage* corr_edge)
+                                                        bool                                      defer,
+                                                        const engine_strides&                     st,
+                                                        unsigned                                  sys_offset,
+                                                        const metal::mmse_engine::corr_stage*     corr_edge)
 {
   // The engine addresses the systems of a batch from the BASE of each staging buffer, while the
   // caller stages them (stage_engine_group()) and unpacks them (unpack_engine_group()) at
@@ -3850,13 +3814,13 @@ bool port_channel_estimator_metal_mmse_impl::engine_run(const metal::mmse_engine
   // CONSUMED here - the count is cleared before the call, so a failure cannot leave them to be
   // encoded into a later batch (whose slots they do not describe), and a hop that stages nothing
   // cannot inherit them. The matrix flavor never records any (qy is still host-packed, by design).
-  const metal::mmse_engine::pilots_scatter* y_scatter   = device_y_stage.data();
+  const metal::mmse_engine::pilots_scatter* y_scatter     = device_y_stage.data();
   const unsigned                            nof_y_scatter = nof_device_y_stage;
-  nof_device_y_stage                                    = 0;
+  nof_device_y_stage                                      = 0;
   // Keep a copy for the OCUDU_CE_Y_CHECK probe (see probe_device_y_stage()): the descriptors are
   // the only record of what the device was told to write, and the batch may be deferred.
-  device_y_stage_last      = device_y_stage;
-  nof_device_y_stage_last  = nof_y_scatter;
+  device_y_stage_last     = device_y_stage;
+  nof_device_y_stage_last = nof_y_scatter;
 
   // Two flavors, selected by WHERE A IS INVERTED - not by which entry point happens to exist:
   //   gpu_invert: the slots hold A, and K1 (plus the correlation prefix, when corr is given) runs in
@@ -3887,13 +3851,12 @@ bool port_channel_estimator_metal_mmse_impl::engine_run(const metal::mmse_engine
     mmse_matrix_cache& mc = matrix_cache();
     // Sampled in correlation_stage(), where the real loading is known (see the note there).
     const float sigma2_now = (corr != nullptr) ? corr->sigma2 : 0.0F;
-    const bool usable = matrix_cache_enabled() && !matrix && (corr != nullptr) && (nof_y_scatter == 0);
-    const bool same =
-        mc.valid && (mc.L == L) && (mc.nout == nout) && (mc.nof_systems == nof_systems) &&
-        (mc.nof_blocks == nof_blocks) && (mc.l_key == corr->l) && (mc.npf == corr->npf) &&
-        (mc.ncomb == corr->ncomb) && (mc.nf == corr->nf) && (mc.a_stride == corr->a_l_stride) &&
-        (mc.r_stride == corr->r_stride) && (mc.fd_hz == corr->fd_hz) && (mc.tau_rms_s == corr->tau_rms_s) &&
-        (mc.ts == corr->ts) && (mc.scs_hz == corr->scs_hz);
+    const bool  usable     = matrix_cache_enabled() && !matrix && (corr != nullptr) && (nof_y_scatter == 0);
+    const bool  same       = mc.valid && (mc.L == L) && (mc.nout == nout) && (mc.nof_systems == nof_systems) &&
+                      (mc.nof_blocks == nof_blocks) && (mc.l_key == corr->l) && (mc.npf == corr->npf) &&
+                      (mc.ncomb == corr->ncomb) && (mc.nf == corr->nf) && (mc.a_stride == corr->a_l_stride) &&
+                      (mc.r_stride == corr->r_stride) && (mc.fd_hz == corr->fd_hz) &&
+                      (mc.tau_rms_s == corr->tau_rms_s) && (mc.ts == corr->ts) && (mc.scs_hz == corr->scs_hz);
     // OCUDU_CE_CACHE_DEBUG prints the key comparison once per hop. It earned its place: it is how the
     // offline test showed that the geometry is CONSTANT across hops (L/nout/systems/blocks identical) while
     // `usable` was false - i.e. that the cache was not missing, it was NOT APPLICABLE on that route, because
@@ -3922,81 +3885,81 @@ bool port_channel_estimator_metal_mmse_impl::engine_run(const metal::mmse_engine
       ++mc.hits;
     } else if (usable) {
       ++mc.misses;
-      mc.valid      = true;
-      mc.L          = L;
-      mc.nout       = nout;
+      mc.valid       = true;
+      mc.L           = L;
+      mc.nout        = nout;
       mc.nof_systems = nof_systems;
-      mc.nof_blocks = nof_blocks;
-      mc.l_key      = corr->l;
-      mc.npf        = corr->npf;
-      mc.ncomb      = corr->ncomb;
-      mc.nf         = corr->nf;
-      mc.a_stride   = corr->a_l_stride;
-      mc.r_stride   = corr->r_stride;
-      mc.fd_hz      = corr->fd_hz;
-      mc.tau_rms_s  = corr->tau_rms_s;
-      mc.ts         = corr->ts;
-      mc.scs_hz     = corr->scs_hz;
-      mc.sigma2     = sigma2_now;
+      mc.nof_blocks  = nof_blocks;
+      mc.l_key       = corr->l;
+      mc.npf         = corr->npf;
+      mc.ncomb       = corr->ncomb;
+      mc.nf          = corr->nf;
+      mc.a_stride    = corr->a_l_stride;
+      mc.r_stride    = corr->r_stride;
+      mc.fd_hz       = corr->fd_hz;
+      mc.tau_rms_s   = corr->tau_rms_s;
+      mc.ts          = corr->ts;
+      mc.scs_hz      = corr->scs_hz;
+      mc.sigma2      = sigma2_now;
     }
   }
-  const bool engine_ok = cache_hit
-                             ? engine->apply(w_slot, y_slot, h_slot, nout, L, nof_systems, nof_blocks)
-                             :
-      matrix ? engine->run_nn(a_slot, r_slot, w_slot, q_slot, h_slot, nout, L, nof_systems, nof_blocks)
-             : (k1_inline
-                    ? (defer ? engine->run_async(a_slot,
-                                                 r_slot,
-                                                 w_slot,
-                                                 y_slot,
-                                                 h_slot,
-                                                 nout,
-                                                 L,
-                                                 nof_systems,
-                                                 nof_blocks,
-                                                 reformat,
-                                                 corr,
-                                                 y_scatter,
-                                                 nof_y_scatter,
-                                                 corr_edge)
-                             : engine->run(a_slot,
-                                           r_slot,
-                                           w_slot,
-                                           y_slot,
-                                           h_slot,
-                                           nout,
-                                           L,
-                                           nof_systems,
-                                           nof_blocks,
-                                           reformat,
-                                           y_scatter,
-                                           nof_y_scatter))
-                    : (defer ? engine->run_weights_only_async(a_slot,
-                                                              r_slot,
-                                                              w_slot,
-                                                              y_slot,
-                                                              h_slot,
-                                                              nout,
-                                                              L,
-                                                              nof_systems,
-                                                              nof_blocks,
-                                                              reformat,
-                                                              corr,
-                                                              y_scatter,
-                                                              nof_y_scatter)
-                             : engine->run_weights_only(a_slot,
-                                                        r_slot,
-                                                        w_slot,
-                                                        y_slot,
-                                                        h_slot,
-                                                        nout,
-                                                        L,
-                                                        nof_systems,
-                                                        nof_blocks,
-                                                        reformat,
-                                                        corr,
-                                                        y_scatter,
-                                                        nof_y_scatter)));
+  const bool engine_ok =
+      cache_hit ? engine->apply(w_slot, y_slot, h_slot, nout, L, nof_systems, nof_blocks)
+      : matrix  ? engine->run_nn(a_slot, r_slot, w_slot, q_slot, h_slot, nout, L, nof_systems, nof_blocks)
+                : (k1_inline
+                       ? (defer ? engine->run_async(a_slot,
+                                                   r_slot,
+                                                   w_slot,
+                                                   y_slot,
+                                                   h_slot,
+                                                   nout,
+                                                   L,
+                                                   nof_systems,
+                                                   nof_blocks,
+                                                   reformat,
+                                                   corr,
+                                                   y_scatter,
+                                                   nof_y_scatter,
+                                                   corr_edge)
+                                : engine->run(a_slot,
+                                             r_slot,
+                                             w_slot,
+                                             y_slot,
+                                             h_slot,
+                                             nout,
+                                             L,
+                                             nof_systems,
+                                             nof_blocks,
+                                             reformat,
+                                             y_scatter,
+                                             nof_y_scatter))
+                       : (defer ? engine->run_weights_only_async(
+                                     a_slot,
+                                     r_slot,
+                                     w_slot,
+                                     y_slot,
+                                     h_slot,
+                                     nout,
+                                     L,
+                                     nof_systems,
+                                     nof_blocks,
+                                     reformat,
+                                     corr,
+                                     y_scatter,
+                                     nof_y_scatter)
+                                : engine->run_weights_only(a_slot,
+                                                          r_slot,
+                                                          w_slot,
+                                                          y_slot,
+                                                          h_slot,
+                                                          nout,
+                                                          L,
+                                                          nof_systems,
+                                                          nof_blocks,
+                                                          reformat,
+                                                          corr,
+                                                          y_scatter,
+                                                          nof_y_scatter)));
   if (!engine_ok) {
     logger.error("[mmse_ce] engine call failed (systems={} blocks={} nout={} L={} matrix={}): falling back to the "
                  "CPU path for these blocks",
@@ -4027,14 +3990,13 @@ unsigned port_channel_estimator_metal_mmse_impl::stage_re_masks(const fd_td_esti
   // demodulator's CDM group count selects for the DM-RS symbols.
   unsigned dmrs_re_bits = 0;
   for (const auto& pattern : args.dmrs_patterns) {
-    pattern.re_pattern.for_each(0, pattern.re_pattern.size(), [&](unsigned pos) {
-      dmrs_re_bits |= 1u << (pos % NOF_SUBCARRIERS_PER_RB);
-    });
+    pattern.re_pattern.for_each(
+        0, pattern.re_pattern.size(), [&](unsigned pos) { dmrs_re_bits |= 1u << (pos % NOF_SUBCARRIERS_PER_RB); });
   }
   const unsigned dmrs_per_prb = static_cast<unsigned>(__builtin_popcount(dmrs_re_bits));
 
   // DM-RS symbols of the slot (all layers of a PUSCH share them).
-  const auto& slot_dmrs = args.dmrs_patterns.front().symbols;
+  const auto& slot_dmrs     = args.dmrs_patterns.front().symbols;
   unsigned    dmrs_sym_bits = 0;
   for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
     dmrs_sym_bits |= (slot_dmrs.test(sym) ? 1u : 0u) << sym;
@@ -4044,7 +4006,7 @@ unsigned port_channel_estimator_metal_mmse_impl::stage_re_masks(const fd_td_esti
   // all twelve.
   unsigned total = 0;
   for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
-    re_offsets[sym] = total;
+    re_offsets[sym]     = total;
     const unsigned drpp = slot_dmrs.test(sym) ? (NOF_SUBCARRIERS_PER_RB - dmrs_per_prb) : NOF_SUBCARRIERS_PER_RB;
     total += nof_prb * drpp;
   }
@@ -4096,8 +4058,8 @@ void port_channel_estimator_metal_mmse_impl::unpack_engine_group(unsigned       
   // NAMED since S13-P1 (it was the one unnamed read left in the estimator): the replay tool forces
   // the host grid to dump it, and a hop with OCUDU_CE_HOST_GRID=1 pays it on air too.
   phy_pipeline_crossings::count_host_read_site("ce: host grid materialized from the device",
-                                               static_cast<uint64_t>(nof_layers) * n_blk *
-                                                   nof_unpack_symbols * nf * 2 * sizeof(float));
+                                               static_cast<uint64_t>(nof_layers) * n_blk * nof_unpack_symbols * nf * 2 *
+                                                   sizeof(float));
   for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
     for (unsigned b = 0; b != n_blk; ++b) {
       // Slot addressing uses the BATCH strides: they may exceed the block geometry (the merged
@@ -4124,8 +4086,7 @@ void port_channel_estimator_metal_mmse_impl::materialize_host_grid() const
   host_grid_pending = false;
   for (unsigned i = 0; i != nof_host_unpacks; ++i) {
     const pending_unpack& u = host_unpacks[i];
-    unpack_engine_group(
-        u.gb_start, u.n_blk, u.b_prb, u.nout, u.nof_layers, u.sys_offset, u.st, /*all_symbols=*/true);
+    unpack_engine_group(u.gb_start, u.n_blk, u.b_prb, u.nout, u.nof_layers, u.sys_offset, u.st, /*all_symbols=*/true);
   }
 
   // Depth-3 neural refinement, when the AI arm bound a model (see set_ai_refinement). This is the one place the
@@ -4288,7 +4249,6 @@ void port_channel_estimator_metal_mmse_impl::refine_host_grid() const
   const unsigned nof_layers = grid_est.get_nof_slices() / MAX_NSYMB_PER_SLOT;
   const unsigned active_len = nof_subc * kRefinerSymbols * 2;
 
-
   for (unsigned i_layer = 0; i_layer != nof_layers; ++i_layer) {
     // --- input: active region at the start of the window, zero elsewhere
     std::fill(refiner_in.begin(), refiner_in.end(), 0.0F);
@@ -4296,7 +4256,7 @@ void port_channel_estimator_metal_mmse_impl::refine_host_grid() const
     for (unsigned i_sym = 0; i_sym != kRefinerSymbols; ++i_sym) {
       span<const cf_t> src = grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + i_sym);
       for (unsigned k = 0; k != nof_subc; ++k) {
-        const cf_t v = src[k];
+        const cf_t v                                      = src[k];
         refiner_in[2 * (k * kRefinerSymbols + i_sym)]     = v.real();
         refiner_in[2 * (k * kRefinerSymbols + i_sym) + 1] = v.imag();
         rms2 += v.real() * v.real() + v.imag() * v.imag();
@@ -4334,10 +4294,8 @@ void port_channel_estimator_metal_mmse_impl::refine_host_grid() const
                                     nof_layers,
                                     nof_subc,
                                     kRefinerSymbols,
-                                    static_cast<unsigned long long>(
-                                        refiner_hops().load(std::memory_order_relaxed)),
-                                    static_cast<unsigned long long>(
-                                        refiner_skips().load(std::memory_order_relaxed)));
+                                    static_cast<unsigned long long>(refiner_hops().load(std::memory_order_relaxed)),
+                                    static_cast<unsigned long long>(refiner_skips().load(std::memory_order_relaxed)));
 }
 
 port_channel_estimator_metal_mmse_impl::epoch_geometry
@@ -4426,8 +4384,8 @@ void port_channel_estimator_metal_mmse_impl::run_pending_corr_checks()
   for (const pending_corr_check& c : pending_corr_checks_) {
     if (chain_map) {
       for (unsigned sys = 0; sys != c.nof_systems; ++sys) {
-        const std::size_t a_off = static_cast<std::size_t>(c.sys_offset + sys) * c.a_stride * c.a_stride;
-        const std::size_t w_off = static_cast<std::size_t>(c.sys_offset + sys) * c.r_stride * c.a_stride;
+        const std::size_t a_off    = static_cast<std::size_t>(c.sys_offset + sys) * c.a_stride * c.a_stride;
+        const std::size_t w_off    = static_cast<std::size_t>(c.sys_offset + sys) * c.r_stride * c.a_stride;
         const std::size_t h_stride = static_cast<std::size_t>(c.nof_blocks) * 2 * c.r_stride;
         const std::size_t h_off    = static_cast<std::size_t>(c.sys_offset + sys) * h_stride;
         std::fprintf(stderr, "[chain_map] group=%s sys=%u | A:", c.which, sys);
@@ -4464,11 +4422,11 @@ void port_channel_estimator_metal_mmse_impl::run_pending_corr_checks()
         // wrote. A finite host value against a NaN device value means the kernel did not read THIS
         // data - the stage's inputs were different when it ran.
         {
-          const std::size_t L      = c.a_stride;
-          const std::size_t nout   = c.r_stride;
-          const float*      a_inv  = gpu_a + a_off;
-          const float*      r_hp   = gpu_r_hp + static_cast<std::size_t>(c.sys_offset + sys) * nout * L;
-          const float*      w_dev  = gpu_w + w_off;
+          const std::size_t L     = c.a_stride;
+          const std::size_t nout  = c.r_stride;
+          const float*      a_inv = gpu_a + a_off;
+          const float*      r_hp  = gpu_r_hp + static_cast<std::size_t>(c.sys_offset + sys) * nout * L;
+          const float*      w_dev = gpu_w + w_off;
           for (unsigned row : {0u, 7u, static_cast<unsigned>(nout / 2)}) {
             for (unsigned col : {0u, 3u}) {
               double acc = 0.0;
@@ -4516,30 +4474,29 @@ void port_channel_estimator_metal_mmse_impl::run_pending_corr_checks()
   pending_corr_checks_.clear();
 }
 
-bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
-    const channel_statistics&                     stats,
-    const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-    unsigned                                       b_prb,
-    span<const unsigned>                           dmrs_slots,
-    unsigned                                       scs_khz,
-    unsigned                                       nout_e,
-    unsigned                                       L_e,
-    unsigned                                       sys_offset,
-    unsigned                                       nof_systems,
-    unsigned                                       a_stride,
-    unsigned                                       r_stride,
-    bool                                           device_inverted)
+bool port_channel_estimator_metal_mmse_impl::check_edge_slots(const channel_statistics&                     stats,
+                                                              const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
+                                                              unsigned                                      b_prb,
+                                                              span<const unsigned>                          dmrs_slots,
+                                                              unsigned                                      scs_khz,
+                                                              unsigned                                      nout_e,
+                                                              unsigned                                      L_e,
+                                                              unsigned                                      sys_offset,
+                                                              unsigned                                      nof_systems,
+                                                              unsigned                                      a_stride,
+                                                              unsigned                                      r_stride,
+                                                              bool device_inverted)
 {
   // The host's own build of THIS geometry, into scratch the device route does not use.
-  unsigned    nout_h = 0;
-  unsigned    L_h    = 0;
+  unsigned nout_h = 0;
+  unsigned L_h    = 0;
   // OWN scratch, not w_r_pp / w_r_hp: this comparison now runs at the hop's COMPLETION (see
   // pending_corr_check), where the next hop may already be staging into those - an instrument must not
   // corrupt the lane it is measuring. thread_local because a PUSCH worker owns its estimator.
   static thread_local std::array<float, MAX_BLOCK_PILOTS * MAX_BLOCK_PILOTS> a_host_scratch;
   static thread_local std::array<float, MAX_BLOCK_OUT * MAX_BLOCK_PILOTS>    r_host_scratch;
-  const auto  a_host = span<float>(a_host_scratch.data(), a_host_scratch.size());
-  const auto  r_host = span<float>(r_host_scratch.data(), r_host_scratch.size());
+  const auto a_host = span<float>(a_host_scratch.data(), a_host_scratch.size());
+  const auto r_host = span<float>(r_host_scratch.data(), r_host_scratch.size());
   build_correlation_matrices(stats, re_pattern, b_prb, dmrs_slots, scs_khz, a_host, r_host, nout_h, L_h);
   // TEMPORARY DIAGNOSTIC: keep the PREVIOUS hop's raw A (before the inversion below) and its shape,
   // so the polluted slot can be tested against it. The two mechanisms that produce a wrong A^-1 have
@@ -4556,9 +4513,8 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
       const float* a_slot = gpu_a + static_cast<std::size_t>(sys_offset + sys) * a_stride * a_stride;
       for (unsigned r = 0; r != L_h; ++r) {
         for (unsigned c = 0; c != L_h; ++c) {
-          const double d =
-              std::fabs(static_cast<double>(a_slot[static_cast<std::size_t>(r) * a_stride + c]) -
-                        static_cast<double>(a_host_prev[static_cast<std::size_t>(r) * L_h + c]));
+          const double d = std::fabs(static_cast<double>(a_slot[static_cast<std::size_t>(r) * a_stride + c]) -
+                                     static_cast<double>(a_host_prev[static_cast<std::size_t>(r) * L_h + c]));
           ++nof_p;
           if (d > 1e-3) {
             ++bad_p;
@@ -4594,11 +4550,11 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
   //       reported "the host's own A is singular" for every hop of every run).
   if (device_inverted && (L_h != 0)) {
     static thread_local std::array<float, MAX_BLOCK_PILOTS * 2 * MAX_BLOCK_PILOTS> aug_scratch;
-    const std::size_t n2 = 2u * L_h;
+    const std::size_t                                                              n2 = 2u * L_h;
     for (unsigned r = 0; r != L_h; ++r) {
       for (unsigned c = 0; c != L_h; ++c) {
-        aug_scratch[r * n2 + c]           = a_host[static_cast<std::size_t>(r) * L_h + c];
-        aug_scratch[r * n2 + L_h + c]     = (r == c) ? 1.0F : 0.0F;
+        aug_scratch[r * n2 + c]       = a_host[static_cast<std::size_t>(r) * L_h + c];
+        aug_scratch[r * n2 + L_h + c] = (r == c) ? 1.0F : 0.0F;
       }
     }
     if (!gauss_jordan_invert(span<float>(aug_scratch.data(), static_cast<std::size_t>(L_h) * n2), L_h)) {
@@ -4615,7 +4571,7 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
     }
   }
 
-  const auto  bits = [](float v) {
+  const auto bits = [](float v) {
     uint32_t u = 0;
     std::memcpy(&u, &v, sizeof(u));
     return u;
@@ -4626,7 +4582,14 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
   std::fprintf(stderr,
                "[edge_check] geometry: L_e=%u (host %u) nout_e=%u (host %u) a_stride=%u r_stride=%u "
                "sys_offset=%u n_sys=%u\n",
-               L_e, L_h, nout_e, nout_h, a_stride, r_stride, sys_offset, nof_systems);
+               L_e,
+               L_h,
+               nout_e,
+               nout_h,
+               a_stride,
+               r_stride,
+               sys_offset,
+               nof_systems);
   if ((L_e != L_h) || (nout_e != nout_h)) {
     std::fprintf(stderr, "[edge_check] GEOMETRY MISMATCH - the two builds do not even describe the same block\n");
     return false;
@@ -4658,7 +4621,13 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
             ++shown;
             std::fprintf(stderr,
                          "[edge_check] A   sys=%u r=%u c=%u host=%08x (%.9g) dev=%08x (%.9g)%s\n",
-                         sys, r, c, bits(host), host, bits(dev), dev,
+                         sys,
+                         r,
+                         c,
+                         bits(host),
+                         host,
+                         bits(dev),
+                         dev,
                          ((r < L_e) && (c < L_e)) ? "" : "  <- PAD");
           }
         }
@@ -4676,7 +4645,13 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
             ++shown;
             std::fprintf(stderr,
                          "[edge_check] R   sys=%u o=%u j=%u host=%08x (%.9g) dev=%08x (%.9g)%s\n",
-                         sys, o, j, bits(host), host, bits(dev), dev,
+                         sys,
+                         o,
+                         j,
+                         bits(host),
+                         host,
+                         bits(dev),
+                         dev,
                          ((o < nout_e) && (j < L_e)) ? "" : "  <- PAD");
           }
         }
@@ -4699,7 +4674,12 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
   }
   std::fprintf(stderr,
                "[edge_check] checked A=%u (%u differ) R=%u (%u differ) | worst |dev-host| = %.9g | %s\n",
-               nof_a, bad_a, nof_r, bad_r, worst, ((bad_a == 0) && (bad_r == 0)) ? "IDENTICAL" : "DIFFERENT");
+               nof_a,
+               bad_a,
+               nof_r,
+               bad_r,
+               worst,
+               ((bad_a == 0) && (bad_r == 0)) ? "IDENTICAL" : "DIFFERENT");
   // WHAT THE SLOT ACTUALLY HOLDS, and what the host's own inverse looks like, next to each other.
   // These two numbers separate the last two mechanisms: a hop whose A is genuinely ill-conditioned
   // has a HUGE host inverse too (and then K1, which has no pivot floor, is the thing that diverges),
@@ -4710,7 +4690,8 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
       const float* a_slot = gpu_a + static_cast<std::size_t>(sys_offset + sys) * a_stride * a_stride;
       for (unsigned r = 0; r != a_stride; ++r) {
         for (unsigned c = 0; c != a_stride; ++c) {
-          max_dev = std::max(max_dev, std::fabs(static_cast<double>(a_slot[static_cast<std::size_t>(r) * a_stride + c])));
+          max_dev =
+              std::max(max_dev, std::fabs(static_cast<double>(a_slot[static_cast<std::size_t>(r) * a_stride + c])));
         }
       }
       for (unsigned r = 0; r != L_e; ++r) {
@@ -4733,7 +4714,7 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
   // where the slot really holds A^-1 (the host's A was inverted above for exactly that reason).
   if (device_inverted && (L_e != 0) && (nout_e != 0) && (gpu_w != nullptr)) {
     unsigned  nof_w = 0, bad_w = 0, shown_w = 0;
-    double    worst_w = 0.0;
+    double    worst_w   = 0.0;
     long long first_bad = -1;
     for (unsigned sys = 0; sys != nof_systems; ++sys) {
       const float* w_dev = gpu_w + static_cast<std::size_t>(sys_offset + sys) * nout_e * L_e;
@@ -4754,7 +4735,13 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
             }
             if (shown_w < 6) {
               ++shown_w;
-              std::fprintf(stderr, "[edge_check] W   sys=%u o=%u k=%u host=%.9g dev=%.9g\n", sys, o, k, acc, static_cast<double>(dev));
+              std::fprintf(stderr,
+                           "[edge_check] W   sys=%u o=%u k=%u host=%.9g dev=%.9g\n",
+                           sys,
+                           o,
+                           k,
+                           acc,
+                           static_cast<double>(dev));
             }
           }
           worst_w = std::max(worst_w, d);
@@ -4775,7 +4762,11 @@ bool port_channel_estimator_metal_mmse_impl::check_edge_slots(
                last_nonzero,
                (last_nonzero < 0) ? -1L : last_nonzero / static_cast<long>(a_stride),
                (last_nonzero < 0) ? -1L : last_nonzero % static_cast<long>(a_stride),
-               r_stride, a_stride, nout_e, L_e, nout_e * L_e);
+               r_stride,
+               a_stride,
+               nout_e,
+               L_e,
+               nout_e * L_e);
   return (bad_a == 0) && (bad_r == 0);
 }
 
@@ -4793,8 +4784,8 @@ bool port_channel_estimator_metal_mmse_impl::build_slots_on_device(
     bool                                          gpu_invert,
     metal::mmse_engine::corr_stage*               fused_corr)
 {
-  unsigned nout_c = 0;
-  unsigned L_c    = 0;
+  unsigned                             nout_c = 0;
+  unsigned                             L_c    = 0;
   const metal::mmse_engine::corr_stage corr_std =
       correlation_stage(stats, re_pattern, b_prb, dmrs_slots, scs_khz, sys_offset, nout_c, L_c, a_stride, r_stride);
 
@@ -4855,9 +4846,7 @@ bool port_channel_estimator_metal_mmse_impl::build_slots_on_device(
     float* a_slot = gpu_a + static_cast<std::size_t>(sys_offset + sys) * a_stride * a_stride;
     float* r_slot = gpu_r_hp + static_cast<std::size_t>(sys_offset + sys) * r_stride * a_stride;
     for (unsigned r = 0; r != L; ++r) {
-      fill_pad(a_slot + static_cast<std::size_t>(r) * a_stride + L,
-               static_cast<std::size_t>(a_stride - L),
-               pad_zero);
+      fill_pad(a_slot + static_cast<std::size_t>(r) * a_stride + L, static_cast<std::size_t>(a_stride - L), pad_zero);
     }
     for (unsigned k = L; k != a_stride; ++k) {
       fill_pad(a_slot + static_cast<std::size_t>(k) * a_stride, static_cast<std::size_t>(a_stride), pad_zero);
@@ -4866,12 +4855,13 @@ bool port_channel_estimator_metal_mmse_impl::build_slots_on_device(
     // R_hp: real values in rows [0, nout) and columns [0, L), zero everywhere else - including the
     // pad ROWS, which is why the second loop clears whole rows.
     for (unsigned o = 0; o != nout_c; ++o) {
-      std::memset(r_slot + static_cast<std::size_t>(o) * a_stride + L, 0,
+      std::memset(r_slot + static_cast<std::size_t>(o) * a_stride + L,
+                  0,
                   static_cast<std::size_t>(a_stride - L) * sizeof(float));
     }
     for (unsigned o = nout_c; o != r_stride; ++o) {
-      std::memset(r_slot + static_cast<std::size_t>(o) * a_stride, 0,
-                  static_cast<std::size_t>(a_stride) * sizeof(float));
+      std::memset(
+          r_slot + static_cast<std::size_t>(o) * a_stride, 0, static_cast<std::size_t>(a_stride) * sizeof(float));
     }
   }
 
@@ -4910,18 +4900,18 @@ bool port_channel_estimator_metal_mmse_impl::build_slots_on_device(
   return true;
 }
 
-bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estimation_stage_args& args,
-                                                               unsigned                           gb_start,
-                                                               unsigned                           n_blk,
-                                                               unsigned                           b_prb,
-                                                               unsigned                           nout,
-                                                               unsigned                           L,
-                                                               unsigned                           npt,
-                                                               bool                               matrix,
+bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estimation_stage_args&        args,
+                                                               unsigned                                  gb_start,
+                                                               unsigned                                  n_blk,
+                                                               unsigned                                  b_prb,
+                                                               unsigned                                  nout,
+                                                               unsigned                                  L,
+                                                               unsigned                                  npt,
+                                                               bool                                      matrix,
                                                                const metal::mmse_engine::reformat_stage* reformat,
-                                                               bool                               defer,
-                                                               const channel_statistics*          device_stats,
-                                                               unsigned                           sys_offset)
+                                                               bool                                      defer,
+                                                               const channel_statistics*                 device_stats,
+                                                               unsigned                                  sys_offset)
 {
   const unsigned nof_layers = args.dmrs_patterns.size();
 
@@ -5037,13 +5027,13 @@ bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estim
       }
     } else {
       device_built = build_slots_on_device(*device_stats,
-                                         args.dmrs_patterns.front().re_pattern,
-                                         b_prb,
-                                         span<const unsigned>(dmrs_slots.begin(), dmrs_slots.size()),
-                                         scs_to_khz(args.scs),
-                                         sys_offset,
-                                         nof_layers,
-                                         st.L,
+                                           args.dmrs_patterns.front().re_pattern,
+                                           b_prb,
+                                           span<const unsigned>(dmrs_slots.begin(), dmrs_slots.size()),
+                                           scs_to_khz(args.scs),
+                                           sys_offset,
+                                           nof_layers,
+                                           st.L,
                                            st.nout,
                                            L,
                                            gpu_invert);
@@ -5066,7 +5056,8 @@ bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estim
   //       how the first version of this probe reported "everything differs" on the standard geometry.
   if (device_built && !corr_prefix.has_value() && (device_stats != nullptr) && corr_check_enabled()) {
     static_vector<unsigned, MAX_NOF_DMRS_SYMBOLS> check_slots;
-    args.pattern_symbols.for_each(args.first_symbol, args.last_symbol, [&](unsigned sym) { check_slots.push_back(sym); });
+    args.pattern_symbols.for_each(
+        args.first_symbol, args.last_symbol, [&](unsigned sym) { check_slots.push_back(sym); });
     (void)check_edge_slots(*device_stats,
                            args.dmrs_patterns.front().re_pattern,
                            b_prb,
@@ -5088,23 +5079,11 @@ bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estim
     // because this call was going to fill those slots - so staging "what the host has" would copy
     // the PREVIOUS geometry's matrices, or nothing at all. Fail the batch instead: the caller's CPU
     // block path rebuilds its own matrices and computes these blocks itself.
-    logger.warning("[mmse_ce] device correlation build failed (systems={} L={}): the blocks go to the CPU path",
-                   nof_layers,
-                   L);
+    logger.warning(
+        "[mmse_ce] device correlation build failed (systems={} L={}): the blocks go to the CPU path", nof_layers, L);
     return false;
   }
-  stage_engine_group(args,
-                     gb_start,
-                     n_blk,
-                     b_prb,
-                     npt,
-                     nout,
-                     L,
-                     sys_offset,
-                     st,
-                     matrix,
-                     gpu_invert,
-                     slots_filled);
+  stage_engine_group(args, gb_start, n_blk, b_prb, npt, nout, L, sys_offset, st, matrix, gpu_invert, slots_filled);
   const bool deferred = defer && !matrix;
   // gpu_invert is THE decision (device_inverts()); it must be passed through, not re-derived from
   // whether the device built the slots. Deriving it from `slots_filled` was a defect: the two are
@@ -5135,9 +5114,9 @@ bool port_channel_estimator_metal_mmse_impl::run_engine_blocks(const fd_td_estim
 
 metal::mmse_engine::reformat_stage::rsrp_stage_t
 port_channel_estimator_metal_mmse_impl::rsrp_attach_stage(unsigned n_blk,
-                                                         unsigned nf_std,
-                                                         unsigned nf_tail,
-                                                         unsigned nof_layers)
+                                                          unsigned nf_std,
+                                                          unsigned nf_tail,
+                                                          unsigned nof_layers)
 {
   metal::mmse_engine::reformat_stage::rsrp_stage_t stage{};
   if (!device_stats_enabled() || !engine->rsrp_available()) {
@@ -5186,8 +5165,8 @@ port_channel_estimator_metal_mmse_impl::ta_attach_stage(const fd_td_estimation_s
   // time_alignment_estimator_dft_impl): the device must transform the same number of points, place the
   // pilots at the same positions and divide by the same sampling rate, or the two answers would differ
   // by a scale and a resolution instead of by rounding.
-  const port_channel_estimator::layer_dmrs_pattern& pattern = args.dmrs_patterns.front();
-  const crb_bitmap& hop_rb_mask = (args.hop == 0) ? pattern.rb_mask : pattern.rb_mask2;
+  const port_channel_estimator::layer_dmrs_pattern& pattern     = args.dmrs_patterns.front();
+  const crb_bitmap&                                 hop_rb_mask = (args.hop == 0) ? pattern.rb_mask : pattern.rb_mask2;
 
   // ---- which of the host's two routes this hop takes ------------------------------------------
   //
@@ -5204,8 +5183,7 @@ port_channel_estimator_metal_mmse_impl::ta_attach_stage(const fd_td_estimation_s
   if (hop_rb_mask.is_contiguous()) {
     if (pattern.re_pattern.all()) {
       stride = 1; // PUCCH formats 1, 3 and 4
-    } else if ((pattern.re_pattern == ce_re_pattern_pusch_0) ||
-               (pattern.re_pattern == ce_re_pattern_pusch_1)) {
+    } else if ((pattern.re_pattern == ce_re_pattern_pusch_0) || (pattern.re_pattern == ce_re_pattern_pusch_1)) {
       stride = 2; // PUSCH, comb-2
     } else if (pattern.re_pattern == ce_re_pattern_pucch_f2) {
       stride = 3; // PUCCH format 2, comb-4
@@ -5262,13 +5240,13 @@ port_channel_estimator_metal_mmse_impl::ta_attach_stage(const fd_td_estimation_s
   ta_probe_scs     = args.scs;
   ta_probe_symbols = args.nof_dmrs_symbols;
 
-  ta_slot_ = (ta_slot_ + 1U) % kTaSlots;
-  stage.dst             = gpu_ta + static_cast<std::size_t>(ta_slot_) * kTaPageFloats;
-  stage.dft_size        = dft_size;
-  stage.stride          = stride;
-  stage.scs_hz          = static_cast<float>(scs_hz);
-  stage.max_ta_samples  = max_ta_samples;
-  device_ta_valid       = true;
+  ta_slot_             = (ta_slot_ + 1U) % kTaSlots;
+  stage.dst            = gpu_ta + static_cast<std::size_t>(ta_slot_) * kTaPageFloats;
+  stage.dft_size       = dft_size;
+  stage.stride         = stride;
+  stage.scs_hz         = static_cast<float>(scs_hz);
+  stage.max_ta_samples = max_ta_samples;
+  device_ta_valid      = true;
   if (std::getenv("OCUDU_CE_TA_CHECK") != nullptr) {
     std::fprintf(stderr,
                  "[ta_stage] slot=%u size=%u stride=%u scs=%.0f window=%u pilots=%u hop=%u\n",
@@ -5431,10 +5409,10 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
   // shown able to speak before its silence means anything.
   if (const char* nv_check = std::getenv("OCUDU_CE_NV_CHECK");
       (nv_check != nullptr) && (gpu_nv != nullptr) && (gpu_ls_sigma2 != nullptr)) {
-    const double band    = std::strtod(nv_check, nullptr);
-    const float  nv_dev  = gpu_nv[0];
-    const float  s2_dev  = gpu_ls_sigma2[sigma2_base_ + kSigma2];
-    const double nv_rat  = (s2_dev > 0.0F) ? (static_cast<double>(nv_dev) / s2_dev) : 1.0;
+    const double band   = std::strtod(nv_check, nullptr);
+    const float  nv_dev = gpu_nv[0];
+    const float  s2_dev = gpu_ls_sigma2[sigma2_base_ + kSigma2];
+    const double nv_rat = (s2_dev > 0.0F) ? (static_cast<double>(nv_dev) / s2_dev) : 1.0;
     if ((band <= 0.0) || !((nv_rat > 1.0 / band) && (nv_rat < band))) {
       std::fprintf(stderr,
                    "[nv_check] prb=%u npt=%u layers=%u | nv=%g sigma2=%g ratio=%.4g | power_sum=%g "
@@ -5552,7 +5530,7 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
   // DM-RS pilots are unpacked, so with both of them on the device the read-back has no consumer left.
   // A hop the device did NOT cover for either value keeps it - that is what makes HOST_GRID=0 a
   // measurement of the covered route rather than a switch that silently stales a value.
-  const bool device_reports  = device_rsrp_valid && device_ta_valid;
+  const bool device_reports   = device_rsrp_valid && device_ta_valid;
   const bool host_grid_wanted = host_grid_published() || !device_reports;
   // The device's time alignment, read out of this hop's slot now that the batch that wrote it has
   // completed (the wait above). The slot is the one ta_attach_stage() reserved for THIS hop, which is
@@ -5574,10 +5552,8 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
   host_grid_pending = !host_grid_wanted || !publish_all_grid;
 #if defined(OCUDU_CE_TIME)
   mmse_stats().completion_unpack_ns.fetch_add(
-      static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() -
-                                                                     t_unpack2_begin)
-                                .count() *
-                            1e3),
+      static_cast<uint64_t>(
+          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t_unpack2_begin).count() * 1e3),
       std::memory_order_relaxed);
 #endif
   nof_pending_unpacks = 0;
@@ -5595,10 +5571,8 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
     deferred_fill.valid = false;
 #if defined(OCUDU_CE_TIME)
     mmse_stats().completion_fill_ns.fetch_add(
-        static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() -
-                                                                       t_fill_begin)
-                                  .count() *
-                              1e3),
+        static_cast<uint64_t>(
+            std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t_fill_begin).count() * 1e3),
         std::memory_order_relaxed);
 #endif
   }
@@ -5617,7 +5591,7 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
   // host pilots to compare against, which is exactly why the device route exists.
   if (device_ta_valid && device_ta_s_.has_value() && host_grid_wanted && (ta_probe_stride != 0) &&
       (std::getenv("OCUDU_CE_TA_CHECK") != nullptr)) {
-    const unsigned nlay = (gpu_ce_layers <= 4) ? gpu_ce_layers : 0U;
+    const unsigned nlay  = (gpu_ce_layers <= 4) ? gpu_ce_layers : 0U;
     const unsigned npt_p = (ta_probe_symbols <= MAX_NOF_DMRS_SYMBOLS) ? ta_probe_symbols : 0U;
     if ((nlay != 0U) && (npt_p != 0U) && (last_stage_nof_prb != 0U)) {
       std::atomic<uint32_t>& checks   = ta_probe_checks();
@@ -5632,11 +5606,12 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
       for (unsigned i_layer = 0; i_layer != nlay; ++i_layer) {
         const auto& pattern = last_stage_layer_re_pattern[i_layer];
         for (unsigned i_sym = 0; i_sym != npt_p; ++i_sym) {
-          span<const cf_t> row = grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + unpack_dmrs_sym[i_sym]);
+          span<const cf_t>   row = grid_est.get_slice(i_layer * MAX_NSYMB_PER_SLOT + unpack_dmrs_sym[i_sym]);
           std::vector<cf_t>& dst = host_pilots[nof_slices++];
           dst.clear();
           for (unsigned prb = 0; prb != last_stage_nof_prb; ++prb) {
-            pattern.for_each(0, pattern.size(), [&](unsigned pos) { dst.push_back(row[prb * NOF_SUBCARRIERS_PER_RB + pos]); });
+            pattern.for_each(
+                0, pattern.size(), [&](unsigned pos) { dst.push_back(row[prb * NOF_SUBCARRIERS_PER_RB + pos]); });
           }
           nof_pilots = static_cast<unsigned>(dst.size());
         }
@@ -5648,17 +5623,16 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
         }
         // The HOST's own estimator, on the host's own pilots: the estimate the port published before
         // batch 5b moved it, which is the only reference that says the device reproduces it.
-        const time_alignment_measurement host_ta =
-            get_ta_estimator().estimate(view, ta_probe_stride, ta_probe_scs);
-        const double dev_s  = static_cast<double>(*device_ta_s_);
-        const double diff_ns = (host_ta.time_alignment - dev_s) * 1e9;
-        const double res_ns  = host_ta.resolution * 1e9;
-        const double adiff = std::fabs(diff_ns);
-        double       prev  = worst_ns.load(std::memory_order_relaxed);
+        const time_alignment_measurement host_ta = get_ta_estimator().estimate(view, ta_probe_stride, ta_probe_scs);
+        const double                     dev_s   = static_cast<double>(*device_ta_s_);
+        const double                     diff_ns = (host_ta.time_alignment - dev_s) * 1e9;
+        const double                     res_ns  = host_ta.resolution * 1e9;
+        const double                     adiff   = std::fabs(diff_ns);
+        double                           prev    = worst_ns.load(std::memory_order_relaxed);
         while ((adiff > prev) && !worst_ns.compare_exchange_weak(prev, adiff)) {
         }
         const unsigned n_check = checks.fetch_add(1, std::memory_order_relaxed);
-        const bool     ta_ok = (adiff <= res_ns);
+        const bool     ta_ok   = (adiff <= res_ns);
         if (!ta_ok) {
           bad.fetch_add(1, std::memory_order_relaxed);
         }
@@ -5705,8 +5679,7 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
   // the hop being staged, and by now the estimator has staged later ones.
   const unsigned rsrp_slot_completed =
       (nof_host_unpacks != 0) ? host_unpacks[nof_host_unpacks - 1].rsrp_block : kNoRsrpBlock;
-  const unsigned rsrp_floats_completed =
-      (nof_host_unpacks != 0) ? host_unpacks[nof_host_unpacks - 1].rsrp_slots : 0U;
+  const unsigned rsrp_floats_completed = (nof_host_unpacks != 0) ? host_unpacks[nof_host_unpacks - 1].rsrp_slots : 0U;
 
   // The hop's per-layer sums the DEVICE reduced, read out of the region the batch that carried them
   // reserved. compute_hop_finish() publishes these instead of accumulating the read-back grid (see
@@ -5729,10 +5702,10 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
       device_rsrp_sums_[l] = sum;
     }
   }
-  if (device_rsrp_valid && (rsrp_slot_completed != kNoRsrpBlock) && (gpu_rsrp != nullptr) &&
-      host_grid_wanted && (std::getenv("OCUDU_CE_RSRP_CHECK") != nullptr)) {
-    const unsigned nlay  = gpu_ce_layers;
-    const unsigned npt_c = unpack_npt;
+  if (device_rsrp_valid && (rsrp_slot_completed != kNoRsrpBlock) && (gpu_rsrp != nullptr) && host_grid_wanted &&
+      (std::getenv("OCUDU_CE_RSRP_CHECK") != nullptr)) {
+    const unsigned               nlay  = gpu_ce_layers;
+    const unsigned               npt_c = unpack_npt;
     static std::atomic<uint32_t> checks{0};
     static std::atomic<uint32_t> bad{0};
     static std::atomic<uint32_t> same{0};
@@ -5740,7 +5713,7 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
     static std::atomic<float>    worst_dev{0.0F};
     static std::atomic<float>    worst_host{0.0F};
     static std::atomic<double>   worst_nre{0.0};
-    unsigned host_nre_last = 0;
+    unsigned                     host_nre_last = 0;
     for (unsigned l = 0; l != nlay; ++l) {
       // The device's sum for this layer: every block slot of the batch, pad slots included (they
       // must have reduced to zero, which is itself part of what this checks).
@@ -5752,9 +5725,9 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
         dev += static_cast<double>(gpu_rsrp[rsrp_slot_completed + (b * nlay + l) * 2U]);
       }
       // The host's: the same grid_est the statistics are derived from, at the layer's own pilots.
-      const auto& pattern = last_stage_layer_re_pattern[l];
-      double host = 0.0;
-      unsigned host_nre = 0;
+      const auto& pattern  = last_stage_layer_re_pattern[l];
+      double      host     = 0.0;
+      unsigned    host_nre = 0;
       for (unsigned s = 0; s != npt_c; ++s) {
         span<const cf_t> row = grid_est.get_slice(l * MAX_NSYMB_PER_SLOT + unpack_dmrs_sym[s]);
         for (unsigned prb = 0; prb != last_stage_nof_prb; ++prb) {
@@ -5764,7 +5737,7 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
           });
         }
       }
-      host_nre_last = host_nre;
+      host_nre_last  = host_nre;
       double dev_nre = 0.0;
       for (unsigned b = 0; b != rsrp_floats_completed / (nlay * 2U); ++b) {
         dev_nre += static_cast<double>(gpu_rsrp[rsrp_slot_completed + (b * nlay + l) * 2U + 1U]);
@@ -5786,14 +5759,14 @@ bool port_channel_estimator_metal_mmse_impl::complete_fd_td_estimation_stage()
     // One raw dump of the device block on the FIRST hop, so "the kernel did not run" and "the
     // kernel ran but indexed elsewhere" are told apart instead of guessed at.
     if (checks.load(std::memory_order_relaxed) == 0U) {
-      std::fprintf(stderr,
-                   "[rsrp_raw] region=%u slots=%u layers=%u |",
-                   rsrp_slot_completed,
-                   rsrp_floats_completed,
-                   nlay);
+      std::fprintf(
+          stderr, "[rsrp_raw] region=%u slots=%u layers=%u |", rsrp_slot_completed, rsrp_floats_completed, nlay);
       for (unsigned b = 0; b != rsrp_floats_completed / (nlay * 2U); ++b) {
         for (unsigned l = 0; l != nlay; ++l) {
-          std::fprintf(stderr, " [%u][%u]=%.6e nre=%.0f", b, l,
+          std::fprintf(stderr,
+                       " [%u][%u]=%.6e nre=%.0f",
+                       b,
+                       l,
                        static_cast<double>(gpu_rsrp[rsrp_slot_completed + (b * nlay + l) * 2U]),
                        static_cast<double>(gpu_rsrp[rsrp_slot_completed + (b * nlay + l) * 2U + 1U]));
         }
@@ -5834,11 +5807,11 @@ std::optional<float> port_channel_estimator_metal_mmse_impl::get_device_rsrp_sum
     // division, so a NaN sum means one of two things: the estimates it summed already held a NaN, or it read a
     // slot that was never written. Those have different repairs, and this scan separates them by looking at the
     // estimates the engine is about to hand on.
-    unsigned       bad_re      = 0;
-    unsigned       seen        = 0;
-    const auto*    est         = reinterpret_cast<const cbf16_t*>(gpu_ce);
-    const unsigned total_re    = gpu_ce_total_re;
-    const unsigned layers      = gpu_ce_layers;
+    unsigned       bad_re   = 0;
+    unsigned       seen     = 0;
+    const auto*    est      = reinterpret_cast<const cbf16_t*>(gpu_ce);
+    const unsigned total_re = gpu_ce_total_re;
+    const unsigned layers   = gpu_ce_layers;
     for (unsigned i = 0; (i != total_re * layers) && (seen != 4096); ++i, ++seen) {
       // bfloat16 is the top half of a float32, so widening it is a shift and the finiteness test is exact.
       const uint32_t re_bits = static_cast<uint32_t>(est[i].real.value()) << 16;
@@ -5851,15 +5824,14 @@ std::optional<float> port_channel_estimator_metal_mmse_impl::get_device_rsrp_sum
         ++bad_re;
       }
     }
-    std::fprintf(stderr, "[rsrp_route] h total_re=%u layers=%u scanned=%u non_finite=%u\n", total_re, layers, seen,
-                 bad_re);
+    std::fprintf(
+        stderr, "[rsrp_route] h total_re=%u layers=%u scanned=%u non_finite=%u\n", total_re, layers, seen, bad_re);
   }
   return device_rsrp_sums_[i_layer];
 }
 
-std::optional<ch_est_device_view> port_channel_estimator_metal_mmse_impl::get_device_ch_estimates(
-    unsigned i_symbol,
-    unsigned tx_layer) const
+std::optional<ch_est_device_view>
+port_channel_estimator_metal_mmse_impl::get_device_ch_estimates(unsigned i_symbol, unsigned tx_layer) const
 {
   if (!gpu_ce_ready || (i_symbol >= MAX_NSYMB_PER_SLOT) || (tx_layer >= gpu_ce_layers)) {
     return std::nullopt;

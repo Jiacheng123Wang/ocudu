@@ -49,11 +49,11 @@ public:
   int get_socket_fd() const override { return socket.fd().value(); }
 
   void receive();
-  void receive_impl(std::vector<uint8_t>      payload,
-                    struct sctp_sndrcvinfo    sri,
-                    int                       msg_flags,
-                    sockaddr_storage          msg_src_addr,
-                    socklen_t                 msg_src_addrlen);
+  void receive_impl(std::vector<uint8_t>   payload,
+                    struct sctp_sndrcvinfo sri,
+                    int                    msg_flags,
+                    sockaddr_storage       msg_src_addr,
+                    socklen_t              msg_src_addrlen);
 
   bool listen() override;
 
@@ -74,7 +74,7 @@ private:
     transport_layer_address            addr;
     std::shared_ptr<std::atomic<bool>> association_shutdown_received;
     /// Broker subscription of the peeled-off association fd (Linux only; never registered on macOS).
-    io_broker::subscriber              io_sub;
+    io_broker::subscriber io_sub;
 
     std::unique_ptr<sctp_association_sdu_notifier> sctp_data_recv_notifier;
     std::unique_ptr<dtls_ssl>                      ssl;

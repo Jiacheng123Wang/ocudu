@@ -20,7 +20,7 @@ namespace metal {
 class demod_metal_engine
 {
 public:
-  demod_metal_engine()  = default;
+  demod_metal_engine() = default;
   ~demod_metal_engine();
 
   demod_metal_engine(const demod_metal_engine&)            = delete;
@@ -37,11 +37,7 @@ public:
   /// \param[in]  nof_symbols Number of symbols.
   /// \param[in]  mod         Kernel modulation id (0 = QPSK, 1 = 16QAM, 2 = 64QAM, 3 = 256QAM).
   /// \return True on success.
-  bool demodulate(const void* symbols,
-                  const void* noise_var,
-                  void*       llrs,
-                  unsigned    nof_symbols,
-                  unsigned    mod);
+  bool demodulate(const void* symbols, const void* noise_var, void* llrs, unsigned nof_symbols, unsigned mod);
 
   /// True when every buffer of the last dispatch was wrapped without a copy. False means the
   /// platform refused the no-copy wrap and the engine staged through an owned MTLBuffer.

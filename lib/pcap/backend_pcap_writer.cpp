@@ -28,8 +28,8 @@ pcap_pdu_data::pcap_pdu_data(uint16_t            src,
   udp_header.uh_sport = htons(src);
   udp_header.uh_dport = htons(dest);
 #else
-  udp_header.source   = htons(src);
-  udp_header.dest     = htons(dest);
+  udp_header.source = htons(src);
+  udp_header.dest   = htons(dest);
 #endif
 
   // length
@@ -37,11 +37,11 @@ pcap_pdu_data::pcap_pdu_data(uint16_t            src,
   ocudu_assert(length < std::numeric_limits<uint16_t>::max(), "PDU length is too large");
 
 #if defined(__APPLE__)
-  udp_header.uh_ulen  = htons(length);
-  udp_header.uh_sum   = 0x0;
+  udp_header.uh_ulen = htons(length);
+  udp_header.uh_sum  = 0x0;
 #else
-  udp_header.len      = htons(length);
-  udp_header.check    = 0x0;
+  udp_header.len   = htons(length);
+  udp_header.check = 0x0;
 #endif
 
   if (not header_buf.append(span<const uint8_t>{(const uint8_t*)&udp_header, sizeof(udphdr)}) or

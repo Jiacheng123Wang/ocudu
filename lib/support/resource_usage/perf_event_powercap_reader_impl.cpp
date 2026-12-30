@@ -101,7 +101,7 @@ uint64_t perf_event_powercap_reader::read_raw_uj(const unique_fd& fd, double sca
 /// Reads the package and core energy counters. Returns an energy_consumption with values in micro Joules.
 energy_consumption perf_event_powercap_reader::read_consumed_energy() const
 {
-  energy_consumption probe   = {};
+  energy_consumption probe = {};
 #if !defined(__APPLE__)
   probe.package_consumed_uj  = read_raw_uj(pkg_fd, pkg_scale);
   probe.cpu_core_consumed_uj = core_fd.is_open() ? read_raw_uj(core_fd, core_scale) : 0;

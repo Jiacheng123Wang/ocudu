@@ -242,7 +242,7 @@ private:
   class thread_handle_impl
   {
   public:
-    thread_handle_impl() = default;
+    thread_handle_impl()                                     = default;
     thread_handle_impl(const thread_handle_impl&)            = delete;
     thread_handle_impl& operator=(const thread_handle_impl&) = delete;
 
@@ -256,8 +256,8 @@ private:
     {
       if (this != &other) {
         join();
-        tid     = other.tid;
-        running = other.running;
+        tid           = other.tid;
+        running       = other.running;
         other.tid     = 0;
         other.running = false;
       }
@@ -286,9 +286,9 @@ private:
   };
 
   /// Starts thread with provided name and attributes.
-  static thread_handle_impl make_thread(const std::string&               name,
-                                        unique_function<void()>          callable,
-                                        os_thread_realtime_priority      prio     = os_thread_realtime_priority::no_realtime(),
+  static thread_handle_impl make_thread(const std::string&          name,
+                                        unique_function<void()>     callable,
+                                        os_thread_realtime_priority prio = os_thread_realtime_priority::no_realtime(),
                                         const os_sched_affinity_bitmask& cpu_mask = {});
 
   /// Thread name.

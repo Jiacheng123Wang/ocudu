@@ -37,7 +37,10 @@
 #define SLOT_US 500 /* one slot at 30 kHz SCS */
 #define MAX_LAT 100000
 
-static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static uint64_t now_ns(void)
+{
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
 
 static int cmp_d(const void* a, const void* b)
 {
@@ -48,9 +51,9 @@ static int cmp_d(const void* a, const void* b)
 static atomic_int stop_flag = 0;
 
 /* ------------------------------------------------------------------ poll arm */
-static atomic_uint_fast64_t poll_turns    = 0; /* turns of the poll loop, i.e. wake-ups at idle */
-static atomic_uint_fast64_t push_pending  = 0; /* 1 = the producer pushed a task */
-static atomic_uint_fast64_t push_instant  = 0; /* ... at this instant */
+static atomic_uint_fast64_t poll_turns   = 0; /* turns of the poll loop, i.e. wake-ups at idle */
+static atomic_uint_fast64_t push_pending = 0; /* 1 = the producer pushed a task */
+static atomic_uint_fast64_t push_instant = 0; /* ... at this instant */
 static double               poll_lat[MAX_LAT];
 static int                  poll_lat_n = 0;
 
@@ -74,10 +77,10 @@ static void* poll_worker(void* arg)
 }
 
 /* ------------------------------------------------------------------ park arm */
-static pthread_mutex_t park_m            = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  park_cv           = PTHREAD_COND_INITIALIZER;
-static uint64_t        park_pushed_ns    = 0; /* guarded by park_m: non-zero means "a task is pending" */
-static atomic_uint_fast64_t park_wakes   = 0;
+static pthread_mutex_t      park_m         = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t       park_cv        = PTHREAD_COND_INITIALIZER;
+static uint64_t             park_pushed_ns = 0; /* guarded by park_m: non-zero means "a task is pending" */
+static atomic_uint_fast64_t park_wakes     = 0;
 static double               park_lat[MAX_LAT];
 static int                  park_lat_n = 0;
 
@@ -118,7 +121,12 @@ static void report_lat(const char* arm, double* lat, int n)
   }
   qsort(lat, n, sizeof(double), cmp_d);
   printf("%-5s hand-off (push -> consumer starts): n=%d p50=%.1fus p90=%.1fus p99=%.1fus max=%.1fus\n",
-         arm, n, lat[n / 2], lat[(int)(n * 0.9)], lat[(int)(n * 0.99)], lat[n - 1]);
+         arm,
+         n,
+         lat[n / 2],
+         lat[(int)(n * 0.9)],
+         lat[(int)(n * 0.99)],
+         lat[n - 1]);
 }
 
 int main(int argc, char** argv)
@@ -133,13 +141,17 @@ int main(int argc, char** argv)
   double c0 = cpu_now_s(), w0 = (double)now_ns();
   pthread_create(&t, NULL, poll_worker, NULL);
   usleep((useconds_t)(idle_s * 1e6));
-  double wall = ((double)now_ns() - w0) / 1e9;
+  double   wall  = ((double)now_ns() - w0) / 1e9;
   uint64_t turns = atomic_load(&poll_turns);
   atomic_store(&stop_flag, 1);
   pthread_join(t, NULL);
   double cpu = cpu_now_s() - c0;
   printf("poll  idle: %.0f loop turns/s (%.1f MHz of wake-ups), cpu %.3f s over %.1f s wall = %.1f%% of one core\n",
-         (double)turns / wall, (double)turns / wall / 1e6, cpu, wall, 100.0 * cpu / wall);
+         (double)turns / wall,
+         (double)turns / wall / 1e6,
+         cpu,
+         wall,
+         100.0 * cpu / wall);
 
   /* --- idle: park --- */
   atomic_store(&stop_flag, 0);
@@ -155,7 +167,9 @@ int main(int argc, char** argv)
   pthread_join(t, NULL);
   cpu = cpu_now_s() - c0;
   printf("park  idle: 0 loop turns/s (the thread is off the CPU), cpu %.3f s over %.1f s wall = %.2f%% of one core\n",
-         cpu, wall, 100.0 * cpu / wall);
+         cpu,
+         wall,
+         100.0 * cpu / wall);
 
   /* --- hand-off: poll. The producer's cadence is a sleep, deliberately: the push phase against the consumer's poll
      phase is then arbitrary, which is what a data-driven push looks like in the real pipeline. --- */

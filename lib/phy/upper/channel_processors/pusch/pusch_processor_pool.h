@@ -55,9 +55,7 @@ public:
   void set_unique_ptr(pool::ptr unique_token_) { unique_pool_ptr = std::move(unique_token_); }
 
   // See pusch_processor interface for documentation.
-  void prepare(const resource_grid_reader& grid,
-               const common_parameters&     common,
-               const ue_grant&              grant) override
+  void prepare(const resource_grid_reader& grid, const common_parameters& common, const ue_grant& grant) override
   {
     processor->prepare(grid, common, grant);
   }
@@ -125,9 +123,7 @@ public:
   }
 
   // See interface for documentation.
-  void prepare(const resource_grid_reader& grid,
-               const common_parameters&     common,
-               const ue_grant&              grant) override
+  void prepare(const resource_grid_reader& grid, const common_parameters& common, const ue_grant& grant) override
   {
     // FORWARDED WITHOUT TAKING A PROCESSOR OUT OF THE POOL (design section 19.268). The first version borrowed one
     // exactly as process() does -- get() plus set_unique_ptr() -- and then returned without a reception, so the
@@ -242,7 +238,6 @@ private:
   /// UCI processor pool, used only the normal processor pool runs out of processors or the PUSCH transmission only
   /// contains UCI.
   std::shared_ptr<uci_processor_pool> uci_processors;
-
 };
 
 } // namespace ocudu

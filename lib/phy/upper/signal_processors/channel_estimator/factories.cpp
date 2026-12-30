@@ -10,8 +10,8 @@
 
 #if defined(OCUDU_METAL_CHEST)
 #include "metal/channel_statistics_estimator.h"
-#include "metal/port_channel_estimator_metal_mmse_impl.h"
 #include "metal/port_channel_estimator_helena_impl.h"
+#include "metal/port_channel_estimator_metal_mmse_impl.h"
 #endif // OCUDU_METAL_CHEST
 
 using namespace ocudu;
@@ -22,13 +22,13 @@ class port_channel_estimator_factory_sw : public port_channel_estimator_factory
 {
 public:
   explicit port_channel_estimator_factory_sw(std::shared_ptr<time_alignment_estimator_factory> ta_estimator_factory_,
-                                             port_channel_estimator_algorithm algo_,
-                                             float                            mmse_tau_rms_s_,
-                                             float                            mmse_fd_hz_,
-                                             unsigned                         mmse_block_prb_,
-                                             std::string                      helena_model_path_,
-                                             std::string                      helena_model_path_52_,
-                                             std::string                      helena_model_path_106_) :
+                                             port_channel_estimator_algorithm                  algo_,
+                                             float                                             mmse_tau_rms_s_,
+                                             float                                             mmse_fd_hz_,
+                                             unsigned                                          mmse_block_prb_,
+                                             std::string                                       helena_model_path_,
+                                             std::string                                       helena_model_path_52_,
+                                             std::string                                       helena_model_path_106_) :
     ta_estimator_factory(std::move(ta_estimator_factory_)),
     algo(algo_),
     mmse_tau_rms_s(mmse_tau_rms_s_),
@@ -40,8 +40,8 @@ public:
   {
     ocudu_assert(ta_estimator_factory, "Invalid TA estimator factory.");
 #if !defined(OCUDU_METAL_CHEST)
-    if (algo == port_channel_estimator_algorithm::metal_mmse || algo == port_channel_estimator_algorithm::metal_nn_mmse ||
-        algo == port_channel_estimator_algorithm::helena) {
+    if (algo == port_channel_estimator_algorithm::metal_mmse ||
+        algo == port_channel_estimator_algorithm::metal_nn_mmse || algo == port_channel_estimator_algorithm::helena) {
       report_error("The 'metal_mmse'/'metal_nn_mmse'/'helena' channel estimators are only available on Apple Silicon "
                    "macOS builds.");
     }
@@ -98,9 +98,9 @@ private:
   // The MMSE parameters and the model paths are read by the offloaded estimators alone, so a build
   // without ENABLE_METAL_CHEST has no use for them: marked as such, because -Wunused-private-field
   // (promoted to an error here) made that configuration fail to compile.
-  [[maybe_unused]] float    mmse_tau_rms_s;
-  [[maybe_unused]] float    mmse_fd_hz;
-  [[maybe_unused]] unsigned mmse_block_prb;
+  [[maybe_unused]] float       mmse_tau_rms_s;
+  [[maybe_unused]] float       mmse_fd_hz;
+  [[maybe_unused]] unsigned    mmse_block_prb;
   [[maybe_unused]] std::string helena_model_path;
   [[maybe_unused]] std::string helena_model_path_52;
   [[maybe_unused]] std::string helena_model_path_106;
@@ -110,13 +110,13 @@ private:
 
 std::shared_ptr<port_channel_estimator_factory>
 ocudu::create_port_channel_estimator_factory_sw(std::shared_ptr<time_alignment_estimator_factory> ta_estimator_factory,
-                                                port_channel_estimator_algorithm algo,
-                                                float                            mmse_tau_rms_s,
-                                                float                            mmse_fd_hz,
-                                                unsigned                         mmse_block_prb,
-                                                const std::string&               helena_model_path,
-                                                const std::string&               helena_model_path_52,
-                                                const std::string&               helena_model_path_106)
+                                                port_channel_estimator_algorithm                  algo,
+                                                float                                             mmse_tau_rms_s,
+                                                float                                             mmse_fd_hz,
+                                                unsigned                                          mmse_block_prb,
+                                                const std::string&                                helena_model_path,
+                                                const std::string&                                helena_model_path_52,
+                                                const std::string&                                helena_model_path_106)
 {
   return std::make_shared<port_channel_estimator_factory_sw>(std::move(ta_estimator_factory),
                                                              algo,

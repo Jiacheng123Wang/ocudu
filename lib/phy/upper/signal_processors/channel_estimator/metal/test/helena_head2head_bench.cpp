@@ -8,15 +8,14 @@
 // PUSCH test set exported by ai_train/gen_pusch_dataset.py (R_test/Y_test .npy).
 // Usage: helena_head2head_bench <R_test.npy> <Y_test.npy> [--nogpu]
 
-#include "../port_channel_estimator_metal_mmse_impl.h"
 #include "../port_channel_estimator_helena_impl.h"
+#include "../port_channel_estimator_metal_mmse_impl.h"
 #include "port_channel_estimator_helpers.h"
 #include "ocudu/phy/support/resource_grid_reader.h"
 #include "ocudu/phy/support/support_factories.h"
 #include "ocudu/phy/support/time_alignment_estimator/time_alignment_estimator_factories.h"
 #include "ocudu/ran/resource_allocation/rb_bitmap.h"
 #include "ocudu/support/math/math_utils.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -118,8 +117,15 @@ public:
   bool         is_empty(unsigned) const override { return !has_symbol; }
   bool         is_empty() const override { return !has_symbol; }
   crb_interval get_allocation_range(unsigned, unsigned) const override { return {0, 0}; }
-  span<cf_t>   get(span<cf_t> s, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override { return s; }
-  span<cbf16_t> get(span<cbf16_t> s, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override { return s; }
+  span<cf_t> get(span<cf_t> s, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
+  {
+    return s;
+  }
+  span<cbf16_t>
+  get(span<cbf16_t> s, unsigned, unsigned, unsigned, const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
+  {
+    return s;
+  }
   void get(span<cf_t> s, unsigned, unsigned, unsigned, unsigned = 1) const override
   {
     for (unsigned k = 0; k != s.size(); ++k) {
@@ -156,7 +162,7 @@ port_channel_estimator::configuration make_config(unsigned n_prb)
   cfg.first_symbol = 0;
   cfg.nof_symbols  = MAX_NSYMB_PER_SLOT;
   cfg.rx_ports.emplace_back(0);
-  cfg.scaling      = 1.0F;
+  cfg.scaling = 1.0F;
   port_channel_estimator::layer_dmrs_pattern pattern;
   pattern.symbols.resize(MAX_NSYMB_PER_SLOT);
   pattern.symbols.set(2);
@@ -192,10 +198,11 @@ dmrs_symbol_list make_pilots(unsigned n_prb, unsigned nof_symbols)
 int main(int argc, char** argv)
 {
   if (argc < 3) {
-    std::fprintf(stderr, "usage: %s <R.npy> <Y.npy> [--nogpu] [--dump <prefix>]\n"
-                         "  --dump: run ONLY the HELENA estimator and export its exact NN input\n"
-                         "          grids + the truth as <prefix>_X.npy / <prefix>_Y.npy (Phase C\n"
-                         "          input-aligned fine-tuning set).\n",
+    std::fprintf(stderr,
+                 "usage: %s <R.npy> <Y.npy> [--nogpu] [--dump <prefix>]\n"
+                 "  --dump: run ONLY the HELENA estimator and export its exact NN input\n"
+                 "          grids + the truth as <prefix>_X.npy / <prefix>_Y.npy (Phase C\n"
+                 "          input-aligned fine-tuning set).\n",
                  argv[0]);
     return 1;
   }
@@ -224,8 +231,16 @@ int main(int argc, char** argv)
   // R: [n, 3, 612, 2]; Y: [n, 612, 14, 2]
   const unsigned n   = rshape[0];
   const unsigned nff = rshape[2];
-  std::fprintf(stderr, "loaded R %ux%ux%ux%u, Y %ux%ux%ux%u\n",
-               rshape[0], rshape[1], rshape[2], rshape[3], yshape[0], yshape[1], yshape[2], yshape[3]);
+  std::fprintf(stderr,
+               "loaded R %ux%ux%ux%u, Y %ux%ux%ux%u\n",
+               rshape[0],
+               rshape[1],
+               rshape[2],
+               rshape[3],
+               yshape[0],
+               yshape[1],
+               yshape[2],
+               yshape[3]);
 
   auto cfg    = make_config(nff / 12);
   auto pilots = make_pilots(nff / 12, 3);
@@ -238,30 +253,37 @@ int main(int argc, char** argv)
     // TD average / MMSE coherence (the original +0.6 dB harness bug).
     if (dump_mode) {
       auto helena = std::make_unique<port_channel_estimator_helena_impl>(create_interpolator(),
-                                                               make_ta_estimator(),
-                                                               OCUDU_HELENA_MODEL_PATH,
-                                                               OCUDU_HELENA_MODEL_PATH_52,
-                                                               OCUDU_HELENA_MODEL_PATH_106,
-                                                               false);
-      helena_ptr = helena.get();
+                                                                         make_ta_estimator(),
+                                                                         OCUDU_HELENA_MODEL_PATH,
+                                                                         OCUDU_HELENA_MODEL_PATH_52,
+                                                                         OCUDU_HELENA_MODEL_PATH_106,
+                                                                         false);
+      helena_ptr  = helena.get();
       ests.push_back(std::move(helena));
     } else {
       auto cpu = std::make_unique<port_channel_estimator_average_impl>(
-          create_interpolator(), make_ta_estimator(),
+          create_interpolator(),
+          make_ta_estimator(),
           port_channel_estimator_fd_smoothing_strategy::filter,
-          port_channel_estimator_td_interpolation_strategy::average, false);
+          port_channel_estimator_td_interpolation_strategy::average,
+          false);
       ests.push_back(std::move(cpu));
       auto mmse = std::make_unique<port_channel_estimator_metal_mmse_impl>(
-          create_interpolator(), make_ta_estimator(),
-          std::make_shared<channel_statistics_estimator_fixed>(370e-9F, 0.0F), 3, false, false, nogpu);
+          create_interpolator(),
+          make_ta_estimator(),
+          std::make_shared<channel_statistics_estimator_fixed>(370e-9F, 0.0F),
+          3,
+          false,
+          false,
+          nogpu);
       ests.push_back(std::move(mmse));
       auto helena = std::make_unique<port_channel_estimator_helena_impl>(create_interpolator(),
-                                                               make_ta_estimator(),
-                                                               OCUDU_HELENA_MODEL_PATH,
-                                                               OCUDU_HELENA_MODEL_PATH_52,
-                                                               OCUDU_HELENA_MODEL_PATH_106,
-                                                               false);
-      helena_ptr = helena.get();
+                                                                         make_ta_estimator(),
+                                                                         OCUDU_HELENA_MODEL_PATH,
+                                                                         OCUDU_HELENA_MODEL_PATH_52,
+                                                                         OCUDU_HELENA_MODEL_PATH_106,
+                                                                         false);
+      helena_ptr  = helena.get();
       ests.push_back(std::move(helena));
     }
   }
@@ -272,7 +294,7 @@ int main(int argc, char** argv)
   // the E2E adds pipeline contention on top).
   std::vector<double> helena_us;
   helena_us.reserve(n);
-  std::vector<float>  dump_x, dump_y;
+  std::vector<float> dump_x, dump_y;
   if (dump_mode) {
     dump_x.reserve(static_cast<size_t>(n) * nff * 14 * 2);
     dump_y.reserve(static_cast<size_t>(n) * nff * 14 * 2);
@@ -311,10 +333,10 @@ int main(int argc, char** argv)
         std::vector<cbf16_t> est(nff);
         res.get_symbol_ch_estimate(est, l, 0);
         for (unsigned k = 0; k != nff; ++k) {
-          const cf_t  h  = to_cf(est[k]);
+          const cf_t h = to_cf(est[k]);
           // Y_test.npy is [n, 612, 14, 2]: subcarrier-major, then symbol.
-          const float tr = yb[(k * 14 + l) * 2];
-          const float ti = yb[(k * 14 + l) * 2 + 1];
+          const float  tr = yb[(k * 14 + l) * 2];
+          const float  ti = yb[(k * 14 + l) * 2 + 1];
           const double dr = h.real() - tr;
           const double di = h.imag() - ti;
           err[e] += dr * dr + di * di;
@@ -348,7 +370,11 @@ int main(int argc, char** argv)
     }
     (void)sum;
     std::printf("helena predict (n=%zu): p50=%.1fus p95=%.1fus max=%.1fus mean=%.1fus\n",
-                helena_us.size(), p50, p95, mx, acc / helena_us.size());
+                helena_us.size(),
+                p50,
+                p95,
+                mx,
+                acc / helena_us.size());
   }
   if (idle_s > 0 && !helena_us.empty()) {
     std::printf("first predict after %u s idle: %.1f us\n", idle_s, helena_us.front());

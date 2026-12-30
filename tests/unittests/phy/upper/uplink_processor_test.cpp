@@ -519,7 +519,7 @@ TEST_F(UplinkProcessorFixture, stop_gives_up_on_a_grid_that_is_still_in_use)
   // would meet in the field. The upstream ownership model says the grid does not outlive the processor, so the
   // test honours it and asserts what it actually needs to: that the stop released its token, which is only
   // observable as "the destruction that calls the UNBOUNDED stop does not hang".
-  grid    = shared_resource_grid();
+  grid = shared_resource_grid();
   ul_processor.reset();
 }
 
@@ -840,7 +840,8 @@ TEST_F(UplinkProcessorFixture, pusch_exceed_tb_size)
   unsigned end_symbol_index = pusch_pdu_large.common.start_symbol_index + pusch_pdu_large.common.nof_symbols - 1;
 
   // Notify reception of receive symbol.
-  ul_processor->get_slot_processor(pusch_pdu_large.common.slot).handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
+  ul_processor->get_slot_processor(pusch_pdu_large.common.slot)
+      .handle_rx_symbol(end_symbol_index, shared_resource_grid{}, true);
   ASSERT_EQ(tap_spy->get_handle_ul_symbol_count(), max_nof_symbols);
   ASSERT_EQ(tap_spy->get_handle_quiet_grid_count(), 0);
 

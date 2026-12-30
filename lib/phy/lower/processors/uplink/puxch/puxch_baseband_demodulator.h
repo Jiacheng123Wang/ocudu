@@ -142,10 +142,10 @@ private:
 
     // Prepare the OFDM symbol entry. The samples are held by the symbol's transforms, either in the per-port
     // async tasks or in the in-flight entries of the fused-lane pipeline.
-    symbol_entry& entry = symbols[i_symbol];
-    entry.context       = context;
+    symbol_entry& entry    = symbols[i_symbol];
+    entry.context          = context;
     entry.context.is_valid = true;
-    entry.is_valid      = true;
+    entry.is_valid         = true;
 
     // Symbol index within the subframe.
     unsigned i_symbol_sf = i_symbol + context.slot.subframe_slot_index() * nof_symbols_per_slot;
@@ -204,9 +204,8 @@ private:
   }
 
   /// \brief Submits all ports of one OFDM symbol to the fused-lane pipeline.
-  void demodulate_symbol_pipeline(const baseband_gateway_buffer_ptr_view& samples,
-                                  unsigned                                i_symbol,
-                                  unsigned                                i_symbol_sf)
+  void
+  demodulate_symbol_pipeline(const baseband_gateway_buffer_ptr_view& samples, unsigned i_symbol, unsigned i_symbol_sf)
   {
     for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
       // The pipeline ring is full: finish the oldest transform before reusing its slot.
@@ -223,11 +222,10 @@ private:
       // A backend that executes the transform after finish_symbol() needs its own reference to the samples.
       retain_symbol_input(demodulator, samples);
 
-      in_flight[(in_flight_begin + nof_in_flight) % max_in_flight_symbols] = {
-          .i_symbol      = i_symbol,
-          .pipeline_slot = pipeline_slot,
-          .samples       = samples.clone(),
-          .last_port     = (i_port + 1 == nof_ports)};
+      in_flight[(in_flight_begin + nof_in_flight) % max_in_flight_symbols] = {.i_symbol      = i_symbol,
+                                                                              .pipeline_slot = pipeline_slot,
+                                                                              .samples       = samples.clone(),
+                                                                              .last_port = (i_port + 1 == nof_ports)};
       ++nof_in_flight;
     }
 
@@ -249,7 +247,7 @@ private:
     entry.samples.release();
 
     if (entry.last_port) {
-      symbol_entry& symbol = symbols[entry.i_symbol];
+      symbol_entry&         symbol = symbols[entry.i_symbol];
       [[maybe_unused]] bool success =
           sequencer.set_symbol(symbol.context, [this](const lower_phy_rx_symbol_context& symbol_context) {
             notifier.on_demodulation_completion(current_grid, symbol_context);
@@ -270,8 +268,7 @@ private:
   }
 
   /// Hands a reference to the symbol samples to a backend that may execute the transform after finish_symbol().
-  static void retain_symbol_input(ofdm_symbol_demodulator&                 demodulator,
-                                  const baseband_gateway_buffer_ptr_view& samples)
+  static void retain_symbol_input(ofdm_symbol_demodulator& demodulator, const baseband_gateway_buffer_ptr_view& samples)
   {
     if (!demodulator.defers_transform_execution()) {
       return;
@@ -280,8 +277,8 @@ private:
     // The release callback runs on the backend's completion thread, so the owner is heap-allocated and the
     // callback deletes it after dropping its buffer reference.
     auto* retained = new baseband_gateway_buffer_ptr_view(samples.clone());
-    if (!demodulator.retain_input(
-            [](void* context) { delete static_cast<baseband_gateway_buffer_ptr_view*>(context); }, retained)) {
+    if (!demodulator.retain_input([](void* context) { delete static_cast<baseband_gateway_buffer_ptr_view*>(context); },
+                                  retained)) {
       delete retained;
     }
   }

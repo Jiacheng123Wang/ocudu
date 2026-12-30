@@ -6,8 +6,8 @@
 #include "pusch_depth3_receiver_impl.h"
 #include "pusch_depth3_model_map.h"
 #include "ul_capture.h"
-#include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/phy/upper/channel_processors/pusch/pusch_demodulator_notifier.h"
 #include "ocudu/phy/upper/log_likelihood_ratio.h"
 #include "ocudu/phy/upper/sequence_generators/sequence_generator_factories.h"
@@ -20,22 +20,22 @@
 // compiled when the depth-3 core is (ENABLE_DEPTH3_AI), so they are included under the same
 // guard as the implementation that uses them.
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
+#include "ocudu_coreml_nn_engine.h"
 #include "pusch_depth3_input_plane.h"
 #include "pusch_depth3_measurements.h"
-#include "ocudu_coreml_nn_engine.h"
 #endif
 
+#include "fmt/format.h"
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <map>
-#include <tuple>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
-#include "fmt/format.h"
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace ocudu;
@@ -64,8 +64,6 @@ unsigned narrow_last_prb(const pusch_demodulator::configuration& config)
 }
 #endif // OCUDU_HAVE_DEPTH3_ENGINE
 
-
-
 // The sidecar reader and its warning serve only the engine path below; they are compiled only where that
 // path is. A build without the depth-3 engine (Ubuntu) would otherwise carry them as dead code, which GCC
 // rejects with -Werror=unused-function (caught 2026-10-19). The file itself stays universal: it also
@@ -79,7 +77,7 @@ unsigned narrow_last_prb(const pusch_demodulator::configuration& config)
 /// contract's initials: `S_llr = range_limit` makes the tanh the only saturation the chain sees, and the
 /// noise pair covers the representable window at 0.2 dB resolution.
 struct depth3_scales {
-  float s_llr = 0.0F;
+  float s_llr   = 0.0F;
   float a_noise = 4.0F;
   float b_noise = -1.0F;
 };
@@ -111,25 +109,25 @@ depth3_scales read_scales(const std::string& model_path, float range_limit)
   scales.s_llr = range_limit;
 
   // The bundle is a directory, so the sidecar is its sibling: <dir>/depth3_scales.txt.
-  const size_t slash = model_path.find_last_of('/');
+  const size_t      slash     = model_path.find_last_of('/');
   const std::string directory = (slash == std::string::npos) ? std::string(".") : model_path.substr(0, slash);
-  const std::string path = directory + "/depth3_scales.txt";
+  const std::string path      = directory + "/depth3_scales.txt";
 
   std::ifstream handle(path);
   if (!handle.is_open()) {
     report_missing_noise_pair(path, scales, "there is no sidecar at all");
     return scales;
   }
-  bool have_a_noise = false;
-  bool have_b_noise = false;
+  bool        have_a_noise = false;
+  bool        have_b_noise = false;
   std::string line;
   while (std::getline(handle, line)) {
     const size_t equals = line.find('=');
     if (equals == std::string::npos) {
       continue;
     }
-    const std::string key = line.substr(0, equals);
-    const float value = std::strtof(line.c_str() + equals + 1, nullptr);
+    const std::string key   = line.substr(0, equals);
+    const float       value = std::strtof(line.c_str() + equals + 1, nullptr);
     if (key == "s_llr") {
       scales.s_llr = value;
     } else if (key == "a_noise") {
@@ -198,9 +196,7 @@ const char* to_string(depth3_degradation value)
 /// Inverts the scrambling of one block of soft bits, the same rule the classical demodulator applies
 /// (`pusch_demodulator_impl.cpp:48`): a set sequence bit negates the soft bit.
 
-void revert_scrambling(span<log_likelihood_ratio>       out,
-                       span<const log_likelihood_ratio> in,
-                       const bit_buffer&                sequence)
+void revert_scrambling(span<log_likelihood_ratio> out, span<const log_likelihood_ratio> in, const bit_buffer& sequence)
 {
   ocudu_assert(in.size() == out.size(), "input and output must be the same size");
   ocudu_assert(sequence.size() >= in.size(), "the scrambling sequence is shorter than the block");
@@ -244,20 +240,20 @@ static constexpr float R6_AGREEMENT_DB = 0.5F;
 class depth3_empty_estimator_results : public dmrs_pusch_estimator_results
 {
 public:
-  float get_noise_variance(unsigned) const override { return 0.0F; }
-  float get_rsrp(unsigned, unsigned) const override { return 0.0F; }
+  float                           get_noise_variance(unsigned) const override { return 0.0F; }
+  float                           get_rsrp(unsigned, unsigned) const override { return 0.0F; }
   static_vector<float, MAX_PORTS> get_rsrp_all_ports(unsigned) const override { return {}; }
-  float get_epre(unsigned) const override { return 0.0F; }
-  float get_snr(unsigned) const override { return 0.0F; }
-  float get_layer_average_snr(unsigned) const override { return 0.0F; }
-  phy_time_unit get_time_alignment(unsigned) const override { return phy_time_unit(); }
-  std::optional<float> get_cfo_Hz(unsigned) const override { return std::nullopt; }
-  void get_symbol_ch_estimate(span<cbf16_t>, unsigned, unsigned, unsigned) const override {}
-  void get_symbol_ch_estimate(span<cbf16_t>,
-                              unsigned,
-                              unsigned,
-                              unsigned,
-                              const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
+  float                           get_epre(unsigned) const override { return 0.0F; }
+  float                           get_snr(unsigned) const override { return 0.0F; }
+  float                           get_layer_average_snr(unsigned) const override { return 0.0F; }
+  phy_time_unit                   get_time_alignment(unsigned) const override { return phy_time_unit(); }
+  std::optional<float>            get_cfo_Hz(unsigned) const override { return std::nullopt; }
+  void                            get_symbol_ch_estimate(span<cbf16_t>, unsigned, unsigned, unsigned) const override {}
+  void                            get_symbol_ch_estimate(span<cbf16_t>,
+                                                         unsigned,
+                                                         unsigned,
+                                                         unsigned,
+                                                         const bounded_bitset<MAX_NOF_SUBCARRIERS>&) const override
   {
   }
   bool sync_device_estimates() const override { return true; }
@@ -280,13 +276,13 @@ public:
 class pusch_depth3_receiver_ai_network_impl : public pusch_depth3_receiver
 {
 public:
-  pusch_depth3_receiver_ai_network_impl(dmrs_pusch_estimator&                  estimator_,
-                                        pusch_demodulator&                     demodulator_,
-                                        const std::string&                     fallback_path_,
-                                        const std::array<std::string, 4>&      slot_paths_,
-                                        bool                                   fallback_is_build_default_,
-                                        const std::string&                     reporting_source_,
-                                        unsigned                               startup_grace_s_) :
+  pusch_depth3_receiver_ai_network_impl(dmrs_pusch_estimator&             estimator_,
+                                        pusch_demodulator&                demodulator_,
+                                        const std::string&                fallback_path_,
+                                        const std::array<std::string, 4>& slot_paths_,
+                                        bool                              fallback_is_build_default_,
+                                        const std::string&                reporting_source_,
+                                        unsigned                          startup_grace_s_) :
     estimator(estimator_),
     demodulator(demodulator_),
     fallback_path(fallback_path_),
@@ -301,170 +297,171 @@ public:
     noise_head(pusch_depth3_input_plane::NOF_SUBCARRIERS * pusch_depth3_input_plane::NOF_SYMBOLS),
     channel_head(pusch_depth3_input_plane::NOF_SUBCARRIERS * 2 * pusch_depth3_input_plane::NOF_SYMBOLS)
   {
-  // The gate switch is read ONCE, like the reporting source: a run either gates on the estimator throughout, on the
-  // plane's own residual throughout, or not at all, and which one it was is visible in the first degradation line.
-  // "none" and "net" both start with `n`, so they are told apart by length rather than by the first character -- the
-  // first-character test that was here before would have read "none" as "net" and quietly kept the gate on.
-  if (const char* env = std::getenv("OCUDU_DEPTH3_DOMAIN_GATE")) {
-    const std::string requested(env);
-    if ((requested == "none") || (requested == "off") || (requested == "0")) {
-      domain_gate = "none";
-    }
-    else if (!requested.empty() && (requested[0] == 'n')) {
-      domain_gate = "net";
-    }
-    else {
-      domain_gate = "estimator";
-    }
-  }
-  if (const char* env = std::getenv("OCUDU_DEPTH3_GATE_REPORT")) {
-    gate_report = (env[0] != '0');
-  }
-  // THE A/B SWITCH for the early measurement's assembly scope (design section 19.275): set it and prepare() assembles
-  // the whole plane, as it did before the DM-RS-only change. It exists so the two modes can be compared inside ONE
-  // environment -- two flights on different days cannot separate a twenty-microsecond effect from batch scatter.
-  if (const char* env = std::getenv("OCUDU_DEPTH3_IGNORE_REPORTING_HEADS")) {
-    ignore_reporting_heads = (env[0] != '0');
-    if (ignore_reporting_heads) {
-      fmt::print(stderr,
-                 "[pusch_receiver] AI depth-3: publishing from the SHARED LAYER even though the bundle carries the "
-                 "reporting heads (OCUDU_DEPTH3_IGNORE_REPORTING_HEADS=1, design section 22.7 gate 2)\n");
-    }
-  }
-  // The shared layer's conversion, per modulation, fitted once (design sections 22.3 and 19.279). The identity is the
-  // default for a modulation that was not fitted, and a run that needs a different fit says so through the knob.
-  for (shared_calibration& cal : shared_sinr_cal) {
-    cal = {1.0F, 0.0F};
-  }
-  // Fitted on 714 receptions across four corpora (design section 19.280), direction `classic = a * shared + b`:
-  //   QPSK   n=300  a=0.982 b=+1.27  rms 0.19 dB
-  //   16QAM  n=105  a=1.055 b=-0.13  rms 0.19 dB
-  //   64QAM  n=105  a=1.073 b=-0.35  rms 0.47 dB
-  //   256QAM n=204  a=0.963 b=+2.97  rms 2.09 dB
-  // Every slope lands inside [0.9, 1.1], which is the acceptance rule for this conversion. The 256QAM scatter is the
-  // one to watch: its mean is corrected, its spread is twice the others'.
-  // THE COEFFICIENTS ARE THE FIT ITSELF, not its inverse: the fit already reads `classic = a * shared + b`, so `a` and
-  // `b` ARE the conversion the receiver applies. Inverting them -- which the first version did, on the reflex that a
-  // fitted line must be undone -- published 27.75 dB where the fit says 31.57 on the same reception.
-  shared_sinr_cal[2] = {0.982F, +1.27F};   // QPSK
-  shared_sinr_cal[4] = {1.055F, -0.13F};   // 16QAM
-  shared_sinr_cal[6] = {1.073F, -0.35F};   // 64QAM
-  shared_sinr_cal[8] = {0.963F, +2.97F};   // 256QAM
-  if (const char* env = std::getenv("OCUDU_DEPTH3_SHARED_SINR_CAL")) {
-    // "qm:slope,offset;qm:slope,offset" -- for a fit run, so the constants can be revised without a rebuild.
-    std::string text(env);
-    size_t      pos = 0;
-    while (pos < text.size()) {
-      const size_t end   = text.find(';', pos);
-      const std::string one = text.substr(pos, (end == std::string::npos) ? std::string::npos : end - pos);
-      unsigned    qm    = 0;
-      float       slope = 1.0F;
-      float       offset = 0.0F;
-      if (std::sscanf(one.c_str(), "%u:%f,%f", &qm, &slope, &offset) == 3 && qm < shared_sinr_cal.size()) {
-        shared_sinr_cal[qm] = {slope, offset};
+    // The gate switch is read ONCE, like the reporting source: a run either gates on the estimator throughout, on the
+    // plane's own residual throughout, or not at all, and which one it was is visible in the first degradation line.
+    // "none" and "net" both start with `n`, so they are told apart by length rather than by the first character -- the
+    // first-character test that was here before would have read "none" as "net" and quietly kept the gate on.
+    if (const char* env = std::getenv("OCUDU_DEPTH3_DOMAIN_GATE")) {
+      const std::string requested(env);
+      if ((requested == "none") || (requested == "off") || (requested == "0")) {
+        domain_gate = "none";
+      } else if (!requested.empty() && (requested[0] == 'n')) {
+        domain_gate = "net";
+      } else {
+        domain_gate = "estimator";
       }
-      if (end == std::string::npos) {
-        break;
-      }
-      pos = end + 1;
     }
-  }
-  if (const char* env = std::getenv("OCUDU_DEPTH3_PREPARE_FULL_PLANE")) {
-    prepare_full_plane = (env[0] != '0');
-    fmt::print(stderr,
-               "[pusch_receiver] AI depth-3: the early measurement assembles the {} plane ({}), so an A/B against the "
-               "DM-RS-only default can be flown inside one environment\n",
-               prepare_full_plane ? "WHOLE" : "DM-RS-only",
-               prepare_full_plane ? "OCUDU_DEPTH3_PREPARE_FULL_PLANE=1" : "OCUDU_DEPTH3_PREPARE_FULL_PLANE=0");
-  }
-  // ★ LAYER 3: THE FAST GRAPH OF THE DUAL-DEPTH EARLY EXIT. The primary bundle is the Deep graph (K=6); this optional
-  // second artifact is the SAME trained recurrent trunk unrolled fewer times (train_depth3.py --export-fast-loops).
-  // It is an ENVIRONMENT knob rather than a command-line one because the arm already binds its model through
-  // OCUDU_REPLAY_MODEL / the config path, and a prototype must not change the configuration schema before the
-  // measurement says the cascade is worth deploying. The geometry and contract checks at bind time are what keep a
-  // wrong file from silently becoming "the model is broken".
-  if (const char* env = std::getenv("OCUDU_DEPTH3_FAST_MODEL")) {
-    fast_model_path = env;
-    fmt::print(stderr, "[pusch_receiver] AI depth-3: early-exit Fast graph requested: {}\n", fast_model_path);
-  }
-  if (const char* env = std::getenv("OCUDU_DEPTH3_FAST_LLR_THRESHOLD")) {
-    fast_llr_threshold = std::strtof(env, nullptr);
-    fmt::print(stderr,
-               "[pusch_receiver] AI depth-3: early-exit confidence threshold mean|LLR| < %.2f triggers the Deep pass "
-               "(OCUDU_DEPTH3_FAST_LLR_THRESHOLD)\n",
-               fast_llr_threshold);
-  }
-  // ★ LAYER 1: THE NARROW-BAND EXPERT. A second modulation-conditioned bundle trained on allocations of at most eight
-  // PRBs (`train_depth3.py --prb-max 8`). The scheduler already knows the width, so the choice is a static branch on
-  // `alloc_nof_prb` -- no network-internal routing and no second shape. The wide expert remains the primary bundle.
-  // One geometry is shared (checked at bind), so a narrow reception is served by the narrow weights on the same plane;
-  // a per-expert bucket set is the deployment version, exactly as for the Fast/Deep pair.
-  if (const char* env = std::getenv("OCUDU_DEPTH3_NARROW_MODEL")) {
-    narrow_model_path = env;
-    fmt::print(stderr, "[pusch_receiver] AI depth-3: narrow-band expert requested: {}\n", narrow_model_path);
-  }
-  if (const char* env = std::getenv("OCUDU_DEPTH3_NARROW_MAX_PRB")) {
-    narrow_max_prb = static_cast<unsigned>(std::strtoul(env, nullptr, 10));
-    fmt::print(stderr, "[pusch_receiver] AI depth-3: narrow expert covers allocations of at most {} PRB\n",
-               narrow_max_prb);
-  }
-  // THE NETWORK PREFERS THE ANE, AND `all` NO LONGER DOES THAT (2026-11-05, user instruction). The engine's own
-  // default is `all`, which hands the placement to Core ML and reports NOTHING back; the flight of that evening found
-  // it landing on the GPU with 2997-microsecond predictions against a fast state near 400, twelve slots late, and the
-  // uplink lost about 39 percent of its blocks. The envelope an earlier comment recorded for `all` -- 650 to 930
-  // microseconds -- no longer held on this machine.
-  //
-  // So the receiver now ASKS for `cpu_ne` (CPU and ANE, GPU excluded), which is as close as Core ML lets a caller get
-  // to "run this on the ANE": a layer the ANE cannot take falls to the CPU rather than to the GPU. `all` stays
-  // available for an A/B and is no longer the default. `cpu_gpu` and `cpu` stay refused: the first was measured at
-  // 1677 microseconds with a 15.2 percent decode rate (2026-10-23), and the second is the same story without the GPU.
-  if (const char* units = std::getenv("OCUDU_DEPTH3_COMPUTE_UNITS")) {
-    const std::string requested(units);
-    if ((requested == "cpu_gpu") || (requested == "cpu")) {
+    if (const char* env = std::getenv("OCUDU_DEPTH3_GATE_REPORT")) {
+      gate_report = (env[0] != '0');
+    }
+    // THE A/B SWITCH for the early measurement's assembly scope (design section 19.275): set it and prepare() assembles
+    // the whole plane, as it did before the DM-RS-only change. It exists so the two modes can be compared inside ONE
+    // environment -- two flights on different days cannot separate a twenty-microsecond effect from batch scatter.
+    if (const char* env = std::getenv("OCUDU_DEPTH3_IGNORE_REPORTING_HEADS")) {
+      ignore_reporting_heads = (env[0] != '0');
+      if (ignore_reporting_heads) {
+        fmt::print(stderr,
+                   "[pusch_receiver] AI depth-3: publishing from the SHARED LAYER even though the bundle carries the "
+                   "reporting heads (OCUDU_DEPTH3_IGNORE_REPORTING_HEADS=1, design section 22.7 gate 2)\n");
+      }
+    }
+    // The shared layer's conversion, per modulation, fitted once (design sections 22.3 and 19.279). The identity is the
+    // default for a modulation that was not fitted, and a run that needs a different fit says so through the knob.
+    for (shared_calibration& cal : shared_sinr_cal) {
+      cal = {1.0F, 0.0F};
+    }
+    // Fitted on 714 receptions across four corpora (design section 19.280), direction `classic = a * shared + b`:
+    //   QPSK   n=300  a=0.982 b=+1.27  rms 0.19 dB
+    //   16QAM  n=105  a=1.055 b=-0.13  rms 0.19 dB
+    //   64QAM  n=105  a=1.073 b=-0.35  rms 0.47 dB
+    //   256QAM n=204  a=0.963 b=+2.97  rms 2.09 dB
+    // Every slope lands inside [0.9, 1.1], which is the acceptance rule for this conversion. The 256QAM scatter is the
+    // one to watch: its mean is corrected, its spread is twice the others'.
+    // THE COEFFICIENTS ARE THE FIT ITSELF, not its inverse: the fit already reads `classic = a * shared + b`, so `a`
+    // and `b` ARE the conversion the receiver applies. Inverting them -- which the first version did, on the reflex
+    // that a fitted line must be undone -- published 27.75 dB where the fit says 31.57 on the same reception.
+    shared_sinr_cal[2] = {0.982F, +1.27F}; // QPSK
+    shared_sinr_cal[4] = {1.055F, -0.13F}; // 16QAM
+    shared_sinr_cal[6] = {1.073F, -0.35F}; // 64QAM
+    shared_sinr_cal[8] = {0.963F, +2.97F}; // 256QAM
+    if (const char* env = std::getenv("OCUDU_DEPTH3_SHARED_SINR_CAL")) {
+      // "qm:slope,offset;qm:slope,offset" -- for a fit run, so the constants can be revised without a rebuild.
+      std::string text(env);
+      size_t      pos = 0;
+      while (pos < text.size()) {
+        const size_t      end    = text.find(';', pos);
+        const std::string one    = text.substr(pos, (end == std::string::npos) ? std::string::npos : end - pos);
+        unsigned          qm     = 0;
+        float             slope  = 1.0F;
+        float             offset = 0.0F;
+        if (std::sscanf(one.c_str(), "%u:%f,%f", &qm, &slope, &offset) == 3 && qm < shared_sinr_cal.size()) {
+          shared_sinr_cal[qm] = {slope, offset};
+        }
+        if (end == std::string::npos) {
+          break;
+        }
+        pos = end + 1;
+      }
+    }
+    if (const char* env = std::getenv("OCUDU_DEPTH3_PREPARE_FULL_PLANE")) {
+      prepare_full_plane = (env[0] != '0');
+      fmt::print(
+          stderr,
+          "[pusch_receiver] AI depth-3: the early measurement assembles the {} plane ({}), so an A/B against the "
+          "DM-RS-only default can be flown inside one environment\n",
+          prepare_full_plane ? "WHOLE" : "DM-RS-only",
+          prepare_full_plane ? "OCUDU_DEPTH3_PREPARE_FULL_PLANE=1" : "OCUDU_DEPTH3_PREPARE_FULL_PLANE=0");
+    }
+    // ★ LAYER 3: THE FAST GRAPH OF THE DUAL-DEPTH EARLY EXIT. The primary bundle is the Deep graph (K=6); this optional
+    // second artifact is the SAME trained recurrent trunk unrolled fewer times (train_depth3.py --export-fast-loops).
+    // It is an ENVIRONMENT knob rather than a command-line one because the arm already binds its model through
+    // OCUDU_REPLAY_MODEL / the config path, and a prototype must not change the configuration schema before the
+    // measurement says the cascade is worth deploying. The geometry and contract checks at bind time are what keep a
+    // wrong file from silently becoming "the model is broken".
+    if (const char* env = std::getenv("OCUDU_DEPTH3_FAST_MODEL")) {
+      fast_model_path = env;
+      fmt::print(stderr, "[pusch_receiver] AI depth-3: early-exit Fast graph requested: {}\n", fast_model_path);
+    }
+    if (const char* env = std::getenv("OCUDU_DEPTH3_FAST_LLR_THRESHOLD")) {
+      fast_llr_threshold = std::strtof(env, nullptr);
       fmt::print(stderr,
-                 "[pusch_receiver] AI depth-3: REFUSING OCUDU_DEPTH3_COMPUTE_UNITS={} for the receiver (measured 1677 us "
-                 "per reception and a 15.2 percent decode rate on 2026-10-23); using 'cpu_ne'. `all` is accepted when a "
-                 "run wants Core ML to choose.\n",
-                 requested);
+                 "[pusch_receiver] AI depth-3: early-exit confidence threshold mean|LLR| < %.2f triggers the Deep pass "
+                 "(OCUDU_DEPTH3_FAST_LLR_THRESHOLD)\n",
+                 fast_llr_threshold);
+    }
+    // ★ LAYER 1: THE NARROW-BAND EXPERT. A second modulation-conditioned bundle trained on allocations of at most eight
+    // PRBs (`train_depth3.py --prb-max 8`). The scheduler already knows the width, so the choice is a static branch on
+    // `alloc_nof_prb` -- no network-internal routing and no second shape. The wide expert remains the primary bundle.
+    // One geometry is shared (checked at bind), so a narrow reception is served by the narrow weights on the same
+    // plane; a per-expert bucket set is the deployment version, exactly as for the Fast/Deep pair.
+    if (const char* env = std::getenv("OCUDU_DEPTH3_NARROW_MODEL")) {
+      narrow_model_path = env;
+      fmt::print(stderr, "[pusch_receiver] AI depth-3: narrow-band expert requested: {}\n", narrow_model_path);
+    }
+    if (const char* env = std::getenv("OCUDU_DEPTH3_NARROW_MAX_PRB")) {
+      narrow_max_prb = static_cast<unsigned>(std::strtoul(env, nullptr, 10));
+      fmt::print(
+          stderr, "[pusch_receiver] AI depth-3: narrow expert covers allocations of at most {} PRB\n", narrow_max_prb);
+    }
+    // THE NETWORK PREFERS THE ANE, AND `all` NO LONGER DOES THAT (2026-11-05, user instruction). The engine's own
+    // default is `all`, which hands the placement to Core ML and reports NOTHING back; the flight of that evening found
+    // it landing on the GPU with 2997-microsecond predictions against a fast state near 400, twelve slots late, and the
+    // uplink lost about 39 percent of its blocks. The envelope an earlier comment recorded for `all` -- 650 to 930
+    // microseconds -- no longer held on this machine.
+    //
+    // So the receiver now ASKS for `cpu_ne` (CPU and ANE, GPU excluded), which is as close as Core ML lets a caller get
+    // to "run this on the ANE": a layer the ANE cannot take falls to the CPU rather than to the GPU. `all` stays
+    // available for an A/B and is no longer the default. `cpu_gpu` and `cpu` stay refused: the first was measured at
+    // 1677 microseconds with a 15.2 percent decode rate (2026-10-23), and the second is the same story without the GPU.
+    if (const char* units = std::getenv("OCUDU_DEPTH3_COMPUTE_UNITS")) {
+      const std::string requested(units);
+      if ((requested == "cpu_gpu") || (requested == "cpu")) {
+        fmt::print(
+            stderr,
+            "[pusch_receiver] AI depth-3: REFUSING OCUDU_DEPTH3_COMPUTE_UNITS={} for the receiver (measured 1677 us "
+            "per reception and a 15.2 percent decode rate on 2026-10-23); using 'cpu_ne'. `all` is accepted when a "
+            "run wants Core ML to choose.\n",
+            requested);
+        setenv("OCUDU_DEPTH3_COMPUTE_UNITS", "cpu_ne", 1);
+      }
+    } else {
+      fmt::print(stderr,
+                 "[pusch_receiver] AI depth-3: compute units default to 'cpu_ne' (CPU and ANE, GPU excluded) so the "
+                 "forward pass lands on the ANE; set OCUDU_DEPTH3_COMPUTE_UNITS=all to let Core ML choose again\n");
       setenv("OCUDU_DEPTH3_COMPUTE_UNITS", "cpu_ne", 1);
     }
-  } else {
-    fmt::print(stderr,
-               "[pusch_receiver] AI depth-3: compute units default to 'cpu_ne' (CPU and ANE, GPU excluded) so the "
-               "forward pass lands on the ANE; set OCUDU_DEPTH3_COMPUTE_UNITS=all to let Core ML choose again\n");
-    setenv("OCUDU_DEPTH3_COMPUTE_UNITS", "cpu_ne", 1);
-  }
 
-  // The fallback switch: `none` is the pure configuration the final comparison runs (design section 19.245).
-  if (const char* env = std::getenv("OCUDU_DEPTH3_FALLBACK")) {
-    fallback_enabled = !((env[0] == 'n') || (env[0] == 'N') || (env[0] == '0'));
-  }
-  // A PURE RUN HAS NO ESTIMATOR TO ASK (design section 19.245): the gate cannot read a number the classical chain
-  // produced, and the published measurement cannot be the classical one. Both are forced onto the arm's own shared
-  // measurement layer here, once, and said out loud -- a silent substitution would be the worst of both.
-  if (!fallback_enabled) {
-    // "none" is a deliberate choice and survives; "estimator" cannot -- there is no estimator to ask -- so it
-    // falls back to the arm's own measurement.
-    if (domain_gate == "estimator") {
-      domain_gate = "net";
+    // The fallback switch: `none` is the pure configuration the final comparison runs (design section 19.245).
+    if (const char* env = std::getenv("OCUDU_DEPTH3_FALLBACK")) {
+      fallback_enabled = !((env[0] == 'n') || (env[0] == 'N') || (env[0] == '0'));
     }
-    if (reporting_source != "net") {
-      reporting_source = "net";
+    // A PURE RUN HAS NO ESTIMATOR TO ASK (design section 19.245): the gate cannot read a number the classical chain
+    // produced, and the published measurement cannot be the classical one. Both are forced onto the arm's own shared
+    // measurement layer here, once, and said out loud -- a silent substitution would be the worst of both.
+    if (!fallback_enabled) {
+      // "none" is a deliberate choice and survives; "estimator" cannot -- there is no estimator to ask -- so it
+      // falls back to the arm's own measurement.
+      if (domain_gate == "estimator") {
+        domain_gate = "net";
+      }
+      if (reporting_source != "net") {
+        reporting_source = "net";
+      }
+      fmt::print(stderr,
+                 "[pusch_receiver] AI depth-3: PURE mode (OCUDU_DEPTH3_FALLBACK=none): the classical estimator is not "
+                 "called, the gate judges on the arm's own plane residual and the published measurement is the arm's "
+                 "own. A reception that cannot be computed is erased and counted, not handed over.\n");
     }
-    fmt::print(stderr,
-               "[pusch_receiver] AI depth-3: PURE mode (OCUDU_DEPTH3_FALLBACK=none): the classical estimator is not "
-               "called, the gate judges on the arm's own plane residual and the published measurement is the arm's "
-               "own. A reception that cannot be computed is erased and counted, not handed over.\n");
-  }
-  // Said once, at construction: which measurement gates this run, so a log never has to be guessed at.
-  if (domain_gate == "none") {
-    fmt::print(stderr, "[pusch_receiver] AI depth-3: DOMAIN GATE OFF: every reception is computed and measured, in "
-                       "or out of the declared SNR range (set OCUDU_DEPTH3_DOMAIN_GATE=estimator for the old gate)\n");
-  }
-  else {
-    fmt::print(stderr, "[pusch_receiver] AI depth-3: domain gate on the {}\n",
-               (domain_gate == "net") ? "arm's own plane residual (R7/S2)" : "classical estimator's SNR");
-  }
+    // Said once, at construction: which measurement gates this run, so a log never has to be guessed at.
+    if (domain_gate == "none") {
+      fmt::print(stderr,
+                 "[pusch_receiver] AI depth-3: DOMAIN GATE OFF: every reception is computed and measured, in "
+                 "or out of the declared SNR range (set OCUDU_DEPTH3_DOMAIN_GATE=estimator for the old gate)\n");
+    } else {
+      fmt::print(stderr,
+                 "[pusch_receiver] AI depth-3: domain gate on the {}\n",
+                 (domain_gate == "net") ? "arm's own plane residual (R7/S2)" : "classical estimator's SNR");
+    }
 
     fmt::print(stderr, "[pusch_receiver] AI depth-3: startup grace = {} s (0 = disabled)\n", startup_grace.count());
     if (startup_grace.count() > 0) {
@@ -473,15 +470,16 @@ public:
                  "until {} s after bind, then the arm takes over. The bundle is bound and kept warm meanwhile, so "
                  "this is not a cold start; it is here because attach competes with the arm for the lane "
                  "(--depth3_startup_grace_s, 0 disables)\n",
-                 startup_grace.count(), startup_grace.count());
+                 startup_grace.count(),
+                 startup_grace.count());
     }
     // EVERY MODEL IS BOUND HERE, at construction, and every outcome is kept and printed: an arm that was
     // SELECTED but cannot compute must never be reported as an AI result, and with more than one model the
     // question becomes per-modulation -- "which modulations does this run actually compute" is answered below
     // and by the coverage line the factory prints, not inferred from the command line.
     auto bind = [this](const std::string& path, unsigned slot_qm, bool fallback) {
-      auto engine = std::make_unique<metal::coreml_nn_engine>();
-      const bool loaded = engine->init_depth3(path.c_str());
+      auto           engine      = std::make_unique<metal::coreml_nn_engine>();
+      const bool     loaded      = engine->init_depth3(path.c_str());
       const unsigned declared_qm = loaded ? engine->depth3_bits_per_symbol() : 0;
 
       // THE GEOMETRY. This arm assembles a FIXED-WIDTH plane, so a bundle exported for another cell's bandwidth
@@ -496,7 +494,9 @@ public:
       if (loaded && (engine->depth3_nsc() > pusch_depth3_input_plane::NOF_SUBCARRIERS)) {
         notes.push_back(fmt::format("model '{}' NOT bound: exported for {} subcarrier(s) and this build assembles "
                                     "{}; a wider window than the plane cannot be served",
-                                    path, engine->depth3_nsc(), pusch_depth3_input_plane::NOF_SUBCARRIERS));
+                                    path,
+                                    engine->depth3_nsc(),
+                                    pusch_depth3_input_plane::NOF_SUBCARRIERS));
         return;
       }
       if (loaded && (engine->depth3_nsc() == 0)) {
@@ -523,7 +523,8 @@ public:
           notes.push_back(fmt::format("modcond model '{}' NOT bound: this arm already carries per-modulation "
                                       "model(s), and the two contracts need different input planes ({} against "
                                       "{}); use one contract per run",
-                                      path, engine->depth3_input_channels(),
+                                      path,
+                                      engine->depth3_input_channels(),
                                       pusch_depth3_input_plane::NOF_CHANNELS));
           return;
         }
@@ -539,8 +540,8 @@ public:
         // ONE ENGINE SERVES THEM ALL, and it decides the plane the arm assembles and the stride it reads the LLR
         // head with: the contract's 12 channels plus the four conditioning ones, and a fixed stride of eight
         // whatever the reception's own Qm is.
-        conditioned        = true;
-        plane_channels     = engine->depth3_input_channels();
+        conditioned    = true;
+        plane_channels = engine->depth3_input_channels();
         // WHICH HEADS THIS ARTIFACT CARRIES (design section 22.2): a bundle trained to produce soft bits only is
         // still this contract's model, and the publication then comes from the shared measurement layer.
         if (!engine->depth3_has_reporting_heads(has_ch_est, has_dmrs_noise)) {
@@ -551,11 +552,12 @@ public:
           fmt::print(stderr,
                      "[pusch_receiver] AI depth-3: the bound bundle carries {}; {} will be published from the shared "
                      "measurement layer instead of from a head\n",
-                     has_ch_est ? "no DM-RS noise head" : (has_dmrs_noise ? "no channel head" : "neither reporting head"),
+                     has_ch_est ? "no DM-RS noise head"
+                                : (has_dmrs_noise ? "no channel head" : "neither reporting head"),
                      "RSRP, EPRE and the SINR");
         }
         // prepare() assembles into its own plane with the same width as the reception (19.273).
-        prepare_assembler  = std::make_unique<pusch_depth3_input_plane>(plane_channels);
+        prepare_assembler = std::make_unique<pusch_depth3_input_plane>(plane_channels);
         prepare_plane.assign(static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) *
                                  pusch_depth3_input_plane::NOF_SYMBOLS * plane_channels,
                              static_cast<__fp16>(0.0F));
@@ -569,8 +571,8 @@ public:
           // The stride of the head THIS bundle computes, which is the widest modulation it declares whatever
           // the reception's own Qm is: the one-hot channels are what tell the network which bits are live.
           llr_stride_by_qm[qm] = COND_STRIDE;
-          domain_by_qm[qm]     = declared_domain{engine->depth3_has_snr_range(), engine->depth3_snr_min_db(),
-                                                 engine->depth3_snr_max_db()};
+          domain_by_qm[qm] =
+              declared_domain{engine->depth3_has_snr_range(), engine->depth3_snr_min_db(), engine->depth3_snr_max_db()};
         }
         scales_by_qm[declared.front()] = read_scales(path, D3_RANGE_LIMIT_256QAM);
         // Read BEFORE the move, for the reason the per-modulation path below spells out: reading a moved-from
@@ -579,35 +581,35 @@ public:
         const char* const compute_units = engine->depth3_compute_units();
         // The published-SINR calibration, read before the move for the same reason (design section 19.172).
         for (unsigned qm : declared) {
-          float slope = 0.0F;
+          float slope  = 0.0F;
           float offset = 0.0F;
           if (engine->depth3_sinr_calibration(qm, slope, offset)) {
             sinr_cal_by_qm[qm] = sinr_calibration{true, slope, offset};
           }
         }
-        shared_engine      = std::move(engine);
-        any_model_bound    = true;
+        shared_engine   = std::move(engine);
+        any_model_bound = true;
         // THE BUCKET SET (model_network_design section 49.9). Three cases, in this order:
         //   OCUDU_DEPTH3_BUCKETS unset        -> the bundle's own `buckets/` directory, which is how the rig flies by
         //                                        default: a reception is computed over the window it needs, and the
-        //                                        measured result on air is 44 percent off the median forward time at the
-        //                                        same throughput and CRC.
+        //                                        measured result on air is 44 percent off the median forward time at
+        //                                        the same throughput and CRC.
         //   OCUDU_DEPTH3_BUCKETS=none|full|0   -> bucketing OFF, the single full-band bundle only.
         //   OCUDU_DEPTH3_BUCKETS=a,b,c         -> exactly those artefacts.
         {
-          const char*          env     = std::getenv("OCUDU_DEPTH3_BUCKETS");
-          std::string          listing = (env != nullptr) ? std::string(env) : std::string();
-          const bool           opt_out = (listing == "none") || (listing == "full") || (listing == "0");
+          const char*              env     = std::getenv("OCUDU_DEPTH3_BUCKETS");
+          std::string              listing = (env != nullptr) ? std::string(env) : std::string();
+          const bool               opt_out = (listing == "none") || (listing == "full") || (listing == "0");
           std::vector<std::string> paths;
           if (opt_out) {
             notes.push_back("narrow-band bucketing DISABLED (OCUDU_DEPTH3_BUCKETS=none): the full-band bundle computes "
                             "every reception");
-          }
-          else if (!listing.empty()) {
+          } else if (!listing.empty()) {
             size_t pos = 0;
             while (pos <= listing.size()) {
-              const size_t comma = listing.find(',', pos);
-              const std::string one = listing.substr(pos, (comma == std::string::npos) ? std::string::npos : comma - pos);
+              const size_t      comma = listing.find(',', pos);
+              const std::string one =
+                  listing.substr(pos, (comma == std::string::npos) ? std::string::npos : comma - pos);
               if (!one.empty()) {
                 paths.push_back(one);
               }
@@ -616,31 +618,30 @@ public:
               }
               pos = comma + 1;
             }
-          }
-          else if (!path.empty()) {
+          } else if (!path.empty()) {
             // THE DEFAULT: the bundle's sibling `buckets/` directory. The widths are known constants, so the set is
             // probed rather than scanned -- a missing file simply means a narrower envelope, not a failure.
-            const size_t slash = path.find_last_of('/');
-            const std::string dir = ((slash == std::string::npos) ? std::string(".") : path.substr(0, slash)) + "/buckets";
+            const size_t      slash = path.find_last_of('/');
+            const std::string dir =
+                ((slash == std::string::npos) ? std::string(".") : path.substr(0, slash)) + "/buckets";
             for (unsigned width : {108U, 180U, 252U, 324U, 396U, 468U, 540U, 612U}) {
               paths.push_back(fmt::format("{}/base_w{}.mlmodelc", dir, width));
             }
           }
 
           std::vector<std::pair<unsigned, std::unique_ptr<metal::coreml_nn_engine>>> bucket_set;
-          unsigned missing = 0;
+          unsigned                                                                   missing = 0;
           for (const std::string& bucket_path : paths) {
             auto bucket = std::make_unique<metal::coreml_nn_engine>();
             if (bucket->init_depth3(bucket_path.c_str()) && (bucket->depth3_nsc() != 0) &&
                 (bucket->depth3_nsc() <= pusch_depth3_input_plane::NOF_SUBCARRIERS)) {
               bucket_set.emplace_back(bucket->depth3_nsc(), std::move(bucket));
-            }
-            else {
+            } else {
               ++missing;
             }
           }
-          std::sort(bucket_set.begin(), bucket_set.end(),
-                    [](const auto& a, const auto& b) { return a.first < b.first; });
+          std::sort(
+              bucket_set.begin(), bucket_set.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
           for (auto& entry : bucket_set) {
             narrow_buckets.push_back(entry.first);
             narrow_engines.push_back(std::move(entry.second));
@@ -650,28 +651,33 @@ public:
             for (unsigned w : narrow_buckets) {
               widths += fmt::format("{} ", w);
             }
-            notes.push_back(fmt::format("narrow-band buckets bound: {}subcarrier(s); the smallest that fits a reception's "
-                                        "allocation plus four PRB of context is used{}",
-                                        widths, (missing != 0) ? fmt::format(" ({} path(s) did not load)", missing)
-                                                               : std::string()));
-          }
-          else if (!opt_out) {
+            notes.push_back(
+                fmt::format("narrow-band buckets bound: {}subcarrier(s); the smallest that fits a reception's "
+                            "allocation plus four PRB of context is used{}",
+                            widths,
+                            (missing != 0) ? fmt::format(" ({} path(s) did not load)", missing) : std::string()));
+          } else if (!opt_out) {
             notes.push_back(fmt::format("no narrow-band buckets bound ({} path(s) tried): every reception uses the "
-                                        "full-band bundle", paths.size()));
+                                        "full-band bundle",
+                                        paths.size()));
           }
         }
         notes.push_back(fmt::format("modcond model '{}' bound: one bundle computes {} modulation(s) "
                                     "(Qm set printed by the coverage line), plane {} channels, LLR stride {}; "
                                     "compute units '{}' requested",
-                                    path, declared.size(), plane_channels, COND_STRIDE, compute_units));
+                                    path,
+                                    declared.size(),
+                                    plane_channels,
+                                    COND_STRIDE,
+                                    compute_units));
         if (outcome.result == depth3_model_map::status::redundant) {
           notes.back() += fmt::format("; {}", outcome.reason);
         }
         return;
       }
 
-      const depth3_model_map::outcome outcome = fallback ? models.add_fallback(declared_qm, path)
-                                                        : models.add_slot(slot_qm, declared_qm, path);
+      const depth3_model_map::outcome outcome =
+          fallback ? models.add_fallback(declared_qm, path) : models.add_slot(slot_qm, declared_qm, path);
       const char* const what = fallback ? "fallback" : "slot";
       // The mirror of the refusal above: a per-modulation model arriving at an arm that already carries a
       // conditioned bundle cannot be served either, for the same reason -- one input plane per arm.
@@ -679,7 +685,10 @@ public:
         notes.push_back(fmt::format("{} model '{}' NOT bound: this arm already carries a modulation-conditioned "
                                     "bundle, and the two contracts need different input planes ({} against {}); "
                                     "use one contract per run",
-                                    what, path, plane_channels, pusch_depth3_input_plane::NOF_CHANNELS));
+                                    what,
+                                    path,
+                                    plane_channels,
+                                    pusch_depth3_input_plane::NOF_CHANNELS));
         return;
       }
       // The line is COLLECTED, not printed: the pool builds one arm per concurrent PUSCH thread, and the factory
@@ -695,9 +704,9 @@ public:
       // moved-from `unique_ptr`, i.e. null -- which is a segfault at construction, and it took the AI arm with a
       // model down while the arm without one still worked (measured 2026-10-16, on the per-modulation path; the
       // conditioned path reads inside its loop and was unaffected).
-      const declared_domain domain{engine->depth3_has_snr_range(), engine->depth3_snr_min_db(),
-                                   engine->depth3_snr_max_db()};
-      const char* const     compute_units = engine->depth3_compute_units();
+      const declared_domain domain{
+          engine->depth3_has_snr_range(), engine->depth3_snr_min_db(), engine->depth3_snr_max_db()};
+      const char* const compute_units = engine->depth3_compute_units();
       {
         float slope  = 0.0F;
         float offset = 0.0F;
@@ -714,8 +723,12 @@ public:
       // The bundle's declared measurement domain, kept per modulation: a fallback bundle and a slot bundle are
       // different artifacts and were not necessarily trained on the same SNR range.
       domain_by_qm[declared_qm] = domain;
-      notes.push_back(fmt::format("{} model '{}' bound for Qm={} {}; compute units '{}' requested", what, path,
-                                  declared_qm, depth3_model_map::name(declared_qm), compute_units));
+      notes.push_back(fmt::format("{} model '{}' bound for Qm={} {}; compute units '{}' requested",
+                                  what,
+                                  path,
+                                  declared_qm,
+                                  depth3_model_map::name(declared_qm),
+                                  compute_units));
       any_model_bound = true;
     };
 
@@ -749,34 +762,37 @@ public:
         notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: the primary model is not "
                                     "modulation-conditioned, so the two graphs would need different input planes",
                                     fast_model_path));
-      }
-      else {
+      } else {
         auto fast = std::make_unique<metal::coreml_nn_engine>();
         if (!fast->init_depth3(fast_model_path.c_str())) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: the engine refused it", fast_model_path));
-        }
-        else if (!fast->depth3_is_modulation_conditioned()) {
+        } else if (!fast->depth3_is_modulation_conditioned()) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: it is not a modulation-conditioned "
-                                      "bundle, so it cannot share this arm's plane", fast_model_path));
-        }
-        else if (fast->depth3_input_channels() != plane_channels) {
+                                      "bundle, so it cannot share this arm's plane",
+                                      fast_model_path));
+        } else if (fast->depth3_input_channels() != plane_channels) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: {} input channel(s) against the "
-                                      "primary's {}", fast_model_path, fast->depth3_input_channels(), plane_channels));
-        }
-        else if ((bound_nsc_ != 0) && (fast->depth3_nsc() != bound_nsc_)) {
+                                      "primary's {}",
+                                      fast_model_path,
+                                      fast->depth3_input_channels(),
+                                      plane_channels));
+        } else if ((bound_nsc_ != 0) && (fast->depth3_nsc() != bound_nsc_)) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: {} subcarrier(s) against the primary's "
-                                      "{}; the first version needs one geometry for both passes", fast_model_path,
-                                      fast->depth3_nsc(), bound_nsc_));
-        }
-        else if ((shared_engine == nullptr) || (declared_qms(*fast) != declared_qms(*shared_engine))) {
+                                      "{}; the first version needs one geometry for both passes",
+                                      fast_model_path,
+                                      fast->depth3_nsc(),
+                                      bound_nsc_));
+        } else if ((shared_engine == nullptr) || (declared_qms(*fast) != declared_qms(*shared_engine))) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: it declares a different modulation set "
-                                      "than the primary", fast_model_path));
-        }
-        else {
+                                      "than the primary",
+                                      fast_model_path));
+        } else {
           // The startup line states the policy in one place: which modulations skip the Deep pass and what the
           // 256QAM confidence gate will do.
           notes.push_back(fmt::format("early-exit Fast graph '{}' bound: Qm=2/4/6 use Fast only; Qm=8 runs Fast then "
-                                      "Deep when mean|LLR| < {:.2f}", fast_model_path, fast_llr_threshold));
+                                      "Deep when mean|LLR| < {:.2f}",
+                                      fast_model_path,
+                                      fast_llr_threshold));
           fast_engine = std::move(fast);
           fast_bound  = true;
         }
@@ -788,31 +804,32 @@ public:
       if (!conditioned) {
         notes.push_back(fmt::format("narrow expert '{}' NOT bound: the primary model is not modulation-conditioned",
                                     narrow_model_path));
-      }
-      else {
+      } else {
         auto narrow = std::make_unique<metal::coreml_nn_engine>();
         if (!narrow->init_depth3(narrow_model_path.c_str())) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: the engine refused it", narrow_model_path));
-        }
-        else if (!narrow->depth3_is_modulation_conditioned()) {
+        } else if (!narrow->depth3_is_modulation_conditioned()) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: it is not a modulation-conditioned bundle",
                                       narrow_model_path));
-        }
-        else if (narrow->depth3_input_channels() != plane_channels) {
+        } else if (narrow->depth3_input_channels() != plane_channels) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: {} input channel(s) against the primary's {}",
-                                      narrow_model_path, narrow->depth3_input_channels(), plane_channels));
-        }
-        else if ((bound_nsc_ != 0) && (narrow->depth3_nsc() != bound_nsc_)) {
+                                      narrow_model_path,
+                                      narrow->depth3_input_channels(),
+                                      plane_channels));
+        } else if ((bound_nsc_ != 0) && (narrow->depth3_nsc() != bound_nsc_)) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: {} subcarrier(s) against the primary's {}",
-                                      narrow_model_path, narrow->depth3_nsc(), bound_nsc_));
-        }
-        else if ((shared_engine == nullptr) || (declared_qms(*narrow) != declared_qms(*shared_engine))) {
+                                      narrow_model_path,
+                                      narrow->depth3_nsc(),
+                                      bound_nsc_));
+        } else if ((shared_engine == nullptr) || (declared_qms(*narrow) != declared_qms(*shared_engine))) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: it declares a different modulation set than the "
-                                      "primary", narrow_model_path));
-        }
-        else {
+                                      "primary",
+                                      narrow_model_path));
+        } else {
           notes.push_back(fmt::format("narrow expert '{}' bound: allocations of at most {} PRB use it, wider use the "
-                                      "primary (wide) bundle", narrow_model_path, narrow_max_prb));
+                                      "primary (wide) bundle",
+                                      narrow_model_path,
+                                      narrow_max_prb));
           // THE EXPERT'S OWN CALIBRATION TRAVELS WITH IT. S_llr is fitted per artifact; using the wide bundle's
           // scale on the narrow one would shift every LLR by the calibration difference (the same trap the bucket
           // sidecar note names). All four modulations are conditioned by this contract, so all four are read.
@@ -844,8 +861,8 @@ public:
         if (!calibrated.empty()) {
           calibrated += ", ";
         }
-        calibrated += fmt::format("Qm={} slope {:.3f} offset {:+.3f}", qm, sinr_cal_by_qm[qm].slope,
-                                  sinr_cal_by_qm[qm].offset);
+        calibrated +=
+            fmt::format("Qm={} slope {:.3f} offset {:+.3f}", qm, sinr_cal_by_qm[qm].slope, sinr_cal_by_qm[qm].offset);
       }
       any_calibrated = !calibrated.empty();
       if (!calibrated.empty()) {
@@ -882,8 +899,8 @@ public:
   {
     std::vector<pusch_depth3_bound_model> out;
     for (const depth3_model_map::entry& e : models.entries()) {
-      out.push_back(pusch_depth3_bound_model{e.qm, e.path, e.fallback, domain_by_qm[e.qm].has,
-                                              domain_by_qm[e.qm].min_db, domain_by_qm[e.qm].max_db});
+      out.push_back(pusch_depth3_bound_model{
+          e.qm, e.path, e.fallback, domain_by_qm[e.qm].has, domain_by_qm[e.qm].min_db, domain_by_qm[e.qm].max_db});
     }
     return out;
   }
@@ -908,15 +925,15 @@ public:
   /// input at all, and the contract's constant is a plausible-looking answer to a question that has none.
   unsigned bound_plane_channels() const override { return any_model_bound ? plane_channels : 0; }
 
-  void estimate(dmrs_pusch_estimator_notifier&            notifier,
+  void estimate(dmrs_pusch_estimator_notifier&             notifier,
                 const resource_grid_reader&                grid,
                 const dmrs_pusch_estimator::configuration& config) override
   {
     // The pilot reference symbols are a function of the slot and the scrambling identity, and the
     // demodulator's configuration does not carry them: the estimator's does. Caching them here is what makes
     // the two entry points two methods of one object instead of two units.
-    dmrs_context      = make_pusch_depth3_dmrs_context(config);
-    context_is_valid  = true;
+    dmrs_context     = make_pusch_depth3_dmrs_context(config);
+    context_is_valid = true;
 
     // The classical estimator still runs: the chain's measurements (RSRP, EPRE, SNR, timing advance) are read
     // from its results, and the network's own reporting heads replace them in R6.
@@ -942,9 +959,8 @@ public:
     estimate_started = std::chrono::steady_clock::now();
     estimator.estimate(notifier, grid, config);
     const auto estimate_submitted = std::chrono::steady_clock::now();
-    pending_estimate_call_us       = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                                          estimate_submitted - estimate_started)
-                                                          .count());
+    pending_estimate_call_us      = static_cast<unsigned>(
+        std::chrono::duration_cast<std::chrono::microseconds>(estimate_submitted - estimate_started).count());
     // THE END OF THE SEGMENT IS NOT HERE. With the device estimator this call only ENQUEUES the kernels; the
     // reception waits for them the first time its results are read, which is the domain gate below. Timing only the
     // submission would report microseconds for work that costs a millisecond, so the segment is closed at the read
@@ -957,22 +973,25 @@ public:
   /// Everything it needs is in the grid by the time the last DM-RS symbol has been written: the pilot least-squares
   /// values, the residual noise and the CFO all come from `measure_ul_slow`, the same shared layer demodulate()
   /// uses, so the two cannot disagree about the number the gate acts on. The result is kept per slot.
-  void prepare(const resource_grid_reader&               grid,
+  void prepare(const resource_grid_reader&                grid,
                const dmrs_pusch_estimator::configuration& est_config,
                const pusch_demodulator::configuration&    config) override
   {
-    const auto                     prepare_started = std::chrono::steady_clock::now();
-    const pusch_depth3_dmrs_context context         = make_pusch_depth3_dmrs_context(est_config);
+    const auto                      prepare_started     = std::chrono::steady_clock::now();
+    const pusch_depth3_dmrs_context context             = make_pusch_depth3_dmrs_context(est_config);
     float                           reference_amplitude = 0.0F;
-    const size_t plane_samples =
-        static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) *
-        pusch_depth3_input_plane::NOF_SYMBOLS * plane_channels;
+    const size_t                    plane_samples = static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) *
+                                 pusch_depth3_input_plane::NOF_SYMBOLS * plane_channels;
     // DM-RS SYMBOLS ONLY (design section 19.275): this plane is measured and thrown away, never run through the
     // network, and the measurement reads pilots -- which live on those two symbols. Assembling all fourteen cost
     // the receive thread twelve symbols of work nobody would look at.
-    const pusch_depth3_input_plane::status status = prepare_assembler->assemble(
-        span<__fp16>(prepare_plane).first(plane_samples), reference_amplitude, grid, config, context,
-        !prepare_full_plane);
+    const pusch_depth3_input_plane::status status =
+        prepare_assembler->assemble(span<__fp16>(prepare_plane).first(plane_samples),
+                                    reference_amplitude,
+                                    grid,
+                                    config,
+                                    context,
+                                    !prepare_full_plane);
     if (status != pusch_depth3_input_plane::status::ok) {
       ++prepare_refused;
       return;
@@ -989,17 +1008,18 @@ public:
     // to say what they think the slot is. Three lines each, then silent.
     static std::atomic<unsigned> store_diagnostics{0};
     if (store_diagnostics.fetch_add(1, std::memory_order_relaxed) < 3) {
-      fmt::print(stderr, "[depth3-cache] store  slot={} pilots={} snr={:.2f} dB\n",
-                 est_config.slot.count(), plane_only.nof_pilot_re,
+      fmt::print(stderr,
+                 "[depth3-cache] store  slot={} pilots={} snr={:.2f} dB\n",
+                 est_config.slot.count(),
+                 plane_only.nof_pilot_re,
                  (plane_only.residual_snr_lin > 0.0F) ? convert_power_to_dB(plane_only.residual_snr_lin) : -99.0F);
     }
     slot_measurement entry;
     entry.slot             = est_config.slot;
     entry.residual_snr_lin = plane_only.residual_snr_lin;
-    entry.cfo_cycles       = estimate_cfo_from_plane(span<const __fp16>(prepare_plane).first(plane_samples),
-                                                     plane_channels);
-    entry.nof_pilot_re     = plane_only.nof_pilot_re;
-    entry.valid            = (plane_only.nof_pilot_re != 0);
+    entry.cfo_cycles = estimate_cfo_from_plane(span<const __fp16>(prepare_plane).first(plane_samples), plane_channels);
+    entry.nof_pilot_re = plane_only.nof_pilot_re;
+    entry.valid        = (plane_only.nof_pilot_re != 0);
     {
       std::lock_guard<std::mutex> lock(measured_mutex);
       measured[measured_next] = entry;
@@ -1008,25 +1028,24 @@ public:
     ++prepared_receptions;
     // The hint's own cost, so a leg can say what the early measurement costs the receive thread instead of inferring
     // it from a difference between legs (design section 19.275).
-    prepare_cost_us[prepare_cost_index] =
-        static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                  std::chrono::steady_clock::now() - prepare_started)
-                                  .count());
+    prepare_cost_us[prepare_cost_index] = static_cast<unsigned>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - prepare_started)
+            .count());
     prepare_cost_index = (prepare_cost_index + 1) % prepare_cost_us.size();
     if (prepare_cost_count != prepare_cost_us.size()) {
       ++prepare_cost_count;
     }
   }
 
-  void demodulate(pusch_codeword_buffer&                 codeword_buffer,
-                  pusch_demodulator_notifier&            notifier,
-                  const resource_grid_reader&            grid,
-                  const dmrs_pusch_estimator_results&    est_results,
+  void demodulate(pusch_codeword_buffer&                  codeword_buffer,
+                  pusch_demodulator_notifier&             notifier,
+                  const resource_grid_reader&             grid,
+                  const dmrs_pusch_estimator_results&     est_results,
                   const pusch_demodulator::configuration& config) override
   {
-    last_forward_ok          = false;
-    plane_measurement_valid  = false;
-    publish_suppressed       = false;
+    last_forward_ok         = false;
+    plane_measurement_valid = false;
+    publish_suppressed      = false;
     // THE STARTUP GRACE, checked before anything else and costing one comparison: attach is a tight
     // request/response exchange over SRB1 and the arm's occupancy of the lane competes with the phone's ACK path
     // (measured 2026-10-18: the failing leg retransmitted the 15-byte SRB1 packet 2841 times with PUCCH format-1
@@ -1072,10 +1091,14 @@ public:
         served += std::to_string(e.qm);
       }
       char detail[224];
-      std::snprintf(detail, sizeof(detail), "no model is bound for Qm=%u (%s); bound: %s", qm,
-                    depth3_model_map::name(qm), served.empty() ? "none" : served.c_str());
-      degrade_or_fail(depth3_degradation::modulation_mismatch, codeword_buffer, notifier, grid, est_results, config,
-              detail);
+      std::snprintf(detail,
+                    sizeof(detail),
+                    "no model is bound for Qm=%u (%s); bound: %s",
+                    qm,
+                    depth3_model_map::name(qm),
+                    served.empty() ? "none" : served.c_str());
+      degrade_or_fail(
+          depth3_degradation::modulation_mismatch, codeword_buffer, notifier, grid, est_results, config, detail);
       return;
     }
     // WHICH ENGINE COMPUTES is decided per modulation and not per arm: a per-modulation slot can win a
@@ -1094,14 +1117,12 @@ public:
     // ★ LAYER 1: WHICH EXPERT. The narrow/wide split is a static branch on the allocation width, which the scheduler
     // already knows. It is orthogonal to the Fast/Deep choice: the narrow expert is its own weight set, and the
     // early-exit cascade is armed only on the wide side (a narrow Fast graph would be a third training run).
-    const unsigned width_prb    = narrow_last_prb(config) - narrow_first_prb(config) + 1;
-    const bool     narrow_expert = narrow_bound && (width_prb <= narrow_max_prb);
-    const bool     early_exit_fast = !narrow_expert && fast_bound &&
-                                     ((qm != 8) || (fast_llr_threshold > 0.0F));
+    const unsigned width_prb       = narrow_last_prb(config) - narrow_first_prb(config) + 1;
+    const bool     narrow_expert   = narrow_bound && (width_prb <= narrow_max_prb);
+    const bool     early_exit_fast = !narrow_expert && fast_bound && ((qm != 8) || (fast_llr_threshold > 0.0F));
     if (narrow_expert) {
       computing_engine = narrow_engine.get();
-    }
-    else if (early_exit_fast) {
+    } else if (early_exit_fast) {
       computing_engine = fast_engine.get();
     }
 
@@ -1129,11 +1150,11 @@ public:
                                     ? tail
                                     : static_cast<unsigned>(pusch_depth3_input_plane::NOF_SUBCARRIERS);
       needed_nsc              = last - first;
-      const auto it            = std::lower_bound(narrow_buckets.begin(), narrow_buckets.end(), needed_nsc);
+      const auto it           = std::lower_bound(narrow_buckets.begin(), narrow_buckets.end(), needed_nsc);
       if (it != narrow_buckets.end()) {
         bucket_nsc = *it;
         // The engine follows the bucket, and so does the modulation question: every bucket holds the same weights.
-        auto iter = std::find(narrow_buckets.begin(), narrow_buckets.end(), bucket_nsc);
+        auto         iter  = std::find(narrow_buckets.begin(), narrow_buckets.end(), bucket_nsc);
         const size_t index = static_cast<size_t>(std::distance(narrow_buckets.begin(), iter));
         if (index < narrow_engines.size() && narrow_engines[index] != nullptr) {
           computing_engine = narrow_engines[index].get();
@@ -1147,7 +1168,7 @@ public:
     ocudu_assert(llr_stride_by_qm[qm] != 0, "Qm={} has a bound model but no main-head stride", qm);
     // The narrow expert is a separately calibrated artifact, so the LLR quantiser must use ITS S_llr, not the wide
     // bundle's. For the wide expert and every non-expert path this is exactly the old table.
-    const depth3_scales&     model_scales     = narrow_expert ? narrow_scales_by_qm[qm] : scales_by_qm[qm];
+    const depth3_scales& model_scales = narrow_expert ? narrow_scales_by_qm[qm] : scales_by_qm[qm];
 
     // ---- the measurement domain, before a single forward pass -------------------------------------
     // R6's gate (design sections 19.115, 19.117). The chain reports this reception's channel quality to the
@@ -1166,7 +1187,7 @@ public:
     // directions are bias, so the default is now to compute and let the measurement say what it says. A flight that
     // wants the old behaviour sets OCUDU_DEPTH3_DOMAIN_GATE=estimator (or =net for the plane-only measurement).
     if (domain_by_qm[qm].has && (domain_gate == "estimator")) {
-      const unsigned port   = config.rx_ports.empty() ? 0 : config.rx_ports.front();
+      const unsigned port = config.rx_ports.empty() ? 0 : config.rx_ports.front();
       // The estimator reports a linear power (`report_measurements` prints it through `convert_power_to_dB`), so
       // it is converted once and the comparison is in the same units the declaration uses.
       const float snr_db = convert_power_to_dB(est_results.get_snr(port));
@@ -1174,26 +1195,34 @@ public:
       // submission plus device completion. That cost was outside every segment before 2026-10-17, so the arm's
       // reported total understated the path by exactly this much.
       if (pending_estimate_open) {
-        pending_estimate_open    = false;
-        pending_estimate_total_us = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                                             std::chrono::steady_clock::now() - estimate_started)
-                                                             .count());
+        pending_estimate_open     = false;
+        pending_estimate_total_us = static_cast<unsigned>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - estimate_started)
+                .count());
       }
       if ((snr_db < domain_by_qm[qm].min_db) || (snr_db > domain_by_qm[qm].max_db)) {
         char detail[224];
-        std::snprintf(detail, sizeof(detail),
+        std::snprintf(detail,
+                      sizeof(detail),
                       "the estimator measures %.2f dB and the bundle was trained on %.2f to %.2f dB, so this "
                       "reception's measurement would be an extrapolation",
-                      snr_db, domain_by_qm[qm].min_db, domain_by_qm[qm].max_db);
-        degrade_or_fail(depth3_degradation::measurement_outside_domain, codeword_buffer, notifier, grid, est_results,
-                        config, detail);
+                      snr_db,
+                      domain_by_qm[qm].min_db,
+                      domain_by_qm[qm].max_db);
+        degrade_or_fail(depth3_degradation::measurement_outside_domain,
+                        codeword_buffer,
+                        notifier,
+                        grid,
+                        est_results,
+                        config,
+                        detail);
         return;
       }
     }
 
     // ---- the contract's plane, from the grid the chain holds --------------------------------------
-    const auto segment_start = std::chrono::steady_clock::now();
-    float reference_amplitude = 0.0F;
+    const auto                             segment_start       = std::chrono::steady_clock::now();
+    float                                  reference_amplitude = 0.0F;
     const pusch_depth3_input_plane::status status =
         assembler.assemble(span<__fp16>(input_plane), reference_amplitude, grid, config, dmrs_context);
     // ---- R7/S2: the gate on the PLANE's own residual, before any forward pass ------------------------
@@ -1215,28 +1244,25 @@ public:
       // The plane half is measured HERE, once, and kept: the publication after the forward pass reuses it instead
       // of walking the plane again, so the gate and the scheduler judge on the same number (design section 19.263).
       if (!prepared.has_value()) {
-        plane_measurement       = measure_depth3_plane(span<const __fp16>(input_plane),
-                                                       plane_channels,
-                                                       reference_amplitude,
-                                                       span<ul_pilot_sample>(pilot_scratch));
+        plane_measurement = measure_depth3_plane(
+            span<const __fp16>(input_plane), plane_channels, reference_amplitude, span<ul_pilot_sample>(pilot_scratch));
         plane_measurement_valid = (plane_measurement.nof_pilot_re != 0);
       }
-      const depth3_measurements plane_only =
-          prepared.has_value()
-              ? [&]() {
-                  depth3_measurements from_prepare;
-                  from_prepare.residual_snr_lin         = prepared->residual_snr_lin;
-                  from_prepare.residual_plane_units_lin = 0.0F;
-                  from_prepare.nof_pilot_re             = prepared->nof_pilot_re;
-                  return from_prepare;
-                }()
-              : [&]() {
-                  depth3_measurements from_plane;
-                  from_plane.residual_snr_lin         = plane_measurement.snr_lin;
-                  from_plane.residual_plane_units_lin = plane_measurement.noise_lin;
-                  from_plane.nof_pilot_re             = plane_measurement.nof_pilot_re;
-                  return from_plane;
-                }();
+      const depth3_measurements plane_only = prepared.has_value()
+                                                 ? [&]() {
+                                                     depth3_measurements from_prepare;
+                                                     from_prepare.residual_snr_lin         = prepared->residual_snr_lin;
+                                                     from_prepare.residual_plane_units_lin = 0.0F;
+                                                     from_prepare.nof_pilot_re             = prepared->nof_pilot_re;
+                                                     return from_prepare;
+                                                   }()
+                                                 : [&]() {
+                                                     depth3_measurements from_plane;
+                                                     from_plane.residual_snr_lin         = plane_measurement.snr_lin;
+                                                     from_plane.residual_plane_units_lin = plane_measurement.noise_lin;
+                                                     from_plane.nof_pilot_re = plane_measurement.nof_pilot_re;
+                                                     return from_plane;
+                                                   }();
       if (prepared.has_value()) {
         ++gate_from_prepare;
       }
@@ -1244,9 +1270,8 @@ public:
       // The FILTERED value is what the gate decides on once it has warmed up; before that it accepts, so the
       // first receptions of a leg are never refused on an estimate that has not seen enough pilots (19.237).
       const bool  warm         = gate_history.warm();
-      const float instant_db   = (plane_only.residual_snr_lin > 0.0F)
-                                     ? convert_power_to_dB(plane_only.residual_snr_lin)
-                                     : -std::numeric_limits<float>::infinity();
+      const float instant_db   = (plane_only.residual_snr_lin > 0.0F) ? convert_power_to_dB(plane_only.residual_snr_lin)
+                                                                      : -std::numeric_limits<float>::infinity();
       const float plane_snr_db = warm ? gate_history.snr_db() : instant_db;
       // THE OFFSET BETWEEN THE TWO MEASURES, printed on the same sampled cadence as the other instruments.
       // The declared range was fitted against the estimator's SNR, so if the plane's residual sits at a
@@ -1254,8 +1279,8 @@ public:
       // cannot choose a threshold until this is measured on the captures (design section 19.236).
       ++gate_samples;
       if ((gate_samples == 1) || ((gate_samples % 1000) == 0) || gate_report) {
-        const unsigned port    = config.rx_ports.empty() ? 0 : config.rx_ports.front();
-        const float    est_db  = convert_power_to_dB(est_results.get_snr(port));
+        const unsigned port   = config.rx_ports.empty() ? 0 : config.rx_ports.front();
+        const float    est_db = convert_power_to_dB(est_results.get_snr(port));
         // The arm's own CFO, next to the classical estimator's, so the two can be compared on the same
         // reception before anything depends on the arm's value (design section 19.239). Cycles per symbol:
         // the plane does not carry the subcarrier spacing, so the comparison converts it outside.
@@ -1288,9 +1313,8 @@ public:
                        "[depth3-cfo] arm {:.4f} cycles/symbol, classical {:.1f} Hz (ratio {:.3f} at 15 kHz)\n",
                        cfo_cycles,
                        *cfo_classic,
-                       (cfo_classic.value() != 0.0F)
-                           ? (cfo_cycles * 15000.0F / *cfo_classic)
-                           : std::numeric_limits<float>::quiet_NaN());
+                       (cfo_classic.value() != 0.0F) ? (cfo_cycles * 15000.0F / *cfo_classic)
+                                                     : std::numeric_limits<float>::quiet_NaN());
           } else {
             fmt::print(stderr, "[depth3-cfo] arm {:.4f} cycles/symbol, classical n/a\n", cfo_cycles);
           }
@@ -1307,7 +1331,8 @@ public:
         ++measurements_suppressed;
         publish_suppressed = true;
         char detail[224];
-        std::snprintf(detail, sizeof(detail),
+        std::snprintf(detail,
+                      sizeof(detail),
                       "the plane's own residual measures %.2f dB and the bundle declares %.2f to %.2f dB "
                       "(%s pilot RE)",
                       plane_snr_db,
@@ -1341,12 +1366,11 @@ public:
                                                        qm_index == 2 ? __fp16(1) : __fp16(0),
                                                        qm_index == 3 ? __fp16(1) : __fp16(0)};
         for (unsigned k = 0; k != pusch_depth3_input_plane::NOF_SUBCARRIERS; ++k) {
-          for (unsigned symbol_index = 0; symbol_index != pusch_depth3_input_plane::NOF_SYMBOLS;
-               ++symbol_index) {
-            __fp16* block = input_plane.data() +
-                            (static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol_index) *
-                                plane_channels +
-                            pusch_depth3_input_plane::NOF_CHANNELS;
+          for (unsigned symbol_index = 0; symbol_index != pusch_depth3_input_plane::NOF_SYMBOLS; ++symbol_index) {
+            __fp16* block =
+                input_plane.data() +
+                (static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol_index) * plane_channels +
+                pusch_depth3_input_plane::NOF_CHANNELS;
             for (unsigned c = 0; c != D3_COND_QM_ORDER_SIZE; ++c) {
               block[c] = one_hot[c];
             }
@@ -1360,9 +1384,13 @@ public:
       // The specific reason travels with the count: "refused" alone would say a reception was skipped without
       // saying which field of it the contract does not describe.
       char detail[160];
-      std::snprintf(detail, sizeof(detail), "%s (grid %u subcarriers, allocation %u PRBs, %u symbols)",
-                    pusch_depth3_input_plane::to_string(status), grid.get_nof_subc(),
-                    static_cast<unsigned>(config.rb_mask.count()), config.nof_symbols);
+      std::snprintf(detail,
+                    sizeof(detail),
+                    "%s (grid %u subcarriers, allocation %u PRBs, %u symbols)",
+                    pusch_depth3_input_plane::to_string(status),
+                    grid.get_nof_subc(),
+                    static_cast<unsigned>(config.rb_mask.count()),
+                    config.nof_symbols);
       degrade_or_fail(depth3_degradation::plane_refused, codeword_buffer, notifier, grid, est_results, config, detail);
       return;
     }
@@ -1377,9 +1405,9 @@ public:
     unsigned plane_nsc = pusch_depth3_input_plane::NOF_SUBCARRIERS;
     unsigned crop_lo   = 0;
     // THE WIDTH IS THE BUCKET THE SELECTOR CHOSE, not the shared bundle's declaration. Using the latter left the crop
-    // disabled while the bucket engine was already selected, so Core ML was handed a 612-wide plane for a 396-wide model
-    // and answered "MultiArray shape (1 x 612 x 14 x 16) does not match (1 x 396 x 14 x 16)" -- three silent failures
-    // after the selector was already right (model_network_design section 49.9).
+    // disabled while the bucket engine was already selected, so Core ML was handed a 612-wide plane for a 396-wide
+    // model and answered "MultiArray shape (1 x 612 x 14 x 16) does not match (1 x 396 x 14 x 16)" -- three silent
+    // failures after the selector was already right (model_network_design section 49.9).
     if ((bucket_nsc != 0) && (bucket_nsc < pusch_depth3_input_plane::NOF_SUBCARRIERS)) {
       crop_lo   = narrow_window_lo(config);
       plane_nsc = bucket_nsc;
@@ -1390,21 +1418,24 @@ public:
       // away and hand the demodulator LLRs from the wrong data -- plausible numbers, wrong decoding. The runtime is
       // meant to choose the smallest bucket that fits; when it was handed one that does not, refusing is the only
       // honest answer and the degradation counter records it.
-      const unsigned first_prb = narrow_first_prb(config);
-      const unsigned last_prb  = narrow_last_prb(config);
-      const unsigned ctx = 4 * NOF_SUBCARRIERS_PER_RB;
-      const unsigned first_sc = first_prb * NOF_SUBCARRIERS_PER_RB;
+      const unsigned first_prb  = narrow_first_prb(config);
+      const unsigned last_prb   = narrow_last_prb(config);
+      const unsigned ctx        = 4 * NOF_SUBCARRIERS_PER_RB;
+      const unsigned first_sc   = first_prb * NOF_SUBCARRIERS_PER_RB;
       const unsigned need_first = (first_sc > ctx) ? (first_sc - ctx) : 0U;
-      const auto     tail      = static_cast<unsigned>((last_prb + 1) * NOF_SUBCARRIERS_PER_RB) + ctx;
-      const unsigned need_last = (tail < pusch_depth3_input_plane::NOF_SUBCARRIERS)
-                                     ? tail
-                                     : static_cast<unsigned>(pusch_depth3_input_plane::NOF_SUBCARRIERS);
+      const auto     tail       = static_cast<unsigned>((last_prb + 1) * NOF_SUBCARRIERS_PER_RB) + ctx;
+      const unsigned need_last  = (tail < pusch_depth3_input_plane::NOF_SUBCARRIERS)
+                                      ? tail
+                                      : static_cast<unsigned>(pusch_depth3_input_plane::NOF_SUBCARRIERS);
       if ((need_last - need_first) > plane_nsc) {
         char detail[160];
-        std::snprintf(detail, sizeof(detail),
+        std::snprintf(detail,
+                      sizeof(detail),
                       "bundle covers %u subcarriers, the allocation needs %u; a wider bucket would fit",
-                      plane_nsc, need_last - need_first);
-        degrade_or_fail(depth3_degradation::plane_refused, codeword_buffer, notifier, grid, est_results, config, detail);
+                      plane_nsc,
+                      need_last - need_first);
+        degrade_or_fail(
+            depth3_degradation::plane_refused, codeword_buffer, notifier, grid, est_results, config, detail);
         return;
       }
     }
@@ -1421,8 +1452,8 @@ public:
       // them at bind time only when the SHARED bundle was narrow -- which it never is, 612 -- so a bucketed reception
       // copied a whole window into an empty vector. That does not fail loudly: it corrupts memory and the process dies
       // with no message at all, which is what "the bucket arm prints nothing" was.
-      const size_t row    = static_cast<size_t>(pusch_depth3_input_plane::NOF_SYMBOLS) * plane_channels;
-      const size_t llr_w  = static_cast<size_t>(plane_nsc) * pusch_depth3_input_plane::NOF_SYMBOLS * 8;
+      const size_t row     = static_cast<size_t>(pusch_depth3_input_plane::NOF_SYMBOLS) * plane_channels;
+      const size_t llr_w   = static_cast<size_t>(plane_nsc) * pusch_depth3_input_plane::NOF_SYMBOLS * 8;
       const size_t noise_w = static_cast<size_t>(plane_nsc) * pusch_depth3_input_plane::NOF_SYMBOLS;
       const size_t ch_w    = static_cast<size_t>(plane_nsc) * 2 * pusch_depth3_input_plane::NOF_SYMBOLS;
       if (narrow_plane.size() != static_cast<size_t>(plane_nsc) * row) {
@@ -1437,25 +1468,27 @@ public:
       if (narrow_channel.size() != ch_w) {
         narrow_channel.assign(ch_w, 0);
       }
-      std::copy_n(input_plane.begin() + static_cast<size_t>(crop_lo) * row, static_cast<size_t>(plane_nsc) * row,
+      std::copy_n(input_plane.begin() + static_cast<size_t>(crop_lo) * row,
+                  static_cast<size_t>(plane_nsc) * row,
                   narrow_plane.begin());
       input.plane           = reinterpret_cast<const uint16_t*>(narrow_plane.data());
       input.nof_subcarriers = plane_nsc;
     }
 
     metal::coreml_nn_engine::depth3_output output;
-    output.llr             = reinterpret_cast<uint16_t*>(plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS
-                                                             ? llr_head.data() : narrow_llr.data());
-    output.post_eq_noise   = reinterpret_cast<uint16_t*>(plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS
-                                                             ? noise_head.data() : narrow_noise.data());
+    output.llr = reinterpret_cast<uint16_t*>(
+        plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS ? llr_head.data() : narrow_llr.data());
+    output.post_eq_noise = reinterpret_cast<uint16_t*>(
+        plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS ? noise_head.data() : narrow_noise.data());
     // A BUNDLE WITHOUT THE REPORTING HEADS gets null here, and the engine does not bind what the model does not
     // declare (design section 22.2).
     // THE CHANNEL HEAD NEEDS THE SAME TREATMENT AS THE OTHER TWO. It was left pointing at the 612-wide buffer while
     // the model asked for a 396-wide array, and the engine answered with a plain "forward pass failed" -- the kind of
     // mismatch that reads as a broken model rather than a broken arm.
     output.ch_est          = !has_ch_est ? nullptr
-                             : reinterpret_cast<uint16_t*>(plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS
-                                                               ? channel_head.data() : narrow_channel.data());
+                                         : reinterpret_cast<uint16_t*>(plane_nsc == pusch_depth3_input_plane::NOF_SUBCARRIERS
+                                                                  ? channel_head.data()
+                                                                  : narrow_channel.data());
     output.dmrs_noise      = has_dmrs_noise ? reinterpret_cast<uint16_t*>(&dmrs_noise_head) : nullptr;
     output.bits_per_symbol = qm;
 
@@ -1470,8 +1503,7 @@ public:
     // unchanged. Outside 256QAM the Fast pass is final, which is the deterministic skip from the architecture.
     if (narrow_expert) {
       ++narrow_forwards;
-    }
-    else if (early_exit_fast) {
+    } else if (early_exit_fast) {
       ++fast_forwards;
       if (qm == 8) {
         const unsigned first_sc = narrow_first_prb(config) * NOF_SUBCARRIERS_PER_RB;
@@ -1493,13 +1525,16 @@ public:
     if (plane_nsc != pusch_depth3_input_plane::NOF_SUBCARRIERS) {
       const size_t llr_row = static_cast<size_t>(pusch_depth3_input_plane::NOF_SYMBOLS) * 8;
       const size_t n_row   = pusch_depth3_input_plane::NOF_SYMBOLS;
-      std::copy_n(narrow_llr.begin(), static_cast<size_t>(plane_nsc) * llr_row,
+      std::copy_n(narrow_llr.begin(),
+                  static_cast<size_t>(plane_nsc) * llr_row,
                   llr_head.begin() + static_cast<size_t>(crop_lo) * llr_row);
-      std::copy_n(narrow_noise.begin(), static_cast<size_t>(plane_nsc) * n_row,
+      std::copy_n(narrow_noise.begin(),
+                  static_cast<size_t>(plane_nsc) * n_row,
                   noise_head.begin() + static_cast<size_t>(crop_lo) * n_row);
       if (has_ch_est) {
         const size_t c_row = static_cast<size_t>(2) * pusch_depth3_input_plane::NOF_SYMBOLS;
-        std::copy_n(narrow_channel.begin(), static_cast<size_t>(plane_nsc) * c_row,
+        std::copy_n(narrow_channel.begin(),
+                    static_cast<size_t>(plane_nsc) * c_row,
                     channel_head.begin() + static_cast<size_t>(crop_lo) * c_row);
       }
     }
@@ -1522,11 +1557,16 @@ public:
 
     // ---- gather, quantise, descramble, deliver ---------------------------------------------------
     if (!deliver(codeword_buffer, notifier, grid, est_results, config, qm, model_scales, reference_amplitude)) {
-      degrade_or_fail(depth3_degradation::no_data_resource_elements, codeword_buffer, notifier, grid, est_results, config);
+      degrade_or_fail(
+          depth3_degradation::no_data_resource_elements, codeword_buffer, notifier, grid, est_results, config);
       return;
     }
-    record_timing(segment_start, segment_assembled, segment_forwarded, segment_reported,
-                  std::chrono::steady_clock::now(), predict_us);
+    record_timing(segment_start,
+                  segment_assembled,
+                  segment_forwarded,
+                  segment_reported,
+                  std::chrono::steady_clock::now(),
+                  predict_us);
     last_forward_ok = true;
   }
 
@@ -1554,17 +1594,16 @@ private:
                      std::chrono::steady_clock::time_point forwarded,
                      std::chrono::steady_clock::time_point reported,
                      std::chrono::steady_clock::time_point delivered,
-                     unsigned                               predict_us)
+                     unsigned                              predict_us)
   {
-    const auto micros = [](std::chrono::steady_clock::time_point from,
-                           std::chrono::steady_clock::time_point to) {
+    const auto micros = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
       return static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(to - from).count());
     };
     // THE SLOW STATE IS ANNOUNCED, NOT DISCOVERED LATER (design section 19.374(c)). The engine picks its compute units
-    // once, when the model loads, and on this rig that choice sometimes lands on the GPU path, where a reception costs 650
-    // to 930 microseconds instead of 400 -- through-put survives but the leg runs about half as fast. Saying so after the
-    // first sixty-four receptions is what turns a puzzling log into a line anyone can read; a real repair (reloading to
-    // re-draw the placement) needs the model-binding path made re-entrant and is not done here.
+    // once, when the model loads, and on this rig that choice sometimes lands on the GPU path, where a reception costs
+    // 650 to 930 microseconds instead of 400 -- through-put survives but the leg runs about half as fast. Saying so
+    // after the first sixty-four receptions is what turns a puzzling log into a line anyone can read; a real repair
+    // (reloading to re-draw the placement) needs the model-binding path made re-entrant and is not done here.
     if (timing_count == 64) {
       std::array<unsigned, 64> sorted{};
       for (unsigned i = 0; i != 64; ++i) {
@@ -1573,11 +1612,12 @@ private:
       std::sort(sorted.begin(), sorted.end());
       const unsigned median_us = sorted[32];
       if (median_us >= 600) {
-        fmt::print(stderr,
-                   "[depth3-timing] SLOW STATE: the first 64 predictions took {} us at the median (the fast state is about "
-                   "400). Core ML placed this model on the GPU path for this run; throughput survives, latency roughly "
-                   "doubles. Not repair-able from here -- the placement is chosen at load.\n",
-                   median_us);
+        fmt::print(
+            stderr,
+            "[depth3-timing] SLOW STATE: the first 64 predictions took {} us at the median (the fast state is about "
+            "400). Core ML placed this model on the GPU path for this run; throughput survives, latency roughly "
+            "doubles. Not repair-able from here -- the placement is chosen at load.\n",
+            median_us);
       }
     }
 
@@ -1597,19 +1637,19 @@ private:
     // hand-off and absorb both the measurement reporting and the gather/quantise/descramble, so the two could
     // not be separated -- measured at 65 to 108 microseconds per reception in the legs, which is the same order
     // as halving the network. `report` is now its own slot; `deliver` is the delivery alone.
-    timings[2][timing_index] = micros(reported, delivered);
-    timings[5][timing_index] = micros(forwarded, reported);
-    timings[3][timing_index] = predict_us;
+    timings[2][timing_index]    = micros(reported, delivered);
+    timings[5][timing_index]    = micros(forwarded, reported);
+    timings[3][timing_index]    = predict_us;
     window_widths[timing_index] = bucket_in_use_;
-    window_wall_ms[timing_index] = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                       std::chrono::system_clock::now().time_since_epoch())
-                                       .count();
+    window_wall_ms[timing_index] =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
     // The TOTAL when the gate closed the segment, otherwise the submission alone: a bundle that declares no
     // trained range skips the gate and its results are read later, where nothing here can see it.
-    timings[4][timing_index] = pending_estimate_open ? pending_estimate_call_us : pending_estimate_total_us;
-    pending_estimate_open    = false;
+    timings[4][timing_index]  = pending_estimate_open ? pending_estimate_call_us : pending_estimate_total_us;
+    pending_estimate_open     = false;
     pending_estimate_total_us = 0;
-    timing_index             = (timing_index + 1) % TIMING_RING;
+    timing_index              = (timing_index + 1) % TIMING_RING;
     ++timing_count;
 
     // The first forward is reported on its own, because a leg can be short and the first reading is the one that
@@ -1630,21 +1670,26 @@ private:
     // same moment: the median alternates between about 355 and about 760 microseconds with a period of seconds, and the
     // question is what else has that cadence (design section 19.388). The reception log carries timestamps and this one
     // did not, so the two could not be aligned.
-    const auto     now        = std::chrono::system_clock::now();
-    const auto     now_time   = std::chrono::system_clock::to_time_t(now);
-    const auto     now_parts  = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-    std::tm        now_local{};
+    const auto now       = std::chrono::system_clock::now();
+    const auto now_time  = std::chrono::system_clock::to_time_t(now);
+    const auto now_parts = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+    std::tm    now_local{};
     localtime_r(&now_time, &now_local);
-    // SILENT UNLESS ASKED (user request, 2026-10-26). This line is a measurement instrument and it was writing itself into
-    // the gNB's console every five hundred receptions, which buries the lines an operator watches while flying a leg. The
-    // numbers are still wanted -- gate four is read from exactly this line -- so the arm prints it when
+    // SILENT UNLESS ASKED (user request, 2026-10-26). This line is a measurement instrument and it was writing itself
+    // into the gNB's console every five hundred receptions, which buries the lines an operator watches while flying a
+    // leg. The numbers are still wanted -- gate four is read from exactly this line -- so the arm prints it when
     // `OCUDU_DEPTH3_TIMING` is set and says nothing otherwise.
     static const bool timing_report_enabled = (std::getenv("OCUDU_DEPTH3_TIMING") != nullptr);
     if (!timing_report_enabled) {
       return;
     }
-    fmt::print(stderr, "[depth3-timing] {:02d}:{:02d}:{:02d}.{:03d} {} forward(s), microseconds:", now_local.tm_hour,
-               now_local.tm_min, now_local.tm_sec, static_cast<int>(now_parts.count()), timing_count);
+    fmt::print(stderr,
+               "[depth3-timing] {:02d}:{:02d}:{:02d}.{:03d} {} forward(s), microseconds:",
+               now_local.tm_hour,
+               now_local.tm_min,
+               now_local.tm_sec,
+               static_cast<int>(now_parts.count()),
+               timing_count);
     // `predict` last on purpose: it is the PART of `forward` that Core ML and the ANE spend, so the two are read
     // together and their difference is the engine's glue.
     // The allocation mix behind the timing, so a reader never has to guess whether two runs are comparable.
@@ -1661,7 +1706,8 @@ private:
       // THE WINDOW'S OWN MIX (design section 19.386). The percentiles above come from the last TIMING_RING receptions,
       // while the line just printed is cumulative over the whole leg -- so a reader who compares them is comparing two
       // different populations, which is exactly how "fast" and "slow" legs came to look like a two-state mystery when
-      // their per-width means were in fact identical. This second line is the mix that the percentiles were measured on.
+      // their per-width means were in fact identical. This second line is the mix that the percentiles were measured
+      // on.
       std::map<unsigned, unsigned> window_hits;
       const unsigned               windowed = std::min(timing_count, TIMING_RING);
       for (unsigned i = 0; i != windowed; ++i) {
@@ -1670,14 +1716,17 @@ private:
       std::string window_mix;
       unsigned    window_shown = 0;
       for (const auto& entry : window_hits) {
-        window_mix += fmt::format("{}{}x{}", (window_shown++ == 0) ? "" : " ", (entry.first == 0) ? 612U : entry.first,
-                                  entry.second);
+        window_mix += fmt::format(
+            "{}{}x{}", (window_shown++ == 0) ? "" : " ", (entry.first == 0) ? 612U : entry.first, entry.second);
       }
-      fmt::print(stderr, "[depth3-timing]   window mix, the {} receptions the percentiles came from: {} \n",
-                 windowed, window_mix);
-      // THE SLOW SAMPLES BY WALL CLOCK (design section 19.390). The median alternates with a period near five seconds and the
-      // model and the bucket mix are both ruled out, which leaves something periodic on the host. Printing when the slow
-      // samples happened is what lets them be looked up in the system log one by one, instead of hoping the averages line up.
+      fmt::print(stderr,
+                 "[depth3-timing]   window mix, the {} receptions the percentiles came from: {} \n",
+                 windowed,
+                 window_mix);
+      // THE SLOW SAMPLES BY WALL CLOCK (design section 19.390). The median alternates with a period near five seconds
+      // and the model and the bucket mix are both ruled out, which leaves something periodic on the host. Printing when
+      // the slow samples happened is what lets them be looked up in the system log one by one, instead of hoping the
+      // averages line up.
       std::string slow_stamps;
       unsigned    slow_shown = 0;
       for (unsigned i = 0; i != windowed && slow_shown != 6; ++i) {
@@ -1685,12 +1734,16 @@ private:
           continue;
         }
         const auto since_epoch = std::chrono::milliseconds(window_wall_ms[i]);
-        const auto when        = std::chrono::system_clock::to_time_t(std::chrono::system_clock::time_point(since_epoch));
+        const auto when = std::chrono::system_clock::to_time_t(std::chrono::system_clock::time_point(since_epoch));
         std::tm    local{};
         localtime_r(&when, &local);
         const auto ms = static_cast<int>((window_wall_ms[i] % 1000));
-        slow_stamps += fmt::format("{}{:02d}:{:02d}:{:02d}.{:03d}", (slow_shown++ == 0) ? "" : " ", local.tm_hour,
-                                   local.tm_min, local.tm_sec, ms);
+        slow_stamps += fmt::format("{}{:02d}:{:02d}:{:02d}.{:03d}",
+                                   (slow_shown++ == 0) ? "" : " ",
+                                   local.tm_hour,
+                                   local.tm_min,
+                                   local.tm_sec,
+                                   ms);
       }
       if (!slow_stamps.empty()) {
         fmt::print(stderr, "[depth3-timing]   slow samples in this window, by wall clock: {}\n", slow_stamps);
@@ -1703,7 +1756,8 @@ private:
         // The mean predict time of THIS width, which is what separates "wider grants" from "slow engine".
         for (const auto& hits : bucket_hits_) {
           if (hits.first == entry.first && hits.second != 0) {
-            per_width += fmt::format(" {}:{:.0f}us", (entry.first == 0) ? 612U : entry.first,
+            per_width += fmt::format(" {}:{:.0f}us",
+                                     (entry.first == 0) ? 612U : entry.first,
                                      static_cast<double>(entry.second) / static_cast<double>(hits.second));
             break;
           }
@@ -1719,7 +1773,11 @@ private:
       fmt::print(stderr,
                  "[depth3-timing]   early exit: fast {} forward(s), deep {} forward(s), 256QAM gate triggered {} "
                  "(threshold mean|LLR| < {:.2f}); narrow expert {} forward(s)\n",
-                 fast_forwards, deep_forwards, early_exit_triggers, fast_llr_threshold, narrow_forwards);
+                 fast_forwards,
+                 deep_forwards,
+                 early_exit_triggers,
+                 fast_llr_threshold,
+                 narrow_forwards);
     }
     for (unsigned segment = 0; segment != 6; ++segment) {
       std::array<unsigned, TIMING_RING> sorted = timings[segment];
@@ -1727,10 +1785,16 @@ private:
       const unsigned p99_index = std::min((sampled * 99) / 100, sampled - 1);
       // P90 AS WELL, because every other timing report in this tree carries it: the per-stage handoff probe prints
       // min/p50/p90/p99/p99.9/max, the Core ML latency probe prints p50/p90/p99/max, and this one was the odd one out
-      // (design section 19.600). A gate that compares this arm against the modules must use the same percentiles they do.
+      // (design section 19.600). A gate that compares this arm against the modules must use the same percentiles they
+      // do.
       const unsigned p90_index = std::min((sampled * 90) / 100, sampled - 1);
-      fmt::print(stderr, " {} p50 {} p90 {} p99 {} max {} |", names[segment], sorted[sampled / 2],
-                 sorted[p90_index], sorted[p99_index], sorted[sampled - 1]);
+      fmt::print(stderr,
+                 " {} p50 {} p90 {} p99 {} max {} |",
+                 names[segment],
+                 sorted[sampled / 2],
+                 sorted[p90_index],
+                 sorted[p99_index],
+                 sorted[sampled - 1]);
     }
     fmt::print(stderr, "\n");
     // THE EARLY MEASUREMENT'S OWN LEDGER, on the same exit line group as the timings: a leg that turned the
@@ -1755,7 +1819,6 @@ private:
                  sorted[n - 1],
                  n);
     }
-
   }
 
   /// The published SINR per reception: raw, and after the bundle's calibration. A ring, like the timing one, so a
@@ -1769,7 +1832,7 @@ private:
   /// One line per thousand receptions: enough for a flight to compare two legs without turning the log into data.
   void report_published_sinr()
   {
-    const unsigned sampled = std::min(sinr_count, TIMING_RING);
+    const unsigned                 sampled = std::min(sinr_count, TIMING_RING);
     std::array<float, TIMING_RING> raw{};
     std::array<float, TIMING_RING> calibrated{};
     for (unsigned i = 0; i != sampled; ++i) {
@@ -1790,18 +1853,24 @@ private:
     fmt::print(stderr,
                "[depth3-sinr] {} reception(s): PUBLISHED SINR raw p10 {:.2f} p50 {:.2f} p90 {:.2f} dB | calibrated "
                "p10 {:.2f} p50 {:.2f} p90 {:.2f} dB | calibration {} (this is the number the scheduler acts on)\n",
-               sinr_count, raw[p10], raw[sampled / 2], raw[p90], calibrated[p10], calibrated[sampled / 2],
-               calibrated[p90], any_calibrated ? "APPLIED" : "not declared");
+               sinr_count,
+               raw[p10],
+               raw[sampled / 2],
+               raw[p90],
+               calibrated[p10],
+               calibrated[sampled / 2],
+               calibrated[p90],
+               any_calibrated ? "APPLIED" : "not declared");
   }
 
   std::array<std::array<unsigned, TIMING_RING>, 6> timings{};
   /// The bucket width each sampled reception used, so the report can say which mix its percentiles were measured over.
   std::array<unsigned, TIMING_RING> window_widths{};
-  /// The wall clock, in milliseconds since the epoch, of each sampled reception: what lets a slow window be looked up in the
-  /// system log instead of being argued about.
+  /// The wall clock, in milliseconds since the epoch, of each sampled reception: what lets a slow window be looked up
+  /// in the system log instead of being argued about.
   std::array<long long, TIMING_RING> window_wall_ms{};
-  unsigned                                         timing_index = 0;
-  unsigned                                         timing_count = 0;
+  unsigned                           timing_index = 0;
+  unsigned                           timing_count = 0;
   /// The classical estimator's cost for the reception in flight, carried from `estimate()` to `record_timing()`
   /// because the two are separate entry points and the ring is advanced by the second one. `..._total_us` is
   /// closed by the domain gate (submission plus device completion), `..._call_us` is the submission alone.
@@ -1848,8 +1917,8 @@ private:
                  plane_channels);
       return;
     }
-    const unsigned port        = config.rx_ports.empty() ? 0 : config.rx_ports.front();
-    const float    classic_nv  = est_results.get_noise_variance(port);
+    const unsigned port       = config.rx_ports.empty() ? 0 : config.rx_ports.front();
+    const float    classic_nv = est_results.get_noise_variance(port);
     // R6's runtime evidence, and the reason it is counted HERE rather than declared by the artifact: the rule that
     // a bundle may only be used with `net` after passing a known-truth check has to be checkable on a LIVE run,
     // and the classical estimator computes the same two quantities independently on every reception anyway
@@ -1867,8 +1936,7 @@ private:
       const float epre_delta = std::abs(convert_power_to_dB(net.epre_lin) - convert_power_to_dB(classic_epre));
       if ((rsrp_delta <= R6_AGREEMENT_DB) && (epre_delta <= R6_AGREEMENT_DB)) {
         ++measurements_agreeing;
-      }
-      else {
+      } else {
         ++measurements_disagreeing;
       }
     }
@@ -1900,9 +1968,10 @@ private:
       fmt::print(stderr,
                  "[depth3-measure]   RSRP/EPRE against the independent estimator: {} within {} dB, {} outside "
                  "(since the run started)\n",
-                 measurements_agreeing, R6_AGREEMENT_DB, measurements_disagreeing);
-    }
-    else {
+                 measurements_agreeing,
+                 R6_AGREEMENT_DB,
+                 measurements_disagreeing);
+    } else {
       fmt::print(stderr,
                  "[depth3-measure]   RSRP/EPRE against the independent estimator: n/a -- this is a PURE run, the "
                  "classical estimator is not called, so there is nothing to compare against\n");
@@ -1915,13 +1984,13 @@ private:
   /// network path against a PURE classical path, back to back, so the final configuration has no classical chain
   /// behind it to fall back to. Development keeps the fallback, one environment variable turns it off, and this
   /// dispatcher is the single place the difference is made: every reason that would have degraded reaches it.
-  void degrade_or_fail(depth3_degradation                  reason,
-                       pusch_codeword_buffer&              codeword_buffer,
-                       pusch_demodulator_notifier&         notifier,
-                       const resource_grid_reader&         grid,
-                       const dmrs_pusch_estimator_results& est_results,
+  void degrade_or_fail(depth3_degradation                      reason,
+                       pusch_codeword_buffer&                  codeword_buffer,
+                       pusch_demodulator_notifier&             notifier,
+                       const resource_grid_reader&             grid,
+                       const dmrs_pusch_estimator_results&     est_results,
                        const pusch_demodulator::configuration& config,
-                       const char*                         detail = nullptr)
+                       const char*                             detail = nullptr)
   {
     if (fallback_enabled) {
       degrade(reason, codeword_buffer, notifier, grid, est_results, config, detail);
@@ -1936,11 +2005,11 @@ private:
   /// decoder that nothing is known about that bit rather than pretending to a value. The reception then fails its
   /// CRC like any other failed reception, which is what a pure network path must do -- and what makes the pure
   /// legs comparable with the classical ones instead of quietly decoding somewhere else (design section 19.245).
-  void fail(depth3_degradation                  reason,
-            pusch_codeword_buffer&              codeword_buffer,
-            pusch_demodulator_notifier&         notifier,
+  void fail(depth3_degradation                      reason,
+            pusch_codeword_buffer&                  codeword_buffer,
+            pusch_demodulator_notifier&             notifier,
             const pusch_demodulator::configuration& config,
-            const char*                         detail)
+            const char*                             detail)
   {
     ++degradations[static_cast<unsigned>(reason)];
     const unsigned count = degradations[static_cast<unsigned>(reason)];
@@ -2006,13 +2075,13 @@ private:
     notifier.on_end_stats(stats);
   }
 
-  void degrade(depth3_degradation                  reason,
-               pusch_codeword_buffer&              codeword_buffer,
-               pusch_demodulator_notifier&         notifier,
-               const resource_grid_reader&         grid,
-               const dmrs_pusch_estimator_results& est_results,
+  void degrade(depth3_degradation                      reason,
+               pusch_codeword_buffer&                  codeword_buffer,
+               pusch_demodulator_notifier&             notifier,
+               const resource_grid_reader&             grid,
+               const dmrs_pusch_estimator_results&     est_results,
                const pusch_demodulator::configuration& config,
-               const char*                         detail = nullptr)
+               const char*                             detail = nullptr)
   {
     ++degradations[static_cast<unsigned>(reason)];
     // Reported on the first occurrence and then once every 1000, so a misconfigured run is visible without
@@ -2026,7 +2095,9 @@ private:
       fmt::print(stderr,
                  "[pusch_receiver] AI depth-3: reception DEGRADED to the classical chain: {}{}{} ({} so far). "
                  "The soft bits of this reception are NOT an AI result.\n",
-                 to_string(reason), (detail != nullptr) ? ": " : "", (detail != nullptr) ? detail : "",
+                 to_string(reason),
+                 (detail != nullptr) ? ": " : "",
+                 (detail != nullptr) ? detail : "",
                  count);
     }
     demodulator.demodulate(codeword_buffer, notifier, grid, est_results, config);
@@ -2035,14 +2106,14 @@ private:
   /// \brief Turns the LLR head into the chain's soft bits and the noise head into the reported SINR.
   /// \return False when the allocation carries no data resource element, which is a reception the unit cannot
   ///         describe rather than an empty one to deliver.
-  bool deliver(pusch_codeword_buffer&                 codeword_buffer,
-               pusch_demodulator_notifier&            notifier,
-               const resource_grid_reader&            grid,
-               const dmrs_pusch_estimator_results&    est_results,
+  bool deliver(pusch_codeword_buffer&                  codeword_buffer,
+               pusch_demodulator_notifier&             notifier,
+               const resource_grid_reader&             grid,
+               const dmrs_pusch_estimator_results&     est_results,
                const pusch_demodulator::configuration& config,
-               unsigned                               qm,
-               const depth3_scales&                   scales,
-               float                                  reference_amplitude)
+               unsigned                                qm,
+               const depth3_scales&                    scales,
+               float                                   reference_amplitude)
   {
     const unsigned range_limit = (config.modulation == modulation_scheme::QPSK) ? 24 : 20;
 
@@ -2079,13 +2150,15 @@ private:
       // bits for a decoder that reads them somewhere else, and writing into storage of our own would bypass
       // that staging silently.
       span<log_likelihood_ratio> codeword = codeword_buffer.get_next_block_view(nof_softbits);
-      ocudu_assert(codeword.size() == nof_softbits, "the codeword buffer returned {} of {} soft bits",
-                   codeword.size(), nof_softbits);
+      ocudu_assert(codeword.size() == nof_softbits,
+                   "the codeword buffer returned {} of {} soft bits",
+                   codeword.size(),
+                   nof_softbits);
 
       for (unsigned index = 0; index != allocated.size(); ++index) {
-        const unsigned k = allocated[index];
-        const float    noise_shape = static_cast<float>(
-            reinterpret_cast<const __fp16*>(noise_head.data())[static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol]);
+        const unsigned k           = allocated[index];
+        const float    noise_shape = static_cast<float>(reinterpret_cast<const __fp16*>(
+            noise_head.data())[static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol]);
         // The contract's model-external map, section 0.2(e) head 2. A non-finite value is the seam's marker for
         // a resource element the chain must skip, exactly as the classical path writes +inf on DC.
         // `10^y` as `exp2(y * log2(10))`: the same function, but `std::pow` is the general routine and costs about
@@ -2093,21 +2166,22 @@ private:
         // 0.29 ms of deliver's 0.47-0.60 ms -- design section 19.165). exp2 is the hardware path, accuracy is one
         // ulp, and it touches only the noise/SINR path: the LLR path never sees this value, which is why the soft
         // bits stay bit-identical.
-        static constexpr float LOG2_OF_10 = 3.32192809489F;
-        const float noise_variance = std::exp2((scales.a_noise * noise_shape + scales.b_noise) * LOG2_OF_10);
+        static constexpr float LOG2_OF_10     = 3.32192809489F;
+        const float            noise_variance = std::exp2((scales.a_noise * noise_shape + scales.b_noise) * LOG2_OF_10);
         if (std::isfinite(noise_variance)) {
           noise_sum += static_cast<double>(noise_variance) * qm;
           noise_count += qm;
         }
 
         for (unsigned bit = 0; bit != qm; ++bit) {
-          const float logit = static_cast<float>(
-              reinterpret_cast<const __fp16*>(llr_head.data())[(static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol) * llr_stride_by_qm[qm] +
-                                                                                  bit]);
+          const float logit = static_cast<float>(reinterpret_cast<const __fp16*>(
+              llr_head.data())[(static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol) *
+                                   llr_stride_by_qm[qm] +
+                               bit]);
           // The contract's model-external map for the main head: the graph's tanh shape times S_llr, then the
           // chain's own quantiser. `quantize` clips to +-LLR_MAX and can never produce -128 or the reserved
           // +-LLR_INFTY, so the arm cannot fabricate a "certain bit".
-          const float scaled = logit * scales.s_llr;
+          const float scaled         = logit * scales.s_llr;
           codeword[index * qm + bit] = log_likelihood_ratio::quantize(scaled, static_cast<float>(range_limit));
         }
       }
@@ -2156,7 +2230,8 @@ private:
     // per-resource-element noise, exactly as before. WITHOUT them, the arm still has head 2 -- it is what scales the
     // soft bits -- but the published quantity has to come from the shared measurement layer, which is the whole point
     // of the split: `1/SINR` in the chain's convention, from the plane's residual.
-    float published_noise = (noise_count != 0) ? static_cast<float>(noise_sum / static_cast<double>(noise_count)) : 0.0F;
+    float published_noise =
+        (noise_count != 0) ? static_cast<float>(noise_sum / static_cast<double>(noise_count)) : 0.0F;
     if (publish_from_shared_layer()) {
       // MEASURE THE PLANE IF NOBODY HAS YET (design section 19.394). The plane half is normally computed before the
       // forward pass, once, and reused here -- but that happens on the branch that the gate and the reporting heads
@@ -2166,26 +2241,23 @@ private:
       // leg A2). Walking the plane again costs the same few microseconds the heads branch already pays for exactly this
       // reason, and only when the value is missing.
       if (!plane_measurement_valid) {
-        plane_measurement       = measure_depth3_plane(span<const __fp16>(input_plane),
-                                                       plane_channels,
-                                                       reference_amplitude,
-                                                       span<ul_pilot_sample>(pilot_scratch));
+        plane_measurement = measure_depth3_plane(
+            span<const __fp16>(input_plane), plane_channels, reference_amplitude, span<ul_pilot_sample>(pilot_scratch));
         plane_measurement_valid = (plane_measurement.nof_pilot_re != 0);
       }
-      published_noise = (plane_measurement_valid && (plane_measurement.snr_lin > 0.0F))
-                            ? (1.0F / plane_measurement.snr_lin)
-                            : 0.0F;
+      published_noise =
+          (plane_measurement_valid && (plane_measurement.snr_lin > 0.0F)) ? (1.0F / plane_measurement.snr_lin) : 0.0F;
     }
     if (published_noise > 0.0F) {
-      const float mean_noise = published_noise;
+      const float                                    mean_noise = published_noise;
       pusch_demodulator_notifier::demodulation_stats stats;
       // THE PUBLISHED SINR IS THE ARM'S OWN IN EITHER REPORTING MODE (see the note above), and that publication needs
       // the bundle's calibration: measured against the CLASSICAL ARM's own publication on the same receptions, the raw
       // value reads 1.2-3.4 dB low and the error grows with SNR, so it is a slope error and no constant factor fixes
       // it (design section 19.172). The correction is the artifact's declaration, applied here and only to what the
       // scheduler reads -- the soft bits are scaled by `s_llr`, never by this map, so the decisions cannot move.
-      float published_dB = -convert_power_to_dB(mean_noise);
-      const float raw_dB = published_dB;
+      float       published_dB = -convert_power_to_dB(mean_noise);
+      const float raw_dB       = published_dB;
       if (publish_from_shared_layer()) {
         // ONE CONSTANT, BUNDLE-INDEPENDENT (design section 22.3), and the artifact's own calibration is NOT applied:
         // that affine was fitted to the HEAD's convention, and putting it on the shared layer's number would be
@@ -2193,8 +2265,7 @@ private:
         // ordered first (34.04 dB published against the heads' 30.17 on the same reception).
         const shared_calibration& cal = shared_sinr_cal[qm];
         published_dB                  = (cal.slope * published_dB) + cal.offset;
-      }
-      else if (sinr_cal_by_qm[qm].has) {
+      } else if (sinr_cal_by_qm[qm].has) {
         published_dB = (sinr_cal_by_qm[qm].slope * published_dB) + sinr_cal_by_qm[qm].offset;
       }
       std::get<0>(published_sinr[sinr_index]) = raw_dB;
@@ -2230,18 +2301,16 @@ private:
         if (plane_measurement_valid) {
           stats.epre_dB.emplace(convert_power_to_dB(plane_measurement.epre_lin));
         }
-      }
-      else if (reporting_source == "net" && !publish_suppressed) {
+      } else if (reporting_source == "net" && !publish_suppressed) {
         // THE HEADS ONLY. The plane half was measured by the gate, before the forward pass, and is reused here:
         // recomputing it would walk the plane a second time and, worse, let the two numbers drift (19.263). When
         // the gate did not run (no declared range, or the estimator gate) it is measured now, exactly as before.
         const depth3_plane_measurements& plane_half =
-            plane_measurement_valid
-                ? plane_measurement
-                : (plane_measurement = measure_depth3_plane(span<const __fp16>(input_plane),
-                                                            plane_channels,
-                                                            reference_amplitude,
-                                                            span<ul_pilot_sample>(pilot_scratch)));
+            plane_measurement_valid ? plane_measurement
+                                    : (plane_measurement = measure_depth3_plane(span<const __fp16>(input_plane),
+                                                                                plane_channels,
+                                                                                reference_amplitude,
+                                                                                span<ul_pilot_sample>(pilot_scratch)));
         const depth3_measurements net = measure_depth3_heads(plane_half,
                                                              span<const __fp16>(input_plane),
                                                              plane_channels,
@@ -2260,7 +2329,9 @@ private:
             fmt::print(stderr,
                        "[pusch_receiver] reporting source net: published measurement {} from the network's heads "
                        "(rsrp {:.2f} dB, epre {:.2f} dB)\n",
-                       published_measurements, *stats.rsrp_dB, *stats.epre_dB);
+                       published_measurements,
+                       *stats.rsrp_dB,
+                       *stats.epre_dB);
           }
         }
       }
@@ -2281,7 +2352,6 @@ private:
       }
     }
 
-
     // The end of the codeword is a CALL, not an inference: without it the decoder never learns that the soft
     // bits it accumulated are complete, decodes nothing, and reports a block error with zero iterations.
     codeword_buffer.on_end_codeword();
@@ -2292,76 +2362,76 @@ private:
   pusch_demodulator&    demodulator;
   /// The fallback path as given (for the startup lines), and whether it came from the build rather than the
   /// command line -- the two look identical in a log otherwise, and the difference is what the coverage means.
-  std::string           fallback_path;
-  bool                  fallback_is_build_default = false;
+  std::string fallback_path;
+  bool        fallback_is_build_default = false;
 
   /// Which bound model serves which modulation, and the engine and calibration of each. Indexed by the
   /// modulation's bits per symbol (2, 4, 6, 8), so a reception picks its model with one lookup.
-  depth3_model_map                                  models;
+  depth3_model_map                                        models;
   std::array<std::unique_ptr<metal::coreml_nn_engine>, 9> engine_by_qm;
   /// \brief The narrow-band bucket set, ascending (model_network_design section 49.9), and its engines.
   ///
   /// A reception uses the SMALLEST bucket that fits its allocation plus four PRB of context, so "it does not fit" is
   /// impossible while the 612-wide bucket is in the set -- that one is the whole plane. The set is bound once, from the
   /// OCUDU_DEPTH3_BUCKETS environment variable, and every bucket holds the same weights.
-  std::vector<unsigned>                                   narrow_buckets;
-  std::vector<std::unique_ptr<metal::coreml_nn_engine>>   narrow_engines;
-  std::array<depth3_scales, 9>                      scales_by_qm;
+  std::vector<unsigned>                                 narrow_buckets;
+  std::vector<std::unique_ptr<metal::coreml_nn_engine>> narrow_engines;
+  std::array<depth3_scales, 9>                          scales_by_qm;
   /// The narrow expert's own S_llr (read from its sidecar), used only when that expert serves the reception.
-  std::array<depth3_scales, 9>                      narrow_scales_by_qm;
+  std::array<depth3_scales, 9> narrow_scales_by_qm;
   /// True when at least one model bound: the arm will compute for the modulations it covers.
-  bool                                              any_model_bound = false;
+  bool any_model_bound = false;
   /// The MODULATION-CONDITIONED contract is bound: one engine serves every modulation it declares and the plane
   /// carries the four conditioning channels. The LLR head's stride is NOT arm-wide but per modulation
   /// (`llr_stride_by_qm`), because a per-modulation slot can share the arm with a conditioned fallback.
   /// R6's knob, as resolved by the configuration: `classic` (the estimator's measurements, the default) or
   /// `net` (this arm's reporting heads). It is a string here for the same reason it is one at the command line:
   /// the value is meant to be read back in a log.
-  std::string                                       reporting_source = "classic";
+  std::string reporting_source = "classic";
   /// Whether a reception the arm cannot compute falls back to the classical chain. ON during development, OFF
   /// for the pure comparison (design section 19.245): `OCUDU_DEPTH3_FALLBACK=none` turns it off, and then every
   /// degradation becomes a counted, erased failure instead of a quiet switch.
-  bool                                              fallback_enabled = true;
+  bool fallback_enabled = true;
   /// Receptions that failed for want of a fallback, i.e. that the arm could not compute and did not hand over.
-  unsigned                                          failed_receptions = 0;
+  unsigned failed_receptions = 0;
   /// Receptions prepare() measured ahead of the forward pass, and those it could not measure. Atomic because the
   /// hint runs on the receive thread while the receptions run on the PUSCH executor (design section 19.268).
-  static std::atomic<unsigned>                      prepared_receptions;
-  static std::atomic<unsigned>                      prepare_refused;
+  static std::atomic<unsigned> prepared_receptions;
+  static std::atomic<unsigned> prepare_refused;
   /// Receptions whose gate took its measurement from prepare()'s cache instead of measuring the plane again.
-  static std::atomic<unsigned>                      gate_from_prepare;
+  static std::atomic<unsigned> gate_from_prepare;
   /// \brief True when this reception's measurement is outside the bundle's trained range and must not be published.
   ///
   /// The reception is still computed: what the range governs is the REPORT, not the soft bits (design section
   /// 19.272). Reset at the start of every reception.
-  bool                                              publish_suppressed = false;
+  bool publish_suppressed = false;
   /// Receptions whose measurement was withheld for being outside the declared range.
-  static std::atomic<unsigned>                      measurements_suppressed;
+  static std::atomic<unsigned> measurements_suppressed;
   /// \brief True when the early measurement must assemble the WHOLE plane, as it did before section 19.275.
   ///
   /// It exists for one purpose: an A/B inside a SINGLE environment. Comparing two flights that measured the same
   /// quantity on different days cannot separate a 20 us effect from the scatter between batches, which is exactly the
   /// mistake this project made once already (19.276). With this switch a leg toggles the two modes and the difference
   /// is the effect.
-  bool                                              prepare_full_plane = false;
+  bool prepare_full_plane = false;
   /// \brief What the hint costs the receive thread, in microseconds (design section 19.275).
   ///
   /// Recorded so the cost of running the measurement three symbols early is MEASURED on every leg instead of inferred
   /// from a difference between two flights, which is how it was estimated wrongly the first time.
-  static std::array<unsigned, 512>                  prepare_cost_us;
-  static unsigned                                   prepare_cost_index;
-  static unsigned                                   prepare_cost_count;
+  static std::array<unsigned, 512> prepare_cost_us;
+  static unsigned                  prepare_cost_index;
+  static unsigned                  prepare_cost_count;
   /// \brief The plane half of this reception's measurement, taken by the gate and REUSED by the publication.
   ///
   /// The gate measures before the forward pass (that is the point of having the shared layer ahead of the network)
   /// and the publication needs the same numbers afterwards. Measuring twice was both a waste and a chance for the
   /// two to drift: the scheduler must judge on the number the gate judged on (design section 19.263).
-  depth3_plane_measurements                         plane_measurement;
-  bool                                              plane_measurement_valid = false;
+  depth3_plane_measurements plane_measurement;
+  bool                      plane_measurement_valid = false;
   /// True when this run never calls the classical estimator at all (the pure configuration).
-  bool                                              estimate_skipped    = false;
+  bool estimate_skipped = false;
   /// The empty results a pure run hands the chain as its completion signal.
-  depth3_empty_estimator_results                    empty_est_results;
+  depth3_empty_estimator_results empty_est_results;
   /// Which measurement decides the domain gate, read once from the environment at construction:
   ///   "none"      -- NO GATE (the DEFAULT since 2026-11-03, on the user's instruction). The arm computes every
   ///                  reception and reports its own measurement, in or out of the declared range -- for the same
@@ -2372,9 +2442,9 @@ private:
   ///   "estimator" -- the classical estimator's SNR, the behaviour before R7/S2 and the default until 2026-11-03;
   ///   "net"       -- the arm's own plane-only residual SNR, which needs neither the estimator nor a forward
   ///                  pass. That is the measurement S2 replaces the gate with (design sections 19.234, 20.4).
-  std::string                                       domain_gate = "none";
+  std::string domain_gate = "none";
   /// Receptions the plane-based gate has measured, for its sampled report.
-  unsigned                                          gate_samples = 0;
+  unsigned gate_samples = 0;
   /// \brief What prepare() measured for a slot, before the network ran.
   ///
   /// The measurements need the DM-RS symbols only, so a caller that sees them arrive can have the gate's answer
@@ -2401,19 +2471,19 @@ private:
   static std::mutex                                 measured_mutex;
   /// The plane prepare() assembles into, and the assembler that fills it: both separate from the ones demodulate()
   /// uses, because the two run on different threads and neither may read the other's buffer.
-  std::vector<__fp16>                             prepare_plane = std::vector<__fp16>(
+  std::vector<__fp16> prepare_plane = std::vector<__fp16>(
       static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) * pusch_depth3_input_plane::NOF_SYMBOLS * 16U);
   /// \brief The assembler prepare() fills its own plane with. Built when the bundle is bound, with the BUNDLE's plane
   /// width: a conditioned bundle writes 16 channels, and an assembler left at the contract's 12 would fill a narrower
   /// plane than the one the measurement then walks -- which read as "no pilot" on every hinted reception (design
   /// section 19.273).
-  std::unique_ptr<pusch_depth3_input_plane>       prepare_assembler;
+  std::unique_ptr<pusch_depth3_input_plane> prepare_assembler;
   /// The shared measurement layer's scratch for prepare(), for the same reason.
-  std::vector<ul_pilot_sample>                    prepare_scratch = std::vector<ul_pilot_sample>(
+  std::vector<ul_pilot_sample> prepare_scratch = std::vector<ul_pilot_sample>(
       static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) * pusch_depth3_input_plane::NOF_SYMBOLS);
   /// Room for one pilot sample per resource element, so measuring a reception allocates nothing. The shared
   /// measurement layer fills it from the plane; a bigger plane than this is measured up to this many pilots.
-  std::vector<ul_pilot_sample>                      pilot_scratch = std::vector<ul_pilot_sample>(
+  std::vector<ul_pilot_sample> pilot_scratch = std::vector<ul_pilot_sample>(
       static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) * pusch_depth3_input_plane::NOF_SYMBOLS);
   /// \brief The gate's time filter: the reported quantity is a SLOW variable, so a narrow allocation is judged
   /// on the pilots the arm has seen over the recent past rather than on its own few resource elements.
@@ -2430,27 +2500,27 @@ private:
   /// refuse the first receptions of every leg on an estimate that has not warmed up -- and an operating point
   /// that is out of range persists over many slots, which is the same argument the filter rests on.
   struct gate_history {
-    static constexpr double  DECAY          = 0.98;   // per reception: ~50 receptions of memory
-    static constexpr double  MIN_PILOTS     = 200.0;  // below this the filter is not trusted yet
-    double                   signal_sum     = 0.0;
-    double                   noise_sum      = 0.0;
-    double                   weight_sum     = 0.0;
+    static constexpr double DECAY      = 0.98;  // per reception: ~50 receptions of memory
+    static constexpr double MIN_PILOTS = 200.0; // below this the filter is not trusted yet
+    double                  signal_sum = 0.0;
+    double                  noise_sum  = 0.0;
+    double                  weight_sum = 0.0;
 
     void note(const depth3_measurements& plane_only)
     {
       // The two sums are kept apart, not averaged as SNRs: averaging SNR linearly overweights the loud slots.
       const double weight = static_cast<double>(plane_only.nof_pilot_re);
-      const double signal = static_cast<double>(plane_only.residual_snr_lin) *
-                            static_cast<double>(plane_only.residual_plane_units_lin);
+      const double signal =
+          static_cast<double>(plane_only.residual_snr_lin) * static_cast<double>(plane_only.residual_plane_units_lin);
       signal_sum = DECAY * signal_sum + weight * signal;
       noise_sum  = DECAY * noise_sum + weight * static_cast<double>(plane_only.residual_plane_units_lin);
       weight_sum = DECAY * weight_sum + weight;
     }
 
-    bool warm() const { return (weight_sum >= MIN_PILOTS) && (noise_sum > 0.0) && (signal_sum > 0.0); }
+    bool  warm() const { return (weight_sum >= MIN_PILOTS) && (noise_sum > 0.0) && (signal_sum > 0.0); }
     float snr_db() const { return convert_power_to_dB(static_cast<float>(signal_sum / noise_sum)); }
   };
-  gate_history                                      gate_history;
+  gate_history gate_history;
 
   /// The measurements prepare() took for this slot, if it took any.
   /// Whether the publication comes from the shared measurement layer rather than from the artifact's heads.
@@ -2460,7 +2530,7 @@ private:
   {
     static std::atomic<unsigned> lookup_diagnostics{0};
     if (lookup_diagnostics.fetch_add(1, std::memory_order_relaxed) < 3) {
-      unsigned valid = 0;
+      unsigned           valid   = 0;
       unsigned long long nearest = 0;
       {
         std::lock_guard<std::mutex> lock(measured_mutex);
@@ -2471,8 +2541,8 @@ private:
           }
         }
       }
-      fmt::print(stderr, "[depth3-cache] lookup slot={} (valid entries={}, last stored={})\n",
-                 slot.count(), valid, nearest);
+      fmt::print(
+          stderr, "[depth3-cache] lookup slot={} (valid entries={}, last stored={})\n", slot.count(), valid, nearest);
     }
     std::lock_guard<std::mutex> lock(measured_mutex);
     for (const slot_measurement& entry : measured) {
@@ -2484,54 +2554,54 @@ private:
   }
   /// Report EVERY reception instead of the sampled cadence. For the offline measurement of the offset between
   /// the plane's residual and the estimator's SNR (design section 19.236); off unless asked for.
-  bool                                              gate_report = false;
+  bool gate_report = false;
   /// How long after bind the arm refuses to compute (0 = never refuse). See `du_low_config.h` for the measurement
   /// that motivated it: attach is where the arm's occupancy was observed to cost the phone its ACK path.
-  std::chrono::seconds                              startup_grace{};
-  std::chrono::steady_clock::time_point             bound_at{};
-  bool                                              grace_ended_reported = false;
+  std::chrono::seconds                  startup_grace{};
+  std::chrono::steady_clock::time_point bound_at{};
+  bool                                  grace_ended_reported = false;
   /// Whether the one-time note about an undeclared measurement domain has been printed for this arm.
-  bool                                              warned_unverified_domain = false;
+  bool warned_unverified_domain = false;
   /// The plane width the first bound model declared (for the startup line); 0 when undeclared or nothing bound.
-  unsigned                                          bound_nsc_ = 0;
+  unsigned bound_nsc_ = 0;
   /// Receptions whose RSRP and EPRE were published from the network's heads (R6's switch, `net` only).
-  unsigned                                          published_measurements = 0;
+  unsigned published_measurements = 0;
   /// Sampled receptions whose network RSRP and EPRE agreed with the independent estimator's within
   /// \ref R6_AGREEMENT_DB, and those that did not. R6's live evidence; see `report_measurements`.
-  unsigned                                          measurements_agreeing    = 0;
-  unsigned                                          measurements_disagreeing = 0;
-  bool                                              conditioned   = false;
+  unsigned measurements_agreeing    = 0;
+  unsigned measurements_disagreeing = 0;
+  bool     conditioned              = false;
   /// The main head's stride, per modulation, as the bundle that computes that modulation DECLARES it: its head
   /// width divided by the slot's symbols. Qm for a per-modulation bundle, the widest Qm for a conditioned one.
   /// Zero means nothing is bound for that modulation, and a zero stride must never be used to read a head.
-  std::array<unsigned, 9>                           llr_stride_by_qm{};
+  std::array<unsigned, 9> llr_stride_by_qm{};
   /// The declared measurement domain of the model that serves each modulation, in dB: what the reporting heads
   /// were trained on. `has` is false when that bundle declares none, and a reception is then never refused for
   /// being outside a domain nobody stated -- it is warned about once instead.
   struct declared_domain {
-    bool  has = false;
+    bool  has    = false;
     float min_db = 0.0F;
     float max_db = 0.0F;
   };
-  std::array<declared_domain, 9>                    domain_by_qm{};
-  unsigned                                          plane_channels = pusch_depth3_input_plane::NOF_CHANNELS;
+  std::array<declared_domain, 9> domain_by_qm{};
+  unsigned                       plane_channels = pusch_depth3_input_plane::NOF_CHANNELS;
   /// \brief Whether the bound artifact carries the two reporting heads (design section 22.2).
   ///
   /// Absent, the publication is computed by the shared measurement layer from the plane alone: RSRP as the pilots'
   /// power minus the residual, and the SINR from the residual SNR converted once, bundle-independently.
-  bool                                              has_ch_est     = true;
+  bool has_ch_est = true;
   // THE WIDTH THIS RECEPTION ACTUALLY USED (0 = the full-band bundle). Recorded so a timing line can say WHICH
   // MIX of allocations produced it: two legs of a comparison can bind the same bucket set, run the same model and
   // still differ in median forward time purely because one carried wider grants -- measured 2026-10-23, where that
   // ambiguity turned an A/B into "inconclusive" and cost a flight.
-  unsigned                                          bucket_in_use_ = 0;
-  std::array<std::pair<unsigned, unsigned>, 9>      bucket_hits_{};
-  // PREDICT TIME PER WIDTH. The engine-level benchmark says a narrow call costs 193 microseconds for the two-head bundle
-  // and 206 for the four-head one, yet the air legs showed 758 against 380 -- so the question is not which model is
-  // faster but what the engine does per width in situ. Summing predict time into the same nine slots answers it in one
-  // leg instead of another flight of guesswork.
+  unsigned                                     bucket_in_use_ = 0;
+  std::array<std::pair<unsigned, unsigned>, 9> bucket_hits_{};
+  // PREDICT TIME PER WIDTH. The engine-level benchmark says a narrow call costs 193 microseconds for the two-head
+  // bundle and 206 for the four-head one, yet the air legs showed 758 against 380 -- so the question is not which model
+  // is faster but what the engine does per width in situ. Summing predict time into the same nine slots answers it in
+  // one leg instead of another flight of guesswork.
   std::array<std::pair<unsigned, unsigned long long>, 9> bucket_predict_us_{};
-  bool                                              has_dmrs_noise = true;
+  bool                                                   has_dmrs_noise = true;
   /// \brief The conversion from the shared layer's residual SNR to the chain's post-equalisation convention.
   ///
   /// BUNDLE-INDEPENDENT by construction (design section 22.3): an affine between two MEASUREMENT CONVENTIONS, fitted
@@ -2551,37 +2621,37 @@ private:
   };
   /// Indexed by bits per symbol (QPSK 2, 16QAM 4, 64QAM 6, 256QAM 8), so the array must reach 8: a five-entry array
   /// indexed at 8 read past its end, which is how the first version of this table produced no reception line at all.
-  std::array<shared_calibration, 12>                shared_sinr_cal{};
+  std::array<shared_calibration, 12> shared_sinr_cal{};
   /// \brief Publication source override: ignore the reporting heads even when the artifact carries them.
   ///
   /// It exists for ONE experiment, and that experiment gates the whole LLR-only change (design section 22.7, gate 2):
   /// the shared layer's publication must be compared against the heads' on the SAME receptions, and its single offset
   /// constant fitted, BEFORE a bundle without heads can be trusted. Without this switch the comparison would need the
   /// trained artifact first, which would make the acceptance test depend on the thing it is testing.
-  bool                                              ignore_reporting_heads = false;
-  std::unique_ptr<metal::coreml_nn_engine>          shared_engine;
+  bool                                     ignore_reporting_heads = false;
+  std::unique_ptr<metal::coreml_nn_engine> shared_engine;
 
   /// \brief Layer 3: the Fast graph of the dual-depth early exit, and what the cascade did.
   ///
   /// The Fast graph is the SAME trained recurrent trunk unrolled fewer times, so the two artifacts share every stage
   /// weight; the per-reception counters below are what makes the deployed fraction measurable from the arm's own log
   /// instead of from a separate harness.
-  std::string                                       fast_model_path;
-  std::unique_ptr<metal::coreml_nn_engine>          fast_engine;
-  bool                                              fast_bound          = false;
-  float                                             fast_llr_threshold  = 6.0F;
-  unsigned                                          fast_forwards       = 0;
-  unsigned                                          deep_forwards       = 0;
-  unsigned                                          early_exit_triggers = 0;
+  std::string                              fast_model_path;
+  std::unique_ptr<metal::coreml_nn_engine> fast_engine;
+  bool                                     fast_bound          = false;
+  float                                    fast_llr_threshold  = 6.0F;
+  unsigned                                 fast_forwards       = 0;
+  unsigned                                 deep_forwards       = 0;
+  unsigned                                 early_exit_triggers = 0;
   /// \brief Layer 1: the narrow-band expert, its width cut, and how often it served a reception.
   ///
   /// Bound only when the primary is modulation-conditioned and the geometry matches; the choice is `alloc_nof_prb`,
   /// the number the scheduler already knows, so it costs one comparison per reception.
-  std::string                                       narrow_model_path;
-  std::unique_ptr<metal::coreml_nn_engine>          narrow_engine;
-  bool                                              narrow_bound   = false;
-  unsigned                                          narrow_max_prb = 8;
-  unsigned                                          narrow_forwards = 0;
+  std::string                              narrow_model_path;
+  std::unique_ptr<metal::coreml_nn_engine> narrow_engine;
+  bool                                     narrow_bound    = false;
+  unsigned                                 narrow_max_prb  = 8;
+  unsigned                                 narrow_forwards = 0;
   /// Mean |LLR| over the allocation, in the contract's fp16 buffer, for the 256QAM confidence gate.
   float mean_abs_llr(const uint16_t* llr, unsigned first_sc, unsigned last_sc) const;
   /// \brief The bundle's declared calibration of the PUBLISHED SINR, read at BIND time per modulation.
@@ -2599,35 +2669,35 @@ private:
   bool any_calibrated = false;
 
   /// What happened to each model, for the factory to print once for the pool (see binding_notes()).
-  std::vector<std::string>                          notes;
+  std::vector<std::string> notes;
 
-  std::unique_ptr<pseudo_random_generator>        descrambler;
-  pusch_depth3_input_plane                        assembler;
-  pusch_depth3_dmrs_context                       dmrs_context;
-  bool                                            context_is_valid = false;
-  bool                                            last_forward_ok   = false;
+  std::unique_ptr<pseudo_random_generator> descrambler;
+  pusch_depth3_input_plane                 assembler;
+  pusch_depth3_dmrs_context                dmrs_context;
+  bool                                     context_is_valid = false;
+  bool                                     last_forward_ok  = false;
   /// Receptions whose forward pass produced the soft bits, which is what the measurement reporting is
   /// sampled on: a degradation has no head output to measure.
-  unsigned                                        forwarded_receptions = 0;
+  unsigned forwarded_receptions = 0;
 
-  std::vector<__fp16>          input_plane;
+  std::vector<__fp16> input_plane;
   /// \brief Scratch buffers for a narrow-band bundle, sized for the bundle's own window.
   ///
   /// A bundle exported for fewer than the contract's 612 subcarriers is fed a CROP of the assembled plane
   /// (`model_network_design` section 49); these hold the window and its heads, and the results are scattered back
   /// to absolute positions immediately after the call so no reader downstream changes.
-  std::vector<__fp16>          narrow_plane;
-  std::vector<__fp16>          narrow_llr;
-  std::vector<__fp16>          narrow_noise;
-  std::vector<__fp16>          narrow_channel;
+  std::vector<__fp16> narrow_plane;
+  std::vector<__fp16> narrow_llr;
+  std::vector<__fp16> narrow_noise;
+  std::vector<__fp16> narrow_channel;
   /// \brief First subcarrier of the crop: the allocation's first, less four PRB of context.
-  unsigned narrow_window_lo(const pusch_demodulator::configuration& config) const;
-  std::vector<__fp16>          llr_head;
-  std::vector<__fp16>          noise_head;
-  std::vector<__fp16>          channel_head;
-  __fp16                       dmrs_noise_head = 0;
-  std::vector<unsigned>        allocated;
-  std::array<unsigned, 9>      degradations{};
+  unsigned            narrow_window_lo(const pusch_demodulator::configuration& config) const;
+  std::vector<__fp16> llr_head;
+  std::vector<__fp16> noise_head;
+  std::vector<__fp16> channel_head;
+  __fp16 dmrs_noise_head = 0;
+  std::vector<unsigned>   allocated;
+  std::array<unsigned, 9> degradations{};
 };
 
 // Four PRB of context, MEASURED (model_network_design section 49.1): zeroing everything outside a window this wide
@@ -2641,16 +2711,17 @@ unsigned pusch_depth3_receiver_ai_network_impl::narrow_window_lo(const pusch_dem
   return (first_sc > context_sc) ? (first_sc - context_sc) : 0U;
 }
 
-float pusch_depth3_receiver_ai_network_impl::mean_abs_llr(const uint16_t* llr, unsigned first_sc,
-                                                          unsigned last_sc) const
+float pusch_depth3_receiver_ai_network_impl::mean_abs_llr(const uint16_t* llr,
+                                                          unsigned        first_sc,
+                                                          unsigned        last_sc) const
 {
   // THE BUFFER IS THE CONTRACT'S fp16 LLR PLANE, one value per (subcarrier, symbol, bit). Only the allocation is
   // averaged: outside it the demodulator does not read the values, and an all-zero region would drag the mean toward
   // the threshold and trigger the Deep pass for the wrong reason.
-  const auto* values = reinterpret_cast<const __fp16*>(llr);
-  const unsigned last = std::min(last_sc, static_cast<unsigned>(pusch_depth3_input_plane::NOF_SUBCARRIERS));
-  double         sum  = 0.0;
-  std::size_t    count = 0;
+  const auto*    values = reinterpret_cast<const __fp16*>(llr);
+  const unsigned last   = std::min(last_sc, static_cast<unsigned>(pusch_depth3_input_plane::NOF_SUBCARRIERS));
+  double         sum    = 0.0;
+  std::size_t    count  = 0;
   for (unsigned sc = first_sc; sc < last; ++sc) {
     for (unsigned symbol = 0; symbol != pusch_depth3_input_plane::NOF_SYMBOLS; ++symbol) {
       const std::size_t base = (static_cast<std::size_t>(sc) * pusch_depth3_input_plane::NOF_SYMBOLS + symbol) * 8;
@@ -2673,28 +2744,26 @@ float pusch_depth3_receiver_ai_network_impl::mean_abs_llr(const uint16_t* llr, u
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
 // The process-wide early-measurement registry and its counters (design section 19.270): shared because the arm that
 // receives the hint and the arm that processes the reception both come from the dependencies pool.
-std::array<pusch_depth3_receiver_ai_network_impl::slot_measurement,
-           pusch_depth3_receiver_ai_network_impl::MEASURE_RING>
-    pusch_depth3_receiver_ai_network_impl::measured{};
-unsigned pusch_depth3_receiver_ai_network_impl::measured_next = 0;
-std::mutex pusch_depth3_receiver_ai_network_impl::measured_mutex;
-std::atomic<unsigned> pusch_depth3_receiver_ai_network_impl::prepared_receptions{0};
-std::atomic<unsigned> pusch_depth3_receiver_ai_network_impl::prepare_refused{0};
-std::atomic<unsigned> pusch_depth3_receiver_ai_network_impl::gate_from_prepare{0};
-std::atomic<unsigned> pusch_depth3_receiver_ai_network_impl::measurements_suppressed{0};
+std::array<pusch_depth3_receiver_ai_network_impl::slot_measurement, pusch_depth3_receiver_ai_network_impl::MEASURE_RING>
+                          pusch_depth3_receiver_ai_network_impl::measured{};
+unsigned                  pusch_depth3_receiver_ai_network_impl::measured_next = 0;
+std::mutex                pusch_depth3_receiver_ai_network_impl::measured_mutex;
+std::atomic<unsigned>     pusch_depth3_receiver_ai_network_impl::prepared_receptions{0};
+std::atomic<unsigned>     pusch_depth3_receiver_ai_network_impl::prepare_refused{0};
+std::atomic<unsigned>     pusch_depth3_receiver_ai_network_impl::gate_from_prepare{0};
+std::atomic<unsigned>     pusch_depth3_receiver_ai_network_impl::measurements_suppressed{0};
 std::array<unsigned, 512> pusch_depth3_receiver_ai_network_impl::prepare_cost_us{};
-unsigned pusch_depth3_receiver_ai_network_impl::prepare_cost_index = 0;
-unsigned pusch_depth3_receiver_ai_network_impl::prepare_cost_count = 0;
+unsigned                  pusch_depth3_receiver_ai_network_impl::prepare_cost_index = 0;
+unsigned                  pusch_depth3_receiver_ai_network_impl::prepare_cost_count = 0;
 
 #endif // OCUDU_HAVE_DEPTH3_ENGINE
 
-std::unique_ptr<pusch_depth3_receiver> ocudu::create_pusch_depth3_receiver(
-    pusch_depth3_kind               kind,
-    dmrs_pusch_estimator&           estimator,
-    pusch_demodulator&              demodulator,
-    const pusch_depth3_model_paths& models,
-    const std::string&              reporting_source,
-    unsigned                        startup_grace_s)
+std::unique_ptr<pusch_depth3_receiver> ocudu::create_pusch_depth3_receiver(pusch_depth3_kind               kind,
+                                                                           dmrs_pusch_estimator&           estimator,
+                                                                           pusch_demodulator&              demodulator,
+                                                                           const pusch_depth3_model_paths& models,
+                                                                           const std::string& reporting_source,
+                                                                           unsigned           startup_grace_s)
 {
   switch (kind) {
     case pusch_depth3_kind::classic:
@@ -2705,9 +2774,13 @@ std::unique_ptr<pusch_depth3_receiver> ocudu::create_pusch_depth3_receiver(
       return std::make_unique<pusch_depth3_receiver_ai_identity>(estimator, demodulator, models.fallback);
     case pusch_depth3_kind::ai_network:
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
-      return std::make_unique<pusch_depth3_receiver_ai_network_impl>(
-          estimator, demodulator, models.fallback, models.slots, models.fallback_is_build_default,
-          reporting_source, startup_grace_s);
+      return std::make_unique<pusch_depth3_receiver_ai_network_impl>(estimator,
+                                                                     demodulator,
+                                                                     models.fallback,
+                                                                     models.slots,
+                                                                     models.fallback_is_build_default,
+                                                                     reporting_source,
+                                                                     startup_grace_s);
 #else
       // Built without the Core ML engine: the arm is selected and cannot run, which is exactly what the
       // identity arm exists to represent -- and it says so rather than pretending.

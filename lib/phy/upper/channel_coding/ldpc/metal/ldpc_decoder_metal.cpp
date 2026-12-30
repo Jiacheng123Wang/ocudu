@@ -19,7 +19,6 @@
 #include "ocudu_metal_decoder_engine.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/ocudu_assert.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -172,8 +171,7 @@ void ldpc_time_stats_report()
     std::lock_guard<std::mutex> lock(ldpc_shapes_mutex());
     shapes.assign(ldpc_shapes().begin(), ldpc_shapes().end());
   }
-  std::sort(shapes.begin(), shapes.end(),
-            [](const auto& a, const auto& b) { return a.second.calls > b.second.calls; });
+  std::sort(shapes.begin(), shapes.end(), [](const auto& a, const auto& b) { return a.second.calls > b.second.calls; });
   for (const auto& [key, sh] : shapes) {
     if (sh.calls == 0) {
       continue;
@@ -249,8 +247,8 @@ static uint16_t llr_to_fp16(int8_t llr)
 {
   const float value = static_cast<float>(std::clamp<int>(llr, -64, 64));
 #if defined(__arm64__)
-  __fp16    half = static_cast<__fp16>(value);
-  uint16_t  out;
+  __fp16 half = static_cast<__fp16>(value);
+  uint16_t out;
   std::memcpy(&out, &half, sizeof(out));
   return out;
 #else
@@ -280,8 +278,7 @@ static std::unique_ptr<T, free_deleter> aligned_alloc(size_t count)
 
 } // namespace
 
-struct ldpc_decoder_metal::slot_matrices
-{
+struct ldpc_decoder_metal::slot_matrices {
   unsigned z          = 0;
   unsigned n_aligned  = 0;
   unsigned m_aligned  = 0;
@@ -290,13 +287,12 @@ struct ldpc_decoder_metal::slot_matrices
   unsigned n_layers   = 0;
 
   std::unique_ptr<uint32_t, free_deleter> h;
-  std::unique_ptr<uint32_t, free_deleter> ht; // flooding / LLS (packed H^T)
+  std::unique_ptr<uint32_t, free_deleter> ht;        // flooding / LLS (packed H^T)
   std::unique_ptr<uint32_t, free_deleter> row_start; // layered CSR offsets (m_aligned + 1)
   std::unique_ptr<uint32_t, free_deleter> edge_vn;   // layered CSR edge VN indices
 };
 
-struct ldpc_decoder_metal::engine_slot
-{
+struct ldpc_decoder_metal::engine_slot {
   /// Packed matrices, shared process-wide with the other decoder instances
   /// (built once per (mode, base graph, lifting size), see slot_matrices_cache).
   std::shared_ptr<slot_matrices> m;
@@ -314,7 +310,7 @@ namespace {
 /// The pool creates several decoder instances; without the sharing each one
 /// rebuilt H/H^T/CSR on its first use of every TB size (a several-ms stall on
 /// the live chain per instance per size).
-std::mutex                                                        slot_matrices_mtx;
+std::mutex                                                                       slot_matrices_mtx;
 std::unordered_map<uint64_t, std::shared_ptr<ldpc_decoder_metal::slot_matrices>> slot_matrices_cache;
 
 uint64_t slot_matrices_key(metal::decoder_engine::algo mode, ldpc_base_graph_type bg, unsigned z)
@@ -325,14 +321,13 @@ uint64_t slot_matrices_key(metal::decoder_engine::algo mode, ldpc_base_graph_typ
 
 /// Builds the packed parity-check matrix (and its transpose / CSR layout where the mode
 /// needs them) for one (base graph, z) combination from the 3GPP protograph.
-std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::decoder_engine::algo mode,
-                                                                       ldpc_base_graph_type       bg,
-                                                                       unsigned                   z)
+std::shared_ptr<ldpc_decoder_metal::slot_matrices>
+get_shared_matrices(metal::decoder_engine::algo mode, ldpc_base_graph_type bg, unsigned z)
 {
   const uint64_t key = slot_matrices_key(mode, bg, z);
   {
     std::lock_guard<std::mutex> lock(slot_matrices_mtx);
-    auto                       it = slot_matrices_cache.find(key);
+    auto                        it = slot_matrices_cache.find(key);
     if (it != slot_matrices_cache.end()) {
       return it->second;
     }
@@ -342,17 +337,17 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
   auto       m             = std::make_shared<ldpc_decoder_metal::slot_matrices>();
   m->z                     = z;
 
-  const bool     is_bg1    = bg == ldpc_base_graph_type::BG1;
-  const unsigned n_full    = is_bg1 ? 68 : 52;
-  const unsigned bg_m      = is_bg1 ? 46 : 42;
-  const unsigned n         = n_full * z;
-  const unsigned m_rows    = bg_m * z;
-  m->n_aligned             = ((n + 31) / 32) * 32;
-  m->m_aligned             = ((m_rows + 31) / 32) * 32;
-  m->n_h_chunks            = m->n_aligned / 32;
+  const bool     is_bg1 = bg == ldpc_base_graph_type::BG1;
+  const unsigned n_full = is_bg1 ? 68 : 52;
+  const unsigned bg_m   = is_bg1 ? 46 : 42;
+  const unsigned n      = n_full * z;
+  const unsigned m_rows = bg_m * z;
+  m->n_aligned          = ((n + 31) / 32) * 32;
+  m->m_aligned          = ((m_rows + 31) / 32) * 32;
+  m->n_h_chunks         = m->n_aligned / 32;
 
-  const bool is_layered_family = (mode == metal::decoder_engine::algo::layered) ||
-                                 (mode == metal::decoder_engine::algo::layered_persistent);
+  const bool is_layered_family =
+      (mode == metal::decoder_engine::algo::layered) || (mode == metal::decoder_engine::algo::layered_persistent);
   // The layered family computes the syndrome from the CSR edge lists, so the packed H
   // matrix is never materialized for it (order-of-magnitude memory saving, which is what
   // makes the all-size pre-build affordable on unified memory). Flooding / LLS / async
@@ -368,7 +363,7 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
     std::memset(m->h.get(), 0, static_cast<size_t>(m->m_aligned) * m->n_h_chunks * sizeof(uint32_t));
     if (build_ht) {
       const unsigned h_pred_len = m->m_aligned / 32;
-      m->ht = aligned_alloc<uint32_t>(static_cast<size_t>(m->n_aligned) * h_pred_len);
+      m->ht                     = aligned_alloc<uint32_t>(static_cast<size_t>(m->n_aligned) * h_pred_len);
       ocudu_assert(m->ht, "Metal LDPC: H^T allocation failed.");
       std::memset(m->ht.get(), 0, static_cast<size_t>(m->n_aligned) * h_pred_len * sizeof(uint32_t));
     }
@@ -409,7 +404,7 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
     m->row_start = aligned_alloc<uint32_t>(static_cast<size_t>(m->m_aligned) + 1);
     m->edge_vn   = aligned_alloc<uint32_t>(m->no_edges);
     ocudu_assert(m->row_start && m->edge_vn, "Metal LDPC: CSR allocation failed.");
-    uint32_t cursor      = 0;
+    uint32_t cursor       = 0;
     m->row_start.get()[0] = 0;
     if (is_layered_family) {
       // Direct protograph enumeration (bit-exact edge order, no packed-H scan).
@@ -434,7 +429,7 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
         for (unsigned c = 0; c != m->n_h_chunks; ++c) {
           uint32_t mask = m->h.get()[r * m->n_h_chunks + c];
           while (mask != 0) {
-            const uint32_t bit = static_cast<uint32_t>(__builtin_ctz(mask));
+            const uint32_t bit         = static_cast<uint32_t>(__builtin_ctz(mask));
             m->edge_vn.get()[cursor++] = c * 32 + bit;
             mask &= (mask - 1);
           }
@@ -444,8 +439,8 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
     }
   }
 
-  const auto t_build_end = std::chrono::steady_clock::now();
-  std::size_t cache_size = 0;
+  const auto  t_build_end = std::chrono::steady_clock::now();
+  std::size_t cache_size  = 0;
   {
     std::lock_guard<std::mutex> lock(slot_matrices_mtx);
     auto [it, inserted] = slot_matrices_cache.emplace(key, m);
@@ -469,9 +464,12 @@ std::shared_ptr<ldpc_decoder_metal::slot_matrices> get_shared_matrices(metal::de
 
 } // namespace
 
-ldpc_decoder_metal::ldpc_decoder_metal(bool force_decoding_, bool early_stop_syndrome_,
-                                       metal::decoder_engine::algo mode_, float factor_override_,
-                                       float beta_override_, bool enable_et_) :
+ldpc_decoder_metal::ldpc_decoder_metal(bool                        force_decoding_,
+                                       bool                        early_stop_syndrome_,
+                                       metal::decoder_engine::algo mode_,
+                                       float                       factor_override_,
+                                       float                       beta_override_,
+                                       bool                        enable_et_) :
   force_decoding(force_decoding_),
   early_stop_syndrome(early_stop_syndrome_),
   mode(mode_),
@@ -586,7 +584,8 @@ ldpc_decoder_metal::engine_slot& ldpc_decoder_metal::get_slot(ldpc_base_graph_ty
                           slot->layered_info,
                           init_mode,
                           enable_et,
-                          (init_mode == metal::decoder_engine::algo::lls && lls_params_set_) ? &lls_params_ : nullptr)) {
+                          (init_mode == metal::decoder_engine::algo::lls && lls_params_set_) ? &lls_params_
+                                                                                             : nullptr)) {
     ocudu_assert(false, "Metal LDPC: GPU engine initialization failed.");
   }
 
@@ -601,10 +600,10 @@ ldpc_decoder_metal::engine_slot& ldpc_decoder_metal::get_slot(ldpc_base_graph_ty
   return ref;
 }
 
-std::optional<unsigned> ldpc_decoder_metal::decode(bit_buffer&                    output,
+std::optional<unsigned> ldpc_decoder_metal::decode(bit_buffer&                      output,
                                                    span<const log_likelihood_ratio> input,
-                                                   crc_calculator*                crc,
-                                                   const configuration&           cfg)
+                                                   crc_calculator*                  crc,
+                                                   const configuration&             cfg)
 {
   ocudu_assert(cfg.max_iterations != 0, "Max iterations must be different to 0");
 
@@ -676,8 +675,8 @@ std::optional<unsigned> ldpc_decoder_metal::decode(bit_buffer&                  
       *fp16++ = llr_to_fp16(llr.to_int());
     }
     t_packed = std::chrono::steady_clock::now();
-    iters = slot.engine->decode(slot.llr_fp16.get(), slot.hard_bits.data(),
-                                static_cast<int>(cfg.max_iterations), &error_count);
+    iters    = slot.engine->decode(
+        slot.llr_fp16.get(), slot.hard_bits.data(), static_cast<int>(cfg.max_iterations), &error_count);
   } else {
     // NMS: lay out the full codeblock in native int8: [2Z punctured][input][tail] with
     // a single memcpy (the int8->fp16 conversion runs inside the GPU). The
@@ -689,8 +688,8 @@ std::optional<unsigned> ldpc_decoder_metal::decode(bit_buffer&                  
     std::memcpy(slot.llr_i8.get() + 2 * z, input.data(), input.size() * sizeof(int8_t));
 
     t_packed = std::chrono::steady_clock::now();
-    iters = slot.engine->decode(slot.llr_i8.get(), slot.hard_bits.data(),
-                                static_cast<int>(cfg.max_iterations), &error_count);
+    iters    = slot.engine->decode(
+        slot.llr_i8.get(), slot.hard_bits.data(), static_cast<int>(cfg.max_iterations), &error_count);
   }
   /// Folds one decode() into the process-exit split. \c verdict is what the caller gets back (empty
   /// on no convergence), \c gpu_us the command buffer's GPU window (0 when unavailable).
@@ -718,8 +717,8 @@ std::optional<unsigned> ldpc_decoder_metal::decode(bit_buffer&                  
     s.cap_hist[std::min<unsigned>(cfg.max_iterations, 63u)].fetch_add(1, std::memory_order_relaxed);
 
     // Per-geometry copy of the same split (the gNB geometry is what a tuning decision reads).
-    const uint64_t key = ldpc_shape_key(mode, (cfg.base_graph == ldpc_base_graph_type::BG1) ? 1u : 2u,
-                                        static_cast<unsigned>(cfg.lifting_size));
+    const uint64_t key = ldpc_shape_key(
+        mode, (cfg.base_graph == ldpc_base_graph_type::BG1) ? 1u : 2u, static_cast<unsigned>(cfg.lifting_size));
     std::lock_guard<std::mutex> lock(ldpc_shapes_mutex());
     ldpc_shape_stats&           sh = ldpc_shapes()[key];
     sh.calls += 1;

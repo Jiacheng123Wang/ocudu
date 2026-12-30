@@ -53,8 +53,8 @@ inline void report_phy_pipeline_contract()
     return;
   }
 
-  const phy_pipeline_mode mode = phy_pipeline_mode_registry::get();
-  unsigned                failed = 0;
+  const phy_pipeline_mode mode    = phy_pipeline_mode_registry::get();
+  unsigned                failed  = 0;
   unsigned                checked = 0;
 
   std::fprintf(stderr, "[phy_pipeline] contract (mode=%s):\n", to_string(mode));
@@ -77,10 +77,7 @@ inline void report_phy_pipeline_contract()
   }
 
   if (failed == 0) {
-    std::fprintf(stderr,
-                 "[phy_pipeline] contract MET (%u of %zu checks applicable)\n",
-                 checked,
-                 checks.size());
+    std::fprintf(stderr, "[phy_pipeline] contract MET (%u of %zu checks applicable)\n", checked, checks.size());
   } else {
     // Not an abort: the report runs at exit, and the checks that can fail today are the host passes
     // the campaign has not removed yet (see the design document's ledger). A caller that wants the

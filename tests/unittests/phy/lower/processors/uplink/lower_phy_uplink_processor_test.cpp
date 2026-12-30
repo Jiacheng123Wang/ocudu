@@ -529,11 +529,11 @@ TEST_P(LowerPhyUplinkProcessorFixture, UnalignedFlow)
 
 TEST_P(LowerPhyUplinkProcessorFixture, ContainedSymbolsAreProcessedInPlace)
 {
-  const unsigned nof_rx_ports              = config.nof_rx_ports;
-  const unsigned nof_samples_per_subframe  = config.rate.to_kHz();
-  const unsigned nof_slots_per_subframe    = get_nof_slots_per_subframe(config.scs);
-  const unsigned nof_symbols_per_slot      = get_nsymb_per_slot(config.cp);
-  const unsigned nof_symbols_per_subframe  = nof_symbols_per_slot * nof_slots_per_subframe;
+  const unsigned nof_rx_ports             = config.nof_rx_ports;
+  const unsigned nof_samples_per_subframe = config.rate.to_kHz();
+  const unsigned nof_slots_per_subframe   = get_nof_slots_per_subframe(config.scs);
+  const unsigned nof_symbols_per_slot     = get_nsymb_per_slot(config.cp);
+  const unsigned nof_symbols_per_subframe = nof_symbols_per_slot * nof_slots_per_subframe;
 
   baseband_gateway_buffer_pool buffer_pool(1, nof_rx_ports, nof_samples_per_subframe);
   baseband_gateway_buffer_ptr  buffer = buffer_pool.get();

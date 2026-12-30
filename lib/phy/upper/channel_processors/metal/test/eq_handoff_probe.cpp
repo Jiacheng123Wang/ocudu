@@ -23,13 +23,11 @@
 
 #include "../channel_equalizer_metal.h"
 #include "demodulation_mapper_metal.h"
-
 #include "ocudu/adt/bf16.h"
 #include "ocudu/phy/support/re_buffer.h"
 #include "ocudu/phy/upper/equalization/modular_ch_est_list.h"
 #include "ocudu/ran/sch/modulation_scheme.h"
 #include "ocudu/support/macos_compat.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -58,8 +56,8 @@ struct aligned_buffer {
   }
   ~aligned_buffer() { compat::aligned_free(ptr); }
 
-  aligned_buffer()                                = default;
-  aligned_buffer(const aligned_buffer&)           = delete;
+  aligned_buffer()                                 = default;
+  aligned_buffer(const aligned_buffer&)            = delete;
   aligned_buffer& operator=(const aligned_buffer&) = delete;
 };
 
@@ -71,12 +69,12 @@ unsigned env_unsigned(const char* name, unsigned fallback)
 
 /// One worker: its own adapters and its own per-symbol buffers, like a demodulator instance.
 struct worker {
-  unsigned nof_re    = 0;
-  unsigned nof_syms  = 0;
-  unsigned nof_ports = 0;
+  unsigned nof_re     = 0;
+  unsigned nof_syms   = 0;
+  unsigned nof_ports  = 0;
   unsigned nof_layers = 1;
 
-  std::unique_ptr<channel_equalizer_metal> equalizer;
+  std::unique_ptr<channel_equalizer_metal>   equalizer;
   std::unique_ptr<demodulation_mapper_metal> demapper;
 
   // Inputs, alive for the whole run (the demodulator's grid views).
@@ -92,9 +90,9 @@ struct worker {
   aligned_buffer llr_ref;
   aligned_buffer llr_dut;
 
-  size_t eq_gap  = 0;
-  size_t nv_gap  = 0;
-  size_t llr_gap = 0;
+  size_t   eq_gap      = 0;
+  size_t   nv_gap      = 0;
+  size_t   llr_gap     = 0;
   unsigned bits_per_re = 0;
 
   void init(unsigned re, unsigned symbols, unsigned ports, unsigned layers, unsigned seed, bool wide_slots)
@@ -105,10 +103,10 @@ struct worker {
     nof_layers = layers;
 
     const size_t page = compat::page_size();
-    eq_gap  = ((static_cast<size_t>(nof_re) * layers * sizeof(cf_t) + page - 1) / page) * page / sizeof(cf_t);
-    nv_gap  = ((static_cast<size_t>(nof_re) * layers * sizeof(float) + page - 1) / page) * page / sizeof(float);
+    eq_gap            = ((static_cast<size_t>(nof_re) * layers * sizeof(cf_t) + page - 1) / page) * page / sizeof(cf_t);
+    nv_gap      = ((static_cast<size_t>(nof_re) * layers * sizeof(float) + page - 1) / page) * page / sizeof(float);
     bits_per_re = layers * get_bits_per_symbol(modulation_scheme::QPSK);
-    llr_gap = ((static_cast<size_t>(nof_re) * bits_per_re + page - 1) / page) * page;
+    llr_gap     = ((static_cast<size_t>(nof_re) * bits_per_re + page - 1) / page) * page;
     if (wide_slots) {
       // The PUSCH demodulator's group geometry: the same slot sizes for a much larger maximum
       // symbol count, so every slot is one page or more and the three buffers are ~448 KiB each.
@@ -120,8 +118,8 @@ struct worker {
     equalizer = std::make_unique<channel_equalizer_metal>(false);
     demapper  = std::make_unique<demodulation_mapper_metal>();
 
-    std::mt19937                    rgen(seed);
-    std::normal_distribution<float> dist(0.0F, 0.3F);
+    std::mt19937                          rgen(seed);
+    std::normal_distribution<float>       dist(0.0F, 0.3F);
     std::uniform_real_distribution<float> ch_dist(-0.5F, 0.5F);
 
     y.assign(nof_ports, std::vector<cbf16_t>(nof_re));
@@ -155,7 +153,8 @@ struct worker {
 
     eq.allocate(static_cast<size_t>(eq_gap) * nof_syms * sizeof(cf_t));
     if (std::getenv("OCUDU_HANDOFF_ADDR") != nullptr) {
-      std::fprintf(stderr, "[addr] eq=%p nv=%p llr=%p y=%p h=%p\n", eq.ptr, nv.ptr, llr_ref.ptr, y[0].data(), h[0].data());
+      std::fprintf(
+          stderr, "[addr] eq=%p nv=%p llr=%p y=%p h=%p\n", eq.ptr, nv.ptr, llr_ref.ptr, y[0].data(), h[0].data());
     }
     nv.allocate(static_cast<size_t>(nv_gap) * nof_syms * sizeof(float));
     llr_ref.allocate(static_cast<size_t>(llr_gap) * nof_syms);
@@ -174,8 +173,7 @@ struct worker {
   }
   span<log_likelihood_ratio> llr_of(aligned_buffer& buf, unsigned s)
   {
-    return span<log_likelihood_ratio>(static_cast<log_likelihood_ratio*>(buf.ptr) +
-                                          static_cast<size_t>(s) * llr_gap,
+    return span<log_likelihood_ratio>(static_cast<log_likelihood_ratio*>(buf.ptr) + static_cast<size_t>(s) * llr_gap,
                                       static_cast<size_t>(nof_re) * bits_per_re);
   }
 
@@ -209,8 +207,8 @@ struct worker {
   bool matches() const
   {
     for (unsigned s = 0; s != nof_syms; ++s) {
-      const auto* a = static_cast<const log_likelihood_ratio*>(llr_ref.ptr) + static_cast<size_t>(s) * llr_gap;
-      const auto* b = static_cast<const log_likelihood_ratio*>(llr_dut.ptr) + static_cast<size_t>(s) * llr_gap;
+      const auto*  a = static_cast<const log_likelihood_ratio*>(llr_ref.ptr) + static_cast<size_t>(s) * llr_gap;
+      const auto*  b = static_cast<const log_likelihood_ratio*>(llr_dut.ptr) + static_cast<size_t>(s) * llr_gap;
       const size_t n = static_cast<size_t>(nof_re) * bits_per_re;
       if (std::memcmp(a, b, n) != 0) {
         return false;
@@ -246,8 +244,8 @@ int main()
               defer_eq ? "yes" : "no",
               defer_dm ? "yes" : "no");
 
-  std::atomic<unsigned> failures{0};
-  std::atomic<bool>     go{false};
+  std::atomic<unsigned>                failures{0};
+  std::atomic<bool>                    go{false};
   std::vector<std::unique_ptr<worker>> workers;
   for (unsigned w = 0; w != threads; ++w) {
     workers.push_back(std::make_unique<worker>());

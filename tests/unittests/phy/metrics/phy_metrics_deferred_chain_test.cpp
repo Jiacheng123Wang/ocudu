@@ -121,9 +121,9 @@ public:
 
 TEST(phy_metrics_deferred_chain, equalizer_decorator_forwards_the_deferred_chain)
 {
-  equalizer_notifier_spy notifier;
-  auto                   stub_owned = std::make_unique<deferred_equalizer_stub>();
-  deferred_equalizer_stub* stub     = stub_owned.get();
+  equalizer_notifier_spy                  notifier;
+  auto                                    stub_owned = std::make_unique<deferred_equalizer_stub>();
+  deferred_equalizer_stub*                stub       = stub_owned.get();
   phy_metrics_channel_equalizer_decorator decorator(std::move(stub_owned), notifier);
 
   ASSERT_TRUE(decorator.supports_deferred_chain());
@@ -151,9 +151,9 @@ TEST(phy_metrics_deferred_chain, equalizer_decorator_forwards_the_deferred_chain
 
 TEST(phy_metrics_deferred_chain, demodulation_mapper_decorator_forwards_the_deferred_chain)
 {
-  modulation_notifier_spy notifier;
-  auto                    stub_owned = std::make_unique<deferred_demapper_stub>();
-  deferred_demapper_stub* stub       = stub_owned.get();
+  modulation_notifier_spy                   notifier;
+  auto                                      stub_owned = std::make_unique<deferred_demapper_stub>();
+  deferred_demapper_stub*                   stub       = stub_owned.get();
   phy_metrics_demodulation_mapper_decorator decorator(std::move(stub_owned), notifier);
 
   ASSERT_TRUE(decorator.supports_deferred_chain());

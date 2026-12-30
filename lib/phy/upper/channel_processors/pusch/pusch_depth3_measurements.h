@@ -5,8 +5,8 @@
 
 #pragma once
 
-#include "ocudu/adt/span.h"
 #include "pusch_ul_slow_measurements.h"
+#include "ocudu/adt/span.h"
 #include <cstdint>
 
 namespace ocudu {
@@ -77,14 +77,14 @@ struct depth3_plane_measurements {
   /// Residuals the noise estimate was taken over; zero means the noise is not defined.
   unsigned nof_residuals = 0;
   /// The plane's own DM-RS to data ratio and layer count, read from the first pilot.
-  float scaling = 1.0F;
+  float scaling    = 1.0F;
   float nof_layers = 1.0F;
 };
 
 /// \brief Measures the plane half: EPRE, the residual noise, the residual SNR and the CFO. No head is read.
-depth3_plane_measurements measure_depth3_plane(span<const __fp16>   plane,
-                                               unsigned             plane_channels,
-                                               float                reference_amplitude,
+depth3_plane_measurements measure_depth3_plane(span<const __fp16>    plane,
+                                               unsigned              plane_channels,
+                                               float                 reference_amplitude,
                                                span<ul_pilot_sample> scratch);
 
 /// \brief Completes a plane measurement with what the heads add: RSRP (head 3), the noise variance (head 4) and
@@ -166,13 +166,13 @@ float estimate_cfo_from_plane(span<const __fp16> plane, unsigned plane_channels)
 /// \param[in,out] scratch  Room for one pilot sample per resource element, so the hot path allocates nothing.
 ///                          The caller owns it and it may be reused between calls; its size decides how many pilots
 ///                          can be measured, and a plane that carries more is measured up to that many.
-depth3_measurements measure_depth3(span<const __fp16>       plane,
-                                   unsigned                  plane_channels,
-                                   span<const __fp16>        channel_head,
-                                   float                     reference_amplitude,
-                                   float                     noise_shape,
-                                   float                     noise_scale_decades,
-                                   float                     noise_scale_center,
-                                   span<ul_pilot_sample>     scratch);
+depth3_measurements measure_depth3(span<const __fp16>    plane,
+                                   unsigned              plane_channels,
+                                   span<const __fp16>    channel_head,
+                                   float                 reference_amplitude,
+                                   float                 noise_shape,
+                                   float                 noise_scale_decades,
+                                   float                 noise_scale_center,
+                                   span<ul_pilot_sample> scratch);
 
 } // namespace ocudu

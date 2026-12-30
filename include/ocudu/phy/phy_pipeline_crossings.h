@@ -259,7 +259,7 @@ public:
     }
   }
 
-  static uint64_t get_dropped_sites() { return dropped_sites().load(std::memory_order_relaxed); }
+  static uint64_t    get_dropped_sites() { return dropped_sites().load(std::memory_order_relaxed); }
   static const char* get_first_dropped_site() { return dropped_name()[0]; }
 
   /// The size of the table, so a report can say how many names it can hold.
@@ -335,7 +335,7 @@ private:
     std::atomic<uint64_t> debug_writes{0};
   };
   static constexpr std::size_t kMaxSites = 16;
-  static site_entry* sites()
+  static site_entry*           sites()
   {
     static site_entry* v = new site_entry[kMaxSites];
     return v;
@@ -367,8 +367,8 @@ private:
   static void print_sites(std::FILE* out, bool reads)
   {
     std::lock_guard<std::mutex> lock(sites_mutex());
-    const std::size_t           n     = nof_sites();
-    bool                        any   = false;
+    const std::size_t           n                  = nof_sites();
+    bool                        any                = false;
     bool                        printed[kMaxSites] = {};
     for (std::size_t round = 0; round != n; ++round) {
       std::size_t best     = kMaxSites;
@@ -391,8 +391,8 @@ private:
       if (best == kMaxSites) {
         break;
       }
-      printed[best] = true;
-      any           = true;
+      printed[best]        = true;
+      any                  = true;
       const uint64_t bytes = reads ? sites()[best].read_bytes.load(std::memory_order_relaxed)
                                    : sites()[best].write_bytes.load(std::memory_order_relaxed);
       // The debug part of a site is shown NEXT TO it, not merged into it: the judged number above has
@@ -411,8 +411,9 @@ private:
       }
     }
     if (!any) {
-      std::fprintf(out, reads ? "\n    <no host read was attributed to a site>"
-                              : "\n    <no host write was attributed to a site>");
+      std::fprintf(out,
+                   reads ? "\n    <no host read was attributed to a site>"
+                         : "\n    <no host write was attributed to a site>");
     }
   }
   static std::size_t& nof_sites_stored()
@@ -490,23 +491,23 @@ inline void register_phy_pipeline_crossing_check()
            // participating in the lane, and a release build does not compile it (ENABLE_UL_CAPTURE).
            // They are PRINTED rather than dropped: "0.00" has to stay checkable, and a reader has to be
            // able to see how much was set aside and why.
-           const uint64_t          total_reads  = phy_pipeline_crossings::get_host_reads();
-           const uint64_t          total_writes = phy_pipeline_crossings::get_host_writes();
-           const uint64_t          dbg_reads    = phy_pipeline_crossings::get_debug_reads();
-           const uint64_t          dbg_writes   = phy_pipeline_crossings::get_debug_writes();
-           const uint64_t          reads        = total_reads - dbg_reads;
-           const uint64_t          writes       = total_writes - dbg_writes;
+           const uint64_t total_reads  = phy_pipeline_crossings::get_host_reads();
+           const uint64_t total_writes = phy_pipeline_crossings::get_host_writes();
+           const uint64_t dbg_reads    = phy_pipeline_crossings::get_debug_reads();
+           const uint64_t dbg_writes   = phy_pipeline_crossings::get_debug_writes();
+           const uint64_t reads        = total_reads - dbg_reads;
+           const uint64_t writes       = total_writes - dbg_writes;
            // The BYTES are judged on the same split as the counts - a line that said "0 read(s) (5376
            // bytes)" would be self-contradictory.
-           const uint64_t          bytes = phy_pipeline_crossings::get_host_write_bytes() -
-                                  phy_pipeline_crossings::get_debug_write_bytes();
-           const uint64_t          hops         = phy_pipeline_crossings::get_device_hops();
-           const phy_pipeline_mode mode         = phy_pipeline_mode_registry::get();
-           const auto              per_hop      = [hops](uint64_t n) {
+           const uint64_t bytes =
+               phy_pipeline_crossings::get_host_write_bytes() - phy_pipeline_crossings::get_debug_write_bytes();
+           const uint64_t          hops    = phy_pipeline_crossings::get_device_hops();
+           const phy_pipeline_mode mode    = phy_pipeline_mode_registry::get();
+           const auto              per_hop = [hops](uint64_t n) {
              return (hops != 0) ? (static_cast<double>(n) / static_cast<double>(hops)) : 0.0;
            };
-           const uint64_t          rbytes = phy_pipeline_crossings::get_host_read_bytes() -
-                                  phy_pipeline_crossings::get_debug_read_bytes();
+           const uint64_t rbytes =
+               phy_pipeline_crossings::get_host_read_bytes() - phy_pipeline_crossings::get_debug_read_bytes();
            std::fprintf(stderr,
                         "%llu host read(s) (%llu bytes) and %llu host write(s) (%llu bytes) of device data "
                         "over %llu device hop(s) = %.2f read(s) + %.2f write(s) per hop; the fused lane "
@@ -531,8 +532,7 @@ inline void register_phy_pipeline_crossing_check()
            }
            // The SCOPE of the number, printed with the number. Whoever reads a 0 here has to be able
            // to see how much of the lane it covers - see declare_reporter().
-           std::fprintf(stderr,
-                        "  counted by the module(s) that audited their host <-> device data touches: ");
+           std::fprintf(stderr, "  counted by the module(s) that audited their host <-> device data touches: ");
            phy_pipeline_crossings::print_reporters(stderr);
            std::fprintf(stderr, " (a module NOT listed here is not covered by this number)");
            // WHICH store, when a module named itself (batch 5e), and WHICH read (batch S13-P1). A

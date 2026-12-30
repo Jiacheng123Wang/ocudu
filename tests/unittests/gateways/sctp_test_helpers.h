@@ -8,9 +8,9 @@
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/io/io_broker.h"
 #include <arpa/inet.h>
-#include <map>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <map>
 #include <netdb.h>
 #include <thread>
 
@@ -60,7 +60,6 @@ namespace ocudu {
   do {                                                                                                                 \
   } while (0)
 #endif
-
 
 /// Dummy IO broker where the registered callbacks have to be called manually.
 class dummy_io_broker : public io_broker
@@ -132,13 +131,13 @@ private:
 
 struct test_recv_data {
 #if defined(__APPLE__)
-  struct sctp_rcvinfo sri       = {};
-  socklen_t           sri_len   = sizeof(sri);
+  struct sctp_rcvinfo sri     = {};
+  socklen_t           sri_len = sizeof(sri);
 #else
-  struct sctp_sndrcvinfo sri       = {};
+  struct sctp_sndrcvinfo sri = {};
 #endif
-  int                    msg_flags = 0;
-  sockaddr_storage       msg_src_addr;
+  int              msg_flags = 0;
+  sockaddr_storage msg_src_addr;
   // fromlen is an in/out variable in sctp_recvmsg.
   socklen_t            msg_src_addrlen = sizeof(msg_src_addr);
   std::vector<uint8_t> data;

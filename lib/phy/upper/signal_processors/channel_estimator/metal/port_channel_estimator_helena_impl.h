@@ -23,7 +23,6 @@
 
 #include "../port_channel_estimator_average_impl.h"
 #include "ocudu_coreml_nn_engine.h"
-
 #include <array>
 #include <memory>
 #include <string>
@@ -44,10 +43,10 @@ public:
   /// \param[in] compensate_cfo   Whether the classical pre-stage compensates CFO.
   port_channel_estimator_helena_impl(std::unique_ptr<interpolator>             interp,
                                      std::unique_ptr<time_alignment_estimator> ta_estimator,
-                                     std::string                              modelc_path,
-                                     std::string                              modelc_path_52 = "",
-                                     std::string                              modelc_path_106 = "",
-                                     bool                                     compensate_cfo_ = true);
+                                     std::string                               modelc_path,
+                                     std::string                               modelc_path_52  = "",
+                                     std::string                               modelc_path_106 = "",
+                                     bool                                      compensate_cfo_ = true);
   ~port_channel_estimator_helena_impl() override;
 
   /// \brief Hot-reloads the Core ML model (per-site fine-tuned weights).
@@ -84,15 +83,15 @@ private:
   std::unique_ptr<ocudu::metal::coreml_nn_engine> engine;
   std::unique_ptr<ocudu::metal::coreml_nn_engine> engine_52;
   std::unique_ptr<ocudu::metal::coreml_nn_engine> engine_106;
-  std::string                                    modelc_path;
-  std::string                                    modelc_path_52;
-  std::string                                    modelc_path_106;
+  std::string                                     modelc_path;
+  std::string                                     modelc_path_52;
+  std::string                                     modelc_path_106;
   /// Engine selected by the current slot's grid width (nullptr = fallback).
-  ocudu::metal::coreml_nn_engine*                active_engine = nullptr;
+  ocudu::metal::coreml_nn_engine* active_engine = nullptr;
   /// Width (subcarriers) the active engine runs at; the allocation grid is zero-padded
   /// to this width (bucket semantics).
-  unsigned                                       active_engine_nsc = 0;
-  double                                         last_predict_us_ = 0.0;
+  unsigned active_engine_nsc = 0;
+  double   last_predict_us_  = 0.0;
 
   /// NN input/output grids fp32, subcarrier-major (the training layout), sized for the
   /// widest trained grid (106 PRB = 1272 subcarriers).

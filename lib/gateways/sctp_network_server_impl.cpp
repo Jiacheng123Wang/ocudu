@@ -100,9 +100,8 @@ private:
 
     // Send EOF or ABORT to SCTP client (platform mechanism in the backend: sendmsg + SCTP_SNDINFO control message
     // on Linux, sctp_sendmsg with the flag through the usrsctp shim on macOS).
-    transport_layer_address::native_type dest_addr  = client_addr.native();
-    int                                  bytes_sent = sctp_backend::send_eof(
-        fd, dest_addr.addr, dest_addr.addrlen, htonl(ppid), stream_no, snd_flags);
+    transport_layer_address::native_type dest_addr = client_addr.native();
+    int bytes_sent = sctp_backend::send_eof(fd, dest_addr.addr, dest_addr.addrlen, htonl(ppid), stream_no, snd_flags);
 
     if (bytes_sent == -1) {
       // Failed to send EOF or ABORT.
@@ -210,11 +209,11 @@ void sctp_network_server_impl::receive()
   }
 }
 
-void sctp_network_server_impl::receive_impl(std::vector<uint8_t>      payload,
-                                            struct sctp_sndrcvinfo    sri,
-                                            int                       msg_flags,
-                                            sockaddr_storage          msg_src_addr,
-                                            socklen_t                 msg_src_addrlen)
+void sctp_network_server_impl::receive_impl(std::vector<uint8_t>   payload,
+                                            struct sctp_sndrcvinfo sri,
+                                            int                    msg_flags,
+                                            sockaddr_storage       msg_src_addr,
+                                            socklen_t              msg_src_addrlen)
 {
   // The task is rebuilt on every retry, so the payload must survive a failed dispatch: hold it behind a shared_ptr
   // instead of moving it into the lambda. Costs one small allocation and never copies the payload bytes.
@@ -481,9 +480,8 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
   const int ctx_fd = peeled.supported ? peeled.fd.value() : socket.fd().value();
 
   // Add an entry for the association in the lookup
-  auto result = associations.emplace(std::piecewise_construct,
-                                     std::forward_as_tuple(assoc_id),
-                                     std::forward_as_tuple(assoc_id, ctx_fd, *this));
+  auto result = associations.emplace(
+      std::piecewise_construct, std::forward_as_tuple(assoc_id), std::forward_as_tuple(assoc_id, ctx_fd, *this));
   if (not result.second) {
     logger.error("{} assoc={}: Unable to create new SCTP association", node_cfg.if_name, assoc_id);
     return;
@@ -511,7 +509,8 @@ void sctp_network_server_impl::handle_sctp_comm_up(const struct sctp_assoc_chang
     addr.set_port(0); // Ignore port from peer.
     auto      mode_it = node_cfg.dtls_cfg->mode_map.find(addr);
     dtls_mode mode    = (mode_it != node_cfg.dtls_cfg->mode_map.end()) ? mode_it->second : node_cfg.dtls_cfg->mode;
-    assoc_ctxt.ssl    = create_dtls_ssl(dtls_ssl_config{mode, static_cast<sctp_assoc_t>(assoc_ctxt.assoc_id)}, {*dtls_ctxt, *this});
+    assoc_ctxt.ssl =
+        create_dtls_ssl(dtls_ssl_config{mode, static_cast<sctp_assoc_t>(assoc_ctxt.assoc_id)}, {*dtls_ctxt, *this});
     if (not assoc_ctxt.ssl->init(assoc_ctxt.fd)) {
       logger.error("{} assoc={}: Could not initialize DTLS context for new association", node_cfg.if_name, assoc_id);
       /// Remove association as if it was lost. Do it directly, as we are running in the app executor already.

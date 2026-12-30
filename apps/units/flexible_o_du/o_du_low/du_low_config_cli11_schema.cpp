@@ -218,8 +218,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
     return "Invalid PUSCH SINR calculation method. Accepted values [channel_estimator,post_equalization,evm]";
   };
   auto ldpc_decoder_type_check = [](const std::string& value) -> std::string {
-    if ((value == "auto") || (value == "generic") || (value == "neon") || (value == "avx2") ||
-        (value == "avx512") || (value == "metal") || (value == "metal_flooding") || (value == "metal_persistent") ||
+    if ((value == "auto") || (value == "generic") || (value == "neon") || (value == "avx2") || (value == "avx512") ||
+        (value == "metal") || (value == "metal_flooding") || (value == "metal_persistent") ||
         (value == "metal_async") || (value == "metal_lls")) {
       return {};
     }
@@ -293,25 +293,26 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
     return "Invalid PUSCH receiver backend. Accepted values [auto,classic,ai]";
   };
 
-  add_option(app,
-             "--pusch_receiver_backend",
-             expert_phy_params.pusch_receiver_backend,
-             "Which receiver computes the PUSCH depth-3 unit (channel estimation + equalization + demapping): auto "
-             "(the effective mode's classic receiver, bit for bit), classic (the same, said explicitly) and ai (the "
-             "learned depth-3 receiver of the LLR AI detection workflow).\nOne knob, not three: depth 3 is one unit, "
-             "and the grid's writer stays a separate knob (--pusch_dft_type), so an A/B against the fused lane "
-             "changes exactly one thing.\n"
-             "LEGAL COMBINATIONS: gpu + auto/classic (bit-for-bit the classic receiver, the regression gate); "
-             "gpu + ai (the AI arm; it binds --pusch_receiver_model when given and this build's default model when not, "
-             "and the startup log says which one bound and whether the forward "
-             "pass is actually bound); cpu_gpu + classic; and gpu + ai + --pusch_dft_type metal, which is a "
-             "SEPARATE arm because the grid writer changes with it.\n"
-             "ILLEGAL, each refused with an error and a log line rather than silently overridden: cpu + ai (the cpu "
-             "mode forbids every offload); cpu_gpu + ai (per-module offload cannot express 'these three modules at "
-             "once'); and a model path that DOES NOT EXIST (it could never bind, so the run would report receiver=ai "
-             "while the classical chain produced its output).\n"
-             "An 'ai' run without a bound model reports that its output is the CLASSICAL result; never read such "
-             "a run as an AI result.")
+  add_option(
+      app,
+      "--pusch_receiver_backend",
+      expert_phy_params.pusch_receiver_backend,
+      "Which receiver computes the PUSCH depth-3 unit (channel estimation + equalization + demapping): auto "
+      "(the effective mode's classic receiver, bit for bit), classic (the same, said explicitly) and ai (the "
+      "learned depth-3 receiver of the LLR AI detection workflow).\nOne knob, not three: depth 3 is one unit, "
+      "and the grid's writer stays a separate knob (--pusch_dft_type), so an A/B against the fused lane "
+      "changes exactly one thing.\n"
+      "LEGAL COMBINATIONS: gpu + auto/classic (bit-for-bit the classic receiver, the regression gate); "
+      "gpu + ai (the AI arm; it binds --pusch_receiver_model when given and this build's default model when not, "
+      "and the startup log says which one bound and whether the forward "
+      "pass is actually bound); cpu_gpu + classic; and gpu + ai + --pusch_dft_type metal, which is a "
+      "SEPARATE arm because the grid writer changes with it.\n"
+      "ILLEGAL, each refused with an error and a log line rather than silently overridden: cpu + ai (the cpu "
+      "mode forbids every offload); cpu_gpu + ai (per-module offload cannot express 'these three modules at "
+      "once'); and a model path that DOES NOT EXIST (it could never bind, so the run would report receiver=ai "
+      "while the classical chain produced its output).\n"
+      "An 'ai' run without a bound model reports that its output is the CLASSICAL result; never read such "
+      "a run as an AI result.")
       ->capture_default_str()
       ->check(pusch_receiver_backend_check);
   // One option per modulation, and the rule they obey is stated once, here, because the slots only make sense
@@ -329,26 +330,35 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
       "The startup log prints the COVERAGE (which modulations this run computes and which it degrades), because "
       "it cannot be read off the command line: --pusch_receiver_model falls back to this build's default model "
       "when it is not given.";
-  add_option(app, "--pusch_receiver_model_qpsk", expert_phy_params.pusch_receiver_model_slots[0],
+  add_option(app,
+             "--pusch_receiver_model_qpsk",
+             expert_phy_params.pusch_receiver_model_slots[0],
              slot_help + "\nThis slot covers QPSK (Qm=2), which is also what msg3 uses by default.")
       ->capture_default_str();
-  add_option(app, "--pusch_receiver_model_16qam", expert_phy_params.pusch_receiver_model_slots[1],
+  add_option(app,
+             "--pusch_receiver_model_16qam",
+             expert_phy_params.pusch_receiver_model_slots[1],
              slot_help + "\nThis slot covers 16QAM (Qm=4).")
       ->capture_default_str();
-  add_option(app, "--pusch_receiver_model_64qam", expert_phy_params.pusch_receiver_model_slots[2],
+  add_option(app,
+             "--pusch_receiver_model_64qam",
+             expert_phy_params.pusch_receiver_model_slots[2],
              slot_help + "\nThis slot covers 64QAM (Qm=6).")
       ->capture_default_str();
-  add_option(app, "--pusch_receiver_model_256qam", expert_phy_params.pusch_receiver_model_slots[3],
+  add_option(app,
+             "--pusch_receiver_model_256qam",
+             expert_phy_params.pusch_receiver_model_slots[3],
              slot_help + "\nThis slot covers 256QAM (Qm=8).")
       ->capture_default_str();
-  add_option(app,
-             "--pusch_receiver_model",
-             expert_phy_params.pusch_receiver_model,
-             "Compiled Core ML model (a .mlmodelc directory) the ai receiver binds. Optional: without it the ai receiver "
-             "binds this build's DEFAULT model, which the startup log names. A path that does not exist is REFUSED at "
-             "startup. A model that exists but does not bind is reported by the arm (AI ARM INACTIVE), and "
-             "the run's output is then the classical result. A source .mlpackage is not accepted: compile it with "
-             "`xcrun coremlcompiler compile` first.")
+  add_option(
+      app,
+      "--pusch_receiver_model",
+      expert_phy_params.pusch_receiver_model,
+      "Compiled Core ML model (a .mlmodelc directory) the ai receiver binds. Optional: without it the ai receiver "
+      "binds this build's DEFAULT model, which the startup log names. A path that does not exist is REFUSED at "
+      "startup. A model that exists but does not bind is reported by the arm (AI ARM INACTIVE), and "
+      "the run's output is then the classical result. A source .mlpackage is not accepted: compile it with "
+      "`xcrun coremlcompiler compile` first.")
       ->capture_default_str();
   add_option(app,
              "--pusch_reporting_source",
@@ -443,11 +453,12 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              expert_phy_params.pusch_channel_estimator_cfo_compensation,
              "PUSCH channel estimator CFO compensation.")
       ->capture_default_str();
-  add_option(app,
-             "--pusch_channel_estimator_algo",
-             expert_phy_params.pusch_channel_estimator_algo,
-             "PUSCH channel estimator algorithm: auto, cpu, metal_mmse, metal_nn_mmse and helena (Apple Silicon "
-             "only).\nModule-level offload selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
+  add_option(
+      app,
+      "--pusch_channel_estimator_algo",
+      expert_phy_params.pusch_channel_estimator_algo,
+      "PUSCH channel estimator algorithm: auto, cpu, metal_mmse, metal_nn_mmse and helena (Apple Silicon "
+      "only).\nModule-level offload selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
       ->capture_default_str()
       ->check(pusch_channel_estimator_algo_method_check);
 
@@ -509,7 +520,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
   add_option(app,
              "--pusch_channel_equalizer_backend",
              expert_phy_params.pusch_channel_equalizer_backend,
-             "PUSCH channel equalizer backend: auto, cpu and metal (Apple Silicon only).\nModule-level offload selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
+             "PUSCH channel equalizer backend: auto, cpu and metal (Apple Silicon only).\nModule-level offload "
+             "selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
       ->capture_default_str()
       ->check(pusch_channel_equalizer_backend_check);
   add_option(app,

@@ -147,7 +147,7 @@ public:
   std::pair<unsigned, unsigned> get()
   {
     // Platform mapping of sched_getcpu() lives in the compat layer (0 on macOS).
-    const unsigned cpuid = compat::get_current_cpu();
+    const unsigned cpuid      = compat::get_current_cpu();
     unsigned       seg_offset = 0;
     if (segments.size() > 1) {
       seg_offset = (cpuid * cpu_seg_offset_dist_coeff) % segments.size();

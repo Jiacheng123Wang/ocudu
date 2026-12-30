@@ -24,10 +24,10 @@ private:
   /// Read a raw perf counter value and convert to micro Joules using the given scale factor.
   uint64_t read_raw_uj(const unique_fd& fd, double scale) const;
 
-  unique_fd pkg_fd;
-  [[maybe_unused]] double    pkg_scale;
-  unique_fd core_fd;
-  [[maybe_unused]] double    core_scale;
+  unique_fd               pkg_fd;
+  [[maybe_unused]] double pkg_scale;
+  unique_fd               core_fd;
+  [[maybe_unused]] double core_scale;
 };
 
 /// Creates a perf_event RAPL reader if supported by the system (requires CAP_PERFMON, kernel >= 5.8).

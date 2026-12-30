@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "radio_zmq_rx_channel.h"
+#include "radio_zmq_backoff.h"
 #include "radio_zmq_socket_helpers.h"
 #include "ocudu/ocuduvec/zero.h"
 #include "ocudu/support/macos_compat.h"
 #include "ocudu/support/synchronization/sync_event.h"
-#include "radio_zmq_backoff.h"
 #include <atomic>
 #include <cstring>
 #include <set>
@@ -71,7 +71,8 @@ bool radio_zmq_rx_channel::open_socket()
   if (const size_t io_buf_bytes = compat::recommended_zmq_io_buf_bytes(); io_buf_bytes > 0) {
     int rcvbuf = static_cast<int>(io_buf_bytes);
     if (::zmq_setsockopt(sock, ZMQ_RCVBUF, &rcvbuf, sizeof(rcvbuf)) == -1) {
-      logger.warning("Failed to enlarge the receiver socket buffer ({}). {}", description.address, ::zmq_strerror(::zmq_errno()));
+      logger.warning(
+          "Failed to enlarge the receiver socket buffer ({}). {}", description.address, ::zmq_strerror(::zmq_errno()));
     }
   }
 
@@ -260,16 +261,16 @@ void radio_zmq_rx_channel::receive_response()
   logger.debug("Socket received {} samples.", nsamples);
 
 #if defined(OCUDU_FLOW_PROBES)
-  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): how long the UL request waited for the UE's reply, plus a
-  // per-64-replies mean summary (rounds/s and UL-leg latency at a glance).
+  // [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): how long the UL request waited for the UE's
+  // reply, plus a per-64-replies mean summary (rounds/s and UL-leg latency at a glance).
   if (pending_request_since.time_since_epoch().count() != 0) {
     auto reply_wait_us =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - pending_request_since)
             .count();
     logger.info("[zmq-probe] rx={} reply-age={}us samples={}", channel_id, reply_wait_us, nsamples);
-    static unsigned probe_reply_count  = 0;
+    static unsigned probe_reply_count   = 0;
     static int64_t  probe_wait_total_us = 0;
-    static auto     probe_last         = std::chrono::steady_clock::now();
+    static auto     probe_last          = std::chrono::steady_clock::now();
     probe_reply_count++;
     probe_wait_total_us += reply_wait_us;
     if ((probe_reply_count & 63) == 0) {
@@ -280,7 +281,7 @@ void radio_zmq_rx_channel::receive_response()
                   elapsed_ms,
                   elapsed_ms > 0 ? 64000.0 / elapsed_ms : 0.0,
                   probe_wait_total_us / 64.0);
-      probe_last         = now;
+      probe_last          = now;
       probe_wait_total_us = 0;
     }
   }
@@ -296,8 +297,8 @@ void radio_zmq_rx_channel::receive_response()
                             buffer.size(),
                             nsamples);
 
-  unsigned count      = 0;
-  unsigned nof_spins  = 0;
+  unsigned count     = 0;
+  unsigned nof_spins = 0;
   while (state_fsm.is_running() && (count != nsamples)) {
     // Try to write samples into the buffer.
     unsigned pushed = circular_buffer.try_push(buffer.begin() + count, buffer.begin() + nsamples);

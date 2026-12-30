@@ -5,12 +5,11 @@
 
 #pragma once
 
-#include <functional>
-
 #include "ocudu/phy/lower/lower_phy_rx_symbol_context.h"
 #include "ocudu/phy/lower/processors/uplink/puxch/puxch_processor_notifier.h"
 #include "ocudu/phy/support/resource_grid_context.h"
 #include "ocudu/phy/support/shared_resource_grid.h"
+#include <functional>
 
 namespace ocudu {
 

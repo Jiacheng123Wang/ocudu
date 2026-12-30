@@ -164,7 +164,8 @@ constexpr const char* equalizer = "metal";
 } // namespace phy_pipeline_lane_defaults
 
 /// Appends a "option conflicts with the mode" message to \c error.
-inline void set_phy_pipeline_conflict(std::string& error, phy_pipeline_mode mode, std::string_view option, std::string_view value)
+inline void
+set_phy_pipeline_conflict(std::string& error, phy_pipeline_mode mode, std::string_view option, std::string_view value)
 {
   error = "--phy_pipeline " + std::string(to_string(mode)) + " conflicts with " + std::string(option) + " " +
           std::string(value);
@@ -204,10 +205,11 @@ inline void set_phy_pipeline_conflict(std::string& error, phy_pipeline_mode mode
 /// \param[in]  available Offload backends built into this binary.
 /// \param[out] error     Human-readable reason when the function returns an empty optional.
 /// \return The effective configuration, or an empty optional on a configuration conflict.
-inline std::optional<phy_pipeline_effective> resolve_phy_pipeline(const phy_pipeline_request&     request,
-                                                                  const phy_backend_availability& available,
-                                                                  std::string&                    error,
-                                                                  std::string_view default_model = default_depth3_model_path())
+inline std::optional<phy_pipeline_effective>
+resolve_phy_pipeline(const phy_pipeline_request&     request,
+                     const phy_backend_availability& available,
+                     std::string&                    error,
+                     std::string_view                default_model = default_depth3_model_path())
 {
   phy_pipeline_effective out;
   out.dft       = request.dft;
@@ -368,7 +370,7 @@ inline std::optional<phy_pipeline_effective> resolve_phy_pipeline(const phy_pipe
         set_phy_pipeline_conflict(error, out.mode, "--pusch_channel_equalizer_backend", request.equalizer);
         return std::nullopt;
       }
-      out.dft        = (request.dft == "auto") ? phy_pipeline_lane_defaults::dft : request.dft;
+      out.dft = (request.dft == "auto") ? phy_pipeline_lane_defaults::dft : request.dft;
       if (out.dft == "gpu") {
         out.dft = "metal"; // the alias of the device DFT
       }
@@ -415,8 +417,7 @@ inline std::optional<phy_pipeline_effective> resolve_phy_pipeline(const phy_pipe
 ///                        phy_pipeline_effective::host_grid. The Metal DFT is then NOT required (nothing on
 ///                        the device writes the grid), while the three device-side consumers still are.
 /// \return An empty string when the lane can run, the reason otherwise.
-inline std::string check_phy_pipeline_lane_available(const phy_backend_availability& available,
-                                                     bool                            dft_on_cpu = false)
+inline std::string check_phy_pipeline_lane_available(const phy_backend_availability& available, bool dft_on_cpu = false)
 {
   if ((dft_on_cpu || available.dft) && available.ch_est && available.equalizer && available.demapper) {
     return {};
@@ -440,7 +441,7 @@ inline phy_pipeline_effective resolve_phy_pipeline_or_fatal(std::string_view mod
                                                             std::string_view receiver       = "auto",
                                                             std::string_view receiver_model = "")
 {
-  const phy_pipeline_request request{std::string(mode),
+  const phy_pipeline_request            request{std::string(mode),
                                      std::string(dft),
                                      std::string(ch_est),
                                      std::string(equalizer),
@@ -448,7 +449,7 @@ inline phy_pipeline_effective resolve_phy_pipeline_or_fatal(std::string_view mod
                                      std::string(device_grid),
                                      std::string(receiver),
                                      std::string(receiver_model)};
-  std::string                error;
+  std::string                           error;
   std::optional<phy_pipeline_effective> resolved =
       resolve_phy_pipeline(request, query_phy_backend_availability(), error);
   if (!resolved.has_value()) {

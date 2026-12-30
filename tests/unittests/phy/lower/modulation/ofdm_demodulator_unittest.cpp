@@ -145,9 +145,7 @@ TEST(ofdm_demodulator_unittest, demodulate)
             // ring path twice. See the comment in fill_dft_input().
             cf_t              phase_compensation = expected_phase_comp.get_coefficient(symbol_idx);
             std::vector<cf_t> expected_dft_input(dft_size);
-            ocuduvec::convert(expected_dft_input,
-                              time_data_symbol.last(dft_size),
-                              ocuduvec::scaling_factor_ci16_to_cf);
+            ocuduvec::convert(expected_dft_input, time_data_symbol.last(dft_size), ocuduvec::scaling_factor_ci16_to_cf);
             ASSERT_TRUE(ocuduvec::equal(expected_dft_input, dft_input.first(dft_size)));
 
             // Generate ideal frequency domain outputs: the transform output scaled by the per-symbol
@@ -161,8 +159,8 @@ TEST(ofdm_demodulator_unittest, demodulate)
                 entry.value = dft_entries[symbol_idx].output[dft_size - (nsubc / 2) + subc_idx] *
                               (phase_compensation * ofdm_config.scale);
               } else {
-                entry.value = dft_entries[symbol_idx].output[subc_idx - (nsubc / 2)] *
-                              (phase_compensation * ofdm_config.scale);
+                entry.value =
+                    dft_entries[symbol_idx].output[subc_idx - (nsubc / 2)] * (phase_compensation * ofdm_config.scale);
               }
               expected_rg.push_back(entry);
             }

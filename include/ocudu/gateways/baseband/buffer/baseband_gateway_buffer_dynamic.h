@@ -10,8 +10,8 @@
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_reader.h"
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_writer.h"
 #include "ocudu/support/macos_compat.h"
-#include "ocudu/support/page_aligned_allocator.h"
 #include "ocudu/support/ocudu_assert.h"
+#include "ocudu/support/page_aligned_allocator.h"
 
 namespace ocudu {
 namespace detail {
@@ -135,17 +135,17 @@ public:
   {
   }
 
-  unsigned get_nof_channels() const override { return channels; }
-  unsigned get_nof_samples() const override { return *samples; }
+  unsigned           get_nof_channels() const override { return channels; }
+  unsigned           get_nof_samples() const override { return *samples; }
   span<const ci16_t> get_channel_buffer(unsigned i_channel) const override
   {
     return {base + static_cast<std::size_t>(i_channel) * (*samples), *samples};
   }
 
 private:
-  const ci16_t*   base = nullptr;
+  const ci16_t*   base     = nullptr;
   unsigned        channels = 0;
-  const unsigned* samples = nullptr;
+  const unsigned* samples  = nullptr;
 };
 
 /// Writer adapter of baseband_gateway_buffer_dynamic_aligned (same view semantics as the reader).
@@ -159,17 +159,17 @@ public:
   {
   }
 
-  unsigned get_nof_channels() const override { return channels; }
-  unsigned get_nof_samples() const override { return *samples; }
+  unsigned     get_nof_channels() const override { return channels; }
+  unsigned     get_nof_samples() const override { return *samples; }
   span<ci16_t> get_channel_buffer(unsigned i_channel) override
   {
     return {base + static_cast<std::size_t>(i_channel) * (*samples), *samples};
   }
 
 private:
-  ci16_t*         base = nullptr;
+  ci16_t*         base     = nullptr;
   unsigned        channels = 0;
-  const unsigned* samples = nullptr;
+  const unsigned* samples  = nullptr;
 };
 
 } // namespace detail
@@ -220,9 +220,8 @@ public:
     }
   }
 
-  baseband_gateway_buffer_dynamic_aligned(const baseband_gateway_buffer_dynamic_aligned&) = delete;
-  baseband_gateway_buffer_dynamic_aligned&
-  operator=(const baseband_gateway_buffer_dynamic_aligned&) = delete;
+  baseband_gateway_buffer_dynamic_aligned(const baseband_gateway_buffer_dynamic_aligned&)            = delete;
+  baseband_gateway_buffer_dynamic_aligned& operator=(const baseband_gateway_buffer_dynamic_aligned&) = delete;
 
   baseband_gateway_buffer_dynamic_aligned(baseband_gateway_buffer_dynamic_aligned&& other) noexcept :
     channels(other.channels),
@@ -236,8 +235,7 @@ public:
     other.storage = nullptr;
   }
 
-  baseband_gateway_buffer_dynamic_aligned&
-  operator=(baseband_gateway_buffer_dynamic_aligned&& other) noexcept
+  baseband_gateway_buffer_dynamic_aligned& operator=(baseband_gateway_buffer_dynamic_aligned&& other) noexcept
   {
     if (this != &other) {
       if (storage != nullptr) {
@@ -278,10 +276,7 @@ public:
   span<ci16_t> operator[](unsigned i_channel) { return writer.get_channel_buffer(i_channel); }
 
   /// Gets a read-only data view of a channel.
-  span<const ci16_t> operator[](unsigned i_channel) const
-  {
-    return reader.get_channel_buffer(i_channel);
-  }
+  span<const ci16_t> operator[](unsigned i_channel) const { return reader.get_channel_buffer(i_channel); }
 
   /// Gets the writer adapter.
   baseband_gateway_buffer_writer& get_writer() { return writer; }
@@ -290,18 +285,18 @@ public:
   baseband_gateway_buffer_reader& get_reader() { return reader; }
 
   /// Page-aligned base pointer of the storage (zero-copy wrap source).
-  ci16_t* data() { return storage; }
+  ci16_t*       data() { return storage; }
   const ci16_t* data() const { return storage; }
 
   /// Byte length of the whole storage block: a page multiple (the zero-copy wrap length).
   std::size_t capacity_bytes() const { return storage_bytes; }
 
 private:
-  unsigned                                   channels;
-  unsigned                                   max_samples;
-  unsigned                                   cur_samples;
-  ci16_t*                                    storage = nullptr;
-  std::size_t                                storage_bytes = 0;
+  unsigned                                       channels;
+  unsigned                                       max_samples;
+  unsigned                                       cur_samples;
+  ci16_t*                                        storage       = nullptr;
+  std::size_t                                    storage_bytes = 0;
   detail::baseband_gateway_buffer_reader_aligned reader;
   detail::baseband_gateway_buffer_writer_aligned writer;
 };

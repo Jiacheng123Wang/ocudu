@@ -109,8 +109,8 @@ public:
     // select() is what supports_fused_demapping() agrees with: for a shape it accepts, this IS the
     // Metal backend. For a shape it does not, the caller was told "no" and must not be here - and the
     // generic backend's default keeps the classic two-stage path rather than dropping the soft bits.
-    select(ch_estimates).submit_fused(
-        llrs, eq_symbols, eq_noise_vars, ch_symbols, ch_estimates, noise_var_estimates, tx_scaling, mod);
+    select(ch_estimates)
+        .submit_fused(llrs, eq_symbols, eq_noise_vars, ch_symbols, ch_estimates, noise_var_estimates, tx_scaling, mod);
   }
   ///@}
 
@@ -160,7 +160,7 @@ private:
   }
 
   std::unique_ptr<channel_equalizer_metal> metal_;
-  std::unique_ptr<channel_equalizer>     generic_;
+  std::unique_ptr<channel_equalizer>       generic_;
 };
 
 class channel_equalizer_metal_factory_impl : public channel_equalizer_factory

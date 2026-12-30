@@ -4,9 +4,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_codeblock_decoder.h"
-
 #include "pusch_depth4_decoder.h"
-
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -16,7 +14,10 @@ using namespace ocudu;
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
 namespace {
 
-bool depth4_eligible(const codeblock_metadata& metadata, unsigned msg_length, bool new_data, crc_generator_poly crc_poly)
+bool depth4_eligible(const codeblock_metadata& metadata,
+                     unsigned                  msg_length,
+                     bool                      new_data,
+                     crc_generator_poly        crc_poly)
 {
   const bool model_ready = depth4_model_ready();
   // One exact geometry for the first reference arm: BG1, Z=96, single CB is implied by the caller (one
@@ -45,8 +46,7 @@ bool depth4_eligible(const codeblock_metadata& metadata, unsigned msg_length, bo
     static const auto start     = std::chrono::steady_clock::now();
     const char*       grace_env = std::getenv("OCUDU_DEPTH4_STARTUP_GRACE_S");
     const unsigned    grace_s   = (grace_env != nullptr) ? std::strtoul(grace_env, nullptr, 10) : 30U;
-    if (std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count() <
-        grace_s) {
+    if (std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count() < grace_s) {
       reason = "startup_grace";
     }
   }
@@ -63,22 +63,35 @@ bool depth4_eligible(const codeblock_metadata& metadata, unsigned msg_length, bo
     static std::atomic<uint32_t> other_geometry{0};
     if ((++other_geometry % 500U) == 0U) {
       const unsigned divisor = (metadata.tb_common.base_graph == ldpc_base_graph_type::BG1) ? 66U : 50U;
-      const unsigned z = (metadata.cb_specific.full_length % divisor == 0)
-                             ? metadata.cb_specific.full_length / divisor
-                             : 0U;
+      const unsigned z =
+          (metadata.cb_specific.full_length % divisor == 0) ? metadata.cb_specific.full_length / divisor : 0U;
       std::fprintf(stderr,
                    "depth4 gate: other bg=%d z=%u full=%u rm=%u msg=%u rv=%u new_data=%d reason=%s\n",
-                   static_cast<int>(metadata.tb_common.base_graph), z, metadata.cb_specific.full_length,
-                   metadata.cb_specific.rm_length, msg_length, metadata.tb_common.rv, new_data, reason);
+                   static_cast<int>(metadata.tb_common.base_graph),
+                   z,
+                   metadata.cb_specific.full_length,
+                   metadata.cb_specific.rm_length,
+                   msg_length,
+                   metadata.tb_common.rv,
+                   new_data,
+                   reason);
     }
   }
   if (debug && (metadata.cb_specific.full_length == 66U * 96U)) {
     std::fprintf(stderr,
                  "depth4 gate: model=%d new_data=%d bg=%d rv=%u full=%u rm=%u Nref=%u msg=%u crc=%u eligible=%d "
                  "reason=%s\n",
-                 model_ready, new_data, static_cast<int>(metadata.tb_common.base_graph), metadata.tb_common.rv,
-                 metadata.cb_specific.full_length, metadata.cb_specific.rm_length, metadata.tb_common.Nref, msg_length,
-                 static_cast<unsigned>(crc_poly), eligible, reason);
+                 model_ready,
+                 new_data,
+                 static_cast<int>(metadata.tb_common.base_graph),
+                 metadata.tb_common.rv,
+                 metadata.cb_specific.full_length,
+                 metadata.cb_specific.rm_length,
+                 metadata.tb_common.Nref,
+                 msg_length,
+                 static_cast<unsigned>(crc_poly),
+                 eligible,
+                 reason);
   }
   return eligible;
 }

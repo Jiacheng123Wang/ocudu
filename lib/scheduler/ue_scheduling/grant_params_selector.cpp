@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
-#include <fmt/format.h>
-#include <atomic>
 #include "grant_params_selector.h"
 #include "../config/time_domain_mapper.h"
 #include "../slicing/slice_ue_repository.h"
@@ -15,6 +13,8 @@
 #include "ocudu/ran/sch/tbs_calculator.h"
 #include "ocudu/ran/transform_precoding/transform_precoding_helpers.h"
 #include "ocudu/scheduler/support/rb_helper.h"
+#include <atomic>
+#include <fmt/format.h>
 #include <utility>
 
 using namespace ocudu;
@@ -148,10 +148,11 @@ static std::optional<mcs_prbs_selection> compute_newtx_required_mcs_and_prbs(con
   sch_mcs_description mcs_config =
       pusch_mcs_get_config(pusch_cfg.mcs_table, mcs, pusch_cfg.use_transform_precoder, pusch_cfg.tp_pi2bpsk_present);
 
-  // WHAT THE SCHEDULER DERIVED FOR AN UPLINK GRANT (design section 19.421 of the LLR AI detection workflow). The reception
-  // lines report 256QAM on up to eighteen percent of receptions, yet the uplink MCS table in this tree stops at 64QAM, so the
-  // modulation the PHY sees cannot be the one this call returns -- something downstream changes it. Printing the derived pair
-  // here, sampled, makes that comparison possible without any pairing: the two distributions either match or they do not.
+  // WHAT THE SCHEDULER DERIVED FOR AN UPLINK GRANT (design section 19.421 of the LLR AI detection workflow). The
+  // reception lines report 256QAM on up to eighteen percent of receptions, yet the uplink MCS table in this tree stops
+  // at 64QAM, so the modulation the PHY sees cannot be the one this call returns -- something downstream changes it.
+  // Printing the derived pair here, sampled, makes that comparison possible without any pairing: the two distributions
+  // either match or they do not.
   const auto nof_symbols = pusch_cfg.symbols.length();
 
   sch_prbs_tbs prbs_tbs = get_nof_prbs(prbs_calculator_sch_config{pending_bytes.value(),
@@ -199,23 +200,28 @@ static std::optional<mcs_prbs_selection> compute_newtx_required_mcs_and_prbs(con
     // No valid MCS-PRB allocation.
     return std::nullopt;
   }
-  // THE PRB COUNT RIDES ON THE SAME LINE AS THE MCS (user request, 2026-10-26). They move together, and a narrow grant at
-  // a low MCS is precisely the cell where the arm is weakest, so one line carrying both lets a leg be watched while it is
-  // being flown. It lives here, and not beside the older line, because only here are the chosen MCS and the chosen PRBs
-  // both in scope: the other site sees the configuration, not the decision.
+  // THE PRB COUNT RIDES ON THE SAME LINE AS THE MCS (user request, 2026-10-26). They move together, and a narrow grant
+  // at a low MCS is precisely the cell where the arm is weakest, so one line carrying both lets a leg be watched while
+  // it is being flown. It lives here, and not beside the older line, because only here are the chosen MCS and the
+  // chosen PRBs both in scope: the other site sees the configuration, not the decision.
   {
-    // SAMPLED EVERY TWO HUNDREDTH, AND IT NOW CARRIES THE GRANT WIDTH (user request, 2026-10-26). The MCS alone could not
-    // say whether a run was reaching the narrow, low-SNR grants the arm is weakest on; with the PRB count on the same line
-    // a leg can be steered while it is being flown. It sits here, at the return, because only here are the chosen MCS and
-    // the chosen PRBs both in scope -- the earlier site ran before the width was computed.
+    // SAMPLED EVERY TWO HUNDREDTH, AND IT NOW CARRIES THE GRANT WIDTH (user request, 2026-10-26). The MCS alone could
+    // not say whether a run was reaching the narrow, low-SNR grants the arm is weakest on; with the PRB count on the
+    // same line a leg can be steered while it is being flown. It sits here, at the return, because only here are the
+    // chosen MCS and the chosen PRBs both in scope -- the earlier site ran before the width was computed.
     static std::atomic<unsigned> pusch_mcs_prb_log_count{0};
     if ((++pusch_mcs_prb_log_count % 200) == 0) {
       // THE LINE CARRIES THE SNR THE DECISION USED (user request, 2026-10-27). An MCS on its own cannot be interpreted
       // while a leg is being flown: the same MCS means "the channel is good" or "the outer loop has drifted" depending
       // on this number, and a phone carried further from the antenna changes it without changing anything else.
-      fmt::print(stderr, "[sched-mcs] PUSCH grant MCS: mcs={} mod={} tcr={:.3f} prbs={} table={} sinr={:.2f}dB\n",
-                 mcs.value(), to_string(mcs_config.modulation), mcs_config.get_normalised_target_code_rate(), nof_prbs,
-                 static_cast<unsigned>(pusch_cfg.mcs_table), ue_cc.link_adaptation_controller().ul_effective_snr_db());
+      fmt::print(stderr,
+                 "[sched-mcs] PUSCH grant MCS: mcs={} mod={} tcr={:.3f} prbs={} table={} sinr={:.2f}dB\n",
+                 mcs.value(),
+                 to_string(mcs_config.modulation),
+                 mcs_config.get_normalised_target_code_rate(),
+                 nof_prbs,
+                 static_cast<unsigned>(pusch_cfg.mcs_table),
+                 ue_cc.link_adaptation_controller().ul_effective_snr_db());
     }
   }
   return mcs_prbs_selection{mcs, nof_prbs};

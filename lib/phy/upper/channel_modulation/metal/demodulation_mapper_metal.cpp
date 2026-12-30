@@ -5,9 +5,9 @@
 
 #include "demodulation_mapper_metal.h"
 #include "ocudu_demod_metal_engine.h"
+#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/ran/sch/modulation_scheme.h"
-#include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/macos_compat.h"
 #include "ocudu/support/ocudu_assert.h"
 #include <cstdint>
@@ -49,7 +49,6 @@ struct demapper_crossing_declaration {
 } demapper_crossing_declaration_instance;
 
 } // namespace
-
 
 namespace {
 
@@ -235,10 +234,10 @@ void demodulation_mapper_metal::run_demodulate(span<log_likelihood_ratio> llrs,
     entry = owned.get();
   }
 
-  const bool sym_direct = is_page_aligned_buffer(symbols.data());
-  const bool nv_direct  = is_page_aligned_buffer(noise_vars.data());
-  const void* sym_ptr = sym_direct ? static_cast<const void*>(symbols.data()) : entry->sym.ensure(sym_bytes);
-  const void* nv_ptr  = nv_direct ? static_cast<const void*>(noise_vars.data()) : entry->nv.ensure(nv_bytes);
+  const bool  sym_direct = is_page_aligned_buffer(symbols.data());
+  const bool  nv_direct  = is_page_aligned_buffer(noise_vars.data());
+  const void* sym_ptr    = sym_direct ? static_cast<const void*>(symbols.data()) : entry->sym.ensure(sym_bytes);
+  const void* nv_ptr     = nv_direct ? static_cast<const void*>(noise_vars.data()) : entry->nv.ensure(nv_bytes);
   // The LLR destination is usually the UL-SCH demultiplexer buffer (not page aligned) and is
   // staged. A page-aligned destination (the deferred chain's per-symbol staging) is written by
   // the kernel directly, which removes the copy-back entirely.

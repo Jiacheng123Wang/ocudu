@@ -79,7 +79,7 @@ cpu_architecture_info::cpu_description cpu_architecture_info::discover_cpu_archi
 
 #else
   // Native Linux discovery.
-  ::cpu_set_t&    cpuset = cpuinfo.cpuset;
+  ::cpu_set_t& cpuset = cpuinfo.cpuset;
 
   // Discover host CPU architecture.
   CPU_ZERO(&cpuset);

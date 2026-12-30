@@ -17,8 +17,8 @@
 #include "ocudu/phy/upper/channel_processors/uci/factories.h"
 #include "ocudu/phy/upper/equalization/equalization_factories.h"
 #include "ocudu/phy/upper/signal_processors/pusch/factories.h"
-#include <memory>
 #include <array>
+#include <memory>
 #include <string>
 
 namespace ocudu {

@@ -121,36 +121,46 @@ public:
 #if defined(OCUDU_METAL_LDPC)
     if (dec_type == "metal") {
       // Layered normalized min-sum on the Apple GPU (see ldpc/metal/PLAN.md).
-      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding, cfg.early_stop_syndrome,
-                                                  ocudu::metal::decoder_engine::algo::layered, -1.0F,
+      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding,
+                                                  cfg.early_stop_syndrome,
+                                                  ocudu::metal::decoder_engine::algo::layered,
+                                                  -1.0F,
                                                   cfg.ldpc_decoder_offset);
     }
     if (dec_type == "metal_flooding") {
       // Flooding normalized min-sum on the Apple GPU: 2 dispatches per round,
       // more iterations (tradeoff evaluated in PLAN.md 4.9 P10).
-      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding, cfg.early_stop_syndrome,
-                                                  ocudu::metal::decoder_engine::algo::flooding, -1.0F,
+      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding,
+                                                  cfg.early_stop_syndrome,
+                                                  ocudu::metal::decoder_engine::algo::flooding,
+                                                  -1.0F,
                                                   cfg.ldpc_decoder_offset);
     }
     if (dec_type == "metal_persistent") {
       // Layered normalized min-sum as ONE resident GPU dispatch (P11): the
       // (iteration, layer) loops and the ET gate run inside the kernel.
-      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding, cfg.early_stop_syndrome,
-                                                  ocudu::metal::decoder_engine::algo::layered_persistent, -1.0F,
+      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding,
+                                                  cfg.early_stop_syndrome,
+                                                  ocudu::metal::decoder_engine::algo::layered_persistent,
+                                                  -1.0F,
                                                   cfg.ldpc_decoder_offset);
     }
     if (dec_type == "metal_async") {
       // Asynchronous residual (delta) belief propagation (P12): a barrier-free
       // persistent grid injects per-edge deltas into a fixed-point atomic pool.
-      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding, cfg.early_stop_syndrome,
-                                                  ocudu::metal::decoder_engine::algo::async_delta, -1.0F,
+      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding,
+                                                  cfg.early_stop_syndrome,
+                                                  ocudu::metal::decoder_engine::algo::async_delta,
+                                                  -1.0F,
                                                   cfg.ldpc_decoder_offset);
     }
     if (dec_type == "metal_lls") {
       // LLS likelihood-erosion bit-flipping decoder, restored from the git history (PLAN.md 4.12):
       // extreme parallelism (2 dispatches per round), ~5-8 dB weaker than the layered NMS on BLER.
-      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding, cfg.early_stop_syndrome,
-                                                  ocudu::metal::decoder_engine::algo::lls, -1.0F,
+      return std::make_unique<ldpc_decoder_metal>(cfg.force_decoding,
+                                                  cfg.early_stop_syndrome,
+                                                  ocudu::metal::decoder_engine::algo::lls,
+                                                  -1.0F,
                                                   cfg.ldpc_decoder_offset);
     }
 #endif // OCUDU_METAL_LDPC

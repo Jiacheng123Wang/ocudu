@@ -64,8 +64,8 @@ TEST(resource_grid_device_view_test, view_addresses_the_same_elements_the_host_w
   std::unique_ptr<resource_grid> grid = rg_factory()->create(nof_ports, nof_symb, nof_subc);
   ASSERT_NE(grid, nullptr);
 
-  resource_grid_writer&         writer = grid->get_writer();
-  const resource_grid_device_view view = writer.get_device_view();
+  resource_grid_writer&           writer = grid->get_writer();
+  const resource_grid_device_view view   = writer.get_device_view();
   ASSERT_TRUE(view.is_valid());
 
   auto* base = static_cast<cbf16_t*>(view.base);
@@ -97,8 +97,8 @@ TEST(resource_grid_device_view_test, a_port_stride_covers_the_symbols_of_the_pre
   std::unique_ptr<resource_grid> grid = rg_factory()->create(nof_ports, nof_symb, nof_subc);
   ASSERT_NE(grid, nullptr);
 
-  resource_grid_writer&         writer = grid->get_writer();
-  const resource_grid_device_view view = writer.get_device_view();
+  resource_grid_writer&           writer = grid->get_writer();
+  const resource_grid_device_view view   = writer.get_device_view();
   ASSERT_TRUE(view.is_valid());
 
   for (unsigned port = 0; port != nof_ports; ++port) {
@@ -115,7 +115,6 @@ TEST(resource_grid_device_view_test, a_writer_without_a_published_view_stays_on_
   // view for must report none: the caller then keeps writing the grid from the host (as it always did).
   dynamic_tensor<static_cast<unsigned>(resource_grid_dimensions::all), cbf16_t, resource_grid_dimensions> plain;
   plain.reserve({300, 14, 1});
-
 
   resource_grid_device_view view = make_resource_grid_device_view(plain.get_data(), 300, 14, 1);
   if ((reinterpret_cast<uintptr_t>(plain.get_data().data()) % compat::page_size()) != 0) {

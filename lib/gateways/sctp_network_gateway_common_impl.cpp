@@ -4,11 +4,11 @@
 
 #include "sctp_network_gateway_common_impl.h"
 #include "sctp_socket_backend.h"
+#include "ocudu/gateways/sctp_socket.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/support/io/sockets.h"
 #include <algorithm>
 #include <netdb.h>
-#include "ocudu/gateways/sctp_socket.h"
 #include <sys/socket.h>
 
 using namespace ocudu;
@@ -291,10 +291,8 @@ bool sctp_network_gateway_common_impl::validate_and_log_sctp_notification(span<c
 #endif
                      n->sac_assoc_id);
       } else {
-        logger.debug("{}: Rx SCTP_ASSOC_CHANGE: sac_state={} sac_assoc_id={}",
-                     node_cfg.if_name,
-                     n->sac_state,
-                     n->sac_assoc_id);
+        logger.debug(
+            "{}: Rx SCTP_ASSOC_CHANGE: sac_state={} sac_assoc_id={}", node_cfg.if_name, n->sac_state, n->sac_assoc_id);
       }
     } break;
     case SCTP_SHUTDOWN_EVENT: {

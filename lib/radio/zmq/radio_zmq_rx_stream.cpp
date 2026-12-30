@@ -87,9 +87,9 @@ baseband_gateway_receiver::metadata radio_zmq_rx_stream::receive(baseband_gatewa
   // rx_error::no_data) rather than to process silence as if the peer had delivered it.
   bool all_channels_arrived = true;
   for (unsigned channel_id = 0, channel_id_end = channels.size(); channel_id != channel_id_end; ++channel_id) {
-    span<cf_t> view = span<cf_t>(cf_buffer).first(data.get_channel_buffer(channel_id).size());
+    span<cf_t> view      = span<cf_t>(cf_buffer).first(data.get_channel_buffer(channel_id).size());
     all_channels_arrived = channels[channel_id]->receive(view) && all_channels_arrived;
-    float gain = channel_gains[channel_id].load(std::memory_order_relaxed);
+    float gain           = channel_gains[channel_id].load(std::memory_order_relaxed);
     if (gain != 1.0f) {
       ocuduvec::sc_prod(view, view, gain);
     }

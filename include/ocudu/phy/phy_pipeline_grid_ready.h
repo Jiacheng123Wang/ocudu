@@ -26,7 +26,7 @@ struct grid_handover_counts {
   /// Whether these numbers come from an implementation at all. FALSE in a build or a run without the
   /// hand-over (no Metal engine), where the rest of the fields are all zero - and where arming the
   /// hand-over is a misconfiguration rather than a hand-over that did nothing.
-  bool     installed = false;
+  bool installed = false;
   /// Deposits made: one per receiving slot's block that was handed over uncommitted.
   uint64_t handed = 0;
   /// Deposits claimed by the device consumer that reads that grid - the healthy path.

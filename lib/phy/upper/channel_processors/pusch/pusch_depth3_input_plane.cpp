@@ -4,8 +4,6 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_depth3_input_plane.h"
-
-#include <algorithm>
 #include "../../signal_processors/dmrs_helper.h"
 #include "ocudu/adt/bounded_bitset.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
@@ -16,6 +14,7 @@
 #include "ocudu/ran/resource_block.h"
 #include "ocudu/ran/sch/sch_dmrs_power.h"
 #include "ocudu/support/math/math_utils.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -65,9 +64,9 @@ unsigned minimum_prb()
 pusch_depth3_dmrs_context ocudu::make_pusch_depth3_dmrs_context(const dmrs_pusch_estimator::configuration& config)
 {
   pusch_depth3_dmrs_context context;
-  context.slot            = config.slot;
-  context.nof_tx_layers   = config.get_nof_tx_layers();
-  using random_config = dmrs_pusch_estimator::pseudo_random_sequence_configuration;
+  context.slot          = config.slot;
+  context.nof_tx_layers = config.get_nof_tx_layers();
+  using random_config   = dmrs_pusch_estimator::pseudo_random_sequence_configuration;
   if (std::holds_alternative<random_config>(config.sequence_config)) {
     const auto& sequence_config = std::get<random_config>(config.sequence_config);
     // The estimator names it `scrambling_id`; the specification calls it n_ID and the contract's
@@ -82,9 +81,7 @@ pusch_depth3_dmrs_context ocudu::make_pusch_depth3_dmrs_context(const dmrs_pusch
 }
 
 pusch_depth3_input_plane::pusch_depth3_input_plane(unsigned plane_channels_) :
-  plane_channels(plane_channels_),
-  prg(create_pseudo_random_generator_sw_factory()->create()),
-  row(NOF_SUBCARRIERS)
+  plane_channels(plane_channels_), prg(create_pseudo_random_generator_sw_factory()->create()), row(NOF_SUBCARRIERS)
 {
 }
 
@@ -107,10 +104,8 @@ const char* pusch_depth3_input_plane::to_string(status value)
       // and the envelope is the one number in this message a caller is meant to do something about.
       // thread_local because a gNB runs one receiver per PUSCH thread.
       static thread_local std::array<char, 96> text = {};
-      std::snprintf(text.data(),
-                    text.size(),
-                    "the allocation is narrower than the configured envelope (%u PRB)",
-                    minimum_prb());
+      std::snprintf(
+          text.data(), text.size(), "the allocation is narrower than the configured envelope (%u PRB)", minimum_prb());
       return text.data();
     }
     case status::no_rx_port:
@@ -125,13 +120,12 @@ const char* pusch_depth3_input_plane::to_string(status value)
   return "unknown";
 }
 
-pusch_depth3_input_plane::status
-pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
-                                   float&                                 reference_amplitude,
-                                   const resource_grid_reader&            grid,
-                                   const pusch_demodulator::configuration& config,
-                                   const pusch_depth3_dmrs_context&       dmrs,
-                                   bool                                   dmrs_only)
+pusch_depth3_input_plane::status pusch_depth3_input_plane::assemble(span<__fp16>                plane,
+                                                                    float&                      reference_amplitude,
+                                                                    const resource_grid_reader& grid,
+                                                                    const pusch_demodulator::configuration& config,
+                                                                    const pusch_depth3_dmrs_context&        dmrs,
+                                                                    bool                                    dmrs_only)
 {
   // The plane must hold the contract's 12 channels per block, and a conditioned bundle's plane holds more: the
   // stride follows the PLANE, so the check is "at least" and the write below uses `plane_channels`. A smaller
@@ -150,8 +144,8 @@ pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
   if (grid.get_nof_subc() < NOF_SUBCARRIERS) {
     return status::unsupported_bandwidth;
   }
-  if (config.enable_transform_precoding || config.start_symbol_index != 0 ||
-      config.nof_symbols != NOF_SYMBOLS || dmrs.low_papr) {
+  if (config.enable_transform_precoding || config.start_symbol_index != 0 || config.nof_symbols != NOF_SYMBOLS ||
+      dmrs.low_papr) {
     return status::unsupported_configuration;
   }
   if (config.nof_tx_layers != 1 || dmrs.nof_tx_layers != 1) {
@@ -206,8 +200,7 @@ pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
   // The DM-RS to data amplitude ratio, as the contract's channel 11 carries it. The estimator's own
   // `configuration::scaling` is the reciprocal, so deriving it here from the CDM group count keeps
   // the two ends from disagreeing about which direction the ratio points.
-  const float scaling =
-      1.0F / convert_dB_to_amplitude(get_sch_to_dmrs_ratio_dB(config.nof_cdm_groups_without_data));
+  const float scaling = 1.0F / convert_dB_to_amplitude(get_sch_to_dmrs_ratio_dB(config.nof_cdm_groups_without_data));
 
   // The allocation, expanded to subcarriers. `kronecker_product` is the same expansion the classical
   // demodulator builds its resource-element mask with (`pusch_demodulator_impl.cpp:407`), including
@@ -253,10 +246,9 @@ pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
     // The reference symbols of this symbol, generated the way the chain's own estimator generates
     // them: one PRG seeding per (slot, symbol, scrambling identity), and a walk over the allocation
     // that consumes six values per resource block from reference point k = 0.
-    const unsigned c_init =
-        ((NOF_SYMBOLS * dmrs.slot.slot_index() + symbol + 1) * (2 * dmrs.n_id + 1) * (1U << 17) +
-         (2 * dmrs.n_id + (dmrs.n_scid ? 1U : 0U))) %
-        (1U << 31);
+    const unsigned c_init = ((NOF_SYMBOLS * dmrs.slot.slot_index() + symbol + 1) * (2 * dmrs.n_id + 1) * (1U << 17) +
+                             (2 * dmrs.n_id + (dmrs.n_scid ? 1U : 0U))) %
+                            (1U << 31);
     prg->init(c_init);
     dmrs_sequence_generate(span<cf_t>(sequence).first(nof_sequence),
                            *prg,
@@ -303,8 +295,8 @@ pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
     // THE EARLY MEASUREMENT'S SHORTCUT (design section 19.275): the pilot mask and the pilot LS live on the DM-RS
     // symbols, so a caller that only measures skips the other twelve and does a seventh of the work.
     if (dmrs_only && !std::any_of(dmrs_symbols.begin(),
-                                   dmrs_symbols.begin() + static_cast<std::ptrdiff_t>(nof_dmrs_symbols),
-                                   [symbol](unsigned dmrs_symbol) { return dmrs_symbol == symbol; })) {
+                                  dmrs_symbols.begin() + static_cast<std::ptrdiff_t>(nof_dmrs_symbols),
+                                  [symbol](unsigned dmrs_symbol) { return dmrs_symbol == symbol; })) {
       continue;
     }
     grid.get(row, port, symbol, 0, all_subcarriers);
@@ -323,23 +315,19 @@ pusch_depth3_input_plane::assemble(span<__fp16>                           plane,
 
     for (unsigned k = 0; k != NOF_SUBCARRIERS; ++k) {
       const bool is_allocated = allocated.test(k);
-      const bool is_pilot = is_allocated && (ls_index >= 0) && pilot_offsets.test(k % NOF_SUBCARRIERS_PER_RB);
+      const bool is_pilot     = is_allocated && (ls_index >= 0) && pilot_offsets.test(k % NOF_SUBCARRIERS_PER_RB);
 
-      __fp16* destination =
-          plane.data() + (static_cast<size_t>(k) * NOF_SYMBOLS + symbol) * plane_channels;
-      destination[CH_GRID_RE]   = static_cast<__fp16>(row[k].real() * inverse_r);
-      destination[CH_GRID_IM]   = static_cast<__fp16>(row[k].imag() * inverse_r);
-      destination[CH_DMRS_MASK] = static_cast<__fp16>(is_pilot ? 1.0F : 0.0F);
-      destination[CH_ALLOCATION] = static_cast<__fp16>(is_allocated ? 1.0F : 0.0F);
-      destination[CH_DC] = static_cast<__fp16>((static_cast<int>(k) == dc_position) ? 1.0F : 0.0F);
-      destination[CH_LS_RE] =
-          static_cast<__fp16>((ls_index >= 0) ? ls[ls_index][k].real() * inverse_r : 0.0F);
-      destination[CH_LS_IM] =
-          static_cast<__fp16>((ls_index >= 0) ? ls[ls_index][k].imag() * inverse_r : 0.0F);
-      destination[CH_NOF_TX_LAYERS] = static_cast<__fp16>(static_cast<float>(config.nof_tx_layers));
-      destination[CH_NOF_CDM_GROUPS] =
-          static_cast<__fp16>(static_cast<float>(config.nof_cdm_groups_without_data));
-      destination[CH_DMRS_TYPE] = static_cast<__fp16>(static_cast<float>(config.dmrs_type));
+      __fp16* destination            = plane.data() + (static_cast<size_t>(k) * NOF_SYMBOLS + symbol) * plane_channels;
+      destination[CH_GRID_RE]        = static_cast<__fp16>(row[k].real() * inverse_r);
+      destination[CH_GRID_IM]        = static_cast<__fp16>(row[k].imag() * inverse_r);
+      destination[CH_DMRS_MASK]      = static_cast<__fp16>(is_pilot ? 1.0F : 0.0F);
+      destination[CH_ALLOCATION]     = static_cast<__fp16>(is_allocated ? 1.0F : 0.0F);
+      destination[CH_DC]             = static_cast<__fp16>((static_cast<int>(k) == dc_position) ? 1.0F : 0.0F);
+      destination[CH_LS_RE]          = static_cast<__fp16>((ls_index >= 0) ? ls[ls_index][k].real() * inverse_r : 0.0F);
+      destination[CH_LS_IM]          = static_cast<__fp16>((ls_index >= 0) ? ls[ls_index][k].imag() * inverse_r : 0.0F);
+      destination[CH_NOF_TX_LAYERS]  = static_cast<__fp16>(static_cast<float>(config.nof_tx_layers));
+      destination[CH_NOF_CDM_GROUPS] = static_cast<__fp16>(static_cast<float>(config.nof_cdm_groups_without_data));
+      destination[CH_DMRS_TYPE]      = static_cast<__fp16>(static_cast<float>(config.dmrs_type));
       destination[CH_NOF_DMRS_SYMBOLS] = static_cast<__fp16>(static_cast<float>(nof_dmrs_symbols));
       destination[CH_SCALING]          = static_cast<__fp16>(scaling);
     }

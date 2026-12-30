@@ -23,10 +23,6 @@
 
 #include "../channel_equalizer_metal.h"
 #include "../ocudu_equalizer_metal_engine.h"
-
-#include <chrono>
-#include <cstring>
-#include <vector>
 #include "demodulation_mapper_metal.h"
 #include "ocudu/adt/bf16.h"
 #include "ocudu/phy/support/re_buffer.h"
@@ -72,14 +68,14 @@ unsigned env_unsigned(const char* name, unsigned fallback)
 
 int main()
 {
-  const unsigned nof_re      = env_unsigned("OCUDU_PROBE_RE", 300);
-  const unsigned nof_symbols = env_unsigned("OCUDU_PROBE_SYMBOLS", 14);
-  const unsigned group_size  = std::max(1U, env_unsigned("OCUDU_PROBE_K", 7));
-  const unsigned nof_iters   = env_unsigned("OCUDU_PROBE_ITERS", 20);
-  const unsigned layers      = env_unsigned("OCUDU_PROBE_LAYERS", 1);
-  const unsigned ports       = env_unsigned("OCUDU_PROBE_PORTS", 1);
-  const modulation_scheme mod = modulation_scheme::QAM64;
-  const unsigned          bps = get_bits_per_symbol(mod);
+  const unsigned          nof_re      = env_unsigned("OCUDU_PROBE_RE", 300);
+  const unsigned          nof_symbols = env_unsigned("OCUDU_PROBE_SYMBOLS", 14);
+  const unsigned          group_size  = std::max(1U, env_unsigned("OCUDU_PROBE_K", 7));
+  const unsigned          nof_iters   = env_unsigned("OCUDU_PROBE_ITERS", 20);
+  const unsigned          layers      = env_unsigned("OCUDU_PROBE_LAYERS", 1);
+  const unsigned          ports       = env_unsigned("OCUDU_PROBE_PORTS", 1);
+  const modulation_scheme mod         = modulation_scheme::QAM64;
+  const unsigned          bps         = get_bits_per_symbol(mod);
 
   std::printf("[chain] re=%u symbols=%u layers=%u ports=%u K=%u iters=%u\n",
               nof_re,
@@ -112,18 +108,16 @@ int main()
   }
   for (unsigned p = 0; p != ports; ++p) {
     for (unsigned l = 0; l != layers; ++l) {
-      ch_est.set_channel(span<const cbf16_t>(h).subspan((static_cast<size_t>(p) * layers + l) * nof_re, nof_re),
-                         p,
-                         l);
+      ch_est.set_channel(span<const cbf16_t>(h).subspan((static_cast<size_t>(p) * layers + l) * nof_re, nof_re), p, l);
     }
   }
 
   std::vector<float> noise_var_estimates(ports, 0.02F);
 
   // One page-aligned region per OFDM symbol and buffer, so the kernels read and write in place.
-  const size_t page      = compat::page_size();
-  const size_t eq_stride = ((static_cast<size_t>(nof_re) * layers * sizeof(cf_t) + page - 1) / page) * page;
-  const size_t nv_stride = ((static_cast<size_t>(nof_re) * layers * sizeof(float) + page - 1) / page) * page;
+  const size_t page       = compat::page_size();
+  const size_t eq_stride  = ((static_cast<size_t>(nof_re) * layers * sizeof(cf_t) + page - 1) / page) * page;
+  const size_t nv_stride  = ((static_cast<size_t>(nof_re) * layers * sizeof(float) + page - 1) / page) * page;
   const size_t llr_stride = ((static_cast<size_t>(nof_re) * layers * bps + page - 1) / page) * page;
 
   aligned_buffer eq_buf;
@@ -139,18 +133,19 @@ int main()
   llr_c.allocate(llr_stride * nof_symbols);
   llr_r.allocate(llr_stride * nof_symbols);
 
-  auto eq_of  = [&](aligned_buffer& buf, unsigned s) {
+  auto eq_of = [&](aligned_buffer& buf, unsigned s) {
     return span<cf_t>(static_cast<cf_t*>(buf.ptr) + s * eq_stride / sizeof(cf_t), static_cast<size_t>(nof_re) * layers);
   };
-  auto nv_of  = [&](unsigned s) {
-    return span<float>(static_cast<float*>(nv_buf.ptr) + s * nv_stride / sizeof(float), static_cast<size_t>(nof_re) * layers);
+  auto nv_of = [&](unsigned s) {
+    return span<float>(static_cast<float*>(nv_buf.ptr) + s * nv_stride / sizeof(float),
+                       static_cast<size_t>(nof_re) * layers);
   };
   auto llr_of = [&](aligned_buffer& buf, unsigned s) {
     return span<log_likelihood_ratio>(static_cast<log_likelihood_ratio*>(buf.ptr) + s * llr_stride,
                                       static_cast<size_t>(nof_re) * layers * bps);
   };
 
-  channel_equalizer_metal  equalizer(false);
+  channel_equalizer_metal   equalizer(false);
   demodulation_mapper_metal demapper;
   if (!equalizer.supports_deferred_chain() || !demapper.supports_deferred_chain()) {
     std::fprintf(stderr, "FAIL: the deferred chain is not advertised\n");
@@ -165,17 +160,17 @@ int main()
   std::vector<cf_t>  eq_b(eq_a.size());
   std::vector<float> nv_a(static_cast<size_t>(nv_stride) / sizeof(float) * nof_symbols);
   std::vector<float> nv_b(nv_a.size());
-  unsigned           nof_br_mismatch  = 0;
-  unsigned           nof_cr_mismatch  = 0;
+  unsigned           nof_br_mismatch = 0;
+  unsigned           nof_cr_mismatch = 0;
   unsigned           nof_eq_mismatch = 0;
   /// Pattern G: the equalization of a group submitted in ONE call, the demapping one per symbol.
-  unsigned           nof_group_llr_mismatch = 0;
-  unsigned           nof_nv_mismatch = 0;
-  size_t             first_bad_eq    = 0;
+  unsigned nof_group_llr_mismatch = 0;
+  unsigned nof_nv_mismatch        = 0;
+  size_t   first_bad_eq           = 0;
 
-  double   us_c          = 0.0;
-  double   us_a          = 0.0;
-  double   us_b          = 0.0;
+  double   us_c           = 0.0;
+  double   us_a           = 0.0;
+  double   us_b           = 0.0;
   unsigned nof_mismatch   = 0;
   size_t   first_bad_byte = 0;
 
@@ -245,8 +240,8 @@ int main()
     {
       unsigned bad_c = 0;
       for (unsigned s = 0; s != nof_symbols; ++s) {
-        const auto* pa = static_cast<const int8_t*>(llr_a.ptr) + s * llr_stride;
-        const auto* pc = static_cast<const int8_t*>(llr_c.ptr) + s * llr_stride;
+        const auto*    pa      = static_cast<const int8_t*>(llr_a.ptr) + s * llr_stride;
+        const auto*    pc      = static_cast<const int8_t*>(llr_c.ptr) + s * llr_stride;
         const unsigned sym_len = static_cast<unsigned>(nof_re) * layers * bps;
         for (unsigned i = 0; i != sym_len; ++i) {
           bad_c += (pa[i] != pc[i]) ? 1 : 0;
@@ -267,9 +262,9 @@ int main()
     // symbol), and the demapping then reads the symbols beyond the first one before the equalization
     // has written them: 21480 differing LLR bytes, first bad symbol 1. Without the flag the outputs
     // are contiguous, both stages wrap the same pointers, and the pattern passes.
-    const bool   g_gapped = (std::getenv("OCUDU_PROBE_GAPPED") != nullptr);
-    const size_t g_eq_gap = g_gapped ? 4096 : eq_stride / sizeof(cf_t); // cf_t elements between symbols
-    const size_t g_nv_gap = g_gapped ? 4096 : nv_stride / sizeof(float);
+    const bool     g_gapped = (std::getenv("OCUDU_PROBE_GAPPED") != nullptr);
+    const size_t   g_eq_gap = g_gapped ? 4096 : eq_stride / sizeof(cf_t); // cf_t elements between symbols
+    const size_t   g_nv_gap = g_gapped ? 4096 : nv_stride / sizeof(float);
     aligned_buffer g_eq;
     aligned_buffer g_nv;
     g_eq.allocate(g_eq_gap * nof_symbols * sizeof(cf_t));
@@ -286,9 +281,9 @@ int main()
     // A/B/C use, so this pattern only differs from them in HOW the equalization is submitted.
     const auto g_out_eq = [&](unsigned s) { return g_gapped ? g_eq_of(s) : eq_of(eq_buf, s); };
     const auto g_out_nv = [&](unsigned s) { return g_gapped ? g_nv_of(s) : nv_of(s); };
-    const auto t_g0 = std::chrono::steady_clock::now();
+    const auto t_g0     = std::chrono::steady_clock::now();
     for (unsigned group_begin = 0; group_begin < nof_symbols; group_begin += group_size) {
-      const unsigned group_end = std::min(group_begin + group_size, nof_symbols);
+      const unsigned                               group_end = std::min(group_begin + group_size, nof_symbols);
       std::vector<channel_equalizer::group_symbol> run;
       run.reserve(group_end - group_begin);
       for (unsigned s = group_begin; s != group_end; ++s) {
@@ -348,8 +343,8 @@ int main()
     // Both patterns must produce bit-identical LLRs for this input set.
     unsigned bad_symbols = 0;
     for (unsigned s = 0; s != nof_symbols; ++s) {
-      const auto* pa = static_cast<const int8_t*>(llr_a.ptr) + s * llr_stride;
-      const auto* pb = static_cast<const int8_t*>(llr_b.ptr) + s * llr_stride;
+      const auto*    pa      = static_cast<const int8_t*>(llr_a.ptr) + s * llr_stride;
+      const auto*    pb      = static_cast<const int8_t*>(llr_b.ptr) + s * llr_stride;
       const unsigned sym_len = static_cast<unsigned>(nof_re) * layers * bps;
       bool           sym_bad = false;
       for (unsigned i = 0; i != sym_len; ++i) {
@@ -404,11 +399,11 @@ int main()
     nof_br_mismatch = bad_br;
     nof_cr_mismatch = bad_cr;
     std::printf("[chain] C safe deferred groups (K=%u): %.1f us/slot (%.1f us/symbol), %.2fx\n",
-              group_size,
-              us_c,
-              us_c / nof_symbols,
-              us_a / us_c);
-  std::printf("[chain] REFERENCE R (serial) vs B (deferred, one wait per stage): %u differing LLR bytes -> %s\n",
+                group_size,
+                us_c,
+                us_c / nof_symbols,
+                us_a / us_c);
+    std::printf("[chain] REFERENCE R (serial) vs B (deferred, one wait per stage): %u differing LLR bytes -> %s\n",
                 bad_br,
                 (bad_br == 0) ? "OK" : "MISMATCH");
     std::printf("[chain] REFERENCE R (serial) vs C (deferred, explicit eq wait):   %u differing LLR bytes -> %s\n",
@@ -419,8 +414,7 @@ int main()
               nof_eq_mismatch,
               first_bad_eq,
               nof_nv_mismatch);
-  std::printf("[chain] A (equalization never waited) vs B: %u mismatching input sets (informational)\n",
-              nof_mismatch);
+  std::printf("[chain] A (equalization never waited) vs B: %u mismatching input sets (informational)\n", nof_mismatch);
 
   // ---------------------------------------------------------------------------------------------
   // Pattern D: one dispatch for the whole group of symbols against one dispatch per symbol.
@@ -430,17 +424,17 @@ int main()
   // dispatch (equalize_mxn_batch, one thread per resource element and symbol) must produce
   // bit-identical outputs, and this pattern measures what it saves per slot.
   // ---------------------------------------------------------------------------------------------
-  unsigned nof_batch_mismatch     = 0;
+  unsigned nof_batch_mismatch = 0;
   {
     metal::equalizer_metal_engine engine;
     if (!engine.init()) {
       std::printf("[chain] D SKIPPED: no Metal device\n");
     } else {
       // Group inputs: one contiguous buffer per quantity, uniformly strided by symbol.
-      const size_t h_stride  = static_cast<size_t>(ports) * layers * nof_re;
-      const size_t y_stride  = static_cast<size_t>(ports) * nof_re;
-      const size_t eq_el     = eq_stride / sizeof(cf_t);   // float2 elements per symbol
-      const size_t nv_el     = nv_stride / sizeof(float);  // float elements per symbol
+      const size_t h_stride = static_cast<size_t>(ports) * layers * nof_re;
+      const size_t y_stride = static_cast<size_t>(ports) * nof_re;
+      const size_t eq_el    = eq_stride / sizeof(cf_t);  // float2 elements per symbol
+      const size_t nv_el    = nv_stride / sizeof(float); // float elements per symbol
 
       std::vector<cbf16_t> h_group(h_stride * nof_symbols);
       std::vector<cbf16_t> y_group(y_stride * nof_symbols);
@@ -487,22 +481,22 @@ int main()
       auto run_batch = [&]() {
         engine.burst_open();
         bool b_ok = engine.enqueue_burst_batch(h_group.data(),
-                                              y_group.data(),
-                                              sigma2.data(),
-                                              eq_bat.ptr,
-                                              nv_bat.ptr,
-                                              nof_re,
-                                              nof_symbols,
-                                              static_cast<unsigned>(h_stride),
-                                              static_cast<unsigned>(y_stride),
-                                              static_cast<unsigned>(eq_el),
-                                              static_cast<unsigned>(nv_el),
-                                              ports,
-                                              layers,
-                                              true,
-                                              0.02F,
-                                              1.0F,
-                                              1.0F);
+                                               y_group.data(),
+                                               sigma2.data(),
+                                               eq_bat.ptr,
+                                               nv_bat.ptr,
+                                               nof_re,
+                                               nof_symbols,
+                                               static_cast<unsigned>(h_stride),
+                                               static_cast<unsigned>(y_stride),
+                                               static_cast<unsigned>(eq_el),
+                                               static_cast<unsigned>(nv_el),
+                                               ports,
+                                               layers,
+                                               true,
+                                               0.02F,
+                                               1.0F,
+                                               1.0F);
         engine.burst_commit();
         return engine.burst_wait_committed() && b_ok;
       };
@@ -520,16 +514,16 @@ int main()
         const auto t0 = std::chrono::steady_clock::now();
         run_per_symbol();
         const auto t1 = std::chrono::steady_clock::now();
-        ok           = run_batch() && ok;
+        ok            = run_batch() && ok;
         const auto t2 = std::chrono::steady_clock::now();
         us_sym        = std::min(us_sym, std::chrono::duration<double, std::micro>(t1 - t0).count());
         us_bat        = std::min(us_bat, std::chrono::duration<double, std::micro>(t2 - t1).count());
       }
 
-      const auto* pa = static_cast<const cf_t*>(eq_sym.ptr);
-      const auto* pb = static_cast<const cf_t*>(eq_bat.ptr);
-      const auto* na = static_cast<const float*>(nv_sym.ptr);
-      const auto* nb = static_cast<const float*>(nv_bat.ptr);
+      const auto*  pa       = static_cast<const cf_t*>(eq_sym.ptr);
+      const auto*  pb       = static_cast<const cf_t*>(eq_bat.ptr);
+      const auto*  na       = static_cast<const float*>(nv_sym.ptr);
+      const auto*  nb       = static_cast<const float*>(nv_bat.ptr);
       const size_t eq_total = eq_el * nof_symbols;
       const size_t nv_total = nv_el * nof_symbols;
       for (size_t i = 0; i != eq_total; ++i) {
@@ -612,32 +606,32 @@ int main()
       auto batched = [&]() {
         engine.burst_open();
         bool ok = engine.enqueue_burst_batch(h_group.data(),
-                                            y_group.data(),
-                                            sigma2.data(),
-                                            eq_bat.ptr,
-                                            nv_bat.ptr,
-                                            e_nof_re,
-                                            e_syms,
-                                            static_cast<unsigned>(e_h_str),
-                                            static_cast<unsigned>(e_y_str),
-                                            e_eq_gap,
-                                            e_nv_gap,
-                                            e_ports,
-                                            e_layers,
-                                            true,
-                                            0.02F,
-                                            1.0F,
-                                            1.0F);
+                                             y_group.data(),
+                                             sigma2.data(),
+                                             eq_bat.ptr,
+                                             nv_bat.ptr,
+                                             e_nof_re,
+                                             e_syms,
+                                             static_cast<unsigned>(e_h_str),
+                                             static_cast<unsigned>(e_y_str),
+                                             e_eq_gap,
+                                             e_nv_gap,
+                                             e_ports,
+                                             e_layers,
+                                             true,
+                                             0.02F,
+                                             1.0F,
+                                             1.0F);
         engine.burst_commit();
         return engine.burst_wait_committed() && ok;
       };
       per_symbol();
       const bool ok = batched();
 
-      const auto* pa = static_cast<const cf_t*>(eq_sym.ptr);
-      const auto* pb = static_cast<const cf_t*>(eq_bat.ptr);
-      const auto* na = static_cast<const float*>(nv_sym.ptr);
-      const auto* nb = static_cast<const float*>(nv_bat.ptr);
+      const auto* pa        = static_cast<const cf_t*>(eq_sym.ptr);
+      const auto* pb        = static_cast<const cf_t*>(eq_bat.ptr);
+      const auto* na        = static_cast<const float*>(nv_sym.ptr);
+      const auto* nb        = static_cast<const float*>(nv_bat.ptr);
       unsigned    first_bad = ~0u;
       for (unsigned s = 0; s != e_syms; ++s) {
         for (unsigned i = 0; i != e_nof_re; ++i) {
@@ -680,8 +674,8 @@ int main()
 
     channel_equalizer_metal f_equalizer(false);
 
-    std::mt19937                    r3(11);
-    std::normal_distribution<float> d3(0.0F, 0.3F);
+    std::mt19937                          r3(11);
+    std::normal_distribution<float>       d3(0.0F, 0.3F);
     std::uniform_real_distribution<float> c3(-0.5F, 0.5F);
 
     // One set of inputs per symbol, alive for the whole group (the demodulator's group slots).
@@ -751,10 +745,10 @@ int main()
     f_equalizer.submit_group(f_group);
     f_equalizer.wait();
 
-    const auto* fa = static_cast<const cf_t*>(f_eq_a.ptr);
-    const auto* fb = static_cast<const cf_t*>(f_eq_b.ptr);
-    const auto* fna = static_cast<const float*>(f_nv_a.ptr);
-    const auto* fnb = static_cast<const float*>(f_nv_b.ptr);
+    const auto* fa          = static_cast<const cf_t*>(f_eq_a.ptr);
+    const auto* fb          = static_cast<const cf_t*>(f_eq_b.ptr);
+    const auto* fna         = static_cast<const float*>(f_nv_a.ptr);
+    const auto* fnb         = static_cast<const float*>(f_nv_b.ptr);
     int         f_first_bad = -1;
     for (unsigned s = 0; s != f_syms; ++s) {
       for (unsigned i = 0; i != f_nof_re; ++i) {
@@ -799,15 +793,15 @@ int main()
     const unsigned h_syms   = 12;
     const size_t   h_gap    = 4096; // cf_t elements between symbols (page multiple)
 
-    std::mt19937                    r4(23);
-    std::normal_distribution<float> d4(0.0F, 0.3F);
+    std::mt19937                          r4(23);
+    std::normal_distribution<float>       d4(0.0F, 0.3F);
     std::uniform_real_distribution<float> c4(-0.5F, 0.5F);
 
     // Device estimate buffer: [symbol][re], one layer, so the layer stride is the symbol stride
     // (with a single layer the adapter never steps it anyway). The noise variance the estimator
     // publishes lives in its own device float, handed over the way the demodulator does it.
-    std::vector<cbf16_t>                   h_device(static_cast<size_t>(h_syms) * h_nof_re);
-    std::vector<std::vector<cbf16_t>>      h_y(h_ports, std::vector<cbf16_t>(h_nof_re));
+    std::vector<cbf16_t>                              h_device(static_cast<size_t>(h_syms) * h_nof_re);
+    std::vector<std::vector<cbf16_t>>                 h_y(h_ports, std::vector<cbf16_t>(h_nof_re));
     std::vector<modular_re_buffer_reader<cbf16_t, 8>> h_ch_symbols;
     std::vector<view_ch_est_list>                     h_ch_est;
     std::vector<float>                                h_device_nv(h_ports, 0.02F);
@@ -884,8 +878,7 @@ int main()
       h_ch_est_host.emplace_back(h_nof_re, h_ports, h_layers);
       h_ch_est_host.back().set_channel(
           span<const cbf16_t>(h_device).subspan(static_cast<size_t>(s) * h_nof_re, h_nof_re), 0, 0);
-      h_equalizer.equalize(
-          h_eq(h_eq_host, s), h_nvv(h_nv_host, s), h_ch_symbols[s], h_ch_est_host[s], h_nv, 1.0F);
+      h_equalizer.equalize(h_eq(h_eq_host, s), h_nvv(h_nv_host, s), h_ch_symbols[s], h_ch_est_host[s], h_nv, 1.0F);
     }
 
     h_equalizer.reset_engine_batch_diagnostics();
@@ -911,9 +904,9 @@ int main()
                   static_cast<const cf_t*>(h_eq_b.ptr)[static_cast<size_t>(s) * h_gap].imag());
     }
 
-    unsigned h_bad_eq = 0;
-    unsigned h_bad_nv = 0;
-    unsigned h_bad_oracle_ref = 0;
+    unsigned h_bad_eq           = 0;
+    unsigned h_bad_nv           = 0;
+    unsigned h_bad_oracle_ref   = 0;
     unsigned h_bad_oracle_batch = 0;
     for (unsigned s = 0; s != h_syms; ++s) {
       for (unsigned i = 0; i != h_nof_re; ++i) {
@@ -926,11 +919,11 @@ int main()
         h_bad_nv += nv_diff ? 1 : 0;
         h_bad_oracle_ref +=
             (std::memcmp(&static_cast<const cf_t*>(h_eq_host.ptr)[idx], &h_eq_ref[idx], sizeof(cf_t)) != 0) ? 1 : 0;
-        h_bad_oracle_batch +=
-            (std::memcmp(&static_cast<const cf_t*>(h_eq_host.ptr)[idx], &static_cast<const cf_t*>(h_eq_b.ptr)[idx],
-                         sizeof(cf_t)) != 0)
-                ? 1
-                : 0;
+        h_bad_oracle_batch += (std::memcmp(&static_cast<const cf_t*>(h_eq_host.ptr)[idx],
+                                           &static_cast<const cf_t*>(h_eq_b.ptr)[idx],
+                                           sizeof(cf_t)) != 0)
+                                  ? 1
+                                  : 0;
         if (eq_diff || nv_diff) {
           if (nof_device_mismatch == 0) {
             std::fprintf(stderr,
@@ -957,31 +950,34 @@ int main()
     const bool expect_batch = (std::getenv("OCUDU_EQ_DEFER_ENCODE") != nullptr) &&
                               (std::strtoul(std::getenv("OCUDU_EQ_DEFER_ENCODE"), nullptr, 10) != 0);
     const bool h_batched = (h_diag.batched_runs == 1) && (h_diag.max_run == h_syms);
-    std::printf("[chain] H device slices (1 port, %u symbols, %u REs, gap %zu): %u differing eq (%u) / nv (%u), "
-                "flushes=%llu runs=%llu batched=%llu max_run=%u first_break=%s; oracle (host-staged): reference "
-                "differs in %u, batch in %u -> %s\n",
-                h_syms,
-                h_nof_re,
-                h_gap,
-                nof_device_mismatch,
-                h_bad_eq,
-                h_bad_nv,
-                static_cast<unsigned long long>(h_diag.flushes),
-                static_cast<unsigned long long>(h_diag.runs),
-                static_cast<unsigned long long>(h_diag.batched_runs),
-                h_diag.max_run,
-                h_diag.first_break,
-                h_bad_oracle_ref,
-                h_bad_oracle_batch,
-                (nof_device_mismatch == 0 && h_bad_oracle_ref == 0 && h_bad_oracle_batch == 0 &&
-                 (h_batched || !expect_batch))
-                    ? "OK"
-                    : "MISMATCH");
+    std::printf(
+        "[chain] H device slices (1 port, %u symbols, %u REs, gap %zu): %u differing eq (%u) / nv (%u), "
+        "flushes=%llu runs=%llu batched=%llu max_run=%u first_break=%s; oracle (host-staged): reference "
+        "differs in %u, batch in %u -> %s\n",
+        h_syms,
+        h_nof_re,
+        h_gap,
+        nof_device_mismatch,
+        h_bad_eq,
+        h_bad_nv,
+        static_cast<unsigned long long>(h_diag.flushes),
+        static_cast<unsigned long long>(h_diag.runs),
+        static_cast<unsigned long long>(h_diag.batched_runs),
+        h_diag.max_run,
+        h_diag.first_break,
+        h_bad_oracle_ref,
+        h_bad_oracle_batch,
+        (nof_device_mismatch == 0 && h_bad_oracle_ref == 0 && h_bad_oracle_batch == 0 && (h_batched || !expect_batch))
+            ? "OK"
+            : "MISMATCH");
     if (expect_batch && !h_batched) {
       std::fprintf(stderr, "FAIL: the device-slice group did not become one batched dispatch\n");
       return 1;
     }
   }
 
-  return (nof_br_mismatch == 0 && nof_cr_mismatch == 0 && nof_batch_mismatch == 0 && nof_ota_mismatch == 0 && nof_adapter_mismatch == 0 && nof_group_llr_mismatch == 0 && nof_device_mismatch == 0) ? 0 : 1;
+  return (nof_br_mismatch == 0 && nof_cr_mismatch == 0 && nof_batch_mismatch == 0 && nof_ota_mismatch == 0 &&
+          nof_adapter_mismatch == 0 && nof_group_llr_mismatch == 0 && nof_device_mismatch == 0)
+             ? 0
+             : 1;
 }

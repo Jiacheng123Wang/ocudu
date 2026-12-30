@@ -24,11 +24,11 @@ void ch_gather_desc::build(const crb_bitmap&                         rb_mask,
 
   // The geometry the entries are expanded from, kept for the DEVICE builder (batch 5e): it rebuilds
   // the same tables from these, and the unit test compares the two implementations byte for byte.
-  geometry = geometry_t{};
-  geometry.first_symbol            = first_symbol;
-  geometry.active_re_per_prb       = active_re_per_prb;
-  geometry.active_re_per_prb_dmrs  = active_re_per_prb_dmrs;
-  geometry.dmrs_sym_bits           = 0;
+  geometry                        = geometry_t{};
+  geometry.first_symbol           = first_symbol;
+  geometry.active_re_per_prb      = active_re_per_prb;
+  geometry.active_re_per_prb_dmrs = active_re_per_prb_dmrs;
+  geometry.dmrs_sym_bits          = 0;
   for (unsigned sym = 0; sym != MAX_NSYMB_PER_SLOT; ++sym) {
     geometry.dmrs_sym_bits |= (dmrs_symb_pos.test(sym) ? 1U : 0U) << sym;
   }

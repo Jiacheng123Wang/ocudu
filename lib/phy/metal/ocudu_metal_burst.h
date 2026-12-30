@@ -24,11 +24,9 @@
 #error "ocudu_metal_burst.h is only available to Objective-C++ translation units."
 #endif
 
-#import <Metal/Metal.h>
-
-#include "ocudu/phy/phy_pipeline_grid_ready.h"
 #include "ocudu_metal_lane_probe.h"
-
+#include "ocudu/phy/phy_pipeline_grid_ready.h"
+#import <Metal/Metal.h>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -118,10 +116,7 @@ public:
   /// end appends nothing - it produces the buffer the burst adopts. Its dispatches still belong to a family the
   /// arm can single out, so the family needs a name; rather than put a value in `stage` that no encoder may
   /// ever pass to set_stage(), the name lives here and is translated by the arm itself.
-  static stage front_end_stage()
-  {
-    return stage::other;
-  }
+  static stage front_end_stage() { return stage::other; }
 
   /// \brief Names the family the dispatches encoded from now on belong to (dev doc 6.162).
   ///
@@ -219,11 +214,11 @@ public:
   ///            held, on the thread that dropped it.
   /// \param[in] generation Grid-production fence generation armed on \p cb (shared_queue::grid_ready_signal),
   ///            or 0 when the depositor armed none - a host reader then has nothing to wait for.
-  static void deposit_released(const void*          grid_base,
-                               uint64_t             slot,
-                               id<MTLCommandBuffer> cb,
-                               uint64_t             generation = 0,
-                               std::function<void()> on_drop   = {});
+  static void deposit_released(const void*           grid_base,
+                               uint64_t              slot,
+                               id<MTLCommandBuffer>  cb,
+                               uint64_t              generation = 0,
+                               std::function<void()> on_drop    = {});
 
   /// \brief Called to commit a block the registry has to drop - see deposit_released()'s note on late
   ///        commits. Installed by the engine that deposits (it knows what a commit owes: the GPU-time probe
@@ -362,7 +357,8 @@ public:
   /// receive thread parked on an empty pool) can break the stall without a consumer coming. It never blocks
   /// and does nothing when there is nothing to reap.
   ///
-  /// \note Tracked by `reaped_by_park_*` and `reaped_by_take_*` apart (dev doc 6.34), because an instrument that fires and
+  /// \note Tracked by `reaped_by_park_*` and `reaped_by_take_*` apart (dev doc 6.34), because an instrument that fires
+  /// and
   ///       is never counted is how "the fix is in" gets believed without a reading.
   static void reap_unclaimed_now(handover_reap_hook::reap_reason why = handover_reap_hook::reap_reason::dry_pool);
 
@@ -424,9 +420,9 @@ public:
     /// whether that is what happened (measured on `q9-conc2`: holds up to 61.4 s).
     ///@{
     /// Blocks CLAIMED by a consumer (or by the sweep, which claims what it commits): how long each waited.
-    uint64_t claim_count          = 0;
-    uint64_t claim_wait_max_us    = 0;
-    uint64_t claim_wait_sum_us    = 0;
+    uint64_t claim_count       = 0;
+    uint64_t claim_wait_max_us = 0;
+    uint64_t claim_wait_sum_us = 0;
     /// Blocks that REACHED completion, and how long that took from the deposit.
     uint64_t produced_count       = 0;
     uint64_t produced_wait_max_us = 0;
@@ -468,16 +464,16 @@ public:
     /// report prints.
     static constexpr unsigned nof_slow_blocks = 8;
     struct slow_block {
-      uint64_t slot            = 0;
-      uint64_t claim_wait_us   = 0;
+      uint64_t slot             = 0;
+      uint64_t claim_wait_us    = 0;
       uint64_t produced_wait_us = 0;
       /// Q9-B: the part of the above the registry's own commit is responsible for, and whether the registry
       /// was the one that committed this block at all (`registry_commit`).
       uint64_t commit_wait_us  = 0;
       bool     registry_commit = false;
-      bool     claimed          = false;
-      bool     swept            = false; ///< claimed by the SWEEP (late_commits), not by a hop
-      uint64_t used             = 0;
+      bool     claimed         = false;
+      bool     swept           = false; ///< claimed by the SWEEP (late_commits), not by a hop
+      uint64_t used            = 0;
     };
     slow_block slowest[nof_slow_blocks] = {};
     ///@}

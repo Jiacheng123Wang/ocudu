@@ -88,13 +88,8 @@ public:
     crcs.crc24A = crc_factory->create(crc_generator_poly::CRC24A);
     crcs.crc24B = crc_factory->create(crc_generator_poly::CRC24B);
 
-    return std::make_unique<pusch_decoder_impl>(segmenter_factory->create(),
-                                                decoder_pool,
-                                                std::move(crcs),
-                                                executor,
-                                                nof_prb,
-                                                nof_layers,
-                                                ldpc_decoder_type);
+    return std::make_unique<pusch_decoder_impl>(
+        segmenter_factory->create(), decoder_pool, std::move(crcs), executor, nof_prb, nof_layers, ldpc_decoder_type);
   }
 
 private:
@@ -173,9 +168,9 @@ public:
                            ? pusch_depth3_kind::ai_identity
                            : pusch_depth3_kind::ai_network)
                     : pusch_depth3_kind::classic),
-    depth3_models{.fallback                   = config.pusch_receiver_model_path,
-                  .fallback_is_build_default  = config.pusch_receiver_model_is_build_default,
-                  .slots                      = config.pusch_receiver_model_slots},
+    depth3_models{.fallback                  = config.pusch_receiver_model_path,
+                  .fallback_is_build_default = config.pusch_receiver_model_is_build_default,
+                  .slots                     = config.pusch_receiver_model_slots},
     reporting_source(config.pusch_reporting_source),
     startup_grace_s(config.depth3_startup_grace_s),
     csi_sinr_calc_method(config.csi_sinr_calc_method)
@@ -207,12 +202,18 @@ public:
       // the policy interrogating instances nothing ever executes, silently.
       // Named `unit` rather than `dependencies`: the enclosing scope already has a `dependencies`, and GCC
       // builds here with -Werror=shadow (the Ubuntu CI build caught it on 2026-10-19).
-      auto unit = std::make_unique<pusch_processor_impl::concurrent_dependencies>(
-          estimator_factory->create(), demodulator_factory->create(), demux_factory->create(),
-          uci_dec_factory->create(), ch_estimate_dimensions);
+      auto unit = std::make_unique<pusch_processor_impl::concurrent_dependencies>(estimator_factory->create(),
+                                                                                  demodulator_factory->create(),
+                                                                                  demux_factory->create(),
+                                                                                  uci_dec_factory->create(),
+                                                                                  ch_estimate_dimensions);
 
-      unit->set_depth3(create_pusch_depth3_receiver(depth3_kind, unit->get_estimator(), unit->get_demodulator(),
-                                                    depth3_models, reporting_source, startup_grace_s));
+      unit->set_depth3(create_pusch_depth3_receiver(depth3_kind,
+                                                    unit->get_estimator(),
+                                                    unit->get_demodulator(),
+                                                    depth3_models,
+                                                    reporting_source,
+                                                    startup_grace_s));
       return unit;
     });
 
@@ -220,7 +221,7 @@ public:
     // line is what tells an operator which of the two actually happened: "ai" on the command line is a request,
     // not a fact, and a run must never be read as an AI result on the strength of the request alone.
     if (depth3_kind != pusch_depth3_kind::classic) {
-      const bool           bound  = dependencies.front()->depth3_refinement_bound();
+      const bool             bound = dependencies.front()->depth3_refinement_bound();
       pusch_depth3_receiver& arm   = dependencies.front()->get_depth3();
       // The binding notes come from the arm (one per model: kept, redundant, refused), and are printed ONCE for
       // the pool: the pool builds one arm per concurrent PUSCH thread, so printing them per arm would repeat the
@@ -248,7 +249,8 @@ public:
         // THE GEOMETRY, likewise from the bundle: the plane width it was exported for. A model in a cell it was not
         // trained for is the failure this line makes visible at startup instead of per reception (19.162).
         if (arm.bound_nsc() != 0) {
-          fmt::print(stderr, "[pusch_receiver]   geometry: {} subcarrier(s) -- what the bound model was exported for\n",
+          fmt::print(stderr,
+                     "[pusch_receiver]   geometry: {} subcarrier(s) -- what the bound model was exported for\n",
                      arm.bound_nsc());
         }
         // THE CONTRACT, printed from the bundle's own declaration rather than from the command line. It is the
@@ -269,39 +271,49 @@ public:
           fmt::print(stderr,
                      "[pusch_receiver]   contract=modcond: ONE bundle computes Qm={{{}}} (plane {} channels = {} + "
                      "the one-hot ones, LLR head read with a stride); the bundle declares this itself.\n",
-                     declared, arm.bound_plane_channels(), pusch_depth3_input_plane::NOF_CHANNELS);
+                     declared,
+                     arm.bound_plane_channels(),
+                     pusch_depth3_input_plane::NOF_CHANNELS);
 #else
           fmt::print(stderr,
                      "[pusch_receiver]   contract=modcond: ONE bundle computes Qm={{{}}} (plane {} channels, LLR "
                      "head read with a stride); the bundle declares this itself.\n",
-                     declared, arm.bound_plane_channels());
+                     declared,
+                     arm.bound_plane_channels());
 #endif
         }
         for (const pusch_depth3_bound_model& model : arm.bound_models()) {
-          fmt::print(stderr, "[pusch_receiver]   computes Qm={} {:<6s} <- '{}' [{}]\n", model.qm,
-                     depth3_model_map::name(model.qm), model.path,
-                     model.fallback ? (arm.fallback_is_the_build_default() ? "fallback: the build's default"
-                                                                           : "fallback: given")
-                                    : "slot");
+          fmt::print(stderr,
+                     "[pusch_receiver]   computes Qm={} {:<6s} <- '{}' [{}]\n",
+                     model.qm,
+                     depth3_model_map::name(model.qm),
+                     model.path,
+                     model.fallback
+                         ? (arm.fallback_is_the_build_default() ? "fallback: the build's default" : "fallback: given")
+                         : "slot");
           // R6: the MEASUREMENT DOMAIN, from the bundle's own declaration. A `net` run publishes numbers the
           // scheduler acts on, and the range they mean something in is not visible anywhere else -- a bundle that
           // declares none cannot be gated, and saying so here is what keeps that state from passing unread.
           if (reporting_source == "net") {
             if (model.has_snr_range) {
-              fmt::print(stderr, "[pusch_receiver]     reporting heads trained on {:.2f} to {:.2f} dB: a reception "
-                                 "outside that range degrades whole, counted and named\n",
-                         model.snr_min_db, model.snr_max_db);
-            }
-            else {
-              fmt::print(stderr, "[pusch_receiver]     the bundle declares NO trained SNR range "
-                                 "(depth3_snr_range): the domain cannot be gated, so its measurements are "
-                                 "published wherever they are computed -- measure them against known truth\n");
+              fmt::print(stderr,
+                         "[pusch_receiver]     reporting heads trained on {:.2f} to {:.2f} dB: a reception "
+                         "outside that range degrades whole, counted and named\n",
+                         model.snr_min_db,
+                         model.snr_max_db);
+            } else {
+              fmt::print(stderr,
+                         "[pusch_receiver]     the bundle declares NO trained SNR range "
+                         "(depth3_snr_range): the domain cannot be gated, so its measurements are "
+                         "published wherever they are computed -- measure them against known truth\n");
             }
           }
         }
         for (unsigned qm : arm.unserved_modulations()) {
-          fmt::print(stderr, "[pusch_receiver]   degrades Qm={} {:<6s} -> the classical chain (no model bound)\n",
-                     qm, depth3_model_map::name(qm));
+          fmt::print(stderr,
+                     "[pusch_receiver]   degrades Qm={} {:<6s} -> the classical chain (no model bound)\n",
+                     qm,
+                     depth3_model_map::name(qm));
         }
       } else if (bound) {
         fmt::print(stderr,
@@ -357,17 +369,17 @@ private:
   bool                                                                     dec_enable_early_stop;
   /// Which depth-3 arm to build. Resolved from pusch_receiver_backend by the upper PHY factory, which already
   /// refuses any value it cannot honour.
-  pusch_depth3_kind                                                        depth3_kind;
+  pusch_depth3_kind depth3_kind;
   /// Compiled model the ai arm binds; empty means it cannot compute, which the constructor reports.
   /// The model paths the arm is built from: the fallback and the per-modulation slots.
-  pusch_depth3_model_paths                                                 depth3_models;
+  pusch_depth3_model_paths depth3_models;
   /// R6's knob, carried to the arm unchanged: `classic` (the default) or `net`.
-  std::string                                                             reporting_source = "classic";
+  std::string reporting_source = "classic";
   /// Seconds after bind during which the depth-3 arm degrades every reception (see `du_low_config.h`). Held here as
   /// well as in the arm because this is the layer that hands it over: a value parsed, translated and then dropped at
   /// this seam is silent in every other way (measured 2026-10-18).
-  unsigned                                                                startup_grace_s = 0;
-  channel_state_information::sinr_type                                     csi_sinr_calc_method;
+  unsigned                             startup_grace_s = 0;
+  channel_state_information::sinr_type csi_sinr_calc_method;
 };
 
 class pusch_processor_pool_factory : public pusch_processor_factory

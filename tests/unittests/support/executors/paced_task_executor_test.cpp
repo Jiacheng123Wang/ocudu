@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/executors/paced_task_executor.h"
-#include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -78,8 +78,8 @@ TEST(paced_task_executor_test, the_hand_off_runs_the_task_on_the_executor_and_th
   ::unsetenv("OCUDU_UL_LANE_GRID");
   paced_task_executor exec("paced_test_wait", 64, 20ms, 0us, 2ms);
 
-  const auto caller_id = std::this_thread::get_id();
-  std::thread::id ran_on{};
+  const auto       caller_id = std::this_thread::get_id();
+  std::thread::id  ran_on{};
   std::atomic<int> runs{0};
   ASSERT_TRUE(exec.execute_and_wait(
       [&ran_on, &runs]() {
@@ -141,7 +141,7 @@ TEST(paced_task_executor_test, the_destructor_prints_the_reading_a_graceful_exit
 
   {
     paced_task_executor exec("paced_test_dtor", 64, 20ms, 0us, 2ms);
-    std::atomic<int>   ran{0};
+    std::atomic<int>    ran{0};
     ASSERT_TRUE(exec.execute([&ran]() { ++ran; }));
     EXPECT_TRUE(wait_for([&ran]() { return ran.load() == 1; }, 500ms));
   } // <- the object dies here, exactly as main's locals do before the atexit handlers run
@@ -186,8 +186,8 @@ TEST(paced_task_executor_test, a_tick_with_no_work_is_skipped_not_waited_for)
   ASSERT_TRUE(exec.execute([&ran]() { ++ran; }));
   EXPECT_TRUE(wait_for([&ran]() { return ran.load() == 1; }, 500ms));
   EXPECT_TRUE(wait_for([&exec]() { return exec.get_stats().skipped >= 3; }, 1000ms))
-      << "ticks with nothing to run must be SKIPPED and counted, not waited for: ticks="
-      << exec.get_stats().ticks << " skipped=" << exec.get_stats().skipped;
+      << "ticks with nothing to run must be SKIPPED and counted, not waited for: ticks=" << exec.get_stats().ticks
+      << " skipped=" << exec.get_stats().skipped;
 
   const auto s = exec.get_stats();
   EXPECT_GE(s.ran, 1u);

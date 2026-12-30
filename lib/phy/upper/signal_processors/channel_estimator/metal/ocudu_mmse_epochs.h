@@ -79,15 +79,15 @@
 /// \param[in] sym         Slot symbol index, in [0, 14).
 static inline unsigned ocudu_mmse_cp_length_kappa(unsigned numerology, unsigned cp_extended, unsigned sym)
 {
-    // Every parameter is a value the caller controls, so none of them may select a length of its own:
-    // the numerology is clamped to the five the subcarrier_spacing enum carries (mu <= 4, so the
-    // shifts below stay inside a word) and the CP type is reduced to a flag.
-    const unsigned mu = (numerology < 4u) ? numerology : 4u;
+  // Every parameter is a value the caller controls, so none of them may select a length of its own:
+  // the numerology is clamped to the five the subcarrier_spacing enum carries (mu <= 4, so the
+  // shifts below stay inside a word) and the CP type is reduced to a flag.
+  const unsigned mu = (numerology < 4u) ? numerology : 4u;
 
-    if (cp_extended != 0u) {
-        return 512u >> mu;
-    }
-    return (144u >> mu) + (((sym == 0u) || (sym == (7u << mu))) ? 16u : 0u);
+  if (cp_extended != 0u) {
+    return 512u >> mu;
+  }
+  return (144u >> mu) + (((sym == 0u) || (sym == (7u << mu))) ? 16u : 0u);
 }
 
 /// \brief Start time of slot symbol \c sym, in units of OFDM symbol duration.
@@ -105,23 +105,23 @@ static inline unsigned ocudu_mmse_cp_length_kappa(unsigned numerology, unsigned 
 /// \return The symbol's start time in symbol durations.
 static inline float ocudu_mmse_symbol_start_epoch(unsigned numerology, unsigned cp_extended, unsigned sym)
 {
-    const unsigned mu               = (numerology < 4u) ? numerology : 4u;
-    const unsigned ext              = (cp_extended != 0u) ? 1u : 0u;
-    const unsigned nof_slot_symbols = (ext != 0u) ? 12u : 14u;
+  const unsigned mu               = (numerology < 4u) ? numerology : 4u;
+  const unsigned ext              = (cp_extended != 0u) ? 1u : 0u;
+  const unsigned nof_slot_symbols = (ext != 0u) ? 12u : 14u;
 
-    // The retired upload's padded tail: an index the slot does not have reads as zero, not as a
-    // length extrapolated past the cyclic prefix rule.
-    if (sym >= nof_slot_symbols) {
-        return 0.0F;
-    }
+  // The retired upload's padded tail: an index the slot does not have reads as zero, not as a
+  // length extrapolated past the cyclic prefix rule.
+  if (sym >= nof_slot_symbols) {
+    return 0.0F;
+  }
 
-    // The compiler-time bound is the slot's own maximum; `sym` only ends the walk early.
-    float e = static_cast<float>(ocudu_mmse_cp_length_kappa(mu, ext, 0u) << mu) / 2048.0F;
-    for (unsigned i = 1u; i != 14u; ++i) {
-        if (i > sym) {
-            break;
-        }
-        e = e + static_cast<float>(ocudu_mmse_cp_length_kappa(mu, ext, i) << mu) / 2048.0F + 1.0F;
+  // The compiler-time bound is the slot's own maximum; `sym` only ends the walk early.
+  float e = static_cast<float>(ocudu_mmse_cp_length_kappa(mu, ext, 0u) << mu) / 2048.0F;
+  for (unsigned i = 1u; i != 14u; ++i) {
+    if (i > sym) {
+      break;
     }
-    return e;
+    e = e + static_cast<float>(ocudu_mmse_cp_length_kappa(mu, ext, i) << mu) / 2048.0F + 1.0F;
+  }
+  return e;
 }

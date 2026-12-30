@@ -66,9 +66,9 @@ class pusch_depth3_input_plane
 {
 public:
   /// Contract shape, `model_network_design.md` section 0.2(a): the symbol axis is the second one.
-  static constexpr unsigned NOF_SYMBOLS          = 14;
-  static constexpr unsigned NOF_CHANNELS         = 12;
-  static constexpr unsigned NOF_SUBCARRIERS      = 612;
+  static constexpr unsigned NOF_SYMBOLS     = 14;
+  static constexpr unsigned NOF_CHANNELS    = 12;
+  static constexpr unsigned NOF_SUBCARRIERS = 612;
   /// The pilot LS channels carry one complex value per DM-RS symbol, so the contract describes at
   /// most this many.
   static constexpr unsigned NOF_DMRS_SYMBOLS_MAX = 4;
@@ -177,12 +177,12 @@ public:
   ///                       receive thread, paying for twelve it would never look at. The plane is then usable for
   ///                       MEASUREMENT only: every other symbol is left as it was, so a forward pass must not be run
   ///                       on it (design section 19.275).
-  status assemble(span<__fp16>                           plane,
-                  float&                                 reference_amplitude,
-                  const resource_grid_reader&            grid,
+  status assemble(span<__fp16>                            plane,
+                  float&                                  reference_amplitude,
+                  const resource_grid_reader&             grid,
                   const pusch_demodulator::configuration& config,
-                  const pusch_depth3_dmrs_context&       dmrs,
-                  bool                                   dmrs_only = false);
+                  const pusch_depth3_dmrs_context&        dmrs,
+                  bool                                    dmrs_only = false);
 
   /// Human-readable reason, for the log line that accompanies a degradation count.
   static const char* to_string(status value);
@@ -198,7 +198,7 @@ private:
   /// contract's pilot LS is measured at the pilot resource elements.
   std::unique_ptr<pseudo_random_generator> prg;
   /// One symbol's resource elements, reused for every read so that assembly allocates nothing.
-  std::vector<cf_t>                        row;
+  std::vector<cf_t> row;
 };
 
 } // namespace ocudu

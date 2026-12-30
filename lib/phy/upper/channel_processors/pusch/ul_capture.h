@@ -36,9 +36,9 @@ bool enabled();
 bool llr_enabled();
 
 /// Captures the PDU configuration and the received grid of one PUSCH reception.
-void capture_grid(const resource_grid_reader&                    grid,
-                  const pusch_processor::common_parameters&     common,
-                  const pusch_processor::ue_grant&              ue);
+void capture_grid(const resource_grid_reader&               grid,
+                  const pusch_processor::common_parameters& common,
+                  const pusch_processor::ue_grant&          ue);
 
 /// Captures the channel estimator scalars of one PUSCH reception.
 void capture_ce(const dmrs_pusch_estimator_results&       est_results,

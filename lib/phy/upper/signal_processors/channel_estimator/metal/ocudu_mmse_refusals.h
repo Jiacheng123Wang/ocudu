@@ -233,8 +233,8 @@ public:
   /// marker matters: "no line" would be indistinguishable from "the counters were not built".
   static void print(std::FILE* out)
   {
-    bool any   = false;
-    bool first = true;
+    bool any                                                 = false;
+    bool first                                               = true;
     bool printed[static_cast<unsigned>(mmse_refusal::count)] = {};
     for (unsigned round = 0; round != static_cast<unsigned>(mmse_refusal::count); ++round) {
       unsigned best     = static_cast<unsigned>(mmse_refusal::count);

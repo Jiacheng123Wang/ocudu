@@ -39,9 +39,9 @@ private:
   // macOS has no timerfd. The timer is emulated with a non-blocking pipe: a dedicated thread waits on absolute
   // Mach time and writes one byte per tick to the write end. The read end is registered with the broker like any
   // other readable fd. See the implementation in io_timer_source.cpp.
-  unique_fd         macos_create_timer_fd();
-  void              macos_timer_tick_loop();
-  void              macos_stop_timer_thread();
+  unique_fd macos_create_timer_fd();
+  void      macos_timer_tick_loop();
+  void      macos_stop_timer_thread();
 
   unique_fd         timer_write_fd;
   unique_thread     timer_thread;

@@ -122,16 +122,15 @@ public:
     ocudu_assert(dl_proc, "Failed to create DL processor.");
 
     // Prepare uplink processor configuration.
-    uplink_processor_configuration ul_proc_config = {
-        .sector_id              = config.sector_id,
-        .scs                    = config.scs,
-        .cp                     = config.cp,
-        .rate                   = config.srate,
-        .bandwidth_prb          = config.bandwidth_rb,
-        .center_frequency_Hz    = config.ul_freq_hz,
-        .nof_rx_ports           = config.nof_rx_ports,
-        .device_grid_write      = config.device_resource_grid,
-        .grid_consumed_on_device = config.device_resource_grid};
+    uplink_processor_configuration ul_proc_config = {.sector_id               = config.sector_id,
+                                                     .scs                     = config.scs,
+                                                     .cp                      = config.cp,
+                                                     .rate                    = config.srate,
+                                                     .bandwidth_prb           = config.bandwidth_rb,
+                                                     .center_frequency_Hz     = config.ul_freq_hz,
+                                                     .nof_rx_ports            = config.nof_rx_ports,
+                                                     .device_grid_write       = config.device_resource_grid,
+                                                     .grid_consumed_on_device = config.device_resource_grid};
 
     // Create uplink processor.
     std::unique_ptr<lower_phy_uplink_processor> ul_proc =

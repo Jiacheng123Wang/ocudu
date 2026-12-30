@@ -49,10 +49,8 @@ io_broker_kqueue::io_broker_kqueue(const io_broker_config& config) :
   ctrl_event_write_fd = unique_fd{ctrl_pipe_fds[1]};
 
   auto data_handler  = [this]() { handle_enqueued_events(); };
-  auto error_handler = [this](error_code code) {
-    logger.error("Error on control pipe. Error code: {}", (int)code);
-  };
-  ctrl_event_raw_fd = ctrl_event_read_fd.value();
+  auto error_handler = [this](error_code code) { logger.error("Error on control pipe. Error code: {}", (int)code); };
+  ctrl_event_raw_fd  = ctrl_event_read_fd.value();
   if (not handle_fd_registration(std::move(ctrl_event_read_fd), data_handler, error_handler, nullptr, nullptr)) {
     report_fatal_error("IO broker: failed to register control pipe. ctrl_event_fd={}", ctrl_event_raw_fd);
   }
@@ -307,8 +305,7 @@ bool io_broker_kqueue::handle_fd_registration(unique_fd               fd,
   }
 
   // Register the handler of the fd.
-  event_handler.emplace(raw_fd,
-                        std::make_shared<fd_handler>(executor, handler, err_handler, std::move(fd)));
+  event_handler.emplace(raw_fd, std::make_shared<fd_handler>(executor, handler, err_handler, std::move(fd)));
 
   if (complete_notifier != nullptr) {
     complete_notifier->set_value(true);

@@ -225,8 +225,8 @@ struct grid_audit_state {
   std::array<uint64_t, NOF_OFDM_SYM_PER_SLOT_NORMAL_CP> symbol_diff = {};
   /// EARLY snapshot, with the shape it was taken with.
   std::vector<uint32_t> early;
-  unsigned              subc = 0;
-  unsigned              symb = 0;
+  unsigned              subc  = 0;
+  unsigned              symb  = 0;
   unsigned              ports = 0;
 };
 
@@ -234,9 +234,9 @@ grid_audit_state& grid_audit()
 {
   static grid_audit_state state;
   if (!state.parsed) {
-    state.parsed     = true;
-    const char* env  = std::getenv("OCUDU_DFT_GRID_AUDIT");
-    state.stride     = (env != nullptr) ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 0;
+    state.parsed                 = true;
+    const char* env              = std::getenv("OCUDU_DFT_GRID_AUDIT");
+    state.stride                 = (env != nullptr) ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 0;
     static const bool registered = []() {
       std::atexit([]() {
         grid_audit_state& s = grid_audit();
@@ -308,12 +308,12 @@ void grid_audit_compare(const resource_grid_device_view& view)
     // The shape changed under us: nothing to compare with, and the next audited slot re-takes the snapshot.
     return;
   }
-  const auto* base     = static_cast<const uint32_t*>(view.base);
+  const auto* base      = static_cast<const uint32_t*>(view.base);
   uint64_t    slot_diff = 0;
   for (unsigned p = 0; p != view.nof_ports; ++p) {
     for (unsigned l = 0; l != view.nof_symb; ++l) {
-      const uint32_t* src = base + view.get_symbol_offset(p, l);
-      const uint32_t* ref = s.early.data() + (static_cast<size_t>(p) * view.nof_symb + l) * view.nof_subc;
+      const uint32_t* src  = base + view.get_symbol_offset(p, l);
+      const uint32_t* ref  = s.early.data() + (static_cast<size_t>(p) * view.nof_symb + l) * view.nof_subc;
       uint64_t        diff = 0;
       for (unsigned k = 0; k != view.nof_subc; ++k) {
         diff += (src[k] != ref[k]) ? 1u : 0u;
@@ -385,10 +385,10 @@ ofdm_symbol_demodulator_impl::ofdm_symbol_demodulator_impl(const ofdm_demodulato
   // transform output never travels back to the host. The table is constant, so it is published once.
   // Symbols per slot of this numerology: normal CP carries 14, extended 12. The wait policy in
   // finish_symbol() uses it to recognize the slot's last symbol (see there).
-  nof_symbols_per_slot = (ofdm_config.cp == cyclic_prefix::NORMAL) ? NOF_OFDM_SYM_PER_SLOT_NORMAL_CP
-                                                                  : NOF_OFDM_SYM_PER_SLOT_EXTENDED_CP;
-  device_grid_write        = ofdm_config.device_grid_write;
-  grid_consumed_on_device  = ofdm_config.grid_consumed_on_device;
+  nof_symbols_per_slot =
+      (ofdm_config.cp == cyclic_prefix::NORMAL) ? NOF_OFDM_SYM_PER_SLOT_NORMAL_CP : NOF_OFDM_SYM_PER_SLOT_EXTENDED_CP;
+  device_grid_write       = ofdm_config.device_grid_write;
+  grid_consumed_on_device = ofdm_config.grid_consumed_on_device;
   if (device_grid_write) {
     grid_write = dft->get_grid_write();
     if (grid_write == nullptr) {
@@ -400,7 +400,7 @@ ofdm_symbol_demodulator_impl::ofdm_symbol_demodulator_impl(const ofdm_demodulato
       ocudulog::fetch_basic_logger("PHY").warning(
           "OFDM demodulator: publishing the DFT window table failed; the grid will be written from the host");
       device_grid_write = false;
-      grid_write         = nullptr;
+      grid_write        = nullptr;
     }
   }
 
@@ -466,12 +466,13 @@ bool ofdm_symbol_demodulator_impl::submit_grid_write(resource_grid_writer& grid,
     // (ocuduvec::convert with ocuduvec::scaling_factor_ci16_to_cf). The engine refuses the request,
     // and the caller stages the input, when the samples are not in a registered page-aligned
     // allocation or the symbol does not fit in it.
-    params.time_samples      = time_input.data();
+    params.time_samples       = time_input.data();
     params.time_samples_bytes = time_input.size() * sizeof(ci16_t);
     // The symbol's samples start at the cyclic prefix, and the transform reads from there minus the
     // DFT window offset - exactly the slice fill_dft_input() converts (see its subspan).
-    params.time_window_start = cp.get_length(symbol_index, scs).to_samples(sampling_rate_Hz) - nof_samples_window_offset;
-    params.time_gain          = 1.0F / ocuduvec::scaling_factor_ci16_to_cf;
+    params.time_window_start =
+        cp.get_length(symbol_index, scs).to_samples(sampling_rate_Hz) - nof_samples_window_offset;
+    params.time_gain = 1.0F / ocuduvec::scaling_factor_ci16_to_cf;
   }
   return grid_write->submit_grid_write(slot, params);
 }
@@ -500,9 +501,7 @@ void ofdm_symbol_demodulator_impl::refresh_phase_compensation()
   }
 }
 
-void ofdm_symbol_demodulator_impl::fill_dft_input(span<cf_t>         dft_input,
-                                                  span<const ci16_t>  input,
-                                                  unsigned            symbol_index)
+void ofdm_symbol_demodulator_impl::fill_dft_input(span<cf_t> dft_input, span<const ci16_t> input, unsigned symbol_index)
 {
   refresh_phase_compensation();
 
@@ -529,9 +528,8 @@ void ofdm_symbol_demodulator_impl::fill_dft_input(span<cf_t>         dft_input,
   // values agree to six decimals and differ in the last bit. It would also apply the compensation TWICE on
   // the ring path, where the engine applies its coefficient to an input this function had already
   // compensated.
-  ocuduvec::convert(dft_input,
-                    input.subspan(cp_len - nof_samples_window_offset, dft_size),
-                    ocuduvec::scaling_factor_ci16_to_cf);
+  ocuduvec::convert(
+      dft_input, input.subspan(cp_len - nof_samples_window_offset, dft_size), ocuduvec::scaling_factor_ci16_to_cf);
 }
 
 void ofdm_symbol_demodulator_impl::process_dft_output(resource_grid_writer& grid,
@@ -687,8 +685,8 @@ void ofdm_symbol_demodulator_impl::finish_symbol(resource_grid_writer& grid, uns
   //       OCUDU_DFT_STAGE_INPUT=1 would combine an allowed hand-over with unbatched transforms. That arm is
   //       not flown (the staging arm belongs to the split mode, where this predicate now waits per symbol);
   //       if it ever is, its per-slot wait will not cover the staged symbols.
-  const bool wait_per_slot = pipeline_slots[slot].device_write && grid_consumed_on_device &&
-                             (handover_allowed() || per_slot_wait_requested());
+  const bool wait_per_slot =
+      pipeline_slots[slot].device_write && grid_consumed_on_device && (handover_allowed() || per_slot_wait_requested());
   // D1 step 2: instead of committing the slot's block, HAND IT OVER to the hop that will read this grid.
   // The upper PHY's first back-end stage adopts it (same command buffer, its own encoder), so the slot's
   // transforms, the channel estimation, the equalization and the demapping are ONE submission - which is

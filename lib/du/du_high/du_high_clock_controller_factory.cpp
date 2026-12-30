@@ -174,7 +174,7 @@ private:
     // Compiled in only with ENABLE_FLOW_PROBES; reported through the asynchronous logging system.
 #if defined(OCUDU_FLOW_PROBES)
     {
-      static auto& slot_logger = ocudulog::fetch_basic_logger("ALL");
+      static auto&    slot_logger = ocudulog::fetch_basic_logger("ALL");
       struct timespec ts;
       ::clock_gettime(CLOCK_MONOTONIC, &ts);
       slot_logger.debug("[du_slot] {}.{:09} {}", static_cast<long long>(ts.tv_sec), ts.tv_nsec, sl_tx.count());

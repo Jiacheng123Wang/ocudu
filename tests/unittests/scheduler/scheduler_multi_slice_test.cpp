@@ -52,7 +52,7 @@ protected:
     for (const auto& e : lcid_to_cfg) {
       lcid_list.push_back(e.first);
     }
-    auto                ue_cfg =
+    auto ue_cfg =
         sched_config_helper::create_default_sched_ue_creation_request(cell_cfg(to_du_cell_index(0)).params, lcid_list);
     for (unsigned i = 0; i < lcid_list.size(); i++) {
       auto it                = std::find_if(ue_cfg.cfg.lc_config_list->begin(),

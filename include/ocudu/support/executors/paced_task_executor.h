@@ -7,7 +7,6 @@
 #include "ocudu/adt/mpmc_queue.h"
 #include "ocudu/support/executors/task_executor.h"
 #include "ocudu/support/executors/unique_thread.h"
-
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -73,8 +72,8 @@ public:
                       std::chrono::nanoseconds         lead,
                       std::chrono::nanoseconds         max_wait,
                       unsigned                         nof_threads_ = 1,
-                      os_thread_realtime_priority      prio = os_thread_realtime_priority::no_realtime(),
-                      const os_sched_affinity_bitmask& mask = {});
+                      os_thread_realtime_priority      prio         = os_thread_realtime_priority::no_realtime(),
+                      const os_sched_affinity_bitmask& mask         = {});
 
   ~paced_task_executor() override;
 
@@ -106,10 +105,10 @@ public:
   ///       the executor lived through - each thread keeps its own tick and they share the grid. The report
   ///       prints `threads=`, which is what turns the sum back into a per-thread rate.
   struct stats {
-    uint64_t ticks    = 0;
-    uint64_t ran      = 0; ///< ticks that ran at least one task
-    uint64_t skipped  = 0; ///< ticks where nothing arrived inside the band
-    uint64_t tasks    = 0;
+    uint64_t ticks   = 0;
+    uint64_t ran     = 0; ///< ticks that ran at least one task
+    uint64_t skipped = 0; ///< ticks where nothing arrived inside the band
+    uint64_t tasks   = 0;
     /// How far past `wake_at` the first task of a tick was actually run: the band's own precision, the same
     /// quantity the lane grid reports as `overshoot` for its clamp.
     int64_t late_sum_us = 0;
@@ -144,17 +143,18 @@ public:
 private:
   void run();
 
-  using queue_t = concurrent_queue<unique_task, concurrent_queue_policy::lockfree_mpmc, concurrent_queue_wait_policy::sleep>;
+  using queue_t =
+      concurrent_queue<unique_task, concurrent_queue_policy::lockfree_mpmc, concurrent_queue_wait_policy::sleep>;
 
-  std::string       name;
-  std::chrono::nanoseconds slot_duration;
-  std::chrono::nanoseconds lead;
-  std::chrono::nanoseconds max_wait;            ///< effective, i.e. after the clamp below the period
-  std::chrono::nanoseconds max_wait_requested;  ///< what the caller asked for, so the report can show the cap
-  unsigned                 nof_threads = 1;
-  queue_t                       pending;
-  std::vector<unique_thread>    threads;
-  std::atomic<bool> running{true};
+  std::string                name;
+  std::chrono::nanoseconds   slot_duration;
+  std::chrono::nanoseconds   lead;
+  std::chrono::nanoseconds   max_wait;           ///< effective, i.e. after the clamp below the period
+  std::chrono::nanoseconds   max_wait_requested; ///< what the caller asked for, so the report can show the cap
+  unsigned                   nof_threads = 1;
+  queue_t                    pending;
+  std::vector<unique_thread> threads;
+  std::atomic<bool>          running{true};
 
   mutable std::mutex stat_mutex;
   stats              counters;

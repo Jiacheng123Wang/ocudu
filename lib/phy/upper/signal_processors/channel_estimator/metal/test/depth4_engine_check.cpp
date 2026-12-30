@@ -19,7 +19,6 @@
 /// Usage: depth4_engine_check <model.mlmodelc> [vectors.bin] [repeats]
 
 #include "ocudu_coreml_nn_engine.h"
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -67,15 +66,15 @@ int main(int argc, char** argv)
   std::printf("init ok: %s (%u columns, Z=%u)\n", model_path, ncols, z);
 
   // A deterministic input for the no-vector mode, so two runs of this check see the same soft.
-  std::vector<__fp16> soft(static_cast<size_t>(ncols) * z);
-  std::mt19937        generator(20261210);
+  std::vector<__fp16>             soft(static_cast<size_t>(ncols) * z);
+  std::mt19937                    generator(20261210);
   std::normal_distribution<float> distribution(0.0F, 1.5F);
   for (__fp16& value : soft) {
     value = static_cast<__fp16>(distribution(generator));
   }
 
-  std::vector<__fp16> out_soft(static_cast<size_t>(ncols) * z);
-  std::vector<__fp16> out_bits(static_cast<size_t>(ncols) * z);
+  std::vector<__fp16>                    out_soft(static_cast<size_t>(ncols) * z);
+  std::vector<__fp16>                    out_bits(static_cast<size_t>(ncols) * z);
   metal::coreml_nn_engine::depth4_input  input;
   metal::coreml_nn_engine::depth4_output output;
   input.soft  = reinterpret_cast<const uint16_t*>(soft.data());
@@ -107,8 +106,13 @@ int main(int argc, char** argv)
       ++inconsistent;
     }
   }
-  std::printf("write: soft=%zu/%zu bits=%zu/%zu bad_bits=%zu soft_bits_mismatch=%zu\n", written_soft, soft.size(),
-              written_bits, soft.size(), bad_bits, inconsistent);
+  std::printf("write: soft=%zu/%zu bits=%zu/%zu bad_bits=%zu soft_bits_mismatch=%zu\n",
+              written_soft,
+              soft.size(),
+              written_bits,
+              soft.size(),
+              bad_bits,
+              inconsistent);
 
   // 2) A reference vector file, when given: compare the hard bits against NumPy.
   if (vectors_path != nullptr) {
@@ -128,7 +132,7 @@ int main(int argc, char** argv)
       std::fclose(file);
       return 1;
     }
-    const size_t count = header[3];
+    const size_t count          = header[3];
     size_t       total_mismatch = 0;
     for (size_t v = 0; v != count; ++v) {
       if (std::fread(soft.data(), sizeof(uint16_t), soft.size(), file) != soft.size()) {
@@ -155,7 +159,9 @@ int main(int argc, char** argv)
       std::printf("vector %zu: bit_mismatch=%zu\n", v, mismatch);
     }
     std::fclose(file);
-    std::printf("reference: %s (%zu vectors, %zu mismatched bits)\n", total_mismatch == 0 ? "PASS" : "FAIL", count,
+    std::printf("reference: %s (%zu vectors, %zu mismatched bits)\n",
+                total_mismatch == 0 ? "PASS" : "FAIL",
+                count,
                 total_mismatch);
     return (total_mismatch == 0) ? 0 : 1;
   }
@@ -172,7 +178,7 @@ int main(int argc, char** argv)
       timings.push_back(engine.last_predict_us());
     }
   }
-  std::printf("predict_us: p50=%.1f p99=%.1f n=%zu\n", percentile(timings, 0.50), percentile(timings, 0.99),
-              timings.size());
+  std::printf(
+      "predict_us: p50=%.1f p99=%.1f n=%zu\n", percentile(timings, 0.50), percentile(timings, 0.99), timings.size());
   return (written_soft == soft.size() && written_bits == soft.size() && bad_bits == 0 && inconsistent == 0) ? 0 : 1;
 }

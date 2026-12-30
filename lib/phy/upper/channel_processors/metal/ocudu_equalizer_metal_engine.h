@@ -14,7 +14,6 @@
 
 #include "ocudu/adt/span.h"
 #include "ocudu/phy/upper/equalization/channel_equalizer_device_grid.h"
-
 #include <cstdint>
 
 namespace ocudu {
@@ -77,7 +76,7 @@ public:
     bool is_valid() const { return desc != nullptr; }
   };
 
-  equalizer_metal_engine()  = default;
+  equalizer_metal_engine() = default;
   ~equalizer_metal_engine();
 
   equalizer_metal_engine(const equalizer_metal_engine&)            = delete;
@@ -110,17 +109,17 @@ public:
   ///                        use 1 on the single-layer path).
   /// \return True on success.
   bool equalize(const ch_est_binding& h,
-                const void* y,
-                const void* sigma2,
-                void*       eq,
-                void*       nv,
-                unsigned    nof_re,
-                unsigned    nof_ports,
-                unsigned    nof_layers,
-                bool        mmse,
-                float       noise_var,
-                float       tx_scaling,
-                float       h_scaling);
+                const void*           y,
+                const void*           sigma2,
+                void*                 eq,
+                void*                 nv,
+                unsigned              nof_re,
+                unsigned              nof_ports,
+                unsigned              nof_layers,
+                bool                  mmse,
+                float                 noise_var,
+                float                 tx_scaling,
+                float                 h_scaling);
 
   /// \brief Batched enqueue API (S2 groundwork): every dispatch enqueued between begin_batch()
   /// and flush_batch() shares a single command buffer, so a symbol batch pays one commit/wait
@@ -129,17 +128,17 @@ public:
   /// \return True on success.
   bool begin_batch();
   bool enqueue(const ch_est_binding& h,
-               const void* y,
-               const void* sigma2,
-               void*       eq,
-               void*       nv,
-               unsigned    nof_re,
-               unsigned    nof_ports,
-               unsigned    nof_layers,
-               bool        mmse,
-               float       noise_var,
-               float       tx_scaling,
-               float       h_scaling);
+               const void*           y,
+               const void*           sigma2,
+               void*                 eq,
+               void*                 nv,
+               unsigned              nof_re,
+               unsigned              nof_ports,
+               unsigned              nof_layers,
+               bool                  mmse,
+               float                 noise_var,
+               float                 tx_scaling,
+               float                 h_scaling);
   bool flush_batch();
 
   /// True when a batch opened by begin_batch() is still open (dispatches enqueued but not
@@ -155,17 +154,17 @@ public:
   ///            and only a GPU read ordered through the queue sees its writes.
   bool enqueue_burst(const ch_est_binding& h,
                      bool                  h_on_device,
-                     const void* y,
-                     const void* sigma2,
-                     void*       eq,
-                     void*       nv,
-                     unsigned    nof_re,
-                     unsigned    nof_ports,
-                     unsigned    nof_layers,
-                     bool        mmse,
-                     float       noise_var,
-                     float       tx_scaling,
-                     float       h_scaling,
+                     const void*           y,
+                     const void*           sigma2,
+                     void*                 eq,
+                     void*                 nv,
+                     unsigned              nof_re,
+                     unsigned              nof_ports,
+                     unsigned              nof_layers,
+                     bool                  mmse,
+                     float                 noise_var,
+                     float                 tx_scaling,
+                     float                 h_scaling,
                      const gather_binding& gather = {});
 
   /// True when the thread-local burst has dispatches encoded but not committed yet.
@@ -178,22 +177,22 @@ public:
   ///       symbol's slice at its own offset (a DM-RS symbol holds fewer data REs), so use
   ///       enqueue_burst_batch_at() whenever the starts are not h.offset + k * h_symbol_stride.
   bool enqueue_burst_batch(const ch_est_binding& h,
-                           const void* y,
-                           const void* sigma2,
-                           void*       eq,
-                           void*       nv,
-                           unsigned    nof_re,
-                           unsigned    nof_symbols,
-                           unsigned    h_symbol_stride,
-                           unsigned    y_symbol_stride,
-                           unsigned    eq_symbol_stride,
-                           unsigned    nv_symbol_stride,
-                           unsigned    nof_ports,
-                           unsigned    nof_layers,
-                           bool        mmse,
-                           float       noise_var,
-                           float       tx_scaling,
-                           float       h_scaling);
+                           const void*           y,
+                           const void*           sigma2,
+                           void*                 eq,
+                           void*                 nv,
+                           unsigned              nof_re,
+                           unsigned              nof_symbols,
+                           unsigned              h_symbol_stride,
+                           unsigned              y_symbol_stride,
+                           unsigned              eq_symbol_stride,
+                           unsigned              nv_symbol_stride,
+                           unsigned              nof_ports,
+                           unsigned              nof_layers,
+                           bool                  mmse,
+                           float                 noise_var,
+                           float                 tx_scaling,
+                           float                 h_scaling);
 
   /// \brief Accumulates one symbol whose equalization and LLRs are ONE dispatch (M1).
   ///
@@ -252,23 +251,23 @@ public:
   /// kernel reads the received symbols off the grid instead. The caller must then still pass a valid
   /// \p y buffer large enough for the dispatch (the gather writes it), which keeps one layout for
   /// both routes.
-  bool enqueue_burst_batch_at(const ch_est_binding& h,
+  bool enqueue_burst_batch_at(const ch_est_binding&       h,
                               ocudu::span<const unsigned> h_starts,
-                              const void*           y,
-                              const void*           sigma2,
-                              void*                 eq,
-                              void*                 nv,
-                              unsigned              nof_re,
-                              unsigned              y_symbol_stride,
-                              unsigned              eq_symbol_stride,
-                              unsigned              nv_symbol_stride,
-                              unsigned              nof_ports,
-                              unsigned              nof_layers,
-                              bool                  mmse,
-                              float                 noise_var,
-                              float                 tx_scaling,
-                              float                 h_scaling,
-                              const gather_binding& gather = {});
+                              const void*                 y,
+                              const void*                 sigma2,
+                              void*                       eq,
+                              void*                       nv,
+                              unsigned                    nof_re,
+                              unsigned                    y_symbol_stride,
+                              unsigned                    eq_symbol_stride,
+                              unsigned                    nv_symbol_stride,
+                              unsigned                    nof_ports,
+                              unsigned                    nof_layers,
+                              bool                        mmse,
+                              float                       noise_var,
+                              float                       tx_scaling,
+                              float                       h_scaling,
+                              const gather_binding&       gather = {});
 
   static bool burst_open();
 

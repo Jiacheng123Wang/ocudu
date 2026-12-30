@@ -20,7 +20,7 @@ constexpr float CFO_TOLERANCE = 2.0e-4F;
 /// Builds a plane whose pilot LS rotates by `cfo` cycles per symbol, and whose data REs carry nothing.
 std::vector<__fp16> make_plane(std::initializer_list<unsigned> dmrs_symbols, float cfo, float amplitude = 0.5F)
 {
-  constexpr unsigned nof_channels = pusch_depth3_input_plane::NOF_CHANNELS;
+  constexpr unsigned  nof_channels = pusch_depth3_input_plane::NOF_CHANNELS;
   std::vector<__fp16> plane(static_cast<size_t>(pusch_depth3_input_plane::NOF_SUBCARRIERS) *
                                 pusch_depth3_input_plane::NOF_SYMBOLS * nof_channels,
                             static_cast<__fp16>(0.0F));
@@ -30,11 +30,10 @@ std::vector<__fp16> make_plane(std::initializer_list<unsigned> dmrs_symbols, flo
       continue;
     }
     for (unsigned sym : dmrs_symbols) {
-      __fp16* re = plane.data() +
-                   (static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + sym) * nof_channels;
-      const float phase = 2.0F * static_cast<float>(M_PI) * cfo * static_cast<float>(sym);
-      re[pusch_depth3_input_plane::CH_LS_RE]   = static_cast<__fp16>(amplitude * std::cos(phase));
-      re[pusch_depth3_input_plane::CH_LS_IM]   = static_cast<__fp16>(amplitude * std::sin(phase));
+      __fp16* re = plane.data() + (static_cast<size_t>(k) * pusch_depth3_input_plane::NOF_SYMBOLS + sym) * nof_channels;
+      const float phase                          = 2.0F * static_cast<float>(M_PI) * cfo * static_cast<float>(sym);
+      re[pusch_depth3_input_plane::CH_LS_RE]     = static_cast<__fp16>(amplitude * std::cos(phase));
+      re[pusch_depth3_input_plane::CH_LS_IM]     = static_cast<__fp16>(amplitude * std::sin(phase));
       re[pusch_depth3_input_plane::CH_DMRS_MASK] = static_cast<__fp16>(1.0F);
     }
   }
@@ -47,8 +46,7 @@ TEST(Depth3Cfo, recovers_a_known_rotation)
 {
   for (float expected : {0.0F, 0.001F, -0.001F, 0.005F, -0.02F}) {
     std::vector<__fp16> plane = make_plane({2, 11}, expected);
-    const float         cfo =
-        estimate_cfo_from_plane(span<const __fp16>(plane), pusch_depth3_input_plane::NOF_CHANNELS);
+    const float cfo = estimate_cfo_from_plane(span<const __fp16>(plane), pusch_depth3_input_plane::NOF_CHANNELS);
     EXPECT_FALSE(std::isnan(cfo)) << "expected " << expected;
     EXPECT_NEAR(cfo, expected, CFO_TOLERANCE) << "expected " << expected;
   }
@@ -61,8 +59,7 @@ TEST(Depth3Cfo, uses_the_first_two_dmrs_symbols)
   // index, but would differ once the rotation is not exactly linear in the pair spacing -- and, more
   // importantly, the CPU chain uses the first pair and the two must agree.
   std::vector<__fp16> plane = make_plane({2, 7, 11}, 0.004F);
-  const float         cfo =
-      estimate_cfo_from_plane(span<const __fp16>(plane), pusch_depth3_input_plane::NOF_CHANNELS);
+  const float         cfo = estimate_cfo_from_plane(span<const __fp16>(plane), pusch_depth3_input_plane::NOF_CHANNELS);
   EXPECT_NEAR(cfo, 0.004F, CFO_TOLERANCE);
 }
 

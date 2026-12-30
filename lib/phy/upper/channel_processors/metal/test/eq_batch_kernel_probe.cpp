@@ -18,16 +18,14 @@
 //   DM-RS has fewer data REs, so the starts are NOT evenly spaced) - the layout the real chain has.
 
 #include "ocudu_equalizer_metal_engine.h"
-
 #include "ocudu/adt/complex.h"
 #include "ocudu/adt/span.h"
-
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <algorithm>
-#include <string>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace ocudu;
@@ -54,13 +52,13 @@ bool nearly_equal(float a, float b, float tol)
 
 int main(int argc, char** argv)
 {
-  const unsigned nof_symbols = (argc > 1) ? static_cast<unsigned>(std::strtoul(argv[1], nullptr, 10)) : 6;
-  const unsigned nof_re      = (argc > 2) ? static_cast<unsigned>(std::strtoul(argv[2], nullptr, 10)) : 72;
-  const unsigned nof_ports   = 1;
-  const unsigned nof_layers  = 1;
-  constexpr float noise_var  = 0.5F;
-  constexpr float tx_scaling = 1.0F;
-  constexpr float h_scaling  = 1.0F;
+  const unsigned  nof_symbols = (argc > 1) ? static_cast<unsigned>(std::strtoul(argv[1], nullptr, 10)) : 6;
+  const unsigned  nof_re      = (argc > 2) ? static_cast<unsigned>(std::strtoul(argv[2], nullptr, 10)) : 72;
+  const unsigned  nof_ports   = 1;
+  const unsigned  nof_layers  = 1;
+  constexpr float noise_var   = 0.5F;
+  constexpr float tx_scaling  = 1.0F;
+  constexpr float h_scaling   = 1.0F;
 
   // Per-symbol spacing of the outputs: the equalizer writes nof_re * nof_layers * 2 floats for eq
   // and nof_re * nof_layers for nv, so a "tight" layout is the natural baseline. The override lets
@@ -98,7 +96,12 @@ int main(int argc, char** argv)
 
   std::printf("probe: symbols=%u nof_re=%u ports=%u layers=%u eq_spacing=%u (float2) nv_spacing=%u (float) "
               "layout=%s\n",
-              nof_symbols, nof_re, nof_ports, nof_layers, eq_spacing_elems / 2, nv_spacing_elems,
+              nof_symbols,
+              nof_re,
+              nof_ports,
+              nof_layers,
+              eq_spacing_elems / 2,
+              nv_spacing_elems,
               dmrs_pattern ? "dmrs(non-uniform)" : "uniform");
   std::printf("       per-symbol estimate starts:");
   for (unsigned s = 0; s != nof_symbols; ++s) {
@@ -106,8 +109,8 @@ int main(int argc, char** argv)
   }
   std::printf("\n");
 
-  const size_t h_elems = static_cast<size_t>(h_total) * nof_ports * nof_layers;
-  const size_t y_elems = static_cast<size_t>(nof_symbols) * nof_ports * nof_re;
+  const size_t h_elems  = static_cast<size_t>(h_total) * nof_ports * nof_layers;
+  const size_t y_elems  = static_cast<size_t>(nof_symbols) * nof_ports * nof_re;
   const size_t eq_elems = static_cast<size_t>(nof_symbols) * eq_spacing_elems;
   const size_t nv_elems = static_cast<size_t>(nof_symbols) * nv_spacing_elems;
 
@@ -132,12 +135,12 @@ int main(int argc, char** argv)
     const size_t rounded = ((bytes + page - 1) / page) * page;
     return static_cast<void*>(::operator new(rounded, std::align_val_t(page)));
   };
-  auto* h_dev    = static_cast<cbf16_t*>(aligned(sizeof(cbf16_t) * h_elems));
-  auto* y_dev    = static_cast<cbf16_t*>(aligned(sizeof(cbf16_t) * y_elems));
-  auto* eq_a     = static_cast<float*>(aligned(sizeof(float) * eq_elems));
-  auto* nv_a     = static_cast<float*>(aligned(sizeof(float) * nv_elems));
-  auto* eq_b     = static_cast<float*>(aligned(sizeof(float) * eq_elems));
-  auto* nv_b     = static_cast<float*>(aligned(sizeof(float) * nv_elems));
+  auto* h_dev = static_cast<cbf16_t*>(aligned(sizeof(cbf16_t) * h_elems));
+  auto* y_dev = static_cast<cbf16_t*>(aligned(sizeof(cbf16_t) * y_elems));
+  auto* eq_a  = static_cast<float*>(aligned(sizeof(float) * eq_elems));
+  auto* nv_a  = static_cast<float*>(aligned(sizeof(float) * nv_elems));
+  auto* eq_b  = static_cast<float*>(aligned(sizeof(float) * eq_elems));
+  auto* nv_b  = static_cast<float*>(aligned(sizeof(float) * nv_elems));
   std::copy(h.begin(), h.end(), h_dev);
   std::copy(y.begin(), y.end(), y_dev);
   std::fill(eq_a, eq_a + eq_elems, 0.0F);
@@ -152,8 +155,7 @@ int main(int argc, char** argv)
   }
 
   const auto h_at = [&](unsigned s) {
-    return equalizer_metal_engine::ch_est_binding(
-        h_dev + static_cast<size_t>(h_start[s]) * nof_ports * nof_layers);
+    return equalizer_metal_engine::ch_est_binding(h_dev + static_cast<size_t>(h_start[s]) * nof_ports * nof_layers);
   };
   const auto y_at  = [&](unsigned s) { return y_dev + static_cast<size_t>(s) * nof_ports * nof_re; };
   const auto eq_at = [&](float* base, unsigned s) { return base + static_cast<size_t>(s) * eq_spacing_elems; };
@@ -217,10 +219,10 @@ int main(int argc, char** argv)
   // --- Compare ---
   unsigned bad = 0;
   for (unsigned s = 0; s != nof_symbols; ++s) {
-    const float* ea = eq_at(eq_a, s);
-    const float* eb = eq_at(eq_b, s);
-    const float* na = nv_at(nv_a, s);
-    const float* nb = nv_at(nv_b, s);
+    const float* ea     = eq_at(eq_a, s);
+    const float* eb     = eq_at(eq_b, s);
+    const float* na     = nv_at(nv_a, s);
+    const float* nb     = nv_at(nv_b, s);
     unsigned     bad_eq = 0;
     unsigned     bad_nv = 0;
     for (unsigned i = 0; i != nof_re * nof_layers * 2; ++i) {
@@ -235,21 +237,31 @@ int main(int argc, char** argv)
     }
     if ((bad_eq != 0) || (bad_nv != 0)) {
       std::printf("  symbol %u: eq differs in %u/%u floats, nv in %u/%u\n",
-                  s, bad_eq, nof_re * nof_layers * 2, bad_nv, nof_re * nof_layers);
+                  s,
+                  bad_eq,
+                  nof_re * nof_layers * 2,
+                  bad_nv,
+                  nof_re * nof_layers);
       // First differing element with both values, and the inputs at that RE - enough to tell a
       // wrong input address from a wrong output address.
       for (unsigned i = 0; i != nof_re * nof_layers * 2; ++i) {
         if (!nearly_equal(ea[i], eb[i], 1e-5F)) {
           const unsigned re = i / 2;
           std::printf("    first diff i=%u (re=%u): single=(%g) batched=(%g)\n",
-                      i, re, static_cast<double>(ea[i]), static_cast<double>(eb[i]));
+                      i,
+                      re,
+                      static_cast<double>(ea[i]),
+                      static_cast<double>(eb[i]));
           // The inputs of that RE, read through the SAME start table the kernel got.
           const size_t h_off = static_cast<size_t>(h_start[s]) * nof_ports * nof_layers + re;
           const size_t y_off = static_cast<size_t>(s) * nof_ports * nof_re + re;
           std::printf("    inputs at start=%u re=%u: h=(%g,%g) y=(%g,%g)\n",
-                      h_start[s], re,
-                      static_cast<double>(to_cf(h[h_off]).real()), static_cast<double>(to_cf(h[h_off]).imag()),
-                      static_cast<double>(to_cf(y[y_off]).real()), static_cast<double>(to_cf(y[y_off]).imag()));
+                      h_start[s],
+                      re,
+                      static_cast<double>(to_cf(h[h_off]).real()),
+                      static_cast<double>(to_cf(h[h_off]).imag()),
+                      static_cast<double>(to_cf(y[y_off]).real()),
+                      static_cast<double>(to_cf(y[y_off]).imag()));
           break;
         }
       }

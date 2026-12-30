@@ -10,8 +10,8 @@
 
 #include "../channel_equalizer_metal.h"
 #include "../channel_equalizer_metal_factory.h"
-#include "demodulation_mapper_metal_factory.h"
 #include "channel_equalizer_generic_impl.h"
+#include "demodulation_mapper_metal_factory.h"
 #include "ocudu/adt/bf16.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/phy/support/re_buffer.h"
@@ -22,9 +22,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
-#include <cstdio>
 #include <random>
 #include <string>
 #include <vector>
@@ -101,12 +101,12 @@ struct aligned_region {
   aligned_region& operator=(const aligned_region&) = delete;
 };
 
-bool run_topology(const topology& topo,
+bool run_topology(const topology&                  topo,
                   channel_equalizer_algorithm_type algo,
-                  std::mt19937&                  rng,
-                  float                          tx_scaling       = 1.0F,
-                  span<const float>              nv_override      = {},
-                  bool                           aligned_outputs  = false)
+                  std::mt19937&                    rng,
+                  float                            tx_scaling      = 1.0F,
+                  span<const float>                nv_override     = {},
+                  bool                             aligned_outputs = false)
 {
   const unsigned nof_re = 128;
   auto           dist   = std::normal_distribution<float>(0.0F, 0.01F);
@@ -165,8 +165,8 @@ bool run_topology(const topology& topo,
   metal.equalize(eq_metal, nv_metal, ch_symbols, ch_est, nv_est, tx_scaling);
   ref.equalize(eq_ref, nv_ref, ch_symbols, ch_est, nv_est, tx_scaling);
 
-  const double nmse   = nmse_db(span<const cf_t>(eq_ref), span<const cf_t>(eq_metal));
-  const double nver   = max_rel_err(span<const float>(nv_ref), span<const float>(nv_metal));
+  const double   nmse  = nmse_db(span<const cf_t>(eq_ref), span<const cf_t>(eq_metal));
+  const double   nver  = max_rel_err(span<const float>(nv_ref), span<const float>(nv_metal));
   const unsigned nover = count_rel_err_above(span<const float>(nv_ref), span<const float>(nv_metal), 1e-3);
   std::printf("[A/B] %ux%u %-4s %-9s nmse=%8.2f dB nv_max_rel_err=%.2e (re>1e-3: %u/%u)",
               topo.ports,
@@ -184,7 +184,7 @@ bool run_topology(const topology& topo,
   // REs (the CPU itself deviates from a double-precision reference by the same order there).
   // Those topologies therefore use a 1e-2 gate; the symbols - the quantity that actually
   // carries the information - keep the tight -60 dB gate everywhere.
-  const bool   ill_conditioned_square_zf =
+  const bool ill_conditioned_square_zf =
       (topo.ports == topo.layers) && (topo.layers >= 3) && (algo == channel_equalizer_algorithm_type::zf);
   const double nv_gate = ill_conditioned_square_zf ? 1e-2 : 1e-3;
   if (nmse > -60.0 || nver > nv_gate) {
@@ -213,11 +213,11 @@ int main()
   {
     const float nv_reduced[4] = {0.02F, 0.0F, std::numeric_limits<float>::quiet_NaN(), 0.05F};
     const float nv_inf[4]     = {0.02F, std::numeric_limits<float>::infinity(), 0.0F, -1.0F};
-    const float nv_none[4]    = {0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(),
-                                 std::numeric_limits<float>::infinity()};
+    const float nv_none[4]    = {
+        0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()};
     ok = run_topology({4, 1}, channel_equalizer_algorithm_type::zf, rng, 1.0F, span<const float>(nv_reduced, 4)) && ok;
-    ok = run_topology({4, 1}, channel_equalizer_algorithm_type::mmse, rng, 1.0F, span<const float>(nv_reduced, 4)) &&
-         ok;
+    ok =
+        run_topology({4, 1}, channel_equalizer_algorithm_type::mmse, rng, 1.0F, span<const float>(nv_reduced, 4)) && ok;
     ok = run_topology({4, 1}, channel_equalizer_algorithm_type::zf, rng, 2.0F, span<const float>(nv_inf, 4)) && ok;
     ok = run_topology({2, 1}, channel_equalizer_algorithm_type::zf, rng, 1.0F, span<const float>(nv_none, 2)) && ok;
     ok = run_topology({1, 1}, channel_equalizer_algorithm_type::mmse, rng, 1.0F, span<const float>(nv_none, 1)) && ok;
@@ -261,10 +261,10 @@ int main()
   // Deferred chain (A-1): submitting the equalization without waiting and synchronizing later
   // through wait() must be bit-identical to the synchronous call.
   {
-    const unsigned nof_re   = 128;
-    const unsigned ports    = 1;
-    const unsigned layers   = 1;
-    auto           dist     = std::normal_distribution<float>(0.0F, 0.01F);
+    const unsigned                    nof_re = 128;
+    const unsigned                    ports  = 1;
+    const unsigned                    layers = 1;
+    auto                              dist   = std::normal_distribution<float>(0.0F, 0.01F);
     std::vector<std::vector<cbf16_t>> h(ports * layers, std::vector<cbf16_t>(nof_re));
     std::vector<std::vector<cbf16_t>> y(ports, std::vector<cbf16_t>(nof_re));
     std::vector<float>                nv_est(ports, 0.01F);
@@ -312,10 +312,10 @@ int main()
   // single wait, so every submit must keep its own staged inputs and outputs. Distinct inputs per
   // submit catch a shared staging buffer.
   {
-    const unsigned nof_re = 128;
-    const unsigned ports  = 2;
-    const unsigned layers = 2;
-    const unsigned nof_submits = 5;
+    const unsigned                  nof_re      = 128;
+    const unsigned                  ports       = 2;
+    const unsigned                  layers      = 2;
+    const unsigned                  nof_submits = 5;
     std::normal_distribution<float> dist(0.0F, 0.01F);
 
     std::vector<cf_t>  eq_sync(nof_re * layers * nof_submits);
@@ -331,12 +331,10 @@ int main()
 
     // Each submit uses a different channel realization and noise variance, so a shared staging
     // buffer would make the earlier outputs match the last one.
-    std::vector<std::vector<std::vector<cbf16_t>>> h(nof_submits,
-                                                     std::vector<std::vector<cbf16_t>>(ports * layers,
-                                                                                       std::vector<cbf16_t>(nof_re)));
-    std::vector<std::vector<std::vector<cbf16_t>>> y(nof_submits,
-                                                     std::vector<std::vector<cbf16_t>>(ports,
-                                                                                       std::vector<cbf16_t>(nof_re)));
+    std::vector<std::vector<std::vector<cbf16_t>>> h(
+        nof_submits, std::vector<std::vector<cbf16_t>>(ports * layers, std::vector<cbf16_t>(nof_re)));
+    std::vector<std::vector<std::vector<cbf16_t>>> y(
+        nof_submits, std::vector<std::vector<cbf16_t>>(ports, std::vector<cbf16_t>(nof_re)));
     std::vector<std::vector<float>> nv_est(nof_submits, std::vector<float>(ports));
     for (unsigned s = 0; s != nof_submits; ++s) {
       for (auto& slice : h[s]) {
@@ -358,17 +356,15 @@ int main()
     // allocates, so the kernel writes them in place) and plain vectors (staged outputs copied back
     // at wait()). Both must survive a burst: the staged path needs one staging buffer per submit.
     for (unsigned variant = 0; variant != 2; ++variant) {
-      const bool        in_place = (variant == 0);
-      const size_t      page     = compat::page_size();
-      const size_t      eq_bytes = ((nof_re * layers * sizeof(cf_t) + page - 1) / page) * page;
-      const size_t      nv_bytes = ((nof_re * layers * sizeof(float) + page - 1) / page) * page;
+      const bool   in_place = (variant == 0);
+      const size_t page     = compat::page_size();
+      const size_t eq_bytes = ((nof_re * layers * sizeof(cf_t) + page - 1) / page) * page;
+      const size_t nv_bytes = ((nof_re * layers * sizeof(float) + page - 1) / page) * page;
 
       std::vector<cf_t>  eq_plain(in_place ? 0 : nof_re * layers * nof_submits);
       std::vector<float> nv_plain(in_place ? 0 : nof_re * layers * nof_submits);
-      auto*              eq_page = in_place ? static_cast<cf_t*>(compat::aligned_alloc(page, eq_bytes * nof_submits))
-                                            : nullptr;
-      auto*              nv_page = in_place ? static_cast<float*>(compat::aligned_alloc(page, nv_bytes * nof_submits))
-                                            : nullptr;
+      auto* eq_page = in_place ? static_cast<cf_t*>(compat::aligned_alloc(page, eq_bytes * nof_submits)) : nullptr;
+      auto* nv_page = in_place ? static_cast<float*>(compat::aligned_alloc(page, nv_bytes * nof_submits)) : nullptr;
 
       for (unsigned s = 0; s != nof_submits; ++s) {
         modular_re_buffer_reader<cbf16_t, 8> ch_symbols(ports, nof_re);
@@ -431,15 +427,14 @@ int main()
   // this a test of the batching and not of a silent per-symbol fallback - and every output must be
   // bit-identical to the synchronous per-symbol equalization.
   {
-    const unsigned       ports     = 2;
-    const unsigned       layers    = 2;
-    const unsigned       nof_sym   = 5;
-    const unsigned       nof_re[]  = {128, 128, 96, 128, 128};
+    const unsigned                  ports    = 2;
+    const unsigned                  layers   = 2;
+    const unsigned                  nof_sym  = 5;
+    const unsigned                  nof_re[] = {128, 128, 96, 128, 128};
     std::normal_distribution<float> dist(0.0F, 0.01F);
 
     // Per-symbol inputs (each symbol a different realization, so a shared staging buffer shows up).
-    std::vector<std::vector<std::vector<cbf16_t>>> h(nof_sym,
-                                                     std::vector<std::vector<cbf16_t>>(ports * layers));
+    std::vector<std::vector<std::vector<cbf16_t>>> h(nof_sym, std::vector<std::vector<cbf16_t>>(ports * layers));
     std::vector<std::vector<std::vector<cbf16_t>>> y(nof_sym, std::vector<std::vector<cbf16_t>>(ports));
     std::vector<std::vector<float>>                nv_est(nof_sym, std::vector<float>(ports, 0.01F));
     for (unsigned s = 0; s != nof_sym; ++s) {
@@ -458,15 +453,15 @@ int main()
     }
 
     // Page-aligned per-symbol output regions with the uniform stride of the PUSCH group buffers.
-    const size_t page       = compat::page_size();
-    const size_t eq_stride  = ((128 * layers * sizeof(cf_t) + page - 1) / page) * page;
-    const size_t nv_stride  = ((128 * layers * sizeof(float) + page - 1) / page) * page;
-    auto*        eq_group   = static_cast<cf_t*>(compat::aligned_alloc(page, eq_stride * nof_sym));
-    auto*        nv_group   = static_cast<float*>(compat::aligned_alloc(page, nv_stride * nof_sym));
+    const size_t       page      = compat::page_size();
+    const size_t       eq_stride = ((128 * layers * sizeof(cf_t) + page - 1) / page) * page;
+    const size_t       nv_stride = ((128 * layers * sizeof(float) + page - 1) / page) * page;
+    auto*              eq_group  = static_cast<cf_t*>(compat::aligned_alloc(page, eq_stride * nof_sym));
+    auto*              nv_group  = static_cast<float*>(compat::aligned_alloc(page, nv_stride * nof_sym));
     std::vector<cf_t>  eq_ref(128 * layers * nof_sym);
     std::vector<float> nv_ref(128 * layers * nof_sym);
 
-    channel_equalizer_metal metal(false);
+    channel_equalizer_metal                      metal(false);
     std::vector<channel_equalizer::group_symbol> group;
     for (unsigned s = 0; s != nof_sym; ++s) {
       modular_re_buffer_reader<cbf16_t, 8> ch_symbols(ports, nof_re[s]);
@@ -527,8 +522,7 @@ int main()
       const cf_t*  eq_g = eq_group + s * eq_stride / sizeof(cf_t);
       const float* nv_g = nv_group + s * nv_stride / sizeof(float);
       same = same && (std::memcmp(eq_g, eq_ref.data() + s * 128 * layers, nof_re[s] * layers * sizeof(cf_t)) == 0);
-      same = same &&
-             (std::memcmp(nv_g, nv_ref.data() + s * 128 * layers, nof_re[s] * layers * sizeof(float)) == 0);
+      same = same && (std::memcmp(nv_g, nv_ref.data() + s * 128 * layers, nof_re[s] * layers * sizeof(float)) == 0);
     }
     std::printf("[chain]  submit_group(): %u symbols, %u batched dispatches, bit-identical to per-symbol: %s\n",
                 nof_sym,
@@ -552,10 +546,10 @@ int main()
   if (std::getenv("OCUDU_EQ_DEFER_ENCODE") == nullptr) {
     std::printf("[chain]  batched burst: skipped (per-symbol encoding is the default; set OCUDU_EQ_DEFER_ENCODE=1)\n");
   } else {
-    const unsigned       nof_re  = 204;
-    const unsigned       ports   = 2;
-    const unsigned       layers  = 1;
-    const unsigned       nof_sym = 12;
+    const unsigned                  nof_re  = 204;
+    const unsigned                  ports   = 2;
+    const unsigned                  layers  = 1;
+    const unsigned                  nof_sym = 12;
     std::normal_distribution<float> dist(0.0F, 0.01F);
 
     std::vector<std::vector<std::vector<cbf16_t>>> h(nof_sym, std::vector<std::vector<cbf16_t>>(ports * layers));
@@ -563,11 +557,15 @@ int main()
     for (unsigned si = 0; si != nof_sym; ++si) {
       for (auto& slice : h[si]) {
         slice.resize(nof_re);
-        for (auto& v : slice) { v = cbf16_t(dist(rng), dist(rng)); }
+        for (auto& v : slice) {
+          v = cbf16_t(dist(rng), dist(rng));
+        }
       }
       for (auto& slice : y[si]) {
         slice.resize(nof_re);
-        for (auto& v : slice) { v = cbf16_t(dist(rng), dist(rng)); }
+        for (auto& v : slice) {
+          v = cbf16_t(dist(rng), dist(rng));
+        }
       }
     }
     std::vector<float> nv_est(ports, 0.02F);
@@ -578,20 +576,24 @@ int main()
     ests.reserve(nof_sym);
     for (unsigned si = 0; si != nof_sym; ++si) {
       modular_re_buffer_reader<cbf16_t, 8> reader(ports, nof_re);
-      for (unsigned p = 0; p != ports; ++p) { reader.set_slice(p, y[si][p]); }
+      for (unsigned p = 0; p != ports; ++p) {
+        reader.set_slice(p, y[si][p]);
+      }
       modular_ch_est_list<8 * 4> est(nof_re, ports, layers);
       for (unsigned p = 0; p != ports; ++p) {
-        for (unsigned l = 0; l != layers; ++l) { est.set_channel(h[si][p * layers + l], p, l); }
+        for (unsigned l = 0; l != layers; ++l) {
+          est.set_channel(h[si][p * layers + l], p, l);
+        }
       }
       readers.push_back(std::move(reader));
       ests.push_back(std::move(est));
     }
 
-    const size_t page      = compat::page_size();
-    const size_t eq_stride = ((nof_re * layers * sizeof(cf_t) + page - 1) / page) * page;
-    const size_t nv_stride = ((nof_re * layers * sizeof(float) + page - 1) / page) * page;
-    auto*        eq_group  = static_cast<cf_t*>(compat::aligned_alloc(page, eq_stride * nof_sym));
-    auto*        nv_group  = static_cast<float*>(compat::aligned_alloc(page, nv_stride * nof_sym));
+    const size_t       page      = compat::page_size();
+    const size_t       eq_stride = ((nof_re * layers * sizeof(cf_t) + page - 1) / page) * page;
+    const size_t       nv_stride = ((nof_re * layers * sizeof(float) + page - 1) / page) * page;
+    auto*              eq_group  = static_cast<cf_t*>(compat::aligned_alloc(page, eq_stride * nof_sym));
+    auto*              nv_group  = static_cast<float*>(compat::aligned_alloc(page, nv_stride * nof_sym));
     std::vector<cf_t>  eq_ref(nof_re * layers * nof_sym);
     std::vector<float> nv_ref(nof_re * layers * nof_sym);
 
@@ -618,7 +620,7 @@ int main()
     const unsigned batches = metal.engine_batch_dispatch_count() - batches_before;
     const auto     diag    = metal.engine_batch_diagnostics();
 
-    bool same = (batches == 1);
+    bool     same    = (batches == 1);
     unsigned bad_sym = 0;
     for (unsigned si = 0; si != nof_sym; ++si) {
       const bool eq_ok = (std::memcmp(eq_group + si * eq_stride / sizeof(cf_t),
@@ -632,17 +634,18 @@ int main()
         if (bad_sym <= 2) {
           const cf_t* got = eq_group + si * eq_stride / sizeof(cf_t);
           const cf_t* exp = eq_ref.data() + si * nof_re * layers;
-          std::fprintf(stderr,
-                       "[batched] sym %u: eq %s nv %s | re0 got (%.4f,%.4f) want (%.4f,%.4f) | nv0 got %.5f want %.5f\n",
-                       si,
-                       eq_ok ? "ok" : "BAD",
-                       nv_ok ? "ok" : "BAD",
-                       got[0].real(),
-                       got[0].imag(),
-                       exp[0].real(),
-                       exp[0].imag(),
-                       nv_group[si * nv_stride / sizeof(float)],
-                       nv_ref[si * nof_re * layers]);
+          std::fprintf(
+              stderr,
+              "[batched] sym %u: eq %s nv %s | re0 got (%.4f,%.4f) want (%.4f,%.4f) | nv0 got %.5f want %.5f\n",
+              si,
+              eq_ok ? "ok" : "BAD",
+              nv_ok ? "ok" : "BAD",
+              got[0].real(),
+              got[0].imag(),
+              exp[0].real(),
+              exp[0].imag(),
+              nv_group[si * nv_stride / sizeof(float)],
+              nv_ref[si * nof_re * layers]);
         }
       }
       same = same && eq_ok && nv_ok;
@@ -670,10 +673,10 @@ int main()
   // Production wiring: the composite factory adapter (Metal or generic) must keep the deferred
   // chain available, otherwise the PUSCH demodulator silently falls back to the per-symbol chain.
   {
-    const unsigned nof_re = 128;
-    const unsigned ports  = 1;
-    const unsigned layers = 1;
-    auto           dist   = std::normal_distribution<float>(0.0F, 0.01F);
+    const unsigned                    nof_re = 128;
+    const unsigned                    ports  = 1;
+    const unsigned                    layers = 1;
+    auto                              dist   = std::normal_distribution<float>(0.0F, 0.01F);
     std::vector<std::vector<cbf16_t>> h(ports * layers, std::vector<cbf16_t>(nof_re));
     std::vector<std::vector<cbf16_t>> y(ports, std::vector<cbf16_t>(nof_re));
     std::vector<float>                nv_est(ports, 0.01F);
@@ -753,7 +756,7 @@ int main()
 
     std::shared_ptr<channel_equalizer_factory> factory =
         create_channel_equalizer_metal_factory(channel_equalizer_algorithm_type::mmse);
-    std::unique_ptr<channel_equalizer> composite = factory->create();
+    std::unique_ptr<channel_equalizer>           composite        = factory->create();
     std::shared_ptr<demodulation_mapper_factory> demapper_factory = create_demodulation_mapper_metal_factory();
     std::unique_ptr<demodulation_mapper>         demapper         = demapper_factory->create();
 
@@ -771,14 +774,14 @@ int main()
 
     // One page-aligned slot per symbol - the layout the PUSCH demodulator's deferred chain hands over,
     // and the layout the fused kernel's own per-symbol strides are derived from.
-    const size_t eq_stride = ((nof_re * layers * sizeof(cf_t)) + compat::page_size() - 1) / compat::page_size() *
-                             compat::page_size();
-    const size_t nv_stride = ((nof_re * layers * sizeof(float)) + compat::page_size() - 1) / compat::page_size() *
-                             compat::page_size();
+    const size_t eq_stride =
+        ((nof_re * layers * sizeof(cf_t)) + compat::page_size() - 1) / compat::page_size() * compat::page_size();
+    const size_t nv_stride =
+        ((nof_re * layers * sizeof(float)) + compat::page_size() - 1) / compat::page_size() * compat::page_size();
 
     for (modulation_scheme mod : mods) {
       const unsigned bits     = get_bits_per_symbol(mod);
-      const size_t   llr_stride = ((nof_re * bits) + compat::page_size() - 1) / compat::page_size() * compat::page_size();
+      const size_t llr_stride = ((nof_re * bits) + compat::page_size() - 1) / compat::page_size() * compat::page_size();
       aligned_region eq_ref(nof_sym * eq_stride);
       aligned_region nv_ref(nof_sym * nv_stride);
       aligned_region llr_ref(nof_sym * llr_stride);
@@ -795,18 +798,16 @@ int main()
         modular_ch_est_list<8 * 4> ch_est(nof_re, ports, layers);
         ch_est.set_channel(h_sym[s], 0, 0);
 
-        auto*              eq_ref_sym  = reinterpret_cast<cf_t*>(static_cast<char*>(eq_ref.ptr) + s * eq_stride);
-        auto*              nv_ref_sym  = reinterpret_cast<float*>(static_cast<char*>(nv_ref.ptr) + s * nv_stride);
-        auto*              llr_ref_sym = reinterpret_cast<log_likelihood_ratio*>(static_cast<char*>(llr_ref.ptr) +
-                                                                    s * llr_stride);
-        auto*              eq_f_sym    = reinterpret_cast<cf_t*>(static_cast<char*>(eq_fused.ptr) + s * eq_stride);
-        auto*              nv_f_sym    = reinterpret_cast<float*>(static_cast<char*>(nv_fused.ptr) + s * nv_stride);
-        auto*              llr_f_sym   = reinterpret_cast<log_likelihood_ratio*>(static_cast<char*>(llr_fused.ptr) +
-                                                                      s * llr_stride);
-        span<cf_t>         eq_ref_span(eq_ref_sym, nof_re * layers);
-        span<float>        nv_ref_span(nv_ref_sym, nof_re * layers);
-        span<cf_t>         eq_f_span(eq_f_sym, nof_re * layers);
-        span<float>        nv_f_span(nv_f_sym, nof_re * layers);
+        auto* eq_ref_sym  = reinterpret_cast<cf_t*>(static_cast<char*>(eq_ref.ptr) + s * eq_stride);
+        auto* nv_ref_sym  = reinterpret_cast<float*>(static_cast<char*>(nv_ref.ptr) + s * nv_stride);
+        auto* llr_ref_sym = reinterpret_cast<log_likelihood_ratio*>(static_cast<char*>(llr_ref.ptr) + s * llr_stride);
+        auto* eq_f_sym    = reinterpret_cast<cf_t*>(static_cast<char*>(eq_fused.ptr) + s * eq_stride);
+        auto* nv_f_sym    = reinterpret_cast<float*>(static_cast<char*>(nv_fused.ptr) + s * nv_stride);
+        auto* llr_f_sym   = reinterpret_cast<log_likelihood_ratio*>(static_cast<char*>(llr_fused.ptr) + s * llr_stride);
+        span<cf_t>                 eq_ref_span(eq_ref_sym, nof_re * layers);
+        span<float>                nv_ref_span(nv_ref_sym, nof_re * layers);
+        span<cf_t>                 eq_f_span(eq_f_sym, nof_re * layers);
+        span<float>                nv_f_span(nv_f_sym, nof_re * layers);
         span<log_likelihood_ratio> llr_ref_span(llr_ref_sym, nof_re * bits);
         span<log_likelihood_ratio> llr_f_span(llr_f_sym, nof_re * bits);
 
@@ -828,9 +829,9 @@ int main()
         const auto* llr_a = static_cast<const char*>(llr_ref.ptr) + s * llr_stride;
         const auto* llr_b = static_cast<const char*>(llr_fused.ptr) + s * llr_stride;
         llr_same          = llr_same && (std::memcmp(llr_a, llr_b, nof_re * bits) == 0);
-        const auto* nv_a = static_cast<const char*>(nv_ref.ptr) + s * nv_stride;
-        const auto* nv_b = static_cast<const char*>(nv_fused.ptr) + s * nv_stride;
-        nv_same          = nv_same && (std::memcmp(nv_a, nv_b, nof_re * layers * sizeof(float)) == 0);
+        const auto* nv_a  = static_cast<const char*>(nv_ref.ptr) + s * nv_stride;
+        const auto* nv_b  = static_cast<const char*>(nv_fused.ptr) + s * nv_stride;
+        nv_same           = nv_same && (std::memcmp(nv_a, nv_b, nof_re * layers * sizeof(float)) == 0);
       }
       std::printf("[fused] %s: %u symbols, one dispatch each, soft bits bit-identical to equalize+demap: %s\n",
                   to_string(mod).c_str(),
@@ -861,8 +862,8 @@ int main()
 
   // Steady-state latency (audit data): 100 calls per backend at 4x4.
   {
-    const unsigned nof_re = 128;
-    std::normal_distribution<float> dist(0.0F, 0.01F);
+    const unsigned                    nof_re = 128;
+    std::normal_distribution<float>   dist(0.0F, 0.01F);
     std::vector<std::vector<cbf16_t>> h(16, std::vector<cbf16_t>(nof_re));
     std::vector<std::vector<cbf16_t>> y(4, std::vector<cbf16_t>(nof_re));
     std::vector<float>                nv_est(4, 0.01F);

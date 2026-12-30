@@ -74,14 +74,11 @@
 // Keying off OCUDU_METAL_EQUALIZER was wrong: it is an interface definition of ocudu_channel_processors and does not
 // reach a target that links the processor library, so the guard refused --metal in the Apple build too.
 #if defined(OCUDU_REPLAY_METAL)
-#  include "channel_equalizer_metal_factory.h"
-#  include "demodulation_mapper_metal_factory.h"
+#include "channel_equalizer_metal_factory.h"
+#include "demodulation_mapper_metal_factory.h"
 #endif
 
-#include <random>
-
 #include <algorithm>
-#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -89,9 +86,11 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <random>
+#include <set>
 #include <sstream>
 #include <string>
-#include <set>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -119,16 +118,16 @@ namespace {
 /// \brief The per-reception CSV, opened once from `OCUDU_REPLAY_CSV` and left open for the run.
 ///
 /// Why a file rather than more log lines (design section 19.577): every gate the project has is a per-cell comparison,
-/// and a cell is (modulation, grant width, SNR band). Those three are in this file plus the decode verdict, so the gates
-/// can be computed by cutting it -- from the deployed chain, in the language the arm ships, instead of from a Python
-/// re-run of the training artefact.
+/// and a cell is (modulation, grant width, SNR band). Those three are in this file plus the decode verdict, so the
+/// gates can be computed by cutting it -- from the deployed chain, in the language the arm ships, instead of from a
+/// Python re-run of the training artefact.
 FILE* replay_csv()
 {
   static FILE* csv     = nullptr;
   static bool  decided = false;
   if (!decided) {
-    decided           = true;
-    const char* path  = std::getenv("OCUDU_REPLAY_CSV");
+    decided          = true;
+    const char* path = std::getenv("OCUDU_REPLAY_CSV");
     if (path != nullptr) {
       // APPEND, because the replay takes one capture per process: a leg is a shell loop over captures, and every one of
       // them must add its rows to the same file. The header goes in only when the file is still empty.
@@ -199,21 +198,30 @@ struct capture_t {
 
 modulation_scheme to_modulation(const std::string& name)
 {
-  if (name == "QPSK") return modulation_scheme::QPSK;
-  if (name == "16QAM") return modulation_scheme::QAM16;
-  if (name == "64QAM") return modulation_scheme::QAM64;
-  if (name == "256QAM") return modulation_scheme::QAM256;
-  if (name == "BPSK") return modulation_scheme::BPSK;
+  if (name == "QPSK")
+    return modulation_scheme::QPSK;
+  if (name == "16QAM")
+    return modulation_scheme::QAM16;
+  if (name == "64QAM")
+    return modulation_scheme::QAM64;
+  if (name == "256QAM")
+    return modulation_scheme::QAM256;
+  if (name == "BPSK")
+    return modulation_scheme::BPSK;
   return modulation_scheme::PI_2_BPSK;
 }
 
 subcarrier_spacing to_scs(unsigned khz)
 {
   switch (khz) {
-    case 15: return subcarrier_spacing::kHz15;
-    case 30: return subcarrier_spacing::kHz30;
-    case 60: return subcarrier_spacing::kHz60;
-    default: return subcarrier_spacing::kHz120;
+    case 15:
+      return subcarrier_spacing::kHz15;
+    case 30:
+      return subcarrier_spacing::kHz30;
+    case 60:
+      return subcarrier_spacing::kHz60;
+    default:
+      return subcarrier_spacing::kHz120;
   }
 }
 
@@ -264,26 +272,26 @@ public:
     sampling_rate_Hz = to_sampling_rate_Hz(scs, dft_size);
     bw_rb            = nof_prb;
 
-    ofdm_factory_generic_configuration ofdm_config = {
-        .dft_factory = dft_metal ? create_dft_processor_factory_metal() : create_dft_processor_factory()};
+    ofdm_factory_generic_configuration ofdm_config    = {.dft_factory = dft_metal ? create_dft_processor_factory_metal()
+                                                                                  : create_dft_processor_factory()};
     std::shared_ptr<ofdm_demodulator_factory> factory = create_ofdm_demodulator_factory_generic(ofdm_config);
     if (factory == nullptr) {
       return false;
     }
     ofdm_demodulator_configuration config = {};
-    config.numerology                = 0;
-    config.bw_rb                     = nof_prb;
-    config.dft_size                  = dft_size;
-    config.cp                        = cyclic_prefix::NORMAL;
-    config.nof_samples_window_offset = 0;
-    config.scale                     = 1.0F;
-    config.center_freq_Hz            = 0.0;
-    config.device_grid_write         = device_grid;
+    config.numerology                     = 0;
+    config.bw_rb                          = nof_prb;
+    config.dft_size                       = dft_size;
+    config.cp                             = cyclic_prefix::NORMAL;
+    config.nof_samples_window_offset      = 0;
+    config.scale                          = 1.0F;
+    config.center_freq_Hz                 = 0.0;
+    config.device_grid_write              = device_grid;
     // The same declaration the receiving chain makes: the grid's consumers read it on the DEVICE, and a
     // host reader of it waits. Without it the release path is not even reached.
-    config.grid_consumed_on_device   = true;
-    demodulator                      = factory->create_ofdm_symbol_demodulator(config);
-    grid_factory                     = create_resource_grid_factory();
+    config.grid_consumed_on_device = true;
+    demodulator                    = factory->create_ofdm_symbol_demodulator(config);
+    grid_factory                   = create_resource_grid_factory();
     return (demodulator != nullptr) && (grid_factory != nullptr);
   }
 
@@ -304,8 +312,8 @@ public:
 
     std::mt19937                       rng(20260921 + slot);
     std::uniform_int_distribution<int> dist(-2000, 2000);
-    const unsigned                     depth    = demodulator->get_pipeline_depth();
-    const cyclic_prefix                dft_cp   = cyclic_prefix::NORMAL;
+    const unsigned                     depth  = demodulator->get_pipeline_depth();
+    const cyclic_prefix                dft_cp = cyclic_prefix::NORMAL;
     std::vector<ci16_t>                samples;
     for (unsigned symbol = 0; symbol != MAX_NSYMB_PER_SLOT; ++symbol) {
       const unsigned cp_len = dft_cp.get_length(symbol, subcarrier_spacing::kHz15).to_samples(sampling_rate_Hz);
@@ -371,42 +379,41 @@ public:
     if (std::getenv("OCUDU_REPLAY_TRACE") != nullptr) {
       std::fprintf(stderr, "[replay] on_sch crc=%d\n", static_cast<int>(sch.data.tb_crc_ok));
     }
-    crc_ok      = sch.data.tb_crc_ok;
-    nof_bits    = sch.data.nof_codeblocks_total;
+    crc_ok   = sch.data.tb_crc_ok;
+    nof_bits = sch.data.nof_codeblocks_total;
     // ROUND, DO NOT TRUNCATE. get_mean() is a float, and casting it to unsigned truncated a mean in
     // [0,1) to 0 -- the value the dump uses for "no decode at all". A CRC-OK transport block also
     // cannot have taken zero iterations, so a successful decode is floored at one. Together these
     // keep 0 meaning exactly "not decoded", which is what every downstream count assumes.
-    const float mean_iters = sch.data.ldpc_decoder_stats.get_nof_observations() != 0
-                                 ? sch.data.ldpc_decoder_stats.get_mean()
-                                 : 0.0F;
+    const float mean_iters =
+        sch.data.ldpc_decoder_stats.get_nof_observations() != 0 ? sch.data.ldpc_decoder_stats.get_mean() : 0.0F;
     nof_iters     = static_cast<unsigned>(std::lround(mean_iters));
     nof_iters_max = sch.data.ldpc_decoder_stats.get_max();
     if (crc_ok) {
       nof_iters     = std::max(nof_iters, 1U);
       nof_iters_max = std::max(nof_iters_max, 1U);
     }
-    nof_cbs     = sch.data.nof_codeblocks_total;
-    sinr_db     = sch.csi.get_sinr_dB().has_value() ? *sch.csi.get_sinr_dB() : 0.0F;
-    epre_db     = sch.csi.get_epre_dB().has_value() ? *sch.csi.get_epre_dB() : 0.0F;
-    rsrp_db     = sch.csi.get_rsrp_dB().has_value() ? *sch.csi.get_rsrp_dB() : 0.0F;
-    done        = true;
+    nof_cbs = sch.data.nof_codeblocks_total;
+    sinr_db = sch.csi.get_sinr_dB().has_value() ? *sch.csi.get_sinr_dB() : 0.0F;
+    epre_db = sch.csi.get_epre_dB().has_value() ? *sch.csi.get_epre_dB() : 0.0F;
+    rsrp_db = sch.csi.get_rsrp_dB().has_value() ? *sch.csi.get_rsrp_dB() : 0.0F;
+    done    = true;
   }
 
-  bool  done      = false;
-  bool  crc_ok    = false;
-  bool  uci_ok    = false;
-  unsigned nof_bits = 0;
+  bool     done      = false;
+  bool     crc_ok    = false;
+  bool     uci_ok    = false;
+  unsigned nof_bits  = 0;
   unsigned nof_iters = 0;
   /// Worst codeblock's LDPC iteration count. `nof_iters` above is the MEAN over the transport block's codeblocks, and
   /// a mean hides exactly the case that decides a verdict: a five-codeblock TB whose four blocks converge in three
-  /// iterations and whose fifth needs seven reports a mean of four and fails at a cap of six. The max is the number that
-  /// says how close the hardest block was, which is what a difficulty label wants.
+  /// iterations and whose fifth needs seven reports a mean of four and fails at a cap of six. The max is the number
+  /// that says how close the hardest block was, which is what a difficulty label wants.
   unsigned nof_iters_max = 0;
-  unsigned nof_cbs = 0;
-  float sinr_db = 0.0F;
-  float epre_db = 0.0F;
-  float rsrp_db = 0.0F;
+  unsigned nof_cbs       = 0;
+  float    sinr_db       = 0.0F;
+  float    epre_db       = 0.0F;
+  float    rsrp_db       = 0.0F;
 };
 
 } // namespace
@@ -415,8 +422,8 @@ int main(int argc, char** argv)
 {
   std::string prefix;
   std::string out_prefix;
-  bool        dft_mode         = false;
-  bool        dft_metal        = false;
+  bool        dft_mode  = false;
+  bool        dft_metal = false;
   // Write the resource grid from the device (--device-grid): the RX chain's default when
   // the pipeline keeps the grid on the device (see --expert_phy.device_resource_grid on).
   bool device_grid = false;
@@ -458,18 +465,18 @@ int main(int argc, char** argv)
   /// the cliff is measurable (a slot's CPU submissions go from 1 to K), and the MISS path's device-side
   /// wait becomes LOAD-BEARING, because the consumer the missing hop has to wait for is now a DEVICE
   /// consumer whose commit may still be in flight. With one hop it never is (5.9.39).
-  unsigned hop_pdus = 1;
-  bool        use_metal_ce     = false;
-  bool        use_metal_demod  = false;
+  unsigned    hop_pdus          = 1;
+  bool        use_metal_ce      = false;
+  bool        use_metal_demod   = false;
   bool        use_metal_decoder = false;
   std::string receiver_backend;
-  unsigned    nof_prb           = 25;
+  unsigned    nof_prb = 25;
   /// \brief How many times the same reception is replayed through one process (a soak).
   ///
   /// The receiver, the grid, the buffer pool and every GPU engine outlive a single reception, so a
   /// defect in the per-hop state (a cached plan, a recycled staging region, a wrap mapping) only
   /// shows up when several receptions run one after another. Default 1 keeps every existing use.
-  unsigned    repeat            = 1;
+  unsigned repeat = 1;
   /// \brief Extra capture prefixes to rotate through in one process (soak across ALLOCATIONS).
   ///
   /// A soak that repeats ONE capture never changes the allocation, and an allocation-keyed cache that
@@ -518,7 +525,7 @@ int main(int argc, char** argv)
     } else if (arg == "--harq-chain") {
       harq_chain = true;
     } else if (arg == "--dft") {
-      dft_mode   = true;
+      dft_mode = true;
       // --dft names its back end as much as --cpu/--metal do (the generic CPU DFT, line below), so it
       // satisfies the "say which chain you mean" rule on its own.
       mode_given = true;
@@ -543,8 +550,8 @@ int main(int argc, char** argv)
     } else if (((arg == "--phy_pipeline") || (arg == "--pipeline")) && (i + 1 < argc)) {
       // THE SAME VOCABULARY AS THE LIVE CHAIN (design section 19.602). The gNB takes `--expert_phy.phy_pipeline` with
       // auto / cpu / cpu_gpu / gpu, and `--expert_phy.pusch_ldpc_decoder_type` separately; this harness had invented
-      // --cpu / --metal / --metal-cpu-ldpc / --metal-cpu-demod instead, so a configuration could not be carried from one
-      // to the other by name and every comparison had to remember the translation. The old flags stay as aliases.
+      // --cpu / --metal / --metal-cpu-ldpc / --metal-cpu-demod instead, so a configuration could not be carried from
+      // one to the other by name and every comparison had to remember the translation. The old flags stay as aliases.
       const std::string mode(argv[++i]);
       if (mode == "cpu") {
         use_metal_ce = use_metal_demod = false;
@@ -580,9 +587,10 @@ int main(int argc, char** argv)
       // THE SAME NAMES THE AIR CONFIGURATION TAKES, and the same default: anything that does not start with `metal` is
       // the CPU decoder, and the air default is `auto`, which is CPU. The metal variants are `metal` (layered NMS),
       // `metal_flooding`, `metal_persistent`, `metal_async` and `metal_lls`.
-      static const char* const metal_types[] = {"metal", "metal_flooding", "metal_persistent", "metal_async", "metal_lls"};
-      static const char* const cpu_types[]   = {"auto", "generic", "neon", "avx2", "avx512"};
-      auto known = [&](const char* const* list, size_t n) {
+      static const char* const metal_types[] = {
+          "metal", "metal_flooding", "metal_persistent", "metal_async", "metal_lls"};
+      static const char* const cpu_types[] = {"auto", "generic", "neon", "avx2", "avx512"};
+      auto                     known       = [&](const char* const* list, size_t n) {
         for (size_t k = 0; k != n; ++k) {
           if (type == list[k]) {
             return true;
@@ -592,8 +600,10 @@ int main(int argc, char** argv)
       };
       use_metal_decoder = known(metal_types, sizeof(metal_types) / sizeof(metal_types[0]));
       if (!use_metal_decoder && !known(cpu_types, sizeof(cpu_types) / sizeof(cpu_types[0]))) {
-        std::fprintf(stderr, "--pusch_ldpc_decoder_type takes auto, generic, neon, avx2, avx512, metal, metal_flooding, "
-                             "metal_persistent, metal_async or metal_lls (got '%s')\n", type.c_str());
+        std::fprintf(stderr,
+                     "--pusch_ldpc_decoder_type takes auto, generic, neon, avx2, avx512, metal, metal_flooding, "
+                     "metal_persistent, metal_async or metal_lls (got '%s')\n",
+                     type.c_str());
         return 1;
       }
       mode_given = true;
@@ -609,12 +619,14 @@ int main(int argc, char** argv)
       // and a "gpu" run on air could differ in the decoder, and every measurement carried that ambiguity. They are
       // refused rather than aliased, because an alias that silently changes one of four back ends is the exact
       // failure this harness keeps correcting.
-      std::fprintf(stderr,
-                   "%s: %s has been removed. Name the pipeline and the decoder the way the air chain does:\n"
-                   "        --phy_pipeline cpu|cpu_gpu|gpu|npu   --pusch_ldpc_decoder_type auto|generic|metal|...\n"
-                   "        (old --cpu = --phy_pipeline cpu; old --metal = --phy_pipeline gpu --pusch_ldpc_decoder_type metal;\n"
-                   "         old --metal-cpu-ldpc = --phy_pipeline gpu --pusch_ldpc_decoder_type generic)\n",
-                   argv[0], arg.c_str());
+      std::fprintf(
+          stderr,
+          "%s: %s has been removed. Name the pipeline and the decoder the way the air chain does:\n"
+          "        --phy_pipeline cpu|cpu_gpu|gpu|npu   --pusch_ldpc_decoder_type auto|generic|metal|...\n"
+          "        (old --cpu = --phy_pipeline cpu; old --metal = --phy_pipeline gpu --pusch_ldpc_decoder_type metal;\n"
+          "         old --metal-cpu-ldpc = --phy_pipeline gpu --pusch_ldpc_decoder_type generic)\n",
+          argv[0],
+          arg.c_str());
       return 1;
     } else if (arg == "-h" || arg == "--help") {
       std::printf("usage: %s <capture-base> --out <prefix> [--cpu|--metal|--metal-cpu-ldpc|--metal-cpu-demod]\n"
@@ -639,9 +651,10 @@ int main(int argc, char** argv)
   // silently measure the CPU chain under a Metal label, which is the exact failure mode this workflow keeps paying for.
 #if !defined(OCUDU_REPLAY_METAL)
   if (use_metal_ce || use_metal_demod || use_metal_decoder || dft_metal) {
-    std::fprintf(stderr,
-                 "--metal* needs the Metal back ends, which this build does not have (it is the portable CPU-only target). "
-                 "Use --cpu.\n");
+    std::fprintf(
+        stderr,
+        "--metal* needs the Metal back ends, which this build does not have (it is the portable CPU-only target). "
+        "Use --cpu.\n");
     return 1;
   }
 #endif
@@ -685,9 +698,7 @@ int main(int argc, char** argv)
   // but the L1b harness replays a slot sequence and compares the LLRs of every slot, so the budget has to
   // cover it. It counts RECEPTIONS (hops), not slots - with --hop-pdus K there are K per slot, and a budget
   // of one-per-slot silently captured only the first slots of the corpus.
-  setenv("OCUDU_UL_DUMP_COUNT",
-         std::to_string((hop_td_slots != 0) ? hop_td_slots * hop_pdus : 1U).c_str(),
-         1);
+  setenv("OCUDU_UL_DUMP_COUNT", std::to_string((hop_td_slots != 0) ? hop_td_slots * hop_pdus : 1U).c_str(), 1);
 
   // --------------------------------------------------------------------------------------------
   // Time-domain replay: rebuild the resource grid of each recorded slot with the selected DFT
@@ -724,18 +735,16 @@ int main(int argc, char** argv)
       while (inferred_dft_size < (nof_prb * NOF_SUBCARRIERS_PER_RB)) {
         inferred_dft_size *= 2;
       }
-      const unsigned sampling_rate_Hz = to_sampling_rate_Hz(subcarrier_spacing::kHz15, inferred_dft_size);
-      const cyclic_prefix cp          = cyclic_prefix::NORMAL;
+      const unsigned      sampling_rate_Hz = to_sampling_rate_Hz(subcarrier_spacing::kHz15, inferred_dft_size);
+      const cyclic_prefix cp               = cyclic_prefix::NORMAL;
 
       std::mt19937                       rng(20260921);
       std::uniform_int_distribution<int> dist(-2000, 2000);
       for (unsigned i_slot = 0; i_slot != synth_slots; ++i_slot) {
         for (unsigned symbol = 0; symbol != MAX_NSYMB_PER_SLOT; ++symbol) {
           const unsigned cp_len = cp.get_length(symbol, subcarrier_spacing::kHz15).to_samples(sampling_rate_Hz);
-          entry_t        entry  = {.slot   = synth_first_slot + i_slot,
-                                   .symbol = symbol,
-                                   .port   = 0,
-                                   .size   = cp_len + inferred_dft_size};
+          entry_t        entry  = {
+                      .slot = synth_first_slot + i_slot, .symbol = symbol, .port = 0, .size = cp_len + inferred_dft_size};
           entries.push_back(entry);
           for (size_t i = 0; i != entry.size; ++i) {
             samples.emplace_back(static_cast<int16_t>(dist(rng)), static_cast<int16_t>(dist(rng)));
@@ -767,8 +776,8 @@ int main(int argc, char** argv)
       {
         std::string line;
         while (std::getline(list, line)) {
-          entry_t      entry = {};
-          std::string  key;
+          entry_t           entry = {};
+          std::string       key;
           std::stringstream stream(line);
           while (std::getline(stream, key, ' ')) {
             auto pos = key.find('=');
@@ -777,10 +786,14 @@ int main(int argc, char** argv)
             }
             const std::string name  = key.substr(0, pos);
             const unsigned    value = static_cast<unsigned>(std::strtoul(key.substr(pos + 1).c_str(), nullptr, 10));
-            if (name == "slot") entry.slot = value;
-            if (name == "symbol") entry.symbol = value;
-            if (name == "port") entry.port = value;
-            if (name == "size") entry.size = value;
+            if (name == "slot")
+              entry.slot = value;
+            if (name == "symbol")
+              entry.symbol = value;
+            if (name == "port")
+              entry.port = value;
+            if (name == "size")
+              entry.size = value;
           }
           // One entry per (slot, symbol, port), the FIRST one recorded: the capture appends the
           // symbols of a slot every time its slot number comes round again (the counter wraps), so a
@@ -823,15 +836,14 @@ int main(int argc, char** argv)
     // of 512 - a size outside the mixed-radix family, and not what the gNB computes - which is why
     // its grid could not be compared with anything. The transform size is derived here instead, from
     // the standard cyclic-prefix lengths of the numerology, and stays consistent across symbols.
-    const subcarrier_spacing     dft_scs = subcarrier_spacing::kHz15;
-    constexpr unsigned           dft_sampling_rate_Hz = 7680000;
-    const unsigned               first_slot           = entries.front().slot;
-    const cyclic_prefix          dft_cp               = cyclic_prefix::NORMAL;
+    const subcarrier_spacing dft_scs              = subcarrier_spacing::kHz15;
+    constexpr unsigned       dft_sampling_rate_Hz = 7680000;
+    const unsigned           first_slot           = entries.front().slot;
+    const cyclic_prefix      dft_cp               = cyclic_prefix::NORMAL;
     if (synth_slots == 0) {
       // A recorded capture carries only the SYMBOL size, so the transform size is inferred from it: the
       // numerology's cyclic prefix for that symbol is standard, and what is left over is the transform.
-      const unsigned first_cp_len =
-          dft_cp.get_length(entries.front().symbol, dft_scs).to_samples(dft_sampling_rate_Hz);
+      const unsigned first_cp_len = dft_cp.get_length(entries.front().symbol, dft_scs).to_samples(dft_sampling_rate_Hz);
       if (entries.front().size <= first_cp_len) {
         std::fprintf(stderr,
                      "%s_td.txt: symbol size %zu does not cover its cyclic prefix %u\n",
@@ -844,19 +856,19 @@ int main(int argc, char** argv)
     }
 
     ofdm_demodulator_configuration demod_config = {};
-    demod_config.numerology                = 0;
-    demod_config.bw_rb                     = nof_prb;
-    demod_config.dft_size                  = inferred_dft_size;
-    demod_config.cp                        = dft_cp;
-    demod_config.nof_samples_window_offset = 0;
-    demod_config.scale                     = 1.0F;
-    demod_config.center_freq_Hz            = 0.0;
-    demod_config.device_grid_write         = device_grid;
+    demod_config.numerology                     = 0;
+    demod_config.bw_rb                          = nof_prb;
+    demod_config.dft_size                       = inferred_dft_size;
+    demod_config.cp                             = dft_cp;
+    demod_config.nof_samples_window_offset      = 0;
+    demod_config.scale                          = 1.0F;
+    demod_config.center_freq_Hz                 = 0.0;
+    demod_config.device_grid_write              = device_grid;
     // The declaration the hand-over needs: the consumers of this grid read it on the DEVICE (that is why
     // --device-grid exists), and the host reader of this harness WAITS for the production - which is
     // exactly what write_grid() below does. Without it the release path is not even reached
     // (`wait_per_slot` is false) and the run would arm the knob and exercise nothing.
-    demod_config.grid_consumed_on_device   = true;
+    demod_config.grid_consumed_on_device                    = true;
     std::shared_ptr<resource_grid_factory> dft_grid_factory = create_resource_grid_factory();
     if (dft_grid_factory == nullptr) {
       std::fprintf(stderr, "cannot create the resource grid factory\n");
@@ -867,7 +879,7 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "cannot create the OFDM symbol demodulator\n");
       return 1;
     }
-    (void) first_slot;
+    (void)first_slot;
     const unsigned depth = demodulator->get_pipeline_depth();
 
     std::printf("dft replay %s -> %s (%s DFT, pipeline depth %u, %u PRB, %zu transforms, grid write %s)\n",
@@ -905,12 +917,12 @@ int main(int argc, char** argv)
       return (env != nullptr) ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 0U;
     }();
 
-    unsigned                cursor = 0;
-    std::vector<unsigned>   ring_slots;
+    unsigned                       cursor = 0;
+    std::vector<unsigned>          ring_slots;
     std::shared_ptr<resource_grid> grid;
-    unsigned                current_slot = std::numeric_limits<unsigned>::max();
-    unsigned                ring         = 0;
-    unsigned                drained      = 0;
+    unsigned                       current_slot = std::numeric_limits<unsigned>::max();
+    unsigned                       ring         = 0;
+    unsigned                       drained      = 0;
 
     /// Dumps one slot's grid - and is, for the hand-over, the grid's CONSUMER.
     ///
@@ -930,9 +942,8 @@ int main(int argc, char** argv)
       const resource_grid_device_view view = grid->get_writer().get_device_view();
       if (view.is_valid() && !drop_consumer_wait) {
         if (!grid_ready_hook::wait(view.base, slot + consumer_slot_skew)) {
-          std::fprintf(stderr,
-                       "slot %u: the grid was not produced in time - refusing to dump what nobody wrote\n",
-                       slot);
+          std::fprintf(
+              stderr, "slot %u: the grid was not produced in time - refusing to dump what nobody wrote\n", slot);
           return false;
         }
       }
@@ -1031,7 +1042,8 @@ int main(int argc, char** argv)
     // symbol. A recorded capture is not required to cover whole slots, so it is not counted here.
     const uint64_t expected_deposits = (synth_slots != 0) ? synth_slots : 0;
     std::printf("[l1_handover] installed=%d armed=%d drop_consumer_wait=%d slot_skew=%u slots=%llu handed=%llu "
-                "taken=%llu superseded=%llu evicted=%llu evicted_unproduced=%llu over_bound=%llu fallback=%llu late=%llu late_time=%llu not_found=%llu unproduced=%llu "
+                "taken=%llu superseded=%llu evicted=%llu evicted_unproduced=%llu over_bound=%llu fallback=%llu "
+                "late=%llu late_time=%llu not_found=%llu unproduced=%llu "
                 "ready_timeouts=%llu\n",
                 hs.installed ? 1 : 0,
                 release_armed ? 1 : 0,
@@ -1089,13 +1101,14 @@ int main(int argc, char** argv)
           ok = false;
         }
         if (hs.unproduced != 0) {
-          std::fprintf(stderr, "FAIL: %llu handed-over block(s) were never produced\n",
+          std::fprintf(stderr,
+                       "FAIL: %llu handed-over block(s) were never produced\n",
                        static_cast<unsigned long long>(hs.unproduced));
           ok = false;
         }
         if (hs.ready_timeouts != 0) {
-          std::fprintf(stderr, "FAIL: %llu host wait(s) timed out\n",
-                       static_cast<unsigned long long>(hs.ready_timeouts));
+          std::fprintf(
+              stderr, "FAIL: %llu host wait(s) timed out\n", static_cast<unsigned long long>(hs.ready_timeouts));
           ok = false;
         }
         // In a front-end-only harness there is no PUSCH hop, so nothing TAKES a deposit: every one of them
@@ -1150,29 +1163,28 @@ int main(int argc, char** argv)
   std::shared_ptr<crc_calculator_factory> crc_factory = create_crc_calculator_factory_sw("auto");
   check(crc_factory, "crc_factory");
   report("created crc_factory");
-  ldpc_decoder_factory::ldpc_decoder_factory_configuration ldpc_cfg = {.force_decoding      = false,
-                                                                       .early_stop_syndrome = true,
-                                                                       .ldpc_decoder_offset = -1.0F};
-  std::shared_ptr<ldpc_decoder_factory> ldpc_factory = create_ldpc_decoder_factory_sw(
-      use_metal_decoder ? "metal" : "auto", ldpc_cfg);
+  ldpc_decoder_factory::ldpc_decoder_factory_configuration ldpc_cfg = {
+      .force_decoding = false, .early_stop_syndrome = true, .ldpc_decoder_offset = -1.0F};
+  std::shared_ptr<ldpc_decoder_factory> ldpc_factory =
+      create_ldpc_decoder_factory_sw(use_metal_decoder ? "metal" : "auto", ldpc_cfg);
   check(ldpc_factory, "ldpc_factory");
   report("created ldpc_factory");
   std::shared_ptr<ldpc_rate_dematcher_factory> dematcher_factory = create_ldpc_rate_dematcher_factory_sw("auto");
   check(dematcher_factory, "dematcher_factory");
   report("created dematcher_factory");
-  std::shared_ptr<ldpc_segmenter_rx_factory>   segmenter_factory = create_ldpc_segmenter_rx_factory_sw();
+  std::shared_ptr<ldpc_segmenter_rx_factory> segmenter_factory = create_ldpc_segmenter_rx_factory_sw();
   check(segmenter_factory, "segmenter_factory");
   report("created segmenter_factory");
 
   pusch_decoder_factory_sw_configuration dec_cfg;
-  dec_cfg.crc_factory               = crc_factory;
-  dec_cfg.decoder_factory           = ldpc_factory;
-  dec_cfg.dematcher_factory         = dematcher_factory;
-  dec_cfg.segmenter_factory         = segmenter_factory;
-  dec_cfg.nof_pusch_decoder_threads = 2;
-  dec_cfg.executor                  = executor.get();
-  dec_cfg.nof_prb                   = MAX_NOF_PRBS;
-  dec_cfg.nof_layers                = pusch_constants::MAX_NOF_LAYERS;
+  dec_cfg.crc_factory                                    = crc_factory;
+  dec_cfg.decoder_factory                                = ldpc_factory;
+  dec_cfg.dematcher_factory                              = dematcher_factory;
+  dec_cfg.segmenter_factory                              = segmenter_factory;
+  dec_cfg.nof_pusch_decoder_threads                      = 2;
+  dec_cfg.executor                                       = executor.get();
+  dec_cfg.nof_prb                                        = MAX_NOF_PRBS;
+  dec_cfg.nof_layers                                     = pusch_constants::MAX_NOF_LAYERS;
   std::shared_ptr<pusch_decoder_factory> decoder_factory = create_pusch_decoder_factory_sw(dec_cfg);
   check(decoder_factory, "decoder_factory");
   report("created decoder_factory");
@@ -1180,8 +1192,7 @@ int main(int argc, char** argv)
   std::shared_ptr<pseudo_random_generator_factory> prg_factory = create_pseudo_random_generator_sw_factory();
   check(prg_factory, "prg_factory");
   report("created prg_factory");
-  std::shared_ptr<low_papr_sequence_generator_factory> papr_factory =
-      create_low_papr_sequence_generator_sw_factory();
+  std::shared_ptr<low_papr_sequence_generator_factory> papr_factory = create_low_papr_sequence_generator_sw_factory();
   check(papr_factory, "papr_factory");
   report("created papr_factory");
   std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory_generic();
@@ -1194,8 +1205,8 @@ int main(int argc, char** argv)
 
   // Channel estimator: the Metal MMSE or the classical one.
   std::shared_ptr<port_channel_estimator_factory> port_estimator_factory =
-      use_metal_ce ? create_port_channel_estimator_factory_sw(ta_factory, port_channel_estimator_algorithm::metal_mmse,
-                                                              370e-9F, 0.0F)
+      use_metal_ce ? create_port_channel_estimator_factory_sw(
+                         ta_factory, port_channel_estimator_algorithm::metal_mmse, 370e-9F, 0.0F)
                    : create_port_channel_estimator_factory_sw(ta_factory);
   check(port_estimator_factory, "port_estimator_factory");
   report("created port_estimator_factory");
@@ -1263,8 +1274,8 @@ int main(int argc, char** argv)
   /// OCUDU_UL_REPLAY_NO_EVM=1 drops the calculator. Both sides of an A/B must carry it: it changes
   /// which route is REACHABLE, not the arithmetic of either one.
   ///@{
-  static const bool replay_no_evm = (std::getenv("OCUDU_UL_REPLAY_NO_EVM") != nullptr);
-  std::shared_ptr<evm_calculator_factory> evm_factory = replay_no_evm ? nullptr : create_evm_calculator_factory();
+  static const bool                       replay_no_evm = (std::getenv("OCUDU_UL_REPLAY_NO_EVM") != nullptr);
+  std::shared_ptr<evm_calculator_factory> evm_factory   = replay_no_evm ? nullptr : create_evm_calculator_factory();
   if (!replay_no_evm) {
     check(evm_factory, "evm_calculator_factory");
   }
@@ -1272,39 +1283,36 @@ int main(int argc, char** argv)
                        : "created evm_calculator_factory");
   ///@}
 
-  std::shared_ptr<pusch_demodulator_factory> demodulator_factory =
-      create_pusch_demodulator_factory_sw(equalizer_factory,
-                                          create_dft_transform_precoder_factory(create_dft_processor_factory_generic(),
-                                                                                MAX_NOF_PRBS),
-                                          demapper_factory,
-                                          evm_factory,
-                                          prg_factory,
-                                          MAX_NOF_PRBS,
-                                          true);
+  std::shared_ptr<pusch_demodulator_factory> demodulator_factory = create_pusch_demodulator_factory_sw(
+      equalizer_factory,
+      create_dft_transform_precoder_factory(create_dft_processor_factory_generic(), MAX_NOF_PRBS),
+      demapper_factory,
+      evm_factory,
+      prg_factory,
+      MAX_NOF_PRBS,
+      true);
   check(demodulator_factory, "demodulator_factory");
   report("created demodulator_factory");
 
-  std::shared_ptr<uci_decoder_factory> uci_factory =
-      create_uci_decoder_factory_generic(create_short_block_detector_factory_sw(),
-                                         create_polar_factory_sw(),
-                                         crc_factory);
+  std::shared_ptr<uci_decoder_factory> uci_factory = create_uci_decoder_factory_generic(
+      create_short_block_detector_factory_sw(), create_polar_factory_sw(), crc_factory);
   check(uci_factory, "uci_factory");
   report("created uci_factory");
 
   pusch_processor_factory_sw_configuration proc_cfg;
-  proc_cfg.estimator_factory  = estimator_factory;
-  proc_cfg.demodulator_factory = demodulator_factory;
-  proc_cfg.demux_factory      = create_ulsch_demultiplex_factory_sw();
-  proc_cfg.decoder_factory    = decoder_factory;
-  proc_cfg.uci_dec_factory    = uci_factory;
-  proc_cfg.ch_estimate_dimensions = {.nof_prb       = MAX_NOF_PRBS,
-                                     .nof_symbols   = MAX_NSYMB_PER_SLOT,
-                                     .nof_rx_ports  = pusch_constants::MAX_NOF_RX_PORTS,
-                                     .nof_tx_layers = pusch_constants::MAX_NOF_LAYERS};
-  proc_cfg.dec_nof_iterations    = replay_dec_nof_iterations();
-  proc_cfg.dec_enable_early_stop = true;
+  proc_cfg.estimator_factory          = estimator_factory;
+  proc_cfg.demodulator_factory        = demodulator_factory;
+  proc_cfg.demux_factory              = create_ulsch_demultiplex_factory_sw();
+  proc_cfg.decoder_factory            = decoder_factory;
+  proc_cfg.uci_dec_factory            = uci_factory;
+  proc_cfg.ch_estimate_dimensions     = {.nof_prb       = MAX_NOF_PRBS,
+                                         .nof_symbols   = MAX_NSYMB_PER_SLOT,
+                                         .nof_rx_ports  = pusch_constants::MAX_NOF_RX_PORTS,
+                                         .nof_tx_layers = pusch_constants::MAX_NOF_LAYERS};
+  proc_cfg.dec_nof_iterations         = replay_dec_nof_iterations();
+  proc_cfg.dec_enable_early_stop      = true;
   proc_cfg.max_nof_concurrent_threads = 2;
-  proc_cfg.csi_sinr_calc_method = channel_state_information::sinr_type::post_equalization;
+  proc_cfg.csi_sinr_calc_method       = channel_state_information::sinr_type::post_equalization;
   // THE DEPTH-3 ARM (LLR AI detection, stage S-1). OCUDU_REPLAY_RECEIVER=ai switches this harness to the AI
   // arm, which is what makes the substitution A/B possible offline at all: the two arms are then the SAME
   // capture through the SAME build, differing only in which depth-3 implementation runs.
@@ -1324,20 +1332,21 @@ int main(int argc, char** argv)
   // fail, it silently measures something else -- with `cpu` plus `ai` the run produced no forward line at all, and with
   // `gpu` plus `classic` the classical receiver ran. A measurement that reports a number for the wrong configuration is
   // worse than one that refuses, so the mismatch is printed loudly.
-  const std::string effective_backend = !receiver_backend.empty()
-                                            ? receiver_backend
-                                            : (std::getenv("OCUDU_REPLAY_RECEIVER") != nullptr
-                                                   ? std::string(std::getenv("OCUDU_REPLAY_RECEIVER"))
-                                                   : std::string());
+  const std::string effective_backend =
+      !receiver_backend.empty()
+          ? receiver_backend
+          : (std::getenv("OCUDU_REPLAY_RECEIVER") != nullptr ? std::string(std::getenv("OCUDU_REPLAY_RECEIVER"))
+                                                             : std::string());
   // THE MODE AND THE RECEIVER BACKEND ARE ONE DECISION (2026-11-05). `npu` exists to measure the learned unit
   // against the chain the gNB actually runs, so an `npu` run with the classical receiver is an expensive spelling
   // of `cpu` and is refused; and `gpu` with the learned unit was retired with the same change, because it measured
   // the arm against the GPU lane's classical chain rather than the CPU one.
   if (pipeline_mode == "npu" && (effective_backend != "ai")) {
-    std::fprintf(stderr,
-                 "[replay] --phy_pipeline npu requires --pusch_receiver_backend ai (got '%s'): npu means the PHY runs on\n"
-                 "         the CPU and the network on the ANE, and without the network it is just 'cpu'.\n",
-                 effective_backend.c_str());
+    std::fprintf(
+        stderr,
+        "[replay] --phy_pipeline npu requires --pusch_receiver_backend ai (got '%s'): npu means the PHY runs on\n"
+        "         the CPU and the network on the ANE, and without the network it is just 'cpu'.\n",
+        effective_backend.c_str());
     return 1;
   }
   if (pipeline_mode == "gpu" && (effective_backend == "ai")) {
@@ -1348,8 +1357,9 @@ int main(int argc, char** argv)
     return 1;
   }
   if ((effective_backend == "ai") && (pipeline_mode == "cpu")) {
-    std::fprintf(stderr,
-                 "[replay] NOTE: --phy_pipeline cpu with an AI arm is the pre-2026-11-05 spelling of npu; prefer npu.\n");
+    std::fprintf(
+        stderr,
+        "[replay] NOTE: --phy_pipeline cpu with an AI arm is the pre-2026-11-05 spelling of npu; prefer npu.\n");
   }
   // THE HARNESS PUBLISHES THE MODE IT RUNS (2026-11-05). It deliberately never did, so that the fused lane's strict
   // policy -- a hop the device refuses must fail instead of being computed on the host -- could not be exercised
@@ -1365,12 +1375,12 @@ int main(int argc, char** argv)
     } else if (pipeline_mode == "cpu_gpu") {
       published = phy_pipeline_mode::cpu_gpu;
     } else if (pipeline_mode == "auto") {
-      published = (use_metal_ce || use_metal_demod || use_metal_decoder) ? phy_pipeline_mode::cpu_gpu
-                                                                        : phy_pipeline_mode::cpu;
+      published =
+          (use_metal_ce || use_metal_demod || use_metal_decoder) ? phy_pipeline_mode::cpu_gpu : phy_pipeline_mode::cpu;
     }
     phy_pipeline_mode_registry::set(published);
-    std::printf("[phy_pipeline] mode=%s published, decoder=%s\n", to_string(published),
-                use_metal_decoder ? "metal" : "cpu");
+    std::printf(
+        "[phy_pipeline] mode=%s published, decoder=%s\n", to_string(published), use_metal_decoder ? "metal" : "cpu");
   }
   if (!receiver_backend.empty()) {
     proc_cfg.pusch_receiver_backend = receiver_backend;
@@ -1403,11 +1413,11 @@ int main(int argc, char** argv)
   report("created proc_factory");
 
   rx_buffer_pool_config buffer_pool_config;
-  buffer_pool_config.max_codeblock_size   = ldpc::MAX_CODEBLOCK_SIZE;
-  buffer_pool_config.nof_buffers          = 4;
-  buffer_pool_config.nof_codeblocks       = MAX_NOF_CODEBLOCKS;
-  buffer_pool_config.expire_timeout_slots = 16;
-  buffer_pool_config.external_soft_bits   = false;
+  buffer_pool_config.max_codeblock_size                  = ldpc::MAX_CODEBLOCK_SIZE;
+  buffer_pool_config.nof_buffers                         = 4;
+  buffer_pool_config.nof_codeblocks                      = MAX_NOF_CODEBLOCKS;
+  buffer_pool_config.expire_timeout_slots                = 16;
+  buffer_pool_config.external_soft_bits                  = false;
   std::unique_ptr<rx_buffer_pool_controller> buffer_pool = create_rx_buffer_pool(buffer_pool_config);
   check(buffer_pool, "buffer_pool");
   report("created buffer_pool");
@@ -1482,346 +1492,345 @@ int main(int argc, char** argv)
     }
     // In hop mode the round index IS the slot offset: one round per slot the front end produces.
     for (unsigned rep = 0; rep != ((hop_td_slots != 0) ? hop_td_slots : repeat); ++rep) {
-    unsigned  i       = 0;
-    capture_t capture;
-    report("parsing");
-    if (!parse_capture(capture_prefix, capture)) {
-      std::fprintf(stderr, "cannot read %s.txt\n", capture_prefix.c_str());
-      return 1;
-    }
-    const unsigned    nof_ports = capture.get_list("rx_ports").size();
-    const unsigned    bwp_size  = capture.get_unsigned("bwp_size_rb");
-    const unsigned    bwp_start = capture.get_unsigned("bwp_start_rb");
-    const unsigned    nof_subc  = bwp_size * NOF_SUBCARRIERS_PER_RB;
-    const std::string bin_path  = capture_prefix + ".bin";
-
-    if (hop_td_slots != 0) {
-      if ((bwp_start + bwp_size) > nof_prb) {
-        std::fprintf(stderr,
-                     "--hop-td: the PDU needs PRB %u..%u but the front end produces %u PRB "
-                     "(raise --nof-prb)\n",
-                     bwp_start,
-                     bwp_start + bwp_size,
-                     nof_prb);
+      unsigned  i = 0;
+      capture_t capture;
+      report("parsing");
+      if (!parse_capture(capture_prefix, capture)) {
+        std::fprintf(stderr, "cannot read %s.txt\n", capture_prefix.c_str());
         return 1;
       }
-    }
+      const unsigned    nof_ports = capture.get_list("rx_ports").size();
+      const unsigned    bwp_size  = capture.get_unsigned("bwp_size_rb");
+      const unsigned    bwp_start = capture.get_unsigned("bwp_start_rb");
+      const unsigned    nof_subc  = bwp_size * NOF_SUBCARRIERS_PER_RB;
+      const std::string bin_path  = capture_prefix + ".bin";
 
-    report("rebuilding the grid");
-    std::shared_ptr<resource_grid> grid;
-    /// The RECEIVING SLOT this grid belongs to: half of the hand-over key, and in hop mode the number the
-    /// front end was told (set_lane_slot) and the PDU is stamped with. All three have to be the same
-    /// number or the hop looks up a block nobody deposited (the fail-open trap of memo 4.2).
-    unsigned receiving_slot = 0;
-    if (hop_td_slots != 0) {
-      // The grid comes from the FRONT END, not from the capture: the capture supplies the PDU only.
-      receiving_slot = synth_first_slot + rep;
-      grid           = front_end.produce(receiving_slot);
-      if (grid == nullptr) {
-        std::fprintf(stderr, "cannot produce the grid of slot %u\n", receiving_slot);
-        return 1;
-      }
-      if (claim_only) {
-        // Claim + commit, but do NOT wait: the production is still in flight when the hop below runs, so the
-        // hop's own device-side wait is the only thing ordering its read against that commit. The generation
-        // is dropped on purpose - this arm reads nothing from the grid, it only takes the block away.
-        (void)grid_ready_hook::claim(hop_front_end::storage(grid), receiving_slot);
-      } else if (host_first) {
-        // The host consumer goes FIRST and WAITS, so the hop finds the block already claimed and has to take
-        // the MISS path. Its wait is the one the PUCCH makes in the receiving chain. (Note: this arm cannot
-        // falsify the device-side wait - see claim_only above.)
-        if (!grid_ready_hook::wait(hop_front_end::storage(grid), receiving_slot)) {
-          std::fprintf(stderr, "slot %u: the grid was not produced in time\n", receiving_slot);
+      if (hop_td_slots != 0) {
+        if ((bwp_start + bwp_size) > nof_prb) {
+          std::fprintf(stderr,
+                       "--hop-td: the PDU needs PRB %u..%u but the front end produces %u PRB "
+                       "(raise --nof-prb)\n",
+                       bwp_start,
+                       bwp_start + bwp_size,
+                       nof_prb);
           return 1;
         }
       }
-    } else {
-      // Rebuild the grid from the capture.
-      grid = grid_factory->create(nof_ports, MAX_NSYMB_PER_SLOT, MAX_NOF_SUBCARRIERS);
-      {
-        std::ifstream bin(bin_path, std::ios::binary);
-        if (!bin.is_open()) {
-          std::fprintf(stderr, "cannot open %s\n", bin_path.c_str());
+
+      report("rebuilding the grid");
+      std::shared_ptr<resource_grid> grid;
+      /// The RECEIVING SLOT this grid belongs to: half of the hand-over key, and in hop mode the number the
+      /// front end was told (set_lane_slot) and the PDU is stamped with. All three have to be the same
+      /// number or the hop looks up a block nobody deposited (the fail-open trap of memo 4.2).
+      unsigned receiving_slot = 0;
+      if (hop_td_slots != 0) {
+        // The grid comes from the FRONT END, not from the capture: the capture supplies the PDU only.
+        receiving_slot = synth_first_slot + rep;
+        grid           = front_end.produce(receiving_slot);
+        if (grid == nullptr) {
+          std::fprintf(stderr, "cannot produce the grid of slot %u\n", receiving_slot);
           return 1;
         }
-        std::vector<cf_t> symbol(nof_subc);
-        const auto        ports = capture.get_list("rx_ports");
-        for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
-          for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
-            bin.read(reinterpret_cast<char*>(symbol.data()), static_cast<std::streamsize>(symbol.size() * sizeof(cf_t)));
-            grid->get_writer().put(ports[i_port], i_symbol, bwp_start * NOF_SUBCARRIERS_PER_RB, symbol);
+        if (claim_only) {
+          // Claim + commit, but do NOT wait: the production is still in flight when the hop below runs, so the
+          // hop's own device-side wait is the only thing ordering its read against that commit. The generation
+          // is dropped on purpose - this arm reads nothing from the grid, it only takes the block away.
+          (void)grid_ready_hook::claim(hop_front_end::storage(grid), receiving_slot);
+        } else if (host_first) {
+          // The host consumer goes FIRST and WAITS, so the hop finds the block already claimed and has to take
+          // the MISS path. Its wait is the one the PUCCH makes in the receiving chain. (Note: this arm cannot
+          // falsify the device-side wait - see claim_only above.)
+          if (!grid_ready_hook::wait(hop_front_end::storage(grid), receiving_slot)) {
+            std::fprintf(stderr, "slot %u: the grid was not produced in time\n", receiving_slot);
+            return 1;
+          }
+        }
+      } else {
+        // Rebuild the grid from the capture.
+        grid = grid_factory->create(nof_ports, MAX_NSYMB_PER_SLOT, MAX_NOF_SUBCARRIERS);
+        {
+          std::ifstream bin(bin_path, std::ios::binary);
+          if (!bin.is_open()) {
+            std::fprintf(stderr, "cannot open %s\n", bin_path.c_str());
+            return 1;
+          }
+          std::vector<cf_t> symbol(nof_subc);
+          const auto        ports = capture.get_list("rx_ports");
+          for (unsigned i_port = 0; i_port != nof_ports; ++i_port) {
+            for (unsigned i_symbol = 0; i_symbol != MAX_NSYMB_PER_SLOT; ++i_symbol) {
+              bin.read(reinterpret_cast<char*>(symbol.data()),
+                       static_cast<std::streamsize>(symbol.size() * sizeof(cf_t)));
+              grid->get_writer().put(ports[i_port], i_symbol, bwp_start * NOF_SUBCARRIERS_PER_RB, symbol);
+            }
           }
         }
       }
-    }
 
-    report("rebuilding the PDU");
-    // Rebuild the PDU.
-    pusch_processor::common_parameters common = {};
-    pusch_processor::ue_grant        ue     = {};
-    if (hop_td_slots != 0) {
-      // In hop mode the capture supplies the CONFIGURATION and the front end supplies the grid, so the
-      // slot is the front end's - not the one the capture was recorded at. This is also the value the PDU
-      // hands the channel estimator (ch_est_config.slot = common.slot), i.e. the key the hop looks its block
-      // up by, so it MUST be the number the front end was told (set_lane_slot, front_end.produce()).
-      common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), receiving_slot);
-    } else {
-      common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), capture.get_unsigned("slot"));
-      // A repetition is a NEW reception: it must not reuse the recorded slot, or the receive buffer
-      // pool would hand the same HARQ slot to a second reservation and the two would collide.
-      common.slot += rep * 40;
-    }
-    ue.context.rnti                   = to_rnti(static_cast<uint16_t>(capture.get_unsigned("rnti")));
-    ue.context.harq_id                = static_cast<harq_id_t>(capture.get_unsigned("harq_id"));
-    common.bwp_size_rb            = bwp_size;
-    common.bwp_start_rb           = bwp_start;
-    common.cp                     = (capture.get_string("cp") == "extended") ? cyclic_prefix::EXTENDED : cyclic_prefix::NORMAL;
-    ue.n_id                   = capture.get_unsigned("n_id");
-    ue.dmrs_ports = dmrs_port_mask(DMRS_MAX_NPORTS);
-    ue.dmrs_ports.fill(0, capture.get_unsigned("nof_tx_layers", 1));
-    common.start_symbol_index     = capture.get_unsigned("start_symbol_index");
-    common.nof_symbols            = capture.get_unsigned("nof_symbols", MAX_NSYMB_PER_SLOT);
-    ue.tbs_lbrm               = units::bytes(capture.get_unsigned("tbs_lbrm", tbs_lbrm_default.value()));
-    ue.mcs_descr.modulation   = to_modulation(capture.get_string("modulation", "QPSK"));
-    ue.mcs_descr.target_code_rate = static_cast<float>(capture.get_unsigned("target_code_rate"));
-    ue.codeword = pusch_processor::codeword_description{
-        .rv              = capture.get_unsigned("rv"),
-        .ldpc_base_graph = static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph", 2)),
-        .new_data        = capture.get_unsigned("new_data", 1) != 0};
-    // The UCI description, and the defaults are chosen to mean "a capture that does not carry the field". The
-    // demultiplexer BYPASSES only while the reception carries no UCI at all, so for a capture without UCI these
-    // values change nothing: every UCI resource-element count is zero because its payload size is zero. For a
-    // capture that DOES carry CSI, `nof_csi_part1` is what decides the layout, and a capture written before
-    // 2026-10-15 does not record it -- such a reception cannot be replayed (19.45(f)). `alpha_scaling` falls
-    // back to the scheduler's own minimum (`alpha_scaling_opt::f1`, see `mcs_tbs_calculator.cpp`).
-    ue.uci.nof_harq_ack         = capture.get_unsigned("nof_harq_ack");
-    ue.uci.nof_csi_part1        = capture.get_unsigned("nof_csi_part1", 0);
-    ue.uci.alpha_scaling        = capture.get_float("alpha_scaling", 1.0F);
-    ue.uci.beta_offset_harq_ack = capture.get_float("beta_offset_harq_ack", 0.0F);
-    ue.uci.beta_offset_csi_part1 = capture.get_float("beta_offset_csi_part1", 0.0F);
-    ue.uci.beta_offset_csi_part2 = capture.get_float("beta_offset_csi_part2", 0.0F);
-    if (capture.get_unsigned("nof_csi_part2_entries", 0) != 0) {
-      std::printf("  UCI: the capture describes a CSI Part 2 size TABLE, which this harness does not "
-                  "reconstruct (it reaches neither the demultiplexer nor the decoder - see the capture)\n");
-    }
-    if (ue.uci.nof_csi_part1 != 0) {
-      std::printf("  UCI: nof_harq_ack=%u nof_csi_part1=%u alpha=%.3f beta_ack=%.3f beta_csi1=%.3f\n",
-                  ue.uci.nof_harq_ack,
-                  ue.uci.nof_csi_part1,
-                  static_cast<double>(ue.uci.alpha_scaling),
-                  static_cast<double>(ue.uci.beta_offset_harq_ack),
-                  static_cast<double>(ue.uci.beta_offset_csi_part1));
-    }
-    common.dc_position            = (capture.get_unsigned("dc_position", 0xFFFFFFFF) == 0xFFFFFFFF)
-                                     ? std::nullopt
-                                     : std::optional<unsigned>(capture.get_unsigned("dc_position"));
-    const auto rx_ports        = capture.get_list("rx_ports");
-    for (unsigned port : rx_ports) {
-      common.rx_ports.push_back(static_cast<uint8_t>(port));
-    }
-    common.dmrs_symbol_mask = symbol_slot_mask(MAX_NSYMB_PER_SLOT);
-    for (unsigned i_symbol : capture.get_list("dmrs_symbols")) {
-      common.dmrs_symbol_mask.set(i_symbol);
-    }
-    common.dmrs = pusch_processor::dmrs_configuration{.dmrs      = static_cast<dmrs_config_type>(capture.get_unsigned("dmrs_type", 1)),
-                                                   .scrambling_id = capture.get_unsigned("dmrs_scrambling_id"),
-                                                   .n_scid        = capture.get_unsigned("dmrs_n_scid") != 0,
-                                                   .nof_cdm_groups_without_data =
-                                                       capture.get_unsigned("dmrs_nof_cdm_groups_without_data", 2)};
-    // Frequency allocation, rebuilt from the PRB LIST the capture writes (ul_capture.cpp:173-179 writes
-    // them relative to the BWP). A list that is a contiguous run - every recorded reception of this line
-    // so far - becomes the type-1 allocation it came from, exactly as before. A list with a HOLE cannot
-    // be written as type 1, and reinterpreting it as "first PRB + count" (what this line used to do)
-    // silently replays a DIFFERENT allocation: nothing downstream ever sees the hole, every gate passes,
-    // and the run looks clean - a vacuous pass of exactly the kind the sparse-RB-mask work (S13 G3a, and
-    // the `ta_stride` / `ls_geometry` refusals) is about. Such a capture becomes a type-0 bitmap and is
-    // announced, so a sparse probe cannot be mistaken for a contiguous one again.
-    const std::vector<unsigned> alloc_prb  = capture.get_list("alloc_prb");
-    const unsigned              rb_start   = alloc_prb.empty() ? bwp_start : bwp_start + alloc_prb.front();
-    const bool                  has_a_hole = [&alloc_prb]() {
-      for (size_t idx = 1; idx != alloc_prb.size(); ++idx) {
-        if (alloc_prb[idx] != alloc_prb[idx - 1] + 1) {
-          return true;
+      report("rebuilding the PDU");
+      // Rebuild the PDU.
+      pusch_processor::common_parameters common = {};
+      pusch_processor::ue_grant          ue     = {};
+      if (hop_td_slots != 0) {
+        // In hop mode the capture supplies the CONFIGURATION and the front end supplies the grid, so the
+        // slot is the front end's - not the one the capture was recorded at. This is also the value the PDU
+        // hands the channel estimator (ch_est_config.slot = common.slot), i.e. the key the hop looks its block
+        // up by, so it MUST be the number the front end was told (set_lane_slot, front_end.produce()).
+        common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), receiving_slot);
+      } else {
+        common.slot = slot_point(to_scs(capture.get_unsigned("scs_khz", 15)), capture.get_unsigned("slot"));
+        // A repetition is a NEW reception: it must not reuse the recorded slot, or the receive buffer
+        // pool would hand the same HARQ slot to a second reservation and the two would collide.
+        common.slot += rep * 40;
+      }
+      ue.context.rnti     = to_rnti(static_cast<uint16_t>(capture.get_unsigned("rnti")));
+      ue.context.harq_id  = static_cast<harq_id_t>(capture.get_unsigned("harq_id"));
+      common.bwp_size_rb  = bwp_size;
+      common.bwp_start_rb = bwp_start;
+      common.cp           = (capture.get_string("cp") == "extended") ? cyclic_prefix::EXTENDED : cyclic_prefix::NORMAL;
+      ue.n_id             = capture.get_unsigned("n_id");
+      ue.dmrs_ports       = dmrs_port_mask(DMRS_MAX_NPORTS);
+      ue.dmrs_ports.fill(0, capture.get_unsigned("nof_tx_layers", 1));
+      common.start_symbol_index     = capture.get_unsigned("start_symbol_index");
+      common.nof_symbols            = capture.get_unsigned("nof_symbols", MAX_NSYMB_PER_SLOT);
+      ue.tbs_lbrm                   = units::bytes(capture.get_unsigned("tbs_lbrm", tbs_lbrm_default.value()));
+      ue.mcs_descr.modulation       = to_modulation(capture.get_string("modulation", "QPSK"));
+      ue.mcs_descr.target_code_rate = static_cast<float>(capture.get_unsigned("target_code_rate"));
+      ue.codeword                   = pusch_processor::codeword_description{
+                            .rv              = capture.get_unsigned("rv"),
+                            .ldpc_base_graph = static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph", 2)),
+                            .new_data        = capture.get_unsigned("new_data", 1) != 0};
+      // The UCI description, and the defaults are chosen to mean "a capture that does not carry the field". The
+      // demultiplexer BYPASSES only while the reception carries no UCI at all, so for a capture without UCI these
+      // values change nothing: every UCI resource-element count is zero because its payload size is zero. For a
+      // capture that DOES carry CSI, `nof_csi_part1` is what decides the layout, and a capture written before
+      // 2026-10-15 does not record it -- such a reception cannot be replayed (19.45(f)). `alpha_scaling` falls
+      // back to the scheduler's own minimum (`alpha_scaling_opt::f1`, see `mcs_tbs_calculator.cpp`).
+      ue.uci.nof_harq_ack          = capture.get_unsigned("nof_harq_ack");
+      ue.uci.nof_csi_part1         = capture.get_unsigned("nof_csi_part1", 0);
+      ue.uci.alpha_scaling         = capture.get_float("alpha_scaling", 1.0F);
+      ue.uci.beta_offset_harq_ack  = capture.get_float("beta_offset_harq_ack", 0.0F);
+      ue.uci.beta_offset_csi_part1 = capture.get_float("beta_offset_csi_part1", 0.0F);
+      ue.uci.beta_offset_csi_part2 = capture.get_float("beta_offset_csi_part2", 0.0F);
+      if (capture.get_unsigned("nof_csi_part2_entries", 0) != 0) {
+        std::printf("  UCI: the capture describes a CSI Part 2 size TABLE, which this harness does not "
+                    "reconstruct (it reaches neither the demultiplexer nor the decoder - see the capture)\n");
+      }
+      if (ue.uci.nof_csi_part1 != 0) {
+        std::printf("  UCI: nof_harq_ack=%u nof_csi_part1=%u alpha=%.3f beta_ack=%.3f beta_csi1=%.3f\n",
+                    ue.uci.nof_harq_ack,
+                    ue.uci.nof_csi_part1,
+                    static_cast<double>(ue.uci.alpha_scaling),
+                    static_cast<double>(ue.uci.beta_offset_harq_ack),
+                    static_cast<double>(ue.uci.beta_offset_csi_part1));
+      }
+      common.dc_position  = (capture.get_unsigned("dc_position", 0xFFFFFFFF) == 0xFFFFFFFF)
+                                ? std::nullopt
+                                : std::optional<unsigned>(capture.get_unsigned("dc_position"));
+      const auto rx_ports = capture.get_list("rx_ports");
+      for (unsigned port : rx_ports) {
+        common.rx_ports.push_back(static_cast<uint8_t>(port));
+      }
+      common.dmrs_symbol_mask = symbol_slot_mask(MAX_NSYMB_PER_SLOT);
+      for (unsigned i_symbol : capture.get_list("dmrs_symbols")) {
+        common.dmrs_symbol_mask.set(i_symbol);
+      }
+      common.dmrs = pusch_processor::dmrs_configuration{
+          .dmrs                        = static_cast<dmrs_config_type>(capture.get_unsigned("dmrs_type", 1)),
+          .scrambling_id               = capture.get_unsigned("dmrs_scrambling_id"),
+          .n_scid                      = capture.get_unsigned("dmrs_n_scid") != 0,
+          .nof_cdm_groups_without_data = capture.get_unsigned("dmrs_nof_cdm_groups_without_data", 2)};
+      // Frequency allocation, rebuilt from the PRB LIST the capture writes (ul_capture.cpp:173-179 writes
+      // them relative to the BWP). A list that is a contiguous run - every recorded reception of this line
+      // so far - becomes the type-1 allocation it came from, exactly as before. A list with a HOLE cannot
+      // be written as type 1, and reinterpreting it as "first PRB + count" (what this line used to do)
+      // silently replays a DIFFERENT allocation: nothing downstream ever sees the hole, every gate passes,
+      // and the run looks clean - a vacuous pass of exactly the kind the sparse-RB-mask work (S13 G3a, and
+      // the `ta_stride` / `ls_geometry` refusals) is about. Such a capture becomes a type-0 bitmap and is
+      // announced, so a sparse probe cannot be mistaken for a contiguous one again.
+      const std::vector<unsigned> alloc_prb  = capture.get_list("alloc_prb");
+      const unsigned              rb_start   = alloc_prb.empty() ? bwp_start : bwp_start + alloc_prb.front();
+      const bool                  has_a_hole = [&alloc_prb]() {
+        for (size_t idx = 1; idx != alloc_prb.size(); ++idx) {
+          if (alloc_prb[idx] != alloc_prb[idx - 1] + 1) {
+            return true;
+          }
+        }
+        return false;
+      }();
+      if (!has_a_hole) {
+        common.freq_alloc = rb_allocation::make_type1(rb_start, static_cast<unsigned>(alloc_prb.size()), std::nullopt);
+      } else {
+        const unsigned max_prb = *std::max_element(alloc_prb.begin(), alloc_prb.end());
+        vrb_bitmap     bits(bwp_start + max_prb + 1);
+        for (unsigned i_prb : alloc_prb) {
+          bits.set(bwp_start + i_prb);
+        }
+        common.freq_alloc = rb_allocation::make_type0(bits, std::nullopt);
+        std::printf("allocation: %zu PRB WITH A HOLE (type-0 bitmap, first=%u last=%u) - the device kernels are "
+                    "expected to REFUSE this hop and fall back to the host\n",
+                    alloc_prb.size(),
+                    alloc_prb.front(),
+                    alloc_prb.back());
+      }
+
+      // Transport block size, as the processor derives it from the MCS and the allocation.
+      tbs_calculator_configuration tbs_config = {};
+      tbs_config.mcs_descr                    = ue.mcs_descr;
+      tbs_config.n_prb                        = common.freq_alloc.get_nof_rb();
+      tbs_config.nof_layers                   = ue.dmrs_ports.count();
+      tbs_config.nof_symb_sh                  = common.nof_symbols;
+      tbs_config.nof_dmrs_prb = get_nof_re_per_prb(dmrs_config_type::type1) * common.dmrs_symbol_mask.count() * 2;
+      const unsigned tbs      = tbs_calculator_calculate(tbs_config).value();
+      // Number of codeblocks of this transport block: the pool, the reservation and the decoder all
+      // have to agree on it, otherwise the rate dematcher writes past the soft buffer.
+      // The processor takes the transport block size from the size of the buffer it is given and the
+      // LDPC base graph from the codeword, and it asserts that the number of codeblocks it derives
+      // matches the reservation (a Release build then corrupts memory silently), so all three have to
+      // agree here. Captures written before the base graph was recorded fall back to the value
+      // derived from the code rate.
+      const ldpc_base_graph_type base_graph =
+          capture.fields.count("ldpc_base_graph") != 0
+              ? static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph"))
+              : get_ldpc_base_graph(ue.mcs_descr.get_normalised_target_code_rate(), units::bytes(tbs).to_bits());
+      ue.codeword->ldpc_base_graph = base_graph;
+      // The transport block size is a number of BYTES -- `tbs_calculator_calculate` returns `units::bytes`, the
+      // buffer handed to the processor is that many bytes, and the reception is logged as `tbs=2370` for a block of
+      // 18960 bits -- while the number of codeblocks is derived from the size in BITS.
+      //
+      // This line read `units::bits(tbs)`: the byte count taken as a bit count, eight times too small. On a
+      // multi-codeblock reception the pool was then reserved for FEWER codeblocks than the decoder derives from the
+      // buffer it is handed -- measured on `aillr_256qam_narrow/C_10059_17921`, tbs 2370 B = 18960 bits, BG1:
+      // reserved 1, decoder 3. `pusch_decoder_impl::new_data` asserts that the two agree, and `ocudu_assert` is
+      // compiled out of a Release build, which is the build this harness is: nothing reported it, the decoder
+      // indexed the pool's codeblock array past its size, every codeblock still passed its own CRC-24B, and the
+      // transport block failed its CRC-24A. So the harness reported `crc=KO` on receptions the air interface
+      // decoded -- measured before this fix, 1 of 20 narrow receptions and 0 of 20 wide ones replayed as the live
+      // chain had decoded them. A reception with ONE codeblock is unaffected (1 either way), which is why the
+      // narrow corpus agreed on its small allocations and every wide reception failed. It also cannot be caught by
+      // comparing soft bits, because the soft bits were never what was wrong.
+      const unsigned nof_codeblocks = compute_nof_codeblocks(units::bytes(tbs).to_bits(), base_graph);
+      std::printf("  geometry: tbs=%u B (%u bits), bg=%u, %u codeblock(s) reserved\n",
+                  tbs,
+                  tbs * 8,
+                  static_cast<unsigned>(base_graph),
+                  nof_codeblocks);
+      std::vector<uint8_t> data(tbs);
+
+      // Run the receiver(s) and report. The processor is asynchronous, so each one stays alive until its
+      // notifier fires.
+      //
+      // ALL of this slot's hops are SUBMITTED BEFORE ANY OF THEM IS WAITED FOR, and that is the whole point
+      // of the multi-PUSCH arm (--hop-pdus K). Waiting in between would let the first hop's commit complete
+      // before the second hop looks the block up, and a MISS whose commit has already finished needs no
+      // ordering at all - which is exactly why every single-hop arm failed to falsify the device-side wait
+      // (5.9.39). Submitted together, the second hop MISSES while the first hop's commit is still in flight,
+      // so the wait it encodes is the only thing ordering its read against a DEVICE consumer's writes.
+      const unsigned nof_pdus = (hop_td_slots != 0) ? hop_pdus : 1U;
+      // One pdu_t PER HOP, reserved up front so nothing reallocates under a reference the processor may be
+      // holding: the hops differ only in their RNTI, which the receive buffer pool keys its reservations by
+      // (and the staged capture keys its files by) - K hops of one slot need K identifiers to stay apart.
+      std::vector<pusch_processor::ue_specific_parameters> hop_ue;
+      std::vector<std::unique_ptr<result_spy>>             spies;
+      std::vector<std::unique_ptr<pusch_processor>>        receivers;
+      hop_ue.reserve(nof_pdus);
+      spies.reserve(nof_pdus);
+      receivers.reserve(nof_pdus);
+      const uint16_t base_rnti = to_underlying(ue.context.rnti);
+      for (unsigned k = 0; k != nof_pdus; ++k) {
+        hop_ue.emplace_back();
+        hop_ue.back().grant              = ue;
+        hop_ue.back().grant.context.rnti = to_rnti(static_cast<uint16_t>(base_rnti + k));
+        auto             spy             = std::make_unique<result_spy>();
+        unique_rx_buffer buffer          = buffer_pool->get_pool().reserve(
+            common.slot,
+            // Keyed by the capture's OWN HARQ identifier, not by zero. The receive buffer IS the HARQ soft
+            // buffer, so a hardcoded zero makes every process share one and -- worse for --harq-chain -- a
+            // retransmission of one process indistinguishable from a first transmission of another.
+            trx_buffer_identifier(hop_ue.back().grant.context.rnti,
+                                  static_cast<uint8_t>(to_underlying(hop_ue.back().grant.context.harq_id))),
+            nof_codeblocks,
+            // The CAPTURE's own flag, not a hardcoded `true`: the last argument is `new_data`, and the pool
+            // WIPES the soft buffer when it is set. Hardcoding it made every retransmission start from an
+            // empty buffer, so a --harq-chain run reproduced exactly the failure it was written to fix --
+            // and reported the null word as a successful decode.
+            hop_ue.back().grant.codeword->new_data);
+        if (!buffer) {
+          std::fprintf(stderr, "cannot reserve a receive buffer\n");
+          return 1;
+        }
+        std::unique_ptr<pusch_processor> owned_receiver;
+        pusch_processor*                 receiver = nullptr;
+        if (harq_chain) {
+          receiver = harq_receiver.get();
+        } else {
+          owned_receiver = proc_factory->create();
+          check(owned_receiver, "pusch processor");
+          receiver = owned_receiver.get();
+        }
+        // The early measurement the symbol-11 hook will make on air, exercised here where the whole slot is
+        // already in the grid: the hint must change nothing except where the number comes from (19.241).
+        hop_ue.back().rm_buffer = std::move(buffer);
+        hop_ue.back().data      = data;
+        if (std::getenv("OCUDU_REPLAY_PREPARE") != nullptr) {
+          receiver->prepare(grid->get_reader(), common, hop_ue.back().grant);
+        }
+        receiver->process(
+            *spy, grid->get_reader(), common, span<pusch_processor::ue_specific_parameters>(&hop_ue.back(), 1));
+        spies.push_back(std::move(spy));
+        if (owned_receiver) {
+          receivers.push_back(std::move(owned_receiver));
         }
       }
-      return false;
-    }();
-    if (!has_a_hole) {
-      common.freq_alloc = rb_allocation::make_type1(rb_start, static_cast<unsigned>(alloc_prb.size()), std::nullopt);
-    } else {
-      const unsigned max_prb = *std::max_element(alloc_prb.begin(), alloc_prb.end());
-      vrb_bitmap     bits(bwp_start + max_prb + 1);
-      for (unsigned i_prb : alloc_prb) {
-        bits.set(bwp_start + i_prb);
+      for (std::unique_ptr<result_spy>& spy : spies) {
+        for (unsigned wait = 0; (wait != 5000) && !spy->done; ++wait) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
       }
-      common.freq_alloc = rb_allocation::make_type0(bits, std::nullopt);
-      std::printf(
-          "allocation: %zu PRB WITH A HOLE (type-0 bitmap, first=%u last=%u) - the device kernels are "
-          "expected to REFUSE this hop and fall back to the host\n",
-          alloc_prb.size(),
-          alloc_prb.front(),
-          alloc_prb.back());
-    }
-
-    // Transport block size, as the processor derives it from the MCS and the allocation.
-    tbs_calculator_configuration tbs_config = {};
-    tbs_config.mcs_descr                    = ue.mcs_descr;
-    tbs_config.n_prb                        = common.freq_alloc.get_nof_rb();
-    tbs_config.nof_layers                   = ue.dmrs_ports.count();
-    tbs_config.nof_symb_sh                  = common.nof_symbols;
-    tbs_config.nof_dmrs_prb = get_nof_re_per_prb(dmrs_config_type::type1) * common.dmrs_symbol_mask.count() * 2;
-    const unsigned tbs        = tbs_calculator_calculate(tbs_config).value();
-    // Number of codeblocks of this transport block: the pool, the reservation and the decoder all
-    // have to agree on it, otherwise the rate dematcher writes past the soft buffer.
-    // The processor takes the transport block size from the size of the buffer it is given and the
-    // LDPC base graph from the codeword, and it asserts that the number of codeblocks it derives
-    // matches the reservation (a Release build then corrupts memory silently), so all three have to
-    // agree here. Captures written before the base graph was recorded fall back to the value
-    // derived from the code rate.
-    const ldpc_base_graph_type base_graph =
-        capture.fields.count("ldpc_base_graph") != 0
-            ? static_cast<ldpc_base_graph_type>(capture.get_unsigned("ldpc_base_graph"))
-            : get_ldpc_base_graph(ue.mcs_descr.get_normalised_target_code_rate(), units::bytes(tbs).to_bits());
-    ue.codeword->ldpc_base_graph = base_graph;
-    // The transport block size is a number of BYTES -- `tbs_calculator_calculate` returns `units::bytes`, the
-    // buffer handed to the processor is that many bytes, and the reception is logged as `tbs=2370` for a block of
-    // 18960 bits -- while the number of codeblocks is derived from the size in BITS.
-    //
-    // This line read `units::bits(tbs)`: the byte count taken as a bit count, eight times too small. On a
-    // multi-codeblock reception the pool was then reserved for FEWER codeblocks than the decoder derives from the
-    // buffer it is handed -- measured on `aillr_256qam_narrow/C_10059_17921`, tbs 2370 B = 18960 bits, BG1:
-    // reserved 1, decoder 3. `pusch_decoder_impl::new_data` asserts that the two agree, and `ocudu_assert` is
-    // compiled out of a Release build, which is the build this harness is: nothing reported it, the decoder
-    // indexed the pool's codeblock array past its size, every codeblock still passed its own CRC-24B, and the
-    // transport block failed its CRC-24A. So the harness reported `crc=KO` on receptions the air interface
-    // decoded -- measured before this fix, 1 of 20 narrow receptions and 0 of 20 wide ones replayed as the live
-    // chain had decoded them. A reception with ONE codeblock is unaffected (1 either way), which is why the
-    // narrow corpus agreed on its small allocations and every wide reception failed. It also cannot be caught by
-    // comparing soft bits, because the soft bits were never what was wrong.
-    const unsigned nof_codeblocks = compute_nof_codeblocks(units::bytes(tbs).to_bits(), base_graph);
-    std::printf("  geometry: tbs=%u B (%u bits), bg=%u, %u codeblock(s) reserved\n",
-                tbs,
-                tbs * 8,
-                static_cast<unsigned>(base_graph),
-                nof_codeblocks);
-    std::vector<uint8_t> data(tbs);
-
-    // Run the receiver(s) and report. The processor is asynchronous, so each one stays alive until its
-    // notifier fires.
-    //
-    // ALL of this slot's hops are SUBMITTED BEFORE ANY OF THEM IS WAITED FOR, and that is the whole point
-    // of the multi-PUSCH arm (--hop-pdus K). Waiting in between would let the first hop's commit complete
-    // before the second hop looks the block up, and a MISS whose commit has already finished needs no
-    // ordering at all - which is exactly why every single-hop arm failed to falsify the device-side wait
-    // (5.9.39). Submitted together, the second hop MISSES while the first hop's commit is still in flight,
-    // so the wait it encodes is the only thing ordering its read against a DEVICE consumer's writes.
-    const unsigned nof_pdus = (hop_td_slots != 0) ? hop_pdus : 1U;
-    // One pdu_t PER HOP, reserved up front so nothing reallocates under a reference the processor may be
-    // holding: the hops differ only in their RNTI, which the receive buffer pool keys its reservations by
-    // (and the staged capture keys its files by) - K hops of one slot need K identifiers to stay apart.
-    std::vector<pusch_processor::ue_specific_parameters> hop_ue;
-    std::vector<std::unique_ptr<result_spy>>          spies;
-    std::vector<std::unique_ptr<pusch_processor>>     receivers;
-    hop_ue.reserve(nof_pdus);
-    spies.reserve(nof_pdus);
-    receivers.reserve(nof_pdus);
-    const uint16_t base_rnti = to_underlying(ue.context.rnti);
-    for (unsigned k = 0; k != nof_pdus; ++k) {
-      hop_ue.emplace_back();
-      hop_ue.back().grant = ue;
-      hop_ue.back().grant.context.rnti = to_rnti(static_cast<uint16_t>(base_rnti + k));
-      auto spy            = std::make_unique<result_spy>();
-      unique_rx_buffer buffer = buffer_pool->get_pool().reserve(
-          common.slot,
-          // Keyed by the capture's OWN HARQ identifier, not by zero. The receive buffer IS the HARQ soft
-          // buffer, so a hardcoded zero makes every process share one and -- worse for --harq-chain -- a
-          // retransmission of one process indistinguishable from a first transmission of another.
-          trx_buffer_identifier(hop_ue.back().grant.context.rnti,
-                                static_cast<uint8_t>(to_underlying(hop_ue.back().grant.context.harq_id))),
-          nof_codeblocks,
-          // The CAPTURE's own flag, not a hardcoded `true`: the last argument is `new_data`, and the pool
-          // WIPES the soft buffer when it is set. Hardcoding it made every retransmission start from an
-          // empty buffer, so a --harq-chain run reproduced exactly the failure it was written to fix --
-          // and reported the null word as a successful decode.
-          hop_ue.back().grant.codeword->new_data);
-      if (!buffer) {
-        std::fprintf(stderr, "cannot reserve a receive buffer\n");
-        return 1;
+      for (unsigned k = 0; k != nof_pdus; ++k) {
+        const result_spy& spy = *spies[k];
+        // ONE ROW PER RECEPTION, so the gates can be computed from the DEPLOYED chain instead of from a Python re-run
+        // (design section 19.577). The columns are the ones the four gates need to bin a sample: what was transmitted,
+        // how wide it was, what the channel looked like, and whether it decoded. The gates compare per cell, so a file
+        // that can be cut by (modulation, width, snr) is enough; the bit error rate still needs a receiver-side probe,
+        // which is why it is not a column yet rather than a column filled with a guess.
+        if (FILE* csv = replay_csv()) {
+          std::fprintf(csv,
+                       "%s,%u,%u,%s,%u,%.2f,%s,%u,%u,%u\n",
+                       // THE CAPTURE'S OWN NAME, not the first prefix: with `--also` one process replays several
+                       // captures, and naming every row after the first one made the round-robin runs unusable.
+                       std::strrchr(capture_prefix.c_str(), '/') != nullptr
+                           ? std::strrchr(capture_prefix.c_str(), '/') + 1
+                           : capture_prefix.c_str(),
+                       common.slot.count(),
+                       to_underlying(hop_ue[k].grant.context.rnti),
+                       capture.get_string("modulation", "?").c_str(),
+                       // THE GRANT WIDTH, not the BWP: the cell a gate judges is (modulation, grant width, SNR), and
+                       // `bwp_size_rb` is the whole 51-PRB carrier for every reception in the leg.
+                       capture.fields.count("alloc_nof_rb") != 0 ? capture.get_unsigned("alloc_nof_rb") : 0U,
+                       spy.sinr_db,
+                       spy.crc_ok ? "OK" : "KO",
+                       spy.nof_iters,
+                       spy.nof_iters_max,
+                       tbs);
+          std::fflush(csv);
+        }
+        std::printf("  [%u] tbs=%u slot=%u rnti=%u %s: crc=%s iterations=%u iterations_max=%u sinr=%.2f dB epre=%.2f "
+                    "dB rsrp=%.2f dB\n",
+                    i,
+                    tbs,
+                    common.slot.count(),
+                    // A STRONG TYPE, NOT AN INTEGER: GCC rejects %u against rnti_t under -Wformat while Clang accepts
+                    // it, and the conversion is explicit here for the same reason it is everywhere else in the tree.
+                    to_underlying(hop_ue[k].grant.context.rnti),
+                    capture.get_string("modulation", "?").c_str(),
+                    spy.crc_ok ? "OK" : "KO",
+                    spy.nof_iters,
+                    spy.nof_iters_max,
+                    spy.sinr_db,
+                    spy.epre_db,
+                    spy.rsrp_db);
       }
-      std::unique_ptr<pusch_processor> owned_receiver;
-      pusch_processor*                  receiver = nullptr;
-      if (harq_chain) {
-        receiver = harq_receiver.get();
-      } else {
-        owned_receiver = proc_factory->create();
-        check(owned_receiver, "pusch processor");
-        receiver = owned_receiver.get();
-      }
-      // The early measurement the symbol-11 hook will make on air, exercised here where the whole slot is
-      // already in the grid: the hint must change nothing except where the number comes from (19.241).
-      hop_ue.back().rm_buffer = std::move(buffer);
-      hop_ue.back().data      = data;
-      if (std::getenv("OCUDU_REPLAY_PREPARE") != nullptr) {
-        receiver->prepare(grid->get_reader(), common, hop_ue.back().grant);
-      }
-      receiver->process(
-          *spy,
-          grid->get_reader(),
-          common,
-          span<pusch_processor::ue_specific_parameters>(&hop_ue.back(), 1));
-      spies.push_back(std::move(spy));
-      if (owned_receiver) {
-        receivers.push_back(std::move(owned_receiver));
-      }
-    }
-    for (std::unique_ptr<result_spy>& spy : spies) {
-      for (unsigned wait = 0; (wait != 5000) && !spy->done; ++wait) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      }
-    }
-    for (unsigned k = 0; k != nof_pdus; ++k) {
-      const result_spy& spy = *spies[k];
-      // ONE ROW PER RECEPTION, so the gates can be computed from the DEPLOYED chain instead of from a Python re-run
-      // (design section 19.577). The columns are the ones the four gates need to bin a sample: what was transmitted, how
-      // wide it was, what the channel looked like, and whether it decoded. The gates compare per cell, so a file that can
-      // be cut by (modulation, width, snr) is enough; the bit error rate still needs a receiver-side probe, which is why
-      // it is not a column yet rather than a column filled with a guess.
-      if (FILE* csv = replay_csv()) {
-        std::fprintf(csv, "%s,%u,%u,%s,%u,%.2f,%s,%u,%u,%u\n",
-                     // THE CAPTURE'S OWN NAME, not the first prefix: with `--also` one process replays several
-                     // captures, and naming every row after the first one made the round-robin runs unusable.
-                     std::strrchr(capture_prefix.c_str(), '/') != nullptr
-                         ? std::strrchr(capture_prefix.c_str(), '/') + 1
-                         : capture_prefix.c_str(),
-                     common.slot.count(),
-                     to_underlying(hop_ue[k].grant.context.rnti),
-                     capture.get_string("modulation", "?").c_str(),
-                     // THE GRANT WIDTH, not the BWP: the cell a gate judges is (modulation, grant width, SNR), and
-                     // `bwp_size_rb` is the whole 51-PRB carrier for every reception in the leg.
-                     capture.fields.count("alloc_nof_rb") != 0 ? capture.get_unsigned("alloc_nof_rb") : 0U,
-                     spy.sinr_db,
-                     spy.crc_ok ? "OK" : "KO",
-                     spy.nof_iters,
-                     spy.nof_iters_max,
-                     tbs);
-        std::fflush(csv);
-      }
-      std::printf("  [%u] tbs=%u slot=%u rnti=%u %s: crc=%s iterations=%u iterations_max=%u sinr=%.2f dB epre=%.2f dB rsrp=%.2f dB\n",
-                  i,
-                  tbs,
-                  common.slot.count(),
-                  // A STRONG TYPE, NOT AN INTEGER: GCC rejects %u against rnti_t under -Wformat while Clang accepts it,
-                  // and the conversion is explicit here for the same reason it is everywhere else in the tree.
-                  to_underlying(hop_ue[k].grant.context.rnti),
-                  capture.get_string("modulation", "?").c_str(),
-                  spy.crc_ok ? "OK" : "KO",
-                  spy.nof_iters,
-                  spy.nof_iters_max,
-                  spy.sinr_db,
-                  spy.epre_db,
-                  spy.rsrp_db);
-    }
-    ++replayed;
+      ++replayed;
     }
   }
 
@@ -1841,22 +1850,23 @@ int main(int argc, char** argv)
     // cannot disagree with what the pipeline did. The CONTROL arm is now `OCUDU_DFT_RELEASE_BLOCK=0`, not
     // "unset" - see the arm scripts.
     const bool release_armed = ocudu::grid_handover_armed();
-    std::printf("[l1_hop] installed=%d armed=%d host_first=%d claim_only=%d pdus=%u slots=%u handed=%llu "
-                "taken=%llu fallback=%llu late=%llu late_time=%llu not_found=%llu unproduced=%llu ready_timeouts=%llu\n",
-                hs.installed ? 1 : 0,
-                release_armed ? 1 : 0,
-                host_first ? 1 : 0,
-                claim_only ? 1 : 0,
-                hop_pdus,
-                hop_td_slots,
-                static_cast<unsigned long long>(hs.handed),
-                static_cast<unsigned long long>(hs.taken),
-                static_cast<unsigned long long>(hs.fallback_commits),
-                static_cast<unsigned long long>(hs.late_commits),
-                static_cast<unsigned long long>(hs.late_commits_time),
-                static_cast<unsigned long long>(hs.not_found),
-                static_cast<unsigned long long>(hs.unproduced),
-                static_cast<unsigned long long>(hs.ready_timeouts));
+    std::printf(
+        "[l1_hop] installed=%d armed=%d host_first=%d claim_only=%d pdus=%u slots=%u handed=%llu "
+        "taken=%llu fallback=%llu late=%llu late_time=%llu not_found=%llu unproduced=%llu ready_timeouts=%llu\n",
+        hs.installed ? 1 : 0,
+        release_armed ? 1 : 0,
+        host_first ? 1 : 0,
+        claim_only ? 1 : 0,
+        hop_pdus,
+        hop_td_slots,
+        static_cast<unsigned long long>(hs.handed),
+        static_cast<unsigned long long>(hs.taken),
+        static_cast<unsigned long long>(hs.fallback_commits),
+        static_cast<unsigned long long>(hs.late_commits),
+        static_cast<unsigned long long>(hs.late_commits_time),
+        static_cast<unsigned long long>(hs.not_found),
+        static_cast<unsigned long long>(hs.unproduced),
+        static_cast<unsigned long long>(hs.ready_timeouts));
     if (!release_armed) {
       // The CONTROL arm (OCUDU_DFT_RELEASE_BLOCK=0 since 5.9.49 moved the default to ON): the front end
       // commits its own block, so the hop adopts nothing and is right not to. A hand-over here would mean
@@ -1870,8 +1880,9 @@ int main(int argc, char** argv)
       }
     } else {
       if (hs.handed == 0) {
-        std::fprintf(stderr, "FAIL: --hop-td handed NOTHING over - the hop read a grid the front end "
-                             "committed itself, so the fused chain was not exercised\n");
+        std::fprintf(stderr,
+                     "FAIL: --hop-td handed NOTHING over - the hop read a grid the front end "
+                     "committed itself, so the fused chain was not exercised\n");
         return 1;
       }
       // Which half each order MUST exercise: the hop that goes first adopts the block, and the hop that
@@ -1889,8 +1900,9 @@ int main(int argc, char** argv)
           return 1;
         }
       } else if (hs.taken == 0) {
-        std::fprintf(stderr, "FAIL: the hop ADOPTED nothing (%llu handed, %llu taken) - the fused single-"
-                             "submission chain was not exercised\n",
+        std::fprintf(stderr,
+                     "FAIL: the hop ADOPTED nothing (%llu handed, %llu taken) - the fused single-"
+                     "submission chain was not exercised\n",
                      static_cast<unsigned long long>(hs.handed),
                      static_cast<unsigned long long>(hs.taken));
         return 1;

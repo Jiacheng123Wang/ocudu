@@ -4,9 +4,9 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "dft_processor_metal.h"
+#include "ocudu/ocuduvec/conversion.h"
 #include "ocudu/support/error_handling.h"
 #include "ocudu/support/ocudu_assert.h"
-#include "ocudu/ocuduvec/conversion.h"
 
 using namespace ocudu;
 
@@ -89,7 +89,8 @@ bool dft_processor_metal::supports_grid_write(const resource_grid_device_view& v
   // The engine rotates the transform output into the grid, so the grid cannot be wider than the transform, and the
   // layout has to be the one the kernel addresses (contiguous subcarriers within a symbol).
   return (view.nof_subc != 0) && (view.nof_subc <= cfg.size) && (view.subc_stride == 1) &&
-         (view.symb_stride >= view.nof_subc) && (view.port_stride >= view.nof_symb * view.symb_stride) && (view.nof_ports != 0);
+         (view.symb_stride >= view.nof_subc) && (view.port_stride >= view.nof_symb * view.symb_stride) &&
+         (view.nof_ports != 0);
 }
 
 bool dft_processor_metal::set_grid_write_window(span<const cf_t> window)
@@ -108,13 +109,13 @@ bool dft_processor_metal::submit_grid_write(unsigned slot, const dft_grid_write_
   }
 
   metal::dft_metal_engine::grid_write write;
-  write.grid_base   = params.view.base;
-  write.grid_bytes  = static_cast<size_t>(params.view.nof_ports) * params.view.port_stride * sizeof(cbf16_t);
-  write.dst_offset  = params.view.get_symbol_offset(params.port, params.symbol);
-  write.nof_subc    = params.nof_subc;
-  write.map_offset  = params.map_offset % cfg.size;
-  write.phase_re    = params.coefficient.real();
-  write.phase_im    = params.coefficient.imag();
+  write.grid_base    = params.view.base;
+  write.grid_bytes   = static_cast<size_t>(params.view.nof_ports) * params.view.port_stride * sizeof(cbf16_t);
+  write.dst_offset   = params.view.get_symbol_offset(params.port, params.symbol);
+  write.nof_subc     = params.nof_subc;
+  write.map_offset   = params.map_offset % cfg.size;
+  write.phase_re     = params.coefficient.real();
+  write.phase_im     = params.coefficient.imag();
   write.apply_window = params.apply_window;
   // The transform input, when the caller hands over the radio's own int16 buffer instead of filling
   // the engine's float2 ring (see dft_grid_write_params::time_samples).

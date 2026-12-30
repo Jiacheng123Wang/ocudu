@@ -51,7 +51,8 @@ class radio_zmq_rx_channel
   /// Asynchronous task executor.
   task_executor& async_executor;
 #if defined(OCUDU_FLOW_PROBES)
-  /// [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): timestamp of the pending request, for the reply latency measurement.
+  /// [zmq-probe] instrumentation (compiled only with ENABLE_FLOW_PROBES): timestamp of the pending request, for the
+  /// reply latency measurement.
   std::chrono::steady_clock::time_point pending_request_since;
 #endif
 

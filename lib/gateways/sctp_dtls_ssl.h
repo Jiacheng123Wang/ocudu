@@ -5,8 +5,8 @@
 #pragma once
 
 #include "ocudu/adt/byte_buffer.h"
-#include "ocudu/gateways/sctp_types.h"
 #include "ocudu/gateways/sctp_dtls_mode.h"
+#include "ocudu/gateways/sctp_types.h"
 #include "ocudu/ocudulog/logger.h"
 #include <memory>
 #include <mutex>

@@ -49,11 +49,10 @@
 // metal_persistent, metal_async or metal_lls (LLS bit-flipping, restored from the git history,
 // ~5-8 dB weaker on BLER - its waterfall lies well above the NMS curves).
 
-#include "ocudu/phy/upper/channel_coding/channel_coding_factories.h"
-#include "ocudu/phy/upper/channel_coding/ldpc/ldpc_encoder_buffer.h"
 #include "ldpc_decoder_metal.h"
 #include "ocudu/adt/bit_buffer.h"
-
+#include "ocudu/phy/upper/channel_coding/channel_coding_factories.h"
+#include "ocudu/phy/upper/channel_coding/ldpc/ldpc_encoder_buffer.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -72,42 +71,42 @@ using namespace ocudu;
 namespace {
 
 struct params {
-  std::string outdir    = ".";
-  std::string gpu_type  = "metal"; // the layered NMS decoder
-  float       norm      = -1.0F;
-  float       beta      = -1.0F;
-  unsigned    bg        = 1;
-  unsigned    z         = 64;
-  std::vector<double> rates = {1.0 / 3.0, 0.5, 2.0 / 3.0};
+  std::string         outdir   = ".";
+  std::string         gpu_type = "metal"; // the layered NMS decoder
+  float               norm     = -1.0F;
+  float               beta     = -1.0F;
+  unsigned            bg       = 1;
+  unsigned            z        = 64;
+  std::vector<double> rates    = {1.0 / 3.0, 0.5, 2.0 / 3.0};
   /// GPU decoder SNR sweep (--snrs). The CPU shares it unless --snrs-cpu is given.
-  std::vector<double> snrs  = {0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
+  std::vector<double> snrs = {0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
   /// CPU decoder SNR sweep (--snrs-cpu); empty = reuse --snrs.
   std::vector<double> snrs_cpu;
-  unsigned    trials   = 200;
-  unsigned    max_iter = 6;
-  unsigned    cpu_max_iter = 0; // 0 = same as --max-iter (the GPU and the CPU share the value)
-  unsigned    latency  = 0; // >0: decode-latency mode, N timed decodes per decoder
-  unsigned    warmup   = 3; // BLER mode: warm-up rounds before the SNR sweep (GPU init excluded)
+  unsigned            trials       = 200;
+  unsigned            max_iter     = 6;
+  unsigned            cpu_max_iter = 0; // 0 = same as --max-iter (the GPU and the CPU share the value)
+  unsigned            latency      = 0; // >0: decode-latency mode, N timed decodes per decoder
+  unsigned            warmup       = 3; // BLER mode: warm-up rounds before the SNR sweep (GPU init excluded)
   // LLS tuning overrides (PLAN.md 4.15); -1 = legacy default. metal_lls only.
-  float       lls_beta  = -1.0F;
-  float       lls_p     = -1.0F;
-  float       lls_gamma = -1.0F;
-  float       lls_eps   = -1.0F;
-  int         lls_norm  = -1; // 0: /s_cnt (legacy), 1: /e_cnt, 2: /tc
-  unsigned    lls_k     = 2; // suspects per unsatisfied row (2-4, Phase 2)
-  int         lls_evidence = -1; // 0: E-self (legacy k=2), 1: E-peel, 2: E-uniform, 3: rank-damped E-peel
-  int         lls_cooldown  = -1; // 1: 1-round flip-immunity guard
-  int         lls_stall_escape = -1; // 1: stall-escape hard multi-flip (C4)
-  float       lls_stall_theta  = -1.0F; // hard-flip threshold (default 0.75)
-  unsigned    lls_stall_rounds = 0;  // consecutive stall rounds (default 3)
+  float    lls_beta         = -1.0F;
+  float    lls_p            = -1.0F;
+  float    lls_gamma        = -1.0F;
+  float    lls_eps          = -1.0F;
+  int      lls_norm         = -1;    // 0: /s_cnt (legacy), 1: /e_cnt, 2: /tc
+  unsigned lls_k            = 2;     // suspects per unsatisfied row (2-4, Phase 2)
+  int      lls_evidence     = -1;    // 0: E-self (legacy k=2), 1: E-peel, 2: E-uniform, 3: rank-damped E-peel
+  int      lls_cooldown     = -1;    // 1: 1-round flip-immunity guard
+  int      lls_stall_escape = -1;    // 1: stall-escape hard multi-flip (C4)
+  float    lls_stall_theta  = -1.0F; // hard-flip threshold (default 0.75)
+  unsigned lls_stall_rounds = 0;     // consecutive stall rounds (default 3)
 };
 
 /// Parses "a:b:c" into a sequence, or a single value.
 std::vector<double> parse_seq(const std::string& s)
 {
-  std::vector<double> out;
-  std::stringstream   ss(s);
-  std::string         tok;
+  std::vector<double>      out;
+  std::stringstream        ss(s);
+  std::string              tok;
   std::vector<std::string> parts;
   while (std::getline(ss, tok, ',')) {
     const size_t c1 = tok.find(':');
@@ -138,7 +137,7 @@ params parse_args(int argc, char** argv)
 {
   params p;
   for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
+    const std::string a    = argv[i];
     auto              next = [&](const char* what) -> std::string {
       if (++i >= argc) {
         std::fprintf(stderr, "missing value for %s\n", what);
@@ -207,33 +206,33 @@ params parse_args(int argc, char** argv)
 /// One encode -> channel -> decode round trip. With the split SNR sweeps (--snrs vs --snrs-cpu)
 /// each decoder can be skipped at a point via \c do_cpu / \c do_gpu.
 struct round_trip {
-  bool cpu_ok = false;
-  bool gpu_ok = false;
+  bool cpu_ok    = false;
+  bool gpu_ok    = false;
   int  gpu_iters = -1; // GPU rounds actually executed (-1 = not run / failed before the GPU)
 };
 
-round_trip run_once(std::mt19937&          rng,
-                    ldpc_encoder&         encoder,
-                    crc_calculator&       crc16,
-                    ldpc_decoder&         cpu_dec,
-                    ldpc_decoder&         gpu_dec,
-                    unsigned              z,
-                    unsigned              k,
-                    unsigned              n_short,
-                    unsigned              e,
-                    double                sigma,
-                    unsigned              max_iter,
-                    unsigned              cpu_max_iter,
-                    ldpc_base_graph_type  bg,
-                    ldpc::lifting_size_t  ls,
-                    double*               cpu_us = nullptr,
-                    double*               gpu_us = nullptr,
-                    bool                  do_cpu = true,
-                    bool                  do_gpu = true)
+round_trip run_once(std::mt19937&        rng,
+                    ldpc_encoder&        encoder,
+                    crc_calculator&      crc16,
+                    ldpc_decoder&        cpu_dec,
+                    ldpc_decoder&        gpu_dec,
+                    unsigned             z,
+                    unsigned             k,
+                    unsigned             n_short,
+                    unsigned             e,
+                    double               sigma,
+                    unsigned             max_iter,
+                    unsigned             cpu_max_iter,
+                    ldpc_base_graph_type bg,
+                    ldpc::lifting_size_t ls,
+                    double*              cpu_us = nullptr,
+                    double*              gpu_us = nullptr,
+                    bool                 do_cpu = true,
+                    bool                 do_gpu = true)
 {
   // Message: K-16 random bits + CRC16 (MSB-first, segmenter convention).
-  std::vector<uint8_t> msg_bytes((k + 7) / 8);
-  bit_buffer           msg = bit_buffer::from_bytes(msg_bytes);
+  std::vector<uint8_t>               msg_bytes((k + 7) / 8);
+  bit_buffer                         msg = bit_buffer::from_bytes(msg_bytes);
   std::uniform_int_distribution<int> bit_dist(0, 1);
   for (unsigned i = 0; i != k - 16; ++i) {
     msg.insert(static_cast<uint8_t>(bit_dist(rng)), i, 1);
@@ -252,7 +251,7 @@ round_trip run_once(std::mt19937&          rng,
 
   // Transmit the first E bits (RV0: punctured columns skipped, parity truncated).
   ocudu_assert(e >= k + 2 * z && e <= n_short * z, "Invalid rate-matched length");
-  std::normal_distribution<double> noise(0.0, sigma);
+  std::normal_distribution<double>  noise(0.0, sigma);
   std::vector<log_likelihood_ratio> llrs(e);
   for (unsigned i = 0; i != e; ++i) {
     const double y = ((packed[i] & 1U) == 0 ? 1.0 : -1.0) + noise(rng);
@@ -284,8 +283,8 @@ round_trip run_once(std::mt19937&          rng,
     std::vector<uint8_t> out_bytes((k + 7) / 8);
     bit_buffer           out = bit_buffer::from_bytes(out_bytes);
     const auto           t0  = std::chrono::steady_clock::now();
-    res.cpu_ok              = cpu_dec.decode(out, llrs, &crc16, cpu_dec_cfg).has_value();
-    const auto t1 = std::chrono::steady_clock::now();
+    res.cpu_ok               = cpu_dec.decode(out, llrs, &crc16, cpu_dec_cfg).has_value();
+    const auto t1            = std::chrono::steady_clock::now();
     if (cpu_us != nullptr) {
       *cpu_us = std::chrono::duration<double, std::micro>(t1 - t0).count();
     }
@@ -297,9 +296,9 @@ round_trip run_once(std::mt19937&          rng,
     bit_buffer           out = bit_buffer::from_bytes(out_bytes);
     const auto           t0  = std::chrono::steady_clock::now();
     const auto           it  = gpu_dec.decode(out, llrs, &crc16, dec_cfg);
-    res.gpu_ok              = it.has_value();
-    res.gpu_iters           = it.has_value() ? static_cast<int>(*it) : -1;
-    const auto t1 = std::chrono::steady_clock::now();
+    res.gpu_ok               = it.has_value();
+    res.gpu_iters            = it.has_value() ? static_cast<int>(*it) : -1;
+    const auto t1            = std::chrono::steady_clock::now();
     if (gpu_us != nullptr) {
       *gpu_us = std::chrono::duration<double, std::micro>(t1 - t0).count();
     }
@@ -324,7 +323,7 @@ latency_stats compute_stats(std::vector<double>& v)
 {
   ocudu_assert(!v.empty(), "Empty latency vector.");
   std::sort(v.begin(), v.end());
-  auto pct = [&v](double p) { return v[static_cast<size_t>((v.size() - 1) * p)]; };
+  auto   pct = [&v](double p) { return v[static_cast<size_t>((v.size() - 1) * p)]; };
   double sum = 0;
   for (double x : v) {
     sum += x;
@@ -355,7 +354,7 @@ int main(int argc, char** argv)
   }
 
   const ldpc_base_graph_type bg = (p.bg == 1) ? ldpc_base_graph_type::BG1 : ldpc_base_graph_type::BG2;
-  ldpc::lifting_size_t ls = static_cast<ldpc::lifting_size_t>(p.z);
+  ldpc::lifting_size_t       ls = static_cast<ldpc::lifting_size_t>(p.z);
 
   const unsigned n_full  = (p.bg == 1) ? 68 : 52;
   const unsigned n_short = n_full - 2;
@@ -364,41 +363,59 @@ int main(int argc, char** argv)
   std::fprintf(stderr,
                "BLER benchmark: GPU=%s BG%d Z%u K=%u codeblock=%u rates=%zu snrs=%zu snrs_cpu=%zu trials=%u "
                "max_iter=%u cpu_max_iter=%u\n",
-               p.gpu_type.c_str(), p.bg, p.z, k, n_short * p.z, p.rates.size(), p.snrs.size(), p.snrs_cpu.size(),
-               p.trials, p.max_iter, p.cpu_max_iter);
+               p.gpu_type.c_str(),
+               p.bg,
+               p.z,
+               k,
+               n_short * p.z,
+               p.rates.size(),
+               p.snrs.size(),
+               p.snrs_cpu.size(),
+               p.trials,
+               p.max_iter,
+               p.cpu_max_iter);
 
   const ldpc_decoder_factory::ldpc_decoder_factory_configuration dec_factory_cfg = {
       .force_decoding      = false,
       .early_stop_syndrome = true,
   };
-  auto cpu_dec = create_ldpc_decoder_factory_sw("auto", dec_factory_cfg)->create();
+  auto                          cpu_dec = create_ldpc_decoder_factory_sw("auto", dec_factory_cfg)->create();
   std::unique_ptr<ldpc_decoder> gpu_dec;
   if ((p.gpu_type == "metal") && ((p.norm >= 0.0F) || (p.beta >= 0.0F))) {
     // Norm/offset experiments bypass the factory defaults (layered norm 0.7, beta 0.5).
     gpu_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
                                                    dec_factory_cfg.early_stop_syndrome,
-                                                   ocudu::metal::decoder_engine::algo::layered, p.norm, p.beta);
+                                                   ocudu::metal::decoder_engine::algo::layered,
+                                                   p.norm,
+                                                   p.beta);
   } else if ((p.gpu_type == "metal_flooding") && ((p.norm >= 0.0F) || (p.beta >= 0.0F))) {
     // Flooding experiments bypass the factory defaults (flooding norm 0.45, beta 0).
     gpu_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
                                                    dec_factory_cfg.early_stop_syndrome,
-                                                   ocudu::metal::decoder_engine::algo::flooding, p.norm, p.beta);
+                                                   ocudu::metal::decoder_engine::algo::flooding,
+                                                   p.norm,
+                                                   p.beta);
   } else if ((p.gpu_type == "metal_persistent") && ((p.norm >= 0.0F) || (p.beta >= 0.0F))) {
     // Persistent experiments bypass the factory defaults (layered norm 0.7, beta 0.5).
     gpu_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
                                                    dec_factory_cfg.early_stop_syndrome,
-                                                   ocudu::metal::decoder_engine::algo::layered_persistent, p.norm,
+                                                   ocudu::metal::decoder_engine::algo::layered_persistent,
+                                                   p.norm,
                                                    p.beta);
   } else if ((p.gpu_type == "metal_async") && ((p.norm >= 0.0F) || (p.beta >= 0.0F))) {
     // Async delta-BP experiments bypass the factory defaults (flooding-family norm 0.45, beta 0).
     gpu_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
                                                    dec_factory_cfg.early_stop_syndrome,
-                                                   ocudu::metal::decoder_engine::algo::async_delta, p.norm, p.beta);
+                                                   ocudu::metal::decoder_engine::algo::async_delta,
+                                                   p.norm,
+                                                   p.beta);
   } else if (p.gpu_type == "metal_lls") {
     // LLS experiments bypass the factory defaults (LLS step size 0.8, beta 0).
     gpu_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
                                                    dec_factory_cfg.early_stop_syndrome,
-                                                   ocudu::metal::decoder_engine::algo::lls, p.norm, p.beta);
+                                                   ocudu::metal::decoder_engine::algo::lls,
+                                                   p.norm,
+                                                   p.beta);
     if (p.lls_k > 4) {
       std::fprintf(stderr, "--lls-k %u: 2-4 supported (PLAN.md 4.15 Phase 2)\n", p.lls_k);
       return 1;
@@ -409,24 +426,30 @@ int main(int argc, char** argv)
     }
     // PLAN.md 4.15 Phase 1/2 tuning knobs: any of them switches the engine to
     // the full parameter struct (alpha defaults to --norm or the champion 1.5).
-    const bool lls_flags = (p.lls_beta >= 0.0F) || (p.lls_p >= 0.0F) || (p.lls_gamma >= 0.0F) ||
-                           (p.lls_eps >= 0.0F) || (p.lls_norm >= 0) || (p.lls_k != 2) ||
-                           (p.lls_evidence >= 0) || (p.lls_cooldown >= 0) ||
+    const bool lls_flags = (p.lls_beta >= 0.0F) || (p.lls_p >= 0.0F) || (p.lls_gamma >= 0.0F) || (p.lls_eps >= 0.0F) ||
+                           (p.lls_norm >= 0) || (p.lls_k != 2) || (p.lls_evidence >= 0) || (p.lls_cooldown >= 0) ||
                            (p.lls_stall_escape >= 0) || (p.lls_stall_theta >= 0.0F) || (p.lls_stall_rounds != 0);
     if (lls_flags) {
       ocudu::metal::decoder_engine::lls_params lp;
       lp.alpha = (p.norm >= 0.0F) ? p.norm : 1.5F;
-      if (p.lls_beta >= 0.0F) lp.beta = p.lls_beta;
-      if (p.lls_p >= 0.0F) lp.p = p.lls_p;
-      if (p.lls_gamma >= 0.0F) lp.gamma = p.lls_gamma;
-      if (p.lls_eps >= 0.0F) lp.eps = p.lls_eps;
-      if (p.lls_norm >= 0) lp.norm_mode = static_cast<uint32_t>(p.lls_norm);
+      if (p.lls_beta >= 0.0F)
+        lp.beta = p.lls_beta;
+      if (p.lls_p >= 0.0F)
+        lp.p = p.lls_p;
+      if (p.lls_gamma >= 0.0F)
+        lp.gamma = p.lls_gamma;
+      if (p.lls_eps >= 0.0F)
+        lp.eps = p.lls_eps;
+      if (p.lls_norm >= 0)
+        lp.norm_mode = static_cast<uint32_t>(p.lls_norm);
       lp.k_suspects    = p.lls_k;
       lp.evidence_mode = (p.lls_evidence >= 0) ? static_cast<uint32_t>(p.lls_evidence) : 0;
       lp.cooldown      = (p.lls_cooldown >= 1) ? 1u : 0u;
       lp.stall_escape  = (p.lls_stall_escape >= 1) ? 1u : 0u;
-      if (p.lls_stall_theta >= 0.0F) lp.theta = p.lls_stall_theta;
-      if (p.lls_stall_rounds != 0) lp.stall_rounds = p.lls_stall_rounds;
+      if (p.lls_stall_theta >= 0.0F)
+        lp.theta = p.lls_stall_theta;
+      if (p.lls_stall_rounds != 0)
+        lp.stall_rounds = p.lls_stall_rounds;
       static_cast<ldpc_decoder_metal&>(*gpu_dec).set_lls_params(lp);
     }
   } else {
@@ -442,15 +465,15 @@ int main(int argc, char** argv)
   std::mt19937 rng(20260816);
 
   if (p.latency > 0) {
-    const double rate  = p.rates.front();
-    const double snr   = p.snrs.front();
-    const unsigned e   = std::min(static_cast<unsigned>(std::lround(k / rate)), n_short * p.z);
-    const double sigma = std::sqrt(std::pow(10.0, -snr / 10.0) / 2.0);
+    const double   rate  = p.rates.front();
+    const double   snr   = p.snrs.front();
+    const unsigned e     = std::min(static_cast<unsigned>(std::lround(k / rate)), n_short * p.z);
+    const double   sigma = std::sqrt(std::pow(10.0, -snr / 10.0) / 2.0);
 
     // Warm-up: the first GPU decode builds the engine slot and compiles the shaders.
     for (unsigned w = 0; w != 3; ++w) {
-      run_once(rng, *encoder, *crc16, *cpu_dec, *gpu_dec, p.z, k, n_short, e, sigma, p.max_iter,
-               p.cpu_max_iter, bg, ls);
+      run_once(
+          rng, *encoder, *crc16, *cpu_dec, *gpu_dec, p.z, k, n_short, e, sigma, p.max_iter, p.cpu_max_iter, bg, ls);
     }
 
     std::vector<double> cpu_us, gpu_us, gpu_wait_us;
@@ -458,8 +481,22 @@ int main(int argc, char** argv)
     gpu_us.reserve(p.latency);
     for (unsigned t = 0; t != p.latency; ++t) {
       double c_us = 0.0, g_us = 0.0;
-      run_once(rng, *encoder, *crc16, *cpu_dec, *gpu_dec, p.z, k, n_short, e, sigma, p.max_iter,
-               p.cpu_max_iter, bg, ls, &c_us, &g_us);
+      run_once(rng,
+               *encoder,
+               *crc16,
+               *cpu_dec,
+               *gpu_dec,
+               p.z,
+               k,
+               n_short,
+               e,
+               sigma,
+               p.max_iter,
+               p.cpu_max_iter,
+               bg,
+               ls,
+               &c_us,
+               &g_us);
       cpu_us.push_back(c_us);
       gpu_us.push_back(g_us);
       if (p.gpu_type.rfind("metal", 0) == 0) {
@@ -468,7 +505,7 @@ int main(int argc, char** argv)
     }
     auto stats = [](std::vector<double>& v) {
       std::sort(v.begin(), v.end());
-      auto pct = [&v](double p) { return v[static_cast<size_t>((v.size() - 1) * p)]; };
+      auto   pct = [&v](double p) { return v[static_cast<size_t>((v.size() - 1) * p)]; };
       double sum = 0;
       for (double x : v) {
         sum += x;
@@ -480,7 +517,19 @@ int main(int argc, char** argv)
     std::fprintf(stderr,
                  "[latency] %s BG%d Z%u rate=%.4f snr=%.1f n=%u: cpu mean=%.1fus p50=%.1fus p95=%.1fus p99=%.1fus | "
                  "gpu mean=%.1fus p50=%.1fus p95=%.1fus p99=%.1fus",
-                 p.gpu_type.c_str(), p.bg, p.z, rate, snr, p.latency, cs[0], cs[1], cs[2], cs[3], gs[0], gs[1], gs[2],
+                 p.gpu_type.c_str(),
+                 p.bg,
+                 p.z,
+                 rate,
+                 snr,
+                 p.latency,
+                 cs[0],
+                 cs[1],
+                 cs[2],
+                 cs[3],
+                 gs[0],
+                 gs[1],
+                 gs[2],
                  gs[3]);
     if (!gpu_wait_us.empty()) {
       const auto gws = stats(gpu_wait_us);
@@ -500,8 +549,20 @@ int main(int argc, char** argv)
     const double   warm_sigma = std::sqrt(std::pow(10.0, -warm_snr / 10.0) / 2.0);
     std::fprintf(stderr, "warm-up: %u decode(s) at rate %.4f snr %.1f dB (discarded)\n", p.warmup, warm_rate, warm_snr);
     for (unsigned w = 0; w != p.warmup; ++w) {
-      run_once(rng, *encoder, *crc16, *cpu_dec, *gpu_dec, p.z, k, n_short, warm_e, warm_sigma, p.max_iter,
-               p.cpu_max_iter, bg, ls);
+      run_once(rng,
+               *encoder,
+               *crc16,
+               *cpu_dec,
+               *gpu_dec,
+               p.z,
+               k,
+               n_short,
+               warm_e,
+               warm_sigma,
+               p.max_iter,
+               p.cpu_max_iter,
+               bg,
+               ls);
     }
   }
 
@@ -527,7 +588,8 @@ int main(int argc, char** argv)
     const unsigned e = std::min(static_cast<unsigned>(std::lround(k / rate)), n_short * p.z);
 
     char fname[256];
-    std::snprintf(fname, sizeof(fname), "%s/bler_%s_bg%u_z%u_r%.4f.csv", p.outdir.c_str(), p.gpu_type.c_str(), p.bg, p.z, rate);
+    std::snprintf(
+        fname, sizeof(fname), "%s/bler_%s_bg%u_z%u_r%.4f.csv", p.outdir.c_str(), p.gpu_type.c_str(), p.bg, p.z, rate);
     std::ofstream csv(fname);
     if (!csv) {
       std::fprintf(stderr, "cannot open '%s' for writing\n", fname);
@@ -540,14 +602,11 @@ int main(int argc, char** argv)
       // Effective LLS parameters (PLAN.md 4.15): the engine uses these unless all
       // the --lls-* knobs are at their legacy defaults.
       csv << " lls_params=alpha=" << ((p.norm >= 0.0F) ? p.norm : 1.5F)
-          << ",beta=" << ((p.lls_beta >= 0.0F) ? p.lls_beta : 0.0F)
-          << ",p=" << ((p.lls_p >= 0.0F) ? p.lls_p : 2.0F)
+          << ",beta=" << ((p.lls_beta >= 0.0F) ? p.lls_beta : 0.0F) << ",p=" << ((p.lls_p >= 0.0F) ? p.lls_p : 2.0F)
           << ",gamma=" << ((p.lls_gamma >= 0.0F) ? p.lls_gamma : 0.0F)
-          << ",eps=" << ((p.lls_eps >= 0.0F) ? p.lls_eps : 0.0F)
-          << ",norm=" << ((p.lls_norm >= 0) ? p.lls_norm : 0) << ",k=" << p.lls_k
-          << ",evidence=" << ((p.lls_evidence >= 0) ? p.lls_evidence : 0)
-          << ",cooldown=" << ((p.lls_cooldown >= 1) ? 1 : 0)
-          << ",stall_escape=" << ((p.lls_stall_escape >= 1) ? 1 : 0)
+          << ",eps=" << ((p.lls_eps >= 0.0F) ? p.lls_eps : 0.0F) << ",norm=" << ((p.lls_norm >= 0) ? p.lls_norm : 0)
+          << ",k=" << p.lls_k << ",evidence=" << ((p.lls_evidence >= 0) ? p.lls_evidence : 0)
+          << ",cooldown=" << ((p.lls_cooldown >= 1) ? 1 : 0) << ",stall_escape=" << ((p.lls_stall_escape >= 1) ? 1 : 0)
           << ",stall_theta=" << ((p.lls_stall_theta >= 0.0F) ? p.lls_stall_theta : 0.75F)
           << ",stall_rounds=" << ((p.lls_stall_rounds != 0) ? p.lls_stall_rounds : 3);
     }
@@ -559,9 +618,9 @@ int main(int argc, char** argv)
     std::fprintf(stderr, "rate %.4f (e=%u):", rate, e);
 
     for (double snr : all_snrs) {
-      const bool run_cpu = contains(cpu_snrs, snr);
-      const bool run_gpu = contains(p.snrs, snr);
-      const double sigma = std::sqrt(std::pow(10.0, -snr / 10.0) / 2.0);
+      const bool   run_cpu  = contains(cpu_snrs, snr);
+      const bool   run_gpu  = contains(p.snrs, snr);
+      const double sigma    = std::sqrt(std::pow(10.0, -snr / 10.0) / 2.0);
       unsigned     cpu_pass = 0, gpu_pass = 0;
       // GPU rounds executed (CRC-OK vs CRC-fail), averaged per point: the
       // stall distribution shows whether a decoder fails by hitting max_iter
@@ -580,9 +639,25 @@ int main(int argc, char** argv)
       cpu_ok_us.reserve(p.trials);
       gpu_ok_us.reserve(p.trials);
       for (unsigned t = 0; t != p.trials; ++t) {
-        double c_us = 0.0, g_us = 0.0;
-        const round_trip r = run_once(rng, *encoder, *crc16, *cpu_dec, *gpu_dec, p.z, k, n_short, e, sigma,
-                                      p.max_iter, p.cpu_max_iter, bg, ls, &c_us, &g_us, run_cpu, run_gpu);
+        double           c_us = 0.0, g_us = 0.0;
+        const round_trip r = run_once(rng,
+                                      *encoder,
+                                      *crc16,
+                                      *cpu_dec,
+                                      *gpu_dec,
+                                      p.z,
+                                      k,
+                                      n_short,
+                                      e,
+                                      sigma,
+                                      p.max_iter,
+                                      p.cpu_max_iter,
+                                      bg,
+                                      ls,
+                                      &c_us,
+                                      &g_us,
+                                      run_cpu,
+                                      run_gpu);
         if (run_cpu) {
           cpu_pass += r.cpu_ok ? 1 : 0;
           cpu_us_sum += c_us;
@@ -606,33 +681,38 @@ int main(int argc, char** argv)
         }
       }
       csv << snr << "," << (run_cpu ? std::to_string(cpu_pass) : "") << "," << (run_gpu ? std::to_string(gpu_pass) : "")
-          << "," << p.trials << "," << (run_cpu ? std::to_string(cpu_us_sum / 1e6) : "")
-          << "," << (run_gpu ? std::to_string(gpu_us_sum / 1e6) : "");
-      std::fprintf(stderr, " %gdB: gpu_pass=%s cpu_pass=%s", snr, run_gpu ? std::to_string(gpu_pass).c_str() : "-",
+          << "," << p.trials << "," << (run_cpu ? std::to_string(cpu_us_sum / 1e6) : "") << ","
+          << (run_gpu ? std::to_string(gpu_us_sum / 1e6) : "");
+      std::fprintf(stderr,
+                   " %gdB: gpu_pass=%s cpu_pass=%s",
+                   snr,
+                   run_gpu ? std::to_string(gpu_pass).c_str() : "-",
                    run_cpu ? std::to_string(cpu_pass).c_str() : "-");
       std::fprintf(stderr, " (cpu %.1fs gpu %.1fs", cpu_us_sum / 1e6, gpu_us_sum / 1e6);
       // CRC-OK-only latency statistics, one column block per decoder; empty when a decoder has no CRC-OK sample.
       if (!cpu_ok_us.empty()) {
         const latency_stats cs = compute_stats(cpu_ok_us);
-        csv << "," << cs.mean << "," << cs.median << "," << cs.min << "," << cs.max << "," << cs.p95 << ","
-            << cs.p99;
+        csv << "," << cs.mean << "," << cs.median << "," << cs.min << "," << cs.max << "," << cs.p95 << "," << cs.p99;
         std::fprintf(stderr, " cpu mean=%.1fus p50=%.1fus max=%.1fus", cs.mean, cs.median, cs.max);
       } else {
         csv << ",,,,,,";
       }
       if (!gpu_ok_us.empty()) {
         const latency_stats gs = compute_stats(gpu_ok_us);
-        csv << "," << gs.mean << "," << gs.median << "," << gs.min << "," << gs.max << "," << gs.p95 << ","
-            << gs.p99;
+        csv << "," << gs.mean << "," << gs.median << "," << gs.min << "," << gs.max << "," << gs.p95 << "," << gs.p99;
         std::fprintf(stderr, " gpu mean=%.1fus p50=%.1fus max=%.1fus", gs.mean, gs.median, gs.max);
       } else {
         csv << ",,,,,,";
       }
       // Mean GPU rounds for CRC-OK vs CRC-fail decodes (empty when not run / no samples).
-      csv << "," << (run_gpu && gpu_iters_ok_n ? std::to_string(static_cast<double>(gpu_iters_ok_sum) / gpu_iters_ok_n) : "")
-          << "," << (run_gpu && gpu_iters_fail_n ? std::to_string(static_cast<double>(gpu_iters_fail_sum) / gpu_iters_fail_n) : "");
+      csv << ","
+          << (run_gpu && gpu_iters_ok_n ? std::to_string(static_cast<double>(gpu_iters_ok_sum) / gpu_iters_ok_n) : "")
+          << ","
+          << (run_gpu && gpu_iters_fail_n ? std::to_string(static_cast<double>(gpu_iters_fail_sum) / gpu_iters_fail_n)
+                                          : "");
       if (run_gpu && (gpu_iters_ok_n || gpu_iters_fail_n)) {
-        std::fprintf(stderr, " iters ok=%.2f fail=%.2f",
+        std::fprintf(stderr,
+                     " iters ok=%.2f fail=%.2f",
                      gpu_iters_ok_n ? static_cast<double>(gpu_iters_ok_sum) / gpu_iters_ok_n : 0.0,
                      gpu_iters_fail_n ? static_cast<double>(gpu_iters_fail_sum) / gpu_iters_fail_n : 0.0);
       }

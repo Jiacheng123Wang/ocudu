@@ -25,7 +25,7 @@ static std::shared_ptr<lower_phy_factory> create_lower_phy_factory(const lower_p
   // device transforms while the TX modulator keeps its CPU DFT.
   report_fatal_error_if_not(!config.dft_processor_type.empty(), "Lower PHY DFT processor type is not set.");
 
-  bool                                    metal_selected = false;
+  bool                                   metal_selected = false;
   std::shared_ptr<dft_processor_factory> rx_dft_factory;
   if ((config.dft_processor_type == "metal") || (config.dft_processor_type == "gpu")) {
 #if defined(OCUDU_METAL_DFT)
@@ -68,7 +68,7 @@ static std::shared_ptr<lower_phy_factory> create_lower_phy_factory(const lower_p
   report_fatal_error_if_not(modulator_factory, "Failed to create OFDM modulator pool factory.");
 
   // Create OFDM demodulator factory (RX path: Metal when selected).
-  ofdm_factory_generic_configuration rx_ofdm_common_config = {.dft_factory = rx_dft_factory};
+  ofdm_factory_generic_configuration        rx_ofdm_common_config = {.dft_factory = rx_dft_factory};
   std::shared_ptr<ofdm_demodulator_factory> demodulator_factory =
       create_ofdm_demodulator_factory_generic(rx_ofdm_common_config);
   report_fatal_error_if_not(demodulator_factory, "Failed to create OFDM demodulator factory.");

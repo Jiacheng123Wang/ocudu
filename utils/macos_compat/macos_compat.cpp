@@ -10,31 +10,31 @@
 
 #if defined(__APPLE__)
 #include "ocudu/support/scheduling/darwin_thread_scheduling.h" // Darwin QoS / Mach time-constraint (kept in place, D5)
-#include <libkern/OSByteOrder.h>                                // OSSwap* endian conversions
-#include <mach/mach_time.h>                                     // mach_absolute_time(), mach_timebase_info()
+#include <libkern/OSByteOrder.h>                               // OSSwap* endian conversions
+#include <mach/mach_time.h>                                    // mach_absolute_time(), mach_timebase_info()
 #else
-#include <cstring> // strerror()
-#include <endian.h> // (undef'd below: the glibc le16toh-style macros must not collide with any compat name)
-#include <sched.h> // sched_getcpu(), cpu_set_t, CPU_*(), pthread_setaffinity_np()
-#include <poll.h>  // pollfd, ppoll()/select()
-#include <time.h>  // clock_gettime(), CLOCK_MONOTONIC
-#include "fmt/format.h"
 #include "ocudu/support/cpu_architecture_info.h"
+#include "fmt/format.h"
+#include <cstring>  // strerror()
+#include <endian.h> // (undef'd below: the glibc le16toh-style macros must not collide with any compat name)
+#include <poll.h>   // pollfd, ppoll()/select()
+#include <sched.h>  // sched_getcpu(), cpu_set_t, CPU_*(), pthread_setaffinity_np()
+#include <time.h>   // clock_gettime(), CLOCK_MONOTONIC
 #undef le16toh
 #undef htole16
 #undef le32toh
 #undef htole32
 #endif
-#include <cstdlib> // posix_memalign(), free()
-#include <cstdio>  // std::sscanf / std::fprintf for the time-constraint arm parser and its report
-#include <string>  // the time-constraint specification read from the environment
-#include <mutex>
-#include <unordered_map>
-#include <thread>  // std::thread::hardware_concurrency()
-#include <unistd.h> // sysconf(), _SC_PAGESIZE
-#include <algorithm> // std::find()
-#include <netinet/in.h> // sockaddr_in, sockaddr_in6
 #include "ocudu/adt/span.h"
+#include <algorithm> // std::find()
+#include <cstdio>    // std::sscanf / std::fprintf for the time-constraint arm parser and its report
+#include <cstdlib>   // posix_memalign(), free()
+#include <mutex>
+#include <netinet/in.h> // sockaddr_in, sockaddr_in6
+#include <string>       // the time-constraint specification read from the environment
+#include <thread>       // std::thread::hardware_concurrency()
+#include <unistd.h>     // sysconf(), _SC_PAGESIZE
+#include <unordered_map>
 
 namespace ocudu {
 namespace compat {
@@ -65,11 +65,10 @@ constexpr size_t MIN_ALIGNMENT = 64;
 /// What it DOES do is give every worker the same deadline, flattening the inter-thread priority order that the
 /// POSIX FIFO priorities (44/46/...) used to encode. That is the one candidate cause of the 2026-09-01
 /// random-access regression no micro-benchmark can settle - hence opt-in, per-thread, and logged.
-constexpr darwin_thread_time_constraint default_rt_time_constraint{
-    std::chrono::microseconds{1000},
-    std::chrono::microseconds{1000},
-    std::chrono::microseconds{1000},
-    true};
+constexpr darwin_thread_time_constraint default_rt_time_constraint{std::chrono::microseconds{1000},
+                                                                   std::chrono::microseconds{1000},
+                                                                   std::chrono::microseconds{1000},
+                                                                   true};
 
 /// \brief Outcome of resolving OCUDU_SCHED_TIME_CONSTRAINT for one worker thread.
 enum class tc_arm_outcome {
@@ -85,9 +84,9 @@ enum class tc_arm_outcome {
 /// \brief Parses one "period/computation/constraint" value list (microseconds). False when malformed.
 bool parse_time_constraint_values(std::string_view values, darwin_thread_time_constraint& tc)
 {
-  unsigned long period = 0;
-  unsigned long comp   = 0;
-  unsigned long cons   = 0;
+  unsigned long     period = 0;
+  unsigned long     comp   = 0;
+  unsigned long     cons   = 0;
   const std::string text(values);
   if (std::sscanf(text.c_str(), "%lu/%lu/%lu", &period, &comp, &cons) != 3) {
     return false;
@@ -95,10 +94,8 @@ bool parse_time_constraint_values(std::string_view values, darwin_thread_time_co
   if ((period == 0) || (comp == 0) || (cons == 0)) {
     return false;
   }
-  tc = darwin_thread_time_constraint{std::chrono::microseconds{period},
-                                     std::chrono::microseconds{comp},
-                                     std::chrono::microseconds{cons},
-                                     true};
+  tc = darwin_thread_time_constraint{
+      std::chrono::microseconds{period}, std::chrono::microseconds{comp}, std::chrono::microseconds{cons}, true};
   return true;
 }
 
@@ -234,7 +231,7 @@ namespace {
 /// different buffers can occupy one page range over time. The registry keeps "base -> size" exact
 /// (an entry is dropped by aligned_free()), which is all the wrap cache needs to keep the two apart.
 struct aligned_registry {
-  std::mutex                            mutex;
+  std::mutex                              mutex;
   std::unordered_map<const void*, size_t> blocks;
 };
 
@@ -282,7 +279,7 @@ void* aligned_alloc(size_t alignment, size_t size)
     return nullptr;
   }
 
-  aligned_registry& r = registry();
+  aligned_registry&           r = registry();
   std::lock_guard<std::mutex> lock(r.mutex);
   r.blocks[ptr] = rounded_size;
   return ptr;
@@ -294,7 +291,7 @@ void aligned_free(void* ptr)
     return;
   }
   {
-    aligned_registry& r = registry();
+    aligned_registry&           r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     r.blocks.erase(ptr);
   }
@@ -314,8 +311,8 @@ bool describe_aligned_allocation(const void* ptr, void** base, size_t* size)
   if (ptr == nullptr) {
     return false;
   }
-  const char* p = static_cast<const char*>(ptr);
-  aligned_registry& r = registry();
+  const char*                 p = static_cast<const char*>(ptr);
+  aligned_registry&           r = registry();
   std::lock_guard<std::mutex> lock(r.mutex);
   // The block that contains the pointer: the highest base at or below it.
   const void* best      = nullptr;
@@ -474,8 +471,8 @@ bool set_thread_name(::pthread_t thread, const char* name)
 }
 
 void apply_worker_thread_scheduling(const os_thread_realtime_priority& prio,
-                                    const os_sched_affinity_bitmask&  cpu_mask,
-                                    std::string_view                  thread_name)
+                                    const os_sched_affinity_bitmask&   cpu_mask,
+                                    std::string_view                   thread_name)
 {
 #if defined(__APPLE__)
   // Darwin scheduling: POSIX SCHED_FIFO and CPU pinning are not enforceable on
@@ -554,9 +551,7 @@ void print_thread_affinity_info(::pthread_t thread)
 #endif
 }
 
-bool set_thread_affinity(::pthread_t                      thread,
-                         const os_sched_affinity_bitmask& cpu_mask,
-                         const std::string&               thread_name)
+bool set_thread_affinity(::pthread_t thread, const os_sched_affinity_bitmask& cpu_mask, const std::string& thread_name)
 {
 #if defined(__APPLE__)
   // XNU exposes no user-space CPU pinning; the QoS class and affinity tag
@@ -569,7 +564,7 @@ bool set_thread_affinity(::pthread_t                      thread,
   // Warn about CPU IDs in the mask that are not available to this process
   // (same set as os_sched_affinity_bitmask::available_cpus(), computed locally
   // so this module does not depend back on ocudu_support).
-  const auto available_ids = get_available_cpu_ids();
+  const auto          available_ids = get_available_cpu_ids();
   std::vector<size_t> invalid_ids;
   for (size_t i = 0, e = cpu_mask.size(); i != e; ++i) {
     if (cpu_mask.test(i) && std::find(available_ids.begin(), available_ids.end(), i) == available_ids.end()) {
@@ -858,9 +853,9 @@ constexpr uint64_t kSlotsPerHyperframe = 1024 * 20; // 30 kHz SCS; the caller pa
 /// frontier can arrive before the grid instant) and a log2 bucket built with a shift keeps the sign bit set for
 /// every negative value - so all of them would land in the top bucket and every percentile would read as that
 /// bucket's edge. Measured: the first version printed p50 = 16777215 us against a min/max of -44/+11.
-constexpr int64_t  LAG_LO_US     = -32768;
-constexpr int64_t  LAG_RES_US    = 64;
-constexpr unsigned LAG_BUCKETS   = 1024; // 64 ms of range at 64 us resolution
+constexpr int64_t  LAG_LO_US   = -32768;
+constexpr int64_t  LAG_RES_US  = 64;
+constexpr unsigned LAG_BUCKETS = 1024; // 64 ms of range at 64 us resolution
 
 /// Shape of the ABSOLUTE-lag histogram and of its ratchet detector (see lane_grid_state::abs_min_ns).
 constexpr unsigned ABS_BUCKETS      = 8192; ///< 1 us resolution up to 8 ms, then counted as overflow
@@ -891,8 +886,8 @@ struct lane_grid_state {
   /// spin's resolution) from a THREAD THAT WAS TAKEN OFF THE CPU during its own clamp. The second is what the
   /// time-constraint arm exists for, and this is the reading that says whether there is anything for it to fix
   /// at THIS scale - the 1 ms watchdog cannot see it (see the lane grid's header note).
-  std::atomic<int64_t>  overshoot_sum_us{0};
-  std::atomic<int64_t>  overshoot_max_us{0};
+  std::atomic<int64_t> overshoot_sum_us{0};
+  std::atomic<int64_t> overshoot_max_us{0};
   /// \name The FRONTIER's delivery lag: host instant the samples were readable MINUS the grid instant they
   /// were due at, i.e. how long the radio-to-host path took. This is the distribution `lead` has to cover, and
   /// it is the reading the absolute time base exists for.
@@ -901,12 +896,12 @@ struct lane_grid_state {
   std::atomic<int64_t>  lag_min_us{0};
   std::atomic<int64_t>  lag_max_us{0};
   /// Signed fixed-resolution histogram (see LAG_* above), so the report prints percentiles from bounded state.
-  std::mutex            lag_mutex;
-  uint64_t              lag_buckets[LAG_BUCKETS] = {};
+  std::mutex lag_mutex;
+  uint64_t   lag_buckets[LAG_BUCKETS] = {};
   ///@}
   /// Whether a radio ABSOLUTE time has ever been seen (see metadata::absolute_ns), and the pair it anchored.
-  std::atomic<bool>     absolute_seen{false};
-  std::atomic<int64_t>  absolute_anchor_ns{-1};
+  std::atomic<bool>    absolute_seen{false};
+  std::atomic<int64_t> absolute_anchor_ns{-1};
   /// \name The ABSOLUTE lag over the best offset ever seen (dev doc 11.51/11.70): the reading that needs no
   /// anchor, and the one that answers "is this pipeline falling permanently behind the air".
   ///
@@ -933,11 +928,11 @@ struct lane_grid_state {
   /// The first and latest (radio absolute, host) pairs, for the host-vs-radio RATE - the drift check the
   /// absolute time base exists for. Both clocks are crystals, so the interesting number is ppm, and it is only
   /// visible over a baseline: 100 us of lag jitter over 100 s of baseline is 1 ppm.
-  std::atomic<int64_t>  abs_first_ns{0};
-  std::atomic<int64_t>  abs_last_ns{0};
-  std::atomic<int64_t>  host_first_ns{0};
-  std::atomic<int64_t>  host_last_ns{0};
-  std::atomic<bool>     params_read{false};
+  std::atomic<int64_t> abs_first_ns{0};
+  std::atomic<int64_t> abs_last_ns{0};
+  std::atomic<int64_t> host_first_ns{0};
+  std::atomic<int64_t> host_last_ns{0};
+  std::atomic<bool>    params_read{false};
 };
 
 /// The filter's gain as a right shift (see the caller): read once from the environment, default 1/1024.
@@ -970,8 +965,6 @@ lane_grid_state& lane_grid()
   return *st;
 }
 
-
-
 int64_t env_us(const char* name, int64_t fallback)
 {
   const char* env = std::getenv(name);
@@ -996,9 +989,9 @@ void lane_grid_report_impl()
   }
   const uint64_t clamped = st.clamped.load(std::memory_order_relaxed);
   const double   mean_us =
-      (clamped != 0) ? (static_cast<double>(st.wait_sum_us.load(std::memory_order_relaxed)) /
-                        static_cast<double>(clamped))
-                     : 0.0;
+      (clamped != 0)
+            ? (static_cast<double>(st.wait_sum_us.load(std::memory_order_relaxed)) / static_cast<double>(clamped))
+            : 0.0;
   std::fprintf(stderr,
                "[lane_grid] OCUDU_UL_LANE_GRID=1: grid armed from %llu hop(s), re-armed %llu time(s); "
                "clamped=%llu (mean wait %.1fus, max %lldus; overshoot mean %.1fus, max %lldus); late=%llu; "
@@ -1043,8 +1036,10 @@ void lane_grid_report_impl()
                  st.absolute_seen.load(std::memory_order_relaxed) ? "REPORTED" : "not reported (-1): lag is relative");
     // The host-vs-radio RATE, when both ends of a baseline exist: the drift check, and the only thing the
     // absolute epoch is needed for once the grid is anchored (see the gain's note).
-    const int64_t abs_span  = st.abs_last_ns.load(std::memory_order_relaxed) - st.abs_first_ns.load(std::memory_order_relaxed);
-    const int64_t host_span = st.host_last_ns.load(std::memory_order_relaxed) - st.host_first_ns.load(std::memory_order_relaxed);
+    const int64_t abs_span =
+        st.abs_last_ns.load(std::memory_order_relaxed) - st.abs_first_ns.load(std::memory_order_relaxed);
+    const int64_t host_span =
+        st.host_last_ns.load(std::memory_order_relaxed) - st.host_first_ns.load(std::memory_order_relaxed);
     if ((abs_span > 1000000000LL) && (host_span > 0)) {
       const double rate_ppm = (static_cast<double>(host_span) / static_cast<double>(abs_span) - 1.0) * 1e6;
       std::fprintf(stderr,
@@ -1058,8 +1053,8 @@ void lane_grid_report_impl()
   // ---- The ABSOLUTE lag and the ratchet detector (see the state's note; dev doc 11.70) -------------------
   if (st.abs_n.load(std::memory_order_relaxed) != 0) {
     std::lock_guard<std::mutex> lock(st.abs_mutex);
-    const uint64_t n     = st.abs_n.load(std::memory_order_relaxed);
-    const auto     pct_m = [&](double q) -> int64_t {
+    const uint64_t              n     = st.abs_n.load(std::memory_order_relaxed);
+    const auto                  pct_m = [&](double q) -> int64_t {
       const uint64_t target = static_cast<uint64_t>(q * static_cast<double>(n) + 0.999999);
       uint64_t       seen   = 0;
       for (unsigned i = 0; i != ABS_BUCKETS; ++i) {
@@ -1162,10 +1157,8 @@ int64_t lane_grid_target_ns(int64_t anchor_host_ns, int64_t distance_slots, int6
          lead_ns;
 }
 
-int64_t lane_grid_unwrap_distance(uint64_t prev_slot,
-                                  int64_t  prev_distance,
-                                  uint64_t slot,
-                                  uint64_t slots_per_hyperframe)
+int64_t
+lane_grid_unwrap_distance(uint64_t prev_slot, int64_t prev_distance, uint64_t slot, uint64_t slots_per_hyperframe)
 {
   if (slots_per_hyperframe == 0) {
     return -1;
@@ -1189,11 +1182,10 @@ int64_t lane_grid_distance_of(uint64_t slot, bool advance)
   std::lock_guard<std::mutex> lock(st.distance_mutex);
   const uint64_t forward  = (slot + kSlotsPerHyperframe - (st.last_slot % kSlotsPerHyperframe)) % kSlotsPerHyperframe;
   const uint64_t backward = (st.last_slot + kSlotsPerHyperframe - (slot % kSlotsPerHyperframe)) % kSlotsPerHyperframe;
-  const int64_t  step     = (forward <= backward) ? static_cast<int64_t>(forward)
-                                                  : -static_cast<int64_t>(backward);
+  const int64_t  step     = (forward <= backward) ? static_cast<int64_t>(forward) : -static_cast<int64_t>(backward);
   if (advance) {
     st.last_distance += step;
-    st.last_slot      = slot;
+    st.last_slot = slot;
     return st.last_distance;
   }
   return st.last_distance + step;
@@ -1207,16 +1199,16 @@ int64_t lane_grid_distance_of(uint64_t slot, bool advance)
 #endif
 }
 
-lane_grid_update lane_grid_update_ns(int64_t anchor_host_ns,
-                                     int64_t anchor_slot,
-                                     int64_t distance_slots,
-                                     int64_t host_ns,
-                                     int64_t slot_duration_ns,
-                                     int64_t gain_shift,
+lane_grid_update lane_grid_update_ns(int64_t  anchor_host_ns,
+                                     int64_t  anchor_slot,
+                                     int64_t  distance_slots,
+                                     int64_t  host_ns,
+                                     int64_t  slot_duration_ns,
+                                     int64_t  gain_shift,
                                      uint64_t slots_per_hyperframe)
 {
   lane_grid_update out;
-  (void)gain_shift;         // kept in the signature for the report's parameter list; the rule no longer walks
+  (void)gain_shift;           // kept in the signature for the report's parameter list; the rule no longer walks
   (void)slots_per_hyperframe; // the distance arrives UNWRAPPED (see lane_grid_unwrap_distance)
   if (anchor_slot < 0) {
     // ARM once, on the first frontier: the grid is then the radio's cadence as the HOST saw it at that instant,
@@ -1225,8 +1217,8 @@ lane_grid_update lane_grid_update_ns(int64_t anchor_host_ns,
     out.anchor_slot    = static_cast<int64_t>(distance_slots);
     return out;
   }
-  out.anchor_host_ns = anchor_host_ns;
-  out.anchor_slot    = anchor_slot;
+  out.anchor_host_ns      = anchor_host_ns;
+  out.anchor_slot         = anchor_slot;
   const int64_t predicted = lane_grid_target_ns(anchor_host_ns, distance_slots - anchor_slot, slot_duration_ns, 0);
   if (predicted < 0) {
     return out; // an observation older than the anchor: nothing to correct and nothing to re-arm
@@ -1284,8 +1276,10 @@ void lane_grid_note_slot(uint64_t slot, int64_t host_ns, int64_t radio_abs_ns)
     // so anything shorter would fit the transport, not the clocks. It is clamped to +-200 ppm because a value
     // outside that is not a crystal pair, it is a broken time base - and applying it would walk the grid away
     // from the radio for the rest of the leg.
-    const int64_t abs_span  = st.abs_last_ns.load(std::memory_order_relaxed) - st.abs_first_ns.load(std::memory_order_relaxed);
-    const int64_t host_span = st.host_last_ns.load(std::memory_order_relaxed) - st.host_first_ns.load(std::memory_order_relaxed);
+    const int64_t abs_span =
+        st.abs_last_ns.load(std::memory_order_relaxed) - st.abs_first_ns.load(std::memory_order_relaxed);
+    const int64_t host_span =
+        st.host_last_ns.load(std::memory_order_relaxed) - st.host_first_ns.load(std::memory_order_relaxed);
     if ((abs_span > 60000000000LL) && (host_span > 0)) {
       const double ppb = (static_cast<double>(host_span) / static_cast<double>(abs_span) - 1.0) * 1e9;
       if ((ppb > -200000.0) && (ppb < 200000.0)) {
@@ -1293,8 +1287,8 @@ void lane_grid_note_slot(uint64_t slot, int64_t host_ns, int64_t radio_abs_ns)
       }
     }
   }
-  const int64_t          anchor   = st.anchor_slot.load(std::memory_order_relaxed);
-  const int64_t          anchor_h = st.anchor_host_ns.load(std::memory_order_relaxed);
+  const int64_t anchor   = st.anchor_slot.load(std::memory_order_relaxed);
+  const int64_t anchor_h = st.anchor_host_ns.load(std::memory_order_relaxed);
   // THE LAG, before the filter moves the anchor: the residual against the grid the anchor already defines IS
   // the delivery lag (the grid instant is the radio's own cadence; the observation is when the host got it).
   const int64_t distance = lane_grid_distance_of(slot, /*advance=*/true);
@@ -1325,10 +1319,8 @@ void lane_grid_note_slot(uint64_t slot, int64_t host_ns, int64_t radio_abs_ns)
     }
   }
   if (anchor >= 0) {
-    const int64_t predicted = lane_grid_target_ns(anchor_h,
-                                                  distance - anchor,
-                                                  st.slot_duration_ns.load(std::memory_order_relaxed),
-                                                  0);
+    const int64_t predicted =
+        lane_grid_target_ns(anchor_h, distance - anchor, st.slot_duration_ns.load(std::memory_order_relaxed), 0);
     if (predicted >= 0) {
       const int64_t lag_us = (host_ns - predicted) / 1000;
       ++st.lag_n;
@@ -1341,21 +1333,20 @@ void lane_grid_note_slot(uint64_t slot, int64_t host_ns, int64_t radio_abs_ns)
       int64_t bucket = (lag_us - LAG_LO_US) / LAG_RES_US;
       if (bucket < 0) {
         bucket = 0;
-      }
-      else if (bucket >= static_cast<int64_t>(LAG_BUCKETS)) {
+      } else if (bucket >= static_cast<int64_t>(LAG_BUCKETS)) {
         bucket = LAG_BUCKETS - 1;
       }
       std::lock_guard<std::mutex> lock(st.lag_mutex);
       ++st.lag_buckets[bucket];
     }
   }
-  const lane_grid_update up       = lane_grid_update_ns(anchor_h,
-                                                        anchor,
-                                                        distance,
-                                                        host_ns,
-                                                        st.slot_duration_ns.load(std::memory_order_relaxed),
-                                                        st_gain_shift(),
-                                                        kSlotsPerHyperframe);
+  const lane_grid_update up = lane_grid_update_ns(anchor_h,
+                                                  anchor,
+                                                  distance,
+                                                  host_ns,
+                                                  st.slot_duration_ns.load(std::memory_order_relaxed),
+                                                  st_gain_shift(),
+                                                  kSlotsPerHyperframe);
   if ((up.anchor_host_ns != anchor_h) || (up.anchor_slot != anchor)) {
     st.anchor_host_ns.store(up.anchor_host_ns, std::memory_order_relaxed);
     st.anchor_slot.store(up.anchor_slot, std::memory_order_relaxed);
@@ -1386,9 +1377,8 @@ int64_t lane_grid_next_tick_ns(int64_t prev_ns, int64_t slot_duration_ns)
   const int64_t elapsed = prev_ns - anchor;
   const int64_t steps   = (elapsed / slot_duration_ns) + 1;
   return anchor + steps * slot_duration_ns +
-         static_cast<int64_t>((static_cast<double>(steps * slot_duration_ns) *
-                               static_cast<double>(lane_grid_rate_ppb())) /
-                              1e9);
+         static_cast<int64_t>(
+             (static_cast<double>(steps * slot_duration_ns) * static_cast<double>(lane_grid_rate_ppb())) / 1e9);
 #else
   // No grid on this platform, and nothing to ask: the paced executor's pacing switch is off there, so this is
   // unreachable - and returning -1 makes "unarmed" and "not applicable" the same answer, which is what the
@@ -1425,9 +1415,9 @@ void lane_grid_wait(uint64_t slot)
   const int64_t    anchor   = st.anchor_slot.load(std::memory_order_relaxed);
   const int64_t    anchor_h = st.anchor_host_ns.load(std::memory_order_relaxed);
   const int64_t    target   = lane_grid_target_ns(anchor_h,
-                                                  lane_grid_distance_of(slot, /*advance=*/false) - anchor,
-                                                  st.slot_duration_ns.load(std::memory_order_relaxed),
-                                                  st.lead_ns.load(std::memory_order_relaxed));
+                                             lane_grid_distance_of(slot, /*advance=*/false) - anchor,
+                                             st.slot_duration_ns.load(std::memory_order_relaxed),
+                                             st.lead_ns.load(std::memory_order_relaxed));
   if (target < 0) {
     st.unarmed.fetch_add(1, std::memory_order_relaxed);
     return;
@@ -1443,10 +1433,9 @@ void lane_grid_wait(uint64_t slot)
   const int64_t wait_ns = target - now;
   st.clamped.fetch_add(1, std::memory_order_relaxed);
   st.wait_sum_us.fetch_add(wait_ns / 1000, std::memory_order_relaxed);
-  int64_t prev_max = st.wait_max_us.load(std::memory_order_relaxed);
-  const int64_t wait_us = wait_ns / 1000;
-  while ((wait_us > prev_max) &&
-         !st.wait_max_us.compare_exchange_weak(prev_max, wait_us, std::memory_order_relaxed)) {
+  int64_t       prev_max = st.wait_max_us.load(std::memory_order_relaxed);
+  const int64_t wait_us  = wait_ns / 1000;
+  while ((wait_us > prev_max) && !st.wait_max_us.compare_exchange_weak(prev_max, wait_us, std::memory_order_relaxed)) {
   }
   // Two phases, the shape the user's framework uses: SLEEP while there is time to spare (a sleep is free and
   // this thread may hold a pool thread), then SPIN the last stretch with the yield hint, because Darwin
@@ -1460,8 +1449,7 @@ void lane_grid_wait(uint64_t slot)
     }
     if (left > spin_tail_ns) {
       sprint_wait();
-    }
-    else {
+    } else {
       ::sched_yield();
     }
   }

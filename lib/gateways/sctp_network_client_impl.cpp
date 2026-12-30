@@ -89,8 +89,8 @@ private:
 #if defined(__APPLE__)
     // The descriptor is the shim's bridge socketpair, so ::shutdown() cannot close the association: issue the
     // SCTP-level EOF on the association instead, as the usrsctp stack requires.
-    auto dest_addr  = server_addr.native();
-    int  ret        = ::sctp_sendmsg(fd,
+    auto dest_addr = server_addr.native();
+    int  ret       = ::sctp_sendmsg(fd,
                              nullptr,
                              0,
                              const_cast<struct sockaddr*>(dest_addr.addr),
@@ -100,7 +100,7 @@ private:
                              stream_no,
                              0,
                              0);
-    ret             = (ret < 0) ? -1 : 0;
+    ret            = (ret < 0) ? -1 : 0;
 
     // The EOF above asks the PEER to shut the association down, and this side stays silent until its
     // SHUTDOWN_COMP arrives. Closing a kernel SCTP socket (the Linux path) hands this side a local EOF for

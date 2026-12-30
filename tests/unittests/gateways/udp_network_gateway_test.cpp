@@ -134,8 +134,8 @@ TEST_F(udp_network_gateway_tester, when_binding_on_bogus_v6_address_then_bind_fa
 TEST_F(udp_network_gateway_tester, when_binding_on_invalid_interface_then_bind_fails)
 {
   udp_network_gateway_config valid_config;
-  valid_config.bind_address   = "127.0.0.1";
-  valid_config.bind_port      = 0;
+  valid_config.bind_address = "127.0.0.1";
+  valid_config.bind_port    = 0;
 #if defined(__APPLE__)
   valid_config.bind_interface = "lo0";
 #else

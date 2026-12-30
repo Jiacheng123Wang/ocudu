@@ -11,9 +11,9 @@
 #include "ocudu/phy/upper/channel_processors/prach/prach_detector_phy_validator.h"
 #include "ocudu/phy/upper/rx_symbol_printer_configuration.h"
 #include <filesystem>
+#include <thread>
 #include <utility>
 #include <vector>
-#include <thread>
 
 using namespace ocudu;
 
@@ -79,11 +79,11 @@ static bool validate_phy_prach_configuration(span<const du_low_prach_validation_
 static bool validate_phy_pipeline_config(const du_low_unit_expert_upper_phy_config& config)
 {
   phy_pipeline_request request;
-  request.mode      = config.phy_pipeline;
-  request.dft       = config.pusch_dft_type;
-  request.ch_est    = config.pusch_channel_estimator_algo;
-  request.equalizer = config.pusch_channel_equalizer_backend;
-  request.ldpc      = config.ldpc_decoder_type;
+  request.mode           = config.phy_pipeline;
+  request.dft            = config.pusch_dft_type;
+  request.ch_est         = config.pusch_channel_estimator_algo;
+  request.equalizer      = config.pusch_channel_equalizer_backend;
+  request.ldpc           = config.ldpc_decoder_type;
   request.device_grid    = config.device_resource_grid;
   request.receiver       = config.pusch_receiver_backend;
   request.receiver_model = config.pusch_receiver_model;
@@ -144,8 +144,7 @@ static bool validate_phy_pipeline_config(const du_low_unit_expert_upper_phy_conf
                                                         "--expert_phy.pusch_receiver_model_256qam"};
     for (unsigned i = 0; i != config.pusch_receiver_model_slots.size(); ++i) {
       if (!config.pusch_receiver_model_slots[i].empty()) {
-        paths.emplace_back(config.pusch_receiver_model_slots[i],
-                           std::string(" (from ") + slot_names[i] + ")");
+        paths.emplace_back(config.pusch_receiver_model_slots[i], std::string(" (from ") + slot_names[i] + ")");
       }
     }
     for (const auto& [path, origin] : paths) {

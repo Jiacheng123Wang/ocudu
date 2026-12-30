@@ -146,7 +146,11 @@ public:
   }
 
   /// \brief Waits for the transform submitted in \c slot and writes its symbol into the grid.
-  virtual void finish_symbol(resource_grid_writer& grid, unsigned slot) { (void)grid; (void)slot; }
+  virtual void finish_symbol(resource_grid_writer& grid, unsigned slot)
+  {
+    (void)grid;
+    (void)slot;
+  }
 
   /// \brief Whether a submitted transform may be EXECUTED after finish_symbol() returned (D1, 5.9.7).
   ///

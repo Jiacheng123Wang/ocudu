@@ -33,18 +33,16 @@ public:
                       const lower_phy_rx_symbol_context&      context) override
   {
     entries.emplace_back();
-    entry_t& entry  = entries.back();
-    entry.samples   = samples;
+    entry_t& entry     = entries.back();
+    entry.samples      = samples;
     entry.samples_data = samples.get_channel_buffer(0).data();
-    entry.context   = context;
+    entry.context      = context;
     return true;
   }
-
 
   const std::vector<entry_t>& get_entries() const { return entries; }
 
   void clear() { entries.clear(); }
-
 
 private:
   std::vector<entry_t> entries;
@@ -96,7 +94,6 @@ public:
     return baseband.get_entries();
   }
 
-
   void clear() { baseband.clear(); }
 
 private:
@@ -115,12 +112,11 @@ public:
                                           task_executor&                       demodulation_executor) override
   {
     std::unique_ptr<puxch_processor_spy> ptr = std::make_unique<puxch_processor_spy>(config);
-    instance = ptr.get();
+    instance                                 = ptr.get();
     return std::move(ptr);
   }
 
   puxch_processor_spy& get_spy() { return *instance; }
-
 
 private:
   puxch_processor_spy* instance = nullptr;

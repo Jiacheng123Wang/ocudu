@@ -674,10 +674,9 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   report_fatal_error_if_not(!config.dft_processor_type.empty(), "Upper PHY DFT processor type is not set.");
   std::shared_ptr<dft_processor_factory> dft_factory = create_dft_processor_factory(config.dft_processor_type);
   report_fatal_error_if_not(dft_factory, "Invalid upper PHY DFT factory of type '{}'.", config.dft_processor_type);
-  ocudulog::fetch_basic_logger("PHY").info("[upper_phy] DFT processor backend: {}",
-                                          (config.dft_processor_type == "auto")
-                                              ? create_dft_processor_factory_backend_name()
-                                              : config.dft_processor_type);
+  ocudulog::fetch_basic_logger("PHY").info(
+      "[upper_phy] DFT processor backend: {}",
+      (config.dft_processor_type == "auto") ? create_dft_processor_factory_backend_name() : config.dft_processor_type);
 
   std::shared_ptr<time_alignment_estimator_factory> ta_est_factory =
       create_time_alignment_estimator_dft_factory(dft_factory);
@@ -744,20 +743,19 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
 
   // Create port channel estimator for PUSCH and PUCCH.
   const port_channel_estimator_algorithm ce_algo =
-      (config.pusch_channel_estimator_algo == "metal_mmse")     ? port_channel_estimator_algorithm::metal_mmse
-      : (config.pusch_channel_estimator_algo == "metal_nn_mmse")
-                                                                  ? port_channel_estimator_algorithm::metal_nn_mmse
-      : (config.pusch_channel_estimator_algo == "helena")       ? port_channel_estimator_algorithm::helena
-                                                                : port_channel_estimator_algorithm::cpu;
-  std::shared_ptr<port_channel_estimator_factory> pusch_ch_estimator_factory = create_port_channel_estimator_factory_sw(
-      ta_est_factory,
-      ce_algo,
-      config.pusch_channel_estimator_mmse_tau_rms_us * 1e-6F,
-      config.pusch_channel_estimator_mmse_fd_hz,
-      config.pusch_channel_estimator_mmse_block_prb,
-      config.pusch_channel_estimator_helena_model_path,
-      config.pusch_channel_estimator_helena_model_path_52,
-      config.pusch_channel_estimator_helena_model_path_106);
+      (config.pusch_channel_estimator_algo == "metal_mmse")      ? port_channel_estimator_algorithm::metal_mmse
+      : (config.pusch_channel_estimator_algo == "metal_nn_mmse") ? port_channel_estimator_algorithm::metal_nn_mmse
+      : (config.pusch_channel_estimator_algo == "helena")        ? port_channel_estimator_algorithm::helena
+                                                                 : port_channel_estimator_algorithm::cpu;
+  std::shared_ptr<port_channel_estimator_factory> pusch_ch_estimator_factory =
+      create_port_channel_estimator_factory_sw(ta_est_factory,
+                                               ce_algo,
+                                               config.pusch_channel_estimator_mmse_tau_rms_us * 1e-6F,
+                                               config.pusch_channel_estimator_mmse_fd_hz,
+                                               config.pusch_channel_estimator_mmse_block_prb,
+                                               config.pusch_channel_estimator_helena_model_path,
+                                               config.pusch_channel_estimator_helena_model_path_52,
+                                               config.pusch_channel_estimator_helena_model_path_106);
   report_error_if_not(pusch_ch_estimator_factory, "Invalid channel estimator factory.");
   // PUCCH keeps the classical estimator for now (the MMSE path is PUSCH-only in v1).
   std::shared_ptr<port_channel_estimator_factory> pucch_ch_estimator_factory =
@@ -772,15 +770,15 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
     report_fatal_error_if_not(metric_ta_est_factory, "Failed to create TA estimator factory.");
 
     // Create a different factory containing the new TA estimator factory.
-    pusch_ch_estimator_factory = create_port_channel_estimator_factory_sw(
-        metric_ta_est_factory,
-        ce_algo,
-        config.pusch_channel_estimator_mmse_tau_rms_us * 1e-6F,
-        config.pusch_channel_estimator_mmse_fd_hz,
-        config.pusch_channel_estimator_mmse_block_prb,
-        config.pusch_channel_estimator_helena_model_path,
-        config.pusch_channel_estimator_helena_model_path_52,
-        config.pusch_channel_estimator_helena_model_path_106);
+    pusch_ch_estimator_factory =
+        create_port_channel_estimator_factory_sw(metric_ta_est_factory,
+                                                 ce_algo,
+                                                 config.pusch_channel_estimator_mmse_tau_rms_us * 1e-6F,
+                                                 config.pusch_channel_estimator_mmse_fd_hz,
+                                                 config.pusch_channel_estimator_mmse_block_prb,
+                                                 config.pusch_channel_estimator_helena_model_path,
+                                                 config.pusch_channel_estimator_helena_model_path_52,
+                                                 config.pusch_channel_estimator_helena_model_path_106);
     report_error_if_not(pusch_ch_estimator_factory, "Invalid channel estimator factory.");
 
     // Finally, wrap the factory with the metric decorator.
@@ -845,8 +843,8 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
         "PUSCH demapper backend: metal (GPU) for QPSK/16/64/256QAM, CPU generic for BPSK and pi/2-BPSK");
   }
 #endif // OCUDU_METAL_DEMODULATION
-  std::shared_ptr<evm_calculator_factory>          pusch_evm_calc_factory     = evm_calc_factory;
-  std::shared_ptr<transform_precoder_factory>      pusch_precoding_factory    = precoding_factory;
+  std::shared_ptr<evm_calculator_factory>     pusch_evm_calc_factory  = evm_calc_factory;
+  std::shared_ptr<transform_precoder_factory> pusch_precoding_factory = precoding_factory;
   if (metric_notifier) {
     pusch_scrambling_factory = create_pseudo_random_generator_metric_decorator_factory(
         std::move(pusch_scrambling_factory), metric_notifier->get_pusch_scrambling_notifier());
@@ -900,13 +898,13 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   pusch_processor_factory_sw_configuration pusch_config;
   if (!dependencies.hw_decoder_factory) {
     pusch_decoder_factory_sw_configuration decoder_config;
-    decoder_config.crc_factory     = pusch_crc_calc_factory;
+    decoder_config.crc_factory       = pusch_crc_calc_factory;
     decoder_config.ldpc_decoder_type = config.ldpc_decoder_type;
-    decoder_config.decoder_factory = create_ldpc_decoder_factory_sw(
-        config.ldpc_decoder_type,
-        {.force_decoding         = config.ldpc_decoder_force_decoding,
-         .early_stop_syndrome    = false,
-         .ldpc_decoder_offset    = config.ldpc_decoder_offset});
+    decoder_config.decoder_factory =
+        create_ldpc_decoder_factory_sw(config.ldpc_decoder_type,
+                                       {.force_decoding      = config.ldpc_decoder_force_decoding,
+                                        .early_stop_syndrome = false,
+                                        .ldpc_decoder_offset = config.ldpc_decoder_offset});
     report_fatal_error_if_not(
         decoder_config.decoder_factory, "Invalid LDPC decoder factory of type {}.", config.ldpc_decoder_type);
     // Platform mapping lives in the compat layer: on macOS the effective PUSCH LDPC decoder type is logged at
@@ -993,9 +991,9 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   pusch_config.max_nof_concurrent_threads = dependencies.executors.pusch_executor.max_concurrency;
   // The DEPTH-3 arm. The value was already resolved and checked by the caller (the flexible O-DU refuses
   // anything but "classic" until an AI backend exists), so this is a pass-through with no second policy.
-  pusch_config.pusch_receiver_backend    = config.pusch_receiver_backend;
-  pusch_config.pusch_receiver_model_path = config.pusch_receiver_model_path;
-  pusch_config.pusch_receiver_model_slots = config.pusch_receiver_model_slots;
+  pusch_config.pusch_receiver_backend                = config.pusch_receiver_backend;
+  pusch_config.pusch_receiver_model_path             = config.pusch_receiver_model_path;
+  pusch_config.pusch_receiver_model_slots            = config.pusch_receiver_model_slots;
   pusch_config.pusch_receiver_model_is_build_default = config.pusch_receiver_model_is_build_default;
   // R6's reporting source, carried to the arm through the PUSCH factory. It is a pass-through like the four above:
   // the flexible O-DU has already refused `net` where no arm computes.

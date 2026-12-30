@@ -80,10 +80,10 @@ public:
   /// Maximum block size: 3 PRB x 14 symbols = 504 positions.
   /// Maximum block pilots: 3 PRB x 6 RE (type 1) x 4 DM-RS symbols (PUSCH pos2 + 3 additional
   /// positions - the E2E cell uses {2,7,11}, i.e. 3 symbols, see PLAN.md 7.0.9).
-  static constexpr unsigned MAX_BLOCK_PRB      = 3;
-  static constexpr unsigned MAX_BLOCK_OUT      = MAX_BLOCK_PRB * NOF_SUBCARRIERS_PER_RB * MAX_NSYMB_PER_SLOT;
-  static constexpr unsigned MAX_DMRS_SYMBOLS   = 4;
-  static constexpr unsigned MAX_BLOCK_PILOTS   = MAX_BLOCK_PRB * 6 * MAX_DMRS_SYMBOLS;
+  static constexpr unsigned MAX_BLOCK_PRB    = 3;
+  static constexpr unsigned MAX_BLOCK_OUT    = MAX_BLOCK_PRB * NOF_SUBCARRIERS_PER_RB * MAX_NSYMB_PER_SLOT;
+  static constexpr unsigned MAX_DMRS_SYMBOLS = 4;
+  static constexpr unsigned MAX_BLOCK_PILOTS = MAX_BLOCK_PRB * 6 * MAX_DMRS_SYMBOLS;
 
   /// \brief Constructor.
   /// \param[in] interp          Interpolator (unused by the MMSE path; kept for the base class).
@@ -99,13 +99,13 @@ public:
   ///                            CPU reference loop handles every block (used by the
   ///                            head-to-head benchmark; production code leaves it false
   ///                            and selects the CPU estimator via the factory instead).
-  port_channel_estimator_metal_mmse_impl(std::unique_ptr<interpolator>                        interp,
-                                         std::unique_ptr<time_alignment_estimator>            ta_estimator_,
-                                         std::shared_ptr<const channel_statistics_estimator>  stats_estimator_,
-                                         unsigned                                             block_prb_,
-                                         bool                                                 compensate_cfo_ = true,
-                                         bool                                                 use_matrix_engine_ = false,
-                                         bool                                                 force_cpu_path = false);
+  port_channel_estimator_metal_mmse_impl(std::unique_ptr<interpolator>                       interp,
+                                         std::unique_ptr<time_alignment_estimator>           ta_estimator_,
+                                         std::shared_ptr<const channel_statistics_estimator> stats_estimator_,
+                                         unsigned                                            block_prb_,
+                                         bool                                                compensate_cfo_    = true,
+                                         bool                                                use_matrix_engine_ = false,
+                                         bool                                                force_cpu_path = false);
 
   /// Destructor (releases the aligned GPU staging buffers).
   ~port_channel_estimator_metal_mmse_impl() override;
@@ -241,11 +241,8 @@ private:
   /// \param[in] i_layer  Transmission layer.
   /// \param[in] j        Pilot index within the symbol.
   /// \param[in] scaled   True for the DATA domain, false for the received domain.
-  cf_t ls_pilot(const fd_td_estimation_stage_args& args,
-                unsigned                        i_symbol,
-                unsigned                        i_layer,
-                unsigned                        j,
-                bool                            scaled) const;
+  cf_t
+  ls_pilot(const fd_td_estimation_stage_args& args, unsigned i_symbol, unsigned i_layer, unsigned j, bool scaled) const;
 
   // See the base class documentation.
   bool complete_fd_td_estimation_stage() override;
@@ -317,13 +314,13 @@ private:
   /// Sets \c nout and \c L. The MMSE weights are W = R_hp . A^-1.
   static void build_correlation_matrices(const channel_statistics&                     stats,
                                          const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-                                         unsigned                                       n_prb,
-                                         span<const unsigned>                           dmrs_slot_symbols,
-                                         unsigned                                       scs_khz,
-                                         span<float>                                    a_out,
-                                         span<float>                                    r_hp_out,
-                                         unsigned&                                      nout,
-                                         unsigned&                                      L);
+                                         unsigned                                      n_prb,
+                                         span<const unsigned>                          dmrs_slot_symbols,
+                                         unsigned                                      scs_khz,
+                                         span<float>                                   a_out,
+                                         span<float>                                   r_hp_out,
+                                         unsigned&                                     nout,
+                                         unsigned&                                     L);
 
   /// Destination strides of one staged engine batch, in elements. The block geometry of a group
   /// (nout / L, from build_correlation_matrices) may be smaller than its slots: the merged
@@ -354,25 +351,25 @@ private:
   ///                     \p L and \p nout describe its own block.
   metal::mmse_engine::corr_stage correlation_stage(const channel_statistics&                     stats,
                                                    const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-                                                   unsigned                                       b_prb,
-                                                   span<const unsigned>                           dmrs_slot_symbols,
-                                                   unsigned                                       scs_khz,
-                                                   unsigned                                       sys_offset,
-                                                   unsigned&                                      nout,
-                                                   unsigned&                                      L,
-                                                   unsigned                                       a_stride,
-                                                   unsigned                                       r_stride);
+                                                   unsigned                                      b_prb,
+                                                   span<const unsigned>                          dmrs_slot_symbols,
+                                                   unsigned                                      scs_khz,
+                                                   unsigned                                      sys_offset,
+                                                   unsigned&                                     nout,
+                                                   unsigned&                                     L,
+                                                   unsigned                                      a_stride,
+                                                   unsigned                                      r_stride);
 
   bool build_correlation_matrices_device(const channel_statistics&                     stats,
                                          const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-                                         unsigned                                       b_prb,
-                                         unsigned                                       gb_start,
-                                         span<const unsigned>                           dmrs_slot_symbols,
-                                         unsigned                                       scs_khz,
-                                         unsigned                                       sys_offset,
-                                         unsigned                                       n_layers,
-                                         unsigned&                                      nout,
-                                         unsigned&                                      L);
+                                         unsigned                                      b_prb,
+                                         unsigned                                      gb_start,
+                                         span<const unsigned>                          dmrs_slot_symbols,
+                                         unsigned                                      scs_khz,
+                                         unsigned                                      sys_offset,
+                                         unsigned                                      n_layers,
+                                         unsigned&                                     nout,
+                                         unsigned&                                     L);
 
   /// \brief Stages one group of layers (systems [sys_offset, sys_offset + nof_layers)) into the
   /// engine slots: A (or A^-1 when \c gpu_invert is false), R_hp and the pilot vectors of the
@@ -472,18 +469,18 @@ private:
   /// \param corr K0-d descriptor to encode as a PREFIX of the engine's own command buffer, or
   ///             nullptr. Only valid when the slots are left holding A (the device-inversion
   ///             route); see mmse_engine::run_async() for why.
-  bool engine_run(const metal::mmse_engine::corr_stage*      corr,
-                  unsigned                                 nout,
-                  unsigned                                 L,
-                  unsigned                                 nof_systems,
-                  unsigned                                 nof_blocks,
-                  bool                                     matrix,
-                  bool                                     gpu_invert,
+  bool engine_run(const metal::mmse_engine::corr_stage*     corr,
+                  unsigned                                  nout,
+                  unsigned                                  L,
+                  unsigned                                  nof_systems,
+                  unsigned                                  nof_blocks,
+                  bool                                      matrix,
+                  bool                                      gpu_invert,
                   const metal::mmse_engine::reformat_stage* reformat,
-                  bool                                     defer,
-                  const engine_strides&                    st,
-                  unsigned                                 sys_offset,
-                  const metal::mmse_engine::corr_stage*    corr_edge = nullptr);
+                  bool                                      defer,
+                  const engine_strides&                     st,
+                  unsigned                                  sys_offset,
+                  const metal::mmse_engine::corr_stage*     corr_edge = nullptr);
 
   /// \brief Unpacks the engine outputs of the group staged at \c sys_offset into the grid
   /// (symbol-major within each block; the blocks start at PRB gb_start).
@@ -602,8 +599,8 @@ private:
     channel_statistics                            stats{};
     bounded_bitset<NOF_SUBCARRIERS_PER_RB>        re_pattern{};
     static_vector<unsigned, MAX_NOF_DMRS_SYMBOLS> dmrs_slots;
-    unsigned                                      b_prb       = 0;
-    unsigned                                      scs_khz     = 0;
+    unsigned                                      b_prb   = 0;
+    unsigned                                      scs_khz = 0;
     /// What the group occupies.
     unsigned nout        = 0;
     unsigned l           = 0;
@@ -625,31 +622,31 @@ private:
   /// and clears the list. Called where the writers have completed (see pending_corr_check).
   void run_pending_corr_checks();
 
-  bool check_edge_slots(const channel_statistics& stats,
+  bool check_edge_slots(const channel_statistics&                     stats,
                         const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-                        unsigned                                       b_prb,
-                        span<const unsigned>                           dmrs_slots,
-                        unsigned                                       scs_khz,
-                        unsigned                                       nout_e,
-                        unsigned                                       L_e,
-                        unsigned                                       sys_offset,
-                        unsigned                                       nof_systems,
-                        unsigned                                       a_stride,
-                        unsigned                                       r_stride,
-                        bool                                           device_inverted = false);
+                        unsigned                                      b_prb,
+                        span<const unsigned>                          dmrs_slots,
+                        unsigned                                      scs_khz,
+                        unsigned                                      nout_e,
+                        unsigned                                      L_e,
+                        unsigned                                      sys_offset,
+                        unsigned                                      nof_systems,
+                        unsigned                                      a_stride,
+                        unsigned                                      r_stride,
+                        bool                                          device_inverted = false);
 
-  bool build_slots_on_device(const channel_statistics& stats,
+  bool build_slots_on_device(const channel_statistics&                     stats,
                              const bounded_bitset<NOF_SUBCARRIERS_PER_RB>& re_pattern,
-                             unsigned                                       b_prb,
-                             span<const unsigned>                           dmrs_slots,
-                             unsigned                                       scs_khz,
-                             unsigned                                       sys_offset,
-                             unsigned                                       nof_systems,
-                             unsigned                                       a_stride,
-                             unsigned                                       r_stride,
-                             unsigned                                       L,
-                             bool                                           gpu_invert,
-                             metal::mmse_engine::corr_stage*                fused_corr = nullptr);
+                             unsigned                                      b_prb,
+                             span<const unsigned>                          dmrs_slots,
+                             unsigned                                      scs_khz,
+                             unsigned                                      sys_offset,
+                             unsigned                                      nof_systems,
+                             unsigned                                      a_stride,
+                             unsigned                                      r_stride,
+                             unsigned                                      L,
+                             bool                                          gpu_invert,
+                             metal::mmse_engine::corr_stage*               fused_corr = nullptr);
 
   /// \param[in] sys_offset  First engine slot of this batch. The standard blocks start at 0; the
   ///                        edge/tail block of a hop sits at nof_layers, and the device build has to
@@ -657,18 +654,18 @@ private:
   /// \param[in] device_stats When non-null, the DEVICE builds A and R_hp of this batch (K0-d) and
   ///                        the host then inverts them in the slots - the full-GPU-path form of the
   ///                        correlation matrices. Null keeps the host staging.
-  bool run_engine_blocks(const fd_td_estimation_stage_args& args,
-                         unsigned                           gb_start,
-                         unsigned                           n_blk,
-                         unsigned                           b_prb,
-                         unsigned                           nout,
-                         unsigned                           L,
-                         unsigned                           npt,
-                         bool                               matrix,
-                         const metal::mmse_engine::reformat_stage* reformat   = nullptr,
-                         bool                               defer        = false,
-                         const channel_statistics*          device_stats = nullptr,
-                         unsigned                           sys_offset   = 0);
+  bool run_engine_blocks(const fd_td_estimation_stage_args&        args,
+                         unsigned                                  gb_start,
+                         unsigned                                  n_blk,
+                         unsigned                                  b_prb,
+                         unsigned                                  nout,
+                         unsigned                                  L,
+                         unsigned                                  npt,
+                         bool                                      matrix,
+                         const metal::mmse_engine::reformat_stage* reformat     = nullptr,
+                         bool                                      defer        = false,
+                         const channel_statistics*                 device_stats = nullptr,
+                         unsigned                                  sys_offset   = 0);
 
   /// \brief Unpack of a batch whose command buffer has not been waited for yet.
   ///
@@ -690,9 +687,9 @@ private:
     /// the reduction through the staging counter reads whatever block was claimed last. That is the
     /// defect that made a correct device reduction read back as 0 (batch 5a), and per-batch is the
     /// only place the right block is unambiguous.
-    unsigned       rsrp_block = kNoRsrpBlock;
+    unsigned rsrp_block = kNoRsrpBlock;
     /// Block slots that region holds (nullptr-style zero when there is no reduction).
-    unsigned       rsrp_slots = 0;
+    unsigned rsrp_slots = 0;
   };
 
   /// Value of pending_unpack::rsrp_block when the device produced no reduction for that batch.
@@ -713,10 +710,8 @@ private:
   /// \param nof_layers Layers of the batch (a block slot holds two floats per layer).
   /// \return The stage to hand to engine_run(), with its dst and combs filled in, or an empty one
   ///         when the device statistics are off.
-  metal::mmse_engine::reformat_stage::rsrp_stage_t rsrp_attach_stage(unsigned n_blk,
-                                                                    unsigned nf_std,
-                                                                    unsigned nf_tail,
-                                                                    unsigned nof_layers);
+  metal::mmse_engine::reformat_stage::rsrp_stage_t
+  rsrp_attach_stage(unsigned n_blk, unsigned nf_std, unsigned nf_tail, unsigned nof_layers);
 
   /// \brief Builds the optional device time-alignment stage (K7+K6) for the hop being staged.
   ///
@@ -730,7 +725,6 @@ private:
 
   /// \brief The hop's device time alignment, for the base class to publish (see the hook's note).
   std::optional<float> get_device_ta_seconds() const override;
-
 
   /// Records the unpack of a batch submitted without waiting (see engine_run()).
   void defer_unpack(unsigned              gb_start,
@@ -797,8 +791,8 @@ private:
   /// Descriptors of the last hop's device batches, and whether their non-DM-RS symbols are still
   /// waiting for a host consumer (see materialize_host_grid()).
   mutable std::array<pending_unpack, max_pending_unpacks> host_unpacks{};
-  mutable unsigned                                        nof_host_unpacks   = 0;
-  mutable bool                                            host_grid_pending  = false;
+  mutable unsigned                                        nof_host_unpacks  = 0;
+  mutable bool                                            host_grid_pending = false;
 
   /// \brief The pilot-derived buffers of a hop, filled out of the estimated grid.
   ///
@@ -808,11 +802,11 @@ private:
   /// complete_fd_td_estimation_stage()). The destinations are views into buffers the caller keeps
   /// alive until the hop is completed.
   struct pending_fill {
-    bool     valid      = false;
-    unsigned nof_prb    = 0;
-    unsigned npt        = 0;
-    unsigned nof_layers = 0;
-    std::array<unsigned, MAX_NOF_DMRS_SYMBOLS>                    dmrs_sym{};
+    bool                                                           valid      = false;
+    unsigned                                                       nof_prb    = 0;
+    unsigned                                                       npt        = 0;
+    unsigned                                                       nof_layers = 0;
+    std::array<unsigned, MAX_NOF_DMRS_SYMBOLS>                     dmrs_sym{};
     std::array<bounded_bitset<NOF_SUBCARRIERS_PER_RB>, MAX_LAYERS> re_pattern{};
     std::array<span<cf_t>, MAX_NOF_DMRS_SYMBOLS * MAX_LAYERS>      filtered_dst{};
 
@@ -829,24 +823,24 @@ private:
   /// only known when complete_fd_td_estimation_stage() runs, so the stage leaves what it measured
   /// here and the completion finishes the accounting (see mmse_stats_accumulate()).
   struct deferred_stage_stats {
-    bool     valid = false;
-    unsigned nof_prb = 0;
-    unsigned npt = 0;
-    bool     hop_gpu = false;
-    bool     hop_nn = false;
+    bool     valid           = false;
+    unsigned nof_prb         = 0;
+    unsigned npt             = 0;
+    bool     hop_gpu         = false;
+    bool     hop_nn          = false;
     unsigned fallback_blocks = 0;
     /// CPU time of the hop before the stage (pilot extraction + LSE + CFO): what a device-side pilot
     /// extraction takes over.
-    double   pre_stage_us = 0.0;
+    double pre_stage_us = 0.0;
     /// Time spent copying the coefficient matrices and pilot vectors into the engine slots.
-    double   stage_us = 0.0;
+    double stage_us = 0.0;
     /// Time spent encoding and submitting the engine batch, and unpacking its K3 results.
-    double   submit_us = 0.0;
-    double   unpack_us = 0.0;
-    double   sigma2_us = 0.0;
-    double   corr_us = 0.0;
+    double submit_us = 0.0;
+    double unpack_us = 0.0;
+    double sigma2_us = 0.0;
+    double corr_us   = 0.0;
     /// Stage start -> end of the stage's CPU work, i.e. the GPU phase without the deferred wait.
-    double gpu_path_us = 0.0;
+    double gpu_path_us   = 0.0;
     double cpu_blocks_us = 0.0;
     /// The same window: the hop without the deferred wait.
     double total_us = 0.0;
@@ -897,8 +891,8 @@ private:
   /// K3 derives the destination indices from. The path is on by default (the demodulator consumes
   /// the estimates) and only engages on hops whose engine call covers the whole allocation with
   /// the legacy kernels; OCUDU_CE_CPU_CE=1 keeps both sides on the host gather for A/B.
-  bool                      device_ce_enabled = false;
-  uint16_t*                 gpu_ce            = nullptr; // [MAX_LAYERS][MAX_NOF_PRBS * 12 * 14]
+  bool                                         device_ce_enabled = false;
+  uint16_t*                                    gpu_ce            = nullptr; // [MAX_LAYERS][MAX_NOF_PRBS * 12 * 14]
   std::array<unsigned, MAX_NSYMB_PER_SLOT + 1> re_offsets{};
 
   /// Per-layer pilot combs of the last staged hop (K5's input), one 12-bit mask per layer.
@@ -914,18 +908,18 @@ private:
   std::array<bounded_bitset<NOF_SUBCARRIERS_PER_RB>, 4> last_stage_layer_re_pattern{};
   /// The TA stage of the last hop: the stride and the spacing the probe re-runs the HOST's estimator
   /// with, and the hops' DM-RS symbols (the slices it must feed it, in the same order).
-  unsigned            ta_probe_stride  = 0;
-  subcarrier_spacing  ta_probe_scs     = subcarrier_spacing::kHz15;
-  unsigned            ta_probe_symbols = 0;
-  unsigned                  gpu_ce_drpp          = 0;
-  unsigned                  gpu_ce_drpp_dmrs     = 0;
-  unsigned                  gpu_ce_dmrs_re_bits  = 0;
-  unsigned                  gpu_ce_dmrs_sym_bits = 0;
-  unsigned                  gpu_ce_layers     = 0;
-  unsigned                  gpu_ce_total_re   = 0;
-  bool                      gpu_ce_ready      = false;
+  unsigned           ta_probe_stride      = 0;
+  subcarrier_spacing ta_probe_scs         = subcarrier_spacing::kHz15;
+  unsigned           ta_probe_symbols     = 0;
+  unsigned           gpu_ce_drpp          = 0;
+  unsigned           gpu_ce_drpp_dmrs     = 0;
+  unsigned           gpu_ce_dmrs_re_bits  = 0;
+  unsigned           gpu_ce_dmrs_sym_bits = 0;
+  unsigned           gpu_ce_layers        = 0;
+  unsigned           gpu_ce_total_re      = 0;
+  bool               gpu_ce_ready         = false;
   /// True when the last estimation stage covered the second hop of a frequency-hopping allocation.
-  bool                      last_estimate_hopping = false;
+  bool last_estimate_hopping = false;
 
   /// K4 (S-6c-0): the equalizer's noise variance reduced on the device, and the pilot inputs the
   /// reduction reads (staged by the estimator, [npt][layers or groups][npf] complex each).
@@ -968,8 +962,8 @@ private:
   /// Elements of one K0-a staging buffer: [symbol][layer][pilot] real/imag interleaved.
   static constexpr std::size_t k_ls_floats =
       2 * static_cast<std::size_t>(MAX_DMRS_SYMBOLS) * MAX_LAYERS * MAX_NOF_PILOTS_SYMBOL;
-  float* gpu_ls_ref    = nullptr;
-  float* gpu_ls_out    = nullptr;
+  float* gpu_ls_ref = nullptr;
+  float* gpu_ls_out = nullptr;
   /// \brief Rotating slots holding the hop's CFO - one \c kCfoSlots-float buffer, not a single float.
   ///
   /// The extraction writes this hop's CFO into the slot \c cfo_slot_ names, and the noise reformat
@@ -1004,8 +998,8 @@ private:
   /// One PAGE per slot, not one float: the engine binds the destination with a zero-copy wrap, and a
   /// wrap needs a page-aligned base (a slot at a float offset would be refused and the hop would
   /// silently fall back to the host - see shared_queue::wrap_no_copy).
-  static constexpr unsigned kTaSlots       = 8;
-  static constexpr unsigned kTaPageFloats  = 4096 / sizeof(float);
+  static constexpr unsigned kTaSlots      = 8;
+  static constexpr unsigned kTaPageFloats = 4096 / sizeof(float);
 
   /// \brief Rotating regions of the device rsrp reduction (K5), one region per hop in flight.
   ///
@@ -1022,16 +1016,16 @@ private:
   /// region is sized for; see rsrp_region_floats().
   static constexpr unsigned kRsrpBlocks = 16;
   static constexpr unsigned kRsrpSlots  = 4;
-  float*   gpu_ls_cfo     = nullptr;
+  float*                    gpu_ls_cfo  = nullptr;
   /// The hop's EPRE sum, reduced on the device from the received pilots the extraction kernel built
   /// (see kEpreSlots).
-  float*   gpu_ls_epre    = nullptr;
+  float* gpu_ls_epre = nullptr;
   /// Slot the CURRENT hop uses. Starts one before the first hop so that hop 0 lands on slot 0 and
   /// carries forward from the last (zero-initialised) slot, exactly as the single buffer started at 0.
-  unsigned cfo_slot_      = kCfoSlots - 1;
+  unsigned cfo_slot_ = kCfoSlots - 1;
   /// Slot the CURRENT hop's EPRE sum uses. Rotated with the CFO's, one per hop in flight.
-  unsigned epre_slot_     = kEpreSlots - 1;
-  bool   gpu_nv_ready  = false;
+  unsigned epre_slot_   = kEpreSlots - 1;
+  bool     gpu_nv_ready = false;
 
   /// S-7f-5w: the hop's noise variance, computed inside the K0-a command buffer. \c gpu_ls_smoothed
   /// is the frequency-smoothed copy of the pilots the classical estimator reads (a scratch buffer:
@@ -1040,28 +1034,28 @@ private:
   /// geometry (a host-side table, see get_fd_smoothing_filter()).
   /// \brief Device rsrp reduction (K5): kRsrpBlocks blocks of kRsrpSlots floats, written by the
   /// reformat's own command buffer when the device stage is on.
-  float*                    gpu_rsrp       = nullptr;
+  float* gpu_rsrp = nullptr;
   /// Base of THIS hop's block within gpu_rsrp, advanced once per hop.
-  unsigned                  rsrp_base_     = 0;
+  unsigned rsrp_base_ = 0;
   /// Ring region the hop being STAGED reserved for its own device reduction. defer_unpack() carries
   /// it to the completion, which must not read through rsrp_base_ (see pending_unpack::rsrp_block).
-  unsigned                  rsrp_stage_ = 0;
+  unsigned rsrp_stage_ = 0;
   /// FLOATS that region holds (rsrp_region_floats(), captured with rsrp_stage_).
-  unsigned                  rsrp_stage_slots_ = 0;
+  unsigned rsrp_stage_slots_ = 0;
   /// Whether the device produced this hop's rsrp (so the host must not reduce the pilots again for
   /// a value it will publish).
-  bool                      device_rsrp_valid = false;
+  bool device_rsrp_valid = false;
 
   /// \brief The device's time alignment (K7+K6), kTaSlots page-aligned slots of one float each.
   ///
   /// \c ta_slot_ is the slot the CURRENT hop reserved. It is an index rather than a pointer because
   /// ::device_ta_s_ below is the value the completion read out of it - and it is read through
   /// get_device_ta_seconds() long after the hop that produced it was staged.
-  float*   gpu_ta    = nullptr;
-  unsigned ta_slot_  = kTaSlots - 1; // one before the first so that hop 0 lands on slot 0
+  float*   gpu_ta   = nullptr;
+  unsigned ta_slot_ = kTaSlots - 1; // one before the first so that hop 0 lands on slot 0
   /// Whether the device produced this hop's time alignment (so the host must not read the grid back
   /// for a value it will publish).
-  bool     device_ta_valid = false;
+  bool device_ta_valid = false;
   /// The value read back at completion, or nullopt when the host must estimate the alignment itself.
   std::optional<float> device_ta_s_{};
   /// \brief SUM of |h|^2 per layer, read out of the device reduction when the hop completed.
@@ -1069,12 +1063,12 @@ private:
   /// Filled by complete_fd_td_estimation_stage() and answered through get_device_rsrp_sum(), which is
   /// how the published rsrp stops depending on the read-back grid. Only the first nof_layers entries
   /// are meaningful; the array is plain storage so an accessor can hand out a value without a lock.
-  std::array<float, 4>      device_rsrp_sums_{};
-  float*                    gpu_ls_smoothed = nullptr;
-  float*                    gpu_ls_sigma2   = nullptr;
+  std::array<float, 4> device_rsrp_sums_{};
+  float*               gpu_ls_smoothed = nullptr;
+  float*               gpu_ls_sigma2   = nullptr;
   /// Byte offset (in floats) of THIS hop's sigma2 block within \c gpu_ls_sigma2, which holds
   /// kSigma2Blocks of them. See kSigma2Blocks in the .cpp for why one block is not enough.
-  unsigned                  sigma2_base_    = 0;
+  unsigned sigma2_base_ = 0;
   /// \brief Base of the PREVIOUS hop's sigma2 block, and whether that block has been written at all.
   ///
   /// WHY THE CONSUMERS READ THE PREVIOUS HOP'S BLOCK AND NOT THIS HOP'S (dev doc 6.106/6.107). This
@@ -1091,10 +1085,10 @@ private:
   /// The first hop of a process has no previous block: it runs the STANDALONE edge form instead (a
   /// command-buffer boundary between the extraction and the correlation, see the edge fusion gate),
   /// which orders this hop's own block - one extra commit, once per process, and no host read.
-  unsigned                  sigma2_prev_base_ = 0;
-  bool                      sigma2_prev_valid_ = false;
-  std::array<float, 32>     fd_filter{};
-  unsigned                  fd_filter_len = 0;
+  unsigned              sigma2_prev_base_  = 0;
+  bool                  sigma2_prev_valid_ = false;
+  std::array<float, 32> fd_filter{};
+  unsigned              fd_filter_len = 0;
   /// Whether the host asks the device for sigma2 (OCUDU_CE_DEV_SIGMA2=0 keeps the host computation,
   /// which is also the A/B of capture_gates.sh sig2), and whether THIS hop got it.
   bool device_sigma2_enabled = false;
@@ -1152,7 +1146,7 @@ private:
   /// The descriptors of the groups the device will write, collected by stage_engine_group() and
   /// consumed by engine_run(). At most two: a merged batch stages the standard group and the edge
   /// group before its single engine call.
-  static constexpr unsigned k_max_y_scatter = 2;
+  static constexpr unsigned                                       k_max_y_scatter = 2;
   std::array<metal::mmse_engine::pilots_scatter, k_max_y_scatter> device_y_stage{};
   unsigned                                                        nof_device_y_stage = 0;
   /// A copy of the descriptors of the LAST batch, kept for the OCUDU_CE_Y_CHECK probe below (the
@@ -1178,12 +1172,12 @@ private:
   /// y_slots [MAX_LAYERS][max_blocks][2*36], h_slots [MAX_LAYERS][max_blocks][2*504],
   /// qy_slots (metal_nn_mmse only) [MAX_LAYERS][ceil(max_blocks/4)][36][8]: quad-packed
   /// real pilot matrix for the simdgroup 8x8 apply kernel.
-  float* gpu_a = nullptr;
+  float* gpu_a    = nullptr;
   float* gpu_r_hp = nullptr;
-  float* gpu_w = nullptr;
-  float* gpu_y = nullptr;
-  float* gpu_qy = nullptr;
-  float* gpu_h = nullptr;
+  float* gpu_w    = nullptr;
+  float* gpu_y    = nullptr;
+  float* gpu_qy   = nullptr;
+  float* gpu_h    = nullptr;
 
   /// Statistics provider (fixed constants in v1).
   std::shared_ptr<const channel_statistics_estimator> stats_estimator;
@@ -1243,8 +1237,8 @@ private:
 
   /// DM-RS symbols of the hop being completed, and how many: the symbols unpack_engine_group()
   /// materializes eagerly, and whether the hop hops (see materialize_host_grid()).
-  unsigned unpack_npt     = 0;
-  bool     unpack_hopping = false;
+  unsigned                                   unpack_npt     = 0;
+  bool                                       unpack_hopping = false;
   std::array<unsigned, MAX_NOF_DMRS_SYMBOLS> unpack_dmrs_sym{};
 
   /// Auxiliary enlarged LSE buffers for the sigma2 estimation (RC smoothing).
@@ -1257,7 +1251,7 @@ private:
   /// Weight-matrix workspace (R_hp, R_pp + sigma2 I and the inverse, W).
   /// Device-built correlation groups awaiting their slot comparison: at most the standard group and
   /// the edge group of a merged batch.
-  static_vector<pending_corr_check, 2>                   pending_corr_checks_;
+  static_vector<pending_corr_check, 2> pending_corr_checks_;
 
   std::array<float, MAX_BLOCK_OUT * MAX_BLOCK_PILOTS>    w_r_hp;
   std::array<float, MAX_BLOCK_PILOTS * MAX_BLOCK_PILOTS> w_r_pp;

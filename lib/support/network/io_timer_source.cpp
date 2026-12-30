@@ -198,9 +198,8 @@ unique_fd io_timer_source::macos_create_timer_fd()
 
   timer_write_fd = unique_fd{pipe_fds[1]};
   timer_stop.store(false, std::memory_order_release);
-  timer_thread   = unique_thread("io_timer_tick", os_thread_realtime_priority::no_realtime(), [this]() {
-    macos_timer_tick_loop();
-  });
+  timer_thread =
+      unique_thread("io_timer_tick", os_thread_realtime_priority::no_realtime(), [this]() { macos_timer_tick_loop(); });
 
   // Return the read end to be registered with the io_broker.
   return unique_fd{pipe_fds[0]};
@@ -226,8 +225,8 @@ void io_timer_source::macos_timer_tick_loop()
     }
 
     // Signal one tick.
-    uint8_t  dummy = 1;
-    ssize_t  ret   = ::write(timer_write_fd.value(), &dummy, sizeof(dummy));
+    uint8_t dummy = 1;
+    ssize_t ret   = ::write(timer_write_fd.value(), &dummy, sizeof(dummy));
     if (ret < 0 and errno == EAGAIN) {
       // The pipe is full: the consumer is far behind (the pipe buffers about 8 s of ticks at 1 ms). Drop the
       // accumulated backlog and resync the deadline to now to avoid a tight spin through the missed deadlines.

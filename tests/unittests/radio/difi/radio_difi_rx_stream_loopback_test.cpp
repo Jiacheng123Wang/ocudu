@@ -34,7 +34,6 @@ static ocudulog::basic_logger& test_socket_logger()
   return ocudulog::fetch_basic_logger("difi:test", false);
 }
 
-
 /// Lets a just-transmitted datagram reach the receiving socket.
 ///
 /// The receive loop anchors its deadline to the previous call; with a tiny test buffer that deadline can be only

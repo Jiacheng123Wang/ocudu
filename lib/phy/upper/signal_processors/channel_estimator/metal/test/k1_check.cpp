@@ -15,10 +15,10 @@
 // hardware runs (54), is the device inverse's error the algorithm's doing, or is it the float32
 // floor set by the matrix's own conditioning? The verdict is printed next to the numbers.
 #include "ocudu_metal_mmse_engine.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -40,9 +40,11 @@ static void cpu_inv(std::vector<float>& a, unsigned n)
       gj[col * 2 * n + c] *= inv;
     }
     for (unsigned r = 0; r != n; ++r) {
-      if (r == col) continue;
+      if (r == col)
+        continue;
       const float f = gj[r * 2 * n + col];
-      if (f == 0.0F) continue;
+      if (f == 0.0F)
+        continue;
       for (unsigned c = 0; c != 2 * n; ++c) {
         gj[r * 2 * n + c] -= f * gj[col * 2 * n + c];
       }
@@ -71,9 +73,11 @@ static std::vector<double> cpu_inv_ref(const std::vector<float>& a, unsigned n)
       gj[col * 2 * n + c] *= inv;
     }
     for (unsigned r = 0; r != n; ++r) {
-      if (r == col) continue;
+      if (r == col)
+        continue;
       const double f = gj[r * 2 * n + col];
-      if (f == 0.0) continue;
+      if (f == 0.0)
+        continue;
       for (unsigned c = 0; c != 2 * n; ++c) {
         gj[r * 2 * n + c] -= f * gj[col * 2 * n + c];
       }
@@ -96,7 +100,7 @@ static std::vector<double> cpu_inv_ref(const std::vector<float>& a, unsigned n)
 static double cond_estimate(const std::vector<float>& a, const std::vector<double>& a_inv, unsigned n)
 {
   std::vector<double> x(n, 1.0 / std::sqrt(static_cast<double>(n)));
-  auto power = [&](bool inverse) {
+  auto                power = [&](bool inverse) {
     double lam = 0.0;
     for (unsigned it = 0; it != 200; ++it) {
       std::vector<double> y(n, 0.0);
@@ -108,30 +112,37 @@ static double cond_estimate(const std::vector<float>& a, const std::vector<doubl
         y[r] = acc;
       }
       double norm = 0.0;
-      for (double v : y) norm += v * v;
+      for (double v : y)
+        norm += v * v;
       norm = std::sqrt(norm);
-      if (norm == 0.0) return 0.0;
-      for (unsigned r = 0; r != n; ++r) x[r] = y[r] / norm;
+      if (norm == 0.0)
+        return 0.0;
+      for (unsigned r = 0; r != n; ++r)
+        x[r] = y[r] / norm;
       lam = norm;
     }
     return lam;
   };
-  const double lmax = power(false);
+  const double lmax     = power(false);
   const double lmin_inv = power(true);
   return (lmin_inv == 0.0) ? 1e30 : lmax * lmin_inv;
 }
 
 /// \brief Per-element relative error (max), the residual max|A X - I|, and the median |X|.
-static void report(const char* name, const std::vector<float>& got, const std::vector<double>& ref, unsigned n,
-                   const std::vector<float>& a)
+static void report(const char*                name,
+                   const std::vector<float>&  got,
+                   const std::vector<double>& ref,
+                   unsigned                   n,
+                   const std::vector<float>&  a)
 {
-  double max_rel = 0.0;
-  unsigned bad = 0;
+  double             max_rel = 0.0;
+  unsigned           bad     = 0;
   std::vector<float> med(got.size());
   for (unsigned i = 0; i != n * n; ++i) {
     const double rel = std::fabs(static_cast<double>(got[i]) - ref[i]) / std::fmax(std::fabs(ref[i]), 1e-30);
-    max_rel = std::max(max_rel, rel);
-    if (rel > 1e-3) ++bad;
+    max_rel          = std::max(max_rel, rel);
+    if (rel > 1e-3)
+      ++bad;
     med[i] = std::fabs(got[i]);
   }
   double max_res = 0.0;
@@ -142,12 +153,17 @@ static void report(const char* name, const std::vector<float>& got, const std::v
         acc += static_cast<double>(a[r * n + k]) * static_cast<double>(got[k * n + c]);
       }
       const double expect = (r == c) ? 1.0 : 0.0;
-      max_res = std::max(max_res, std::fabs(acc - expect));
+      max_res             = std::max(max_res, std::fabs(acc - expect));
     }
   }
   std::sort(med.begin(), med.end());
   std::printf("  %-14s max_rel=%.3e (>1e-3: %u/%u)  max|A*X-I|=%.3e  median|X|=%.4g\n",
-              name, max_rel, bad, n * n, max_res, med[med.size() / 2]);
+              name,
+              max_rel,
+              bad,
+              n * n,
+              max_res,
+              med[med.size() / 2]);
 }
 
 /// Pulls one real A matrix out of a capture run and drops it here, so this check runs on the matrix
@@ -179,12 +195,12 @@ static std::vector<float> load_real(const char* path, unsigned& n)
 
 static int check_real(const char* path)
 {
-  unsigned n = 0;
+  unsigned           n = 0;
   std::vector<float> a = load_real(path, n);
   std::printf("real A: n=%u  A[0]=%.9g  diag=%.9g\n", n, a[0], a[static_cast<std::size_t>(n) + 1]);
 
-  const std::vector<double> ref = cpu_inv_ref(a, n);
-  const double              cond = cond_estimate(a, ref, n);
+  const std::vector<double> ref   = cpu_inv_ref(a, n);
+  const double              cond  = cond_estimate(a, ref, n);
   const double              floor = cond * 1.2e-7; // ~ eps(float32) * cond(A)
   std::printf("cond_2(A) ~= %.3e  =>  float32 error floor ~ %.3e\n", cond, floor);
 
@@ -208,11 +224,12 @@ static int check_real(const char* path)
   }
   report("device K1", dev, ref, n, a);
 
-  double us = 0.0;
+  double         us   = 0.0;
   const unsigned reps = 20;
   for (unsigned k = 0; k != reps; ++k) {
     std::vector<float> tmp = a;
-    if (!engine.invert(tmp.data(), n, 1)) return 1;
+    if (!engine.invert(tmp.data(), n, 1))
+      return 1;
     us += engine.last_gpu_wait_us();
   }
   std::printf("  device K1 time = %.1f us/call\n", us / reps);
@@ -220,8 +237,7 @@ static int check_real(const char* path)
   // Verdict (the criterion this tool was written for).
   double dev_rel = 0.0;
   for (unsigned i = 0; i != n * n; ++i) {
-    dev_rel = std::max(dev_rel,
-                       std::fabs(static_cast<double>(dev[i]) - ref[i]) / std::fmax(std::fabs(ref[i]), 1e-30));
+    dev_rel = std::max(dev_rel, std::fabs(static_cast<double>(dev[i]) - ref[i]) / std::fmax(std::fabs(ref[i]), 1e-30));
   }
   std::printf("VERDICT: device max_rel=%.3e vs float32 floor=%.3e (ratio %.1f) -> %s\n",
               dev_rel,
@@ -245,7 +261,7 @@ int main(int argc, char** argv)
     for (unsigned r = 0; r != n; ++r) {
       for (unsigned c = 0; c != n; ++c) {
         const float d = static_cast<float>((r > c) ? (r - c) : (c - r));
-        a[r * n + c] = 1.0F / (1.0F + 0.5F * d * d);
+        a[r * n + c]  = 1.0F / (1.0F + 0.5F * d * d);
       }
       // Well conditioned on purpose: the estimate's own A is R_pp + (sigma2 + ridge) I with a small
       // sigma2, i.e. nearly singular, and there the element-wise relative error of ANY inversion
@@ -271,8 +287,8 @@ int main(int argc, char** argv)
       std::printf("n=%u invert() failed\n", n);
       return 1;
     }
-    double gpu_us = 0.0;
-    const unsigned reps = 20;
+    double         gpu_us = 0.0;
+    const unsigned reps   = 20;
     for (unsigned k = 0; k != reps; ++k) {
       got = a;
       if (!engine.invert(got.data(), n, 1)) {
@@ -288,17 +304,20 @@ int main(int argc, char** argv)
       }
       double us = 0.0;
       for (unsigned k = 0; k != reps; ++k) {
-        if (!engine.invert(multi.data(), n, sys)) return 1;
+        if (!engine.invert(multi.data(), n, sys))
+          return 1;
         us += engine.last_gpu_wait_us();
       }
       std::printf("n=%u: %u systems -> %.1f us/call (%.1f us/system)\n", n, sys, us / reps, us / reps / sys);
     }
-    double max_rel = 0.0;
-    unsigned bad = 0;
+    double   max_rel = 0.0;
+    unsigned bad     = 0;
     for (unsigned i = 0; i != n * n; ++i) {
       const double rel = std::fabs(got[i] - ref[i]) / std::fmax(std::fabs(ref[i]), 1e-30);
-      if (rel > max_rel) max_rel = rel;
-      if (rel > 1e-4) ++bad;
+      if (rel > max_rel)
+        max_rel = rel;
+      if (rel > 1e-4)
+        ++bad;
     }
     std::printf("n=%u: max_rel=%.3e bad=%u/%u\n", n, max_rel, bad, n * n);
     for (unsigned k = 0; k != 4; ++k) {

@@ -57,19 +57,19 @@ constexpr int64_t SAMPLE_MIN_GAP_NS = 20000000; ///< 50 samples/s at most
 
 struct ul_stall_watchdog::impl {
   struct record {
-    int64_t     late_ns = 0;
-    int         sys_busy_pct = -1;
-    int         running = -1;
-    int         runnable = -1;
-    int         blocked = -1;
-    int         watched_blocked = -1;
-    int         watched_starved = -1;
-    int         watched_running = -1;
-    char        trigger[12] = {};  ///< `waker` (this thread was late) or the PHY series that was slow
+    int64_t     late_ns           = 0;
+    int         sys_busy_pct      = -1;
+    int         running           = -1;
+    int         runnable          = -1;
+    int         blocked           = -1;
+    int         watched_blocked   = -1;
+    int         watched_starved   = -1;
+    int         watched_running   = -1;
+    char        trigger[12]       = {}; ///< `waker` (this thread was late) or the PHY series that was slow
     char        reporter_site[24] = {}; ///< where the REPORTING thread was, when a series filed the sample
-    char        site[24] = {}; ///< where the first blocked WATCHED thread was waiting
+    char        site[24]          = {}; ///< where the first blocked WATCHED thread was waiting
     char        worst_blocked[24] = {};
-    const char* verdict = "";
+    const char* verdict           = "";
   };
 
   /// Stalls filed per blocking site - THE table this instrument exists for: a leg reads which wait point the
@@ -82,9 +82,9 @@ struct ul_stall_watchdog::impl {
   site_tally sites[SITE_KINDS];
   /// A watched thread WAS blocked but had published no scope: a blocking path that still needs instrumenting.
   /// Counted apart from the next one, because they ask for opposite actions.
-  uint64_t   site_uninstrumented = 0;
+  uint64_t site_uninstrumented = 0;
   /// No watched thread was blocked at all when the stall was filed: there is no site to attribute.
-  uint64_t   site_none = 0;
+  uint64_t site_none = 0;
   /// Samples filed because a PHY SERIES was slow, per series - and, for those, the site the reporting thread
   /// was inside. This is the pair that answers "when the PHY says it was slow, where was the thread", and it is
   /// kept apart from the waker-late samples because those measure the OBSERVER's scheduling instead.
@@ -96,24 +96,24 @@ struct ul_stall_watchdog::impl {
   uint64_t     series_reporter_site_known = 0;
   /// Every PHY-series sample, i.e. the other half of the class line: the two must reconcile with the samples
   /// line, and a leg that cannot add them up is a leg whose instrument is dropping records.
-  uint64_t     series_total = 0;
+  uint64_t series_total = 0;
 
   std::mutex           mutex;
   std::thread          waker;
   std::atomic<bool>    started{false};
-  uint64_t             ticks = 0;
-  int64_t              late_max_ns = 0;
+  uint64_t             ticks             = 0;
+  int64_t              late_max_ns       = 0;
   uint64_t             buckets[NBUCKETS] = {};
-  uint64_t             verdicts[5] = {}; ///< suspended / saturated / driver block / cpu stolen / work slow
+  uint64_t             verdicts[5]       = {}; ///< suspended / saturated / driver block / cpu stolen / work slow
   std::vector<record>  worst;
   std::atomic<int64_t> injected_late_ns{0};
   /// The probe's report() is invoked more than once per process (a loopback run printed this block twice,
   /// 5 s apart, with different tick counts). The instrument reports once: a diagnostic that repeats itself
   /// makes a reader wonder which copy is the leg's.
-  std::atomic<bool>    reported{false};
-  int64_t              last_sample_ns   = 0;
-  uint64_t             waker_suspicions  = 0;
-  uint64_t             samples_throttled = 0;
+  std::atomic<bool> reported{false};
+  int64_t           last_sample_ns    = 0;
+  uint64_t          waker_suspicions  = 0;
+  uint64_t          samples_throttled = 0;
 
   // host_statistics gives per-CPU cumulative ticks; the delta over the interval is millisecond-scale system
   // busyness. load1 cannot do this job (a 60 s average cannot see a 10 ms event, discipline 78).
@@ -126,9 +126,9 @@ struct ul_stall_watchdog::impl {
   /// "runnable but starved" and "running, work itself slow" look identical. What separates them is whether
   /// the thread's CPU ADVANCED: a thread that stayed RUNNING while its CPU did not move was never scheduled.
   struct thread_obs {
-    uint64_t id = 0;
-    int64_t  cpu_ns = 0;
-    int32_t  state = 0;
+    uint64_t id       = 0;
+    int64_t  cpu_ns   = 0;
+    int32_t  state    = 0;
     char     name[24] = {};
   };
   std::vector<thread_obs> prev_obs;
@@ -252,10 +252,8 @@ struct ul_stall_watchdog::impl {
       std::snprintf(obs.name, sizeof(obs.name), "%s", info.pth_name);
       thread_identifier_info_data_t id_info{};
       mach_msg_type_number_t        id_count = THREAD_IDENTIFIER_INFO_COUNT;
-      if (thread_info(threads[i],
-                      THREAD_IDENTIFIER_INFO,
-                      reinterpret_cast<thread_info_t>(&id_info),
-                      &id_count) == KERN_SUCCESS) {
+      if (thread_info(threads[i], THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&id_info), &id_count) ==
+          KERN_SUCCESS) {
         obs.id = id_info.thread_id;
       }
       out.push_back(obs);
@@ -273,7 +271,7 @@ struct ul_stall_watchdog::impl {
   /// and an allocation. The columns a light sample leaves out are reported as -1 (not measured), never as 0.
   void sample_light(int64_t value_us, const char* trigger, const char* reporter_site)
   {
-    const char* verdict = "PHY_SERIES";
+    const char*                 verdict = "PHY_SERIES";
     std::lock_guard<std::mutex> lock(mutex);
     // The series tallies and the site attribution still happen here: they do not need the scan.
     bool found = false;
@@ -317,8 +315,7 @@ struct ul_stall_watchdog::impl {
       if (!tallied) {
         ++site_uninstrumented;
       }
-    }
-    else {
+    } else {
       ++site_uninstrumented;
     }
     record rec;
@@ -349,7 +346,7 @@ struct ul_stall_watchdog::impl {
 
   void sample(bool watchdog_late, int64_t late_ns, const char* trigger, const char* reporter_site)
   {
-    const int busy = sys_busy_pct();
+    const int               busy = sys_busy_pct();
     std::vector<thread_obs> cur;
     read_threads(cur);
 
@@ -368,14 +365,12 @@ struct ul_stall_watchdog::impl {
           const bool waiting = (c.state == TH_STATE_WAITING) || (c.state == TH_STATE_UNINTERRUPTIBLE);
           if (ran) {
             ++advanced;
-          }
-          else if (waiting) {
+          } else if (waiting) {
             ++frozen_blocked;
             if (first_frozen[0] == '\0') {
               std::snprintf(first_frozen, sizeof(first_frozen), "%s", c.name);
             }
-          }
-          else if (c.state == TH_STATE_RUNNING) {
+          } else if (c.state == TH_STATE_RUNNING) {
             ++frozen_runnable;
             if (first_frozen[0] == '\0') {
               std::snprintf(first_frozen, sizeof(first_frozen), "%s", c.name);
@@ -387,8 +382,7 @@ struct ul_stall_watchdog::impl {
           if (is_watched_thread(c.name)) {
             if (ran) {
               ++w_running;
-            }
-            else if (waiting) {
+            } else if (waiting) {
               ++w_blocked;
               if (first_site[0] == '\0') {
                 const char* site = stall_site::of(c.id);
@@ -396,8 +390,7 @@ struct ul_stall_watchdog::impl {
                 // site so the report can say which of the two happened instead of merging them.
                 std::snprintf(first_site, sizeof(first_site), "%s", (site != nullptr) ? site : "");
               }
-            }
-            else if (c.state == TH_STATE_RUNNING) {
+            } else if (c.state == TH_STATE_RUNNING) {
               ++w_starved;
             }
           }
@@ -422,23 +415,18 @@ struct ul_stall_watchdog::impl {
     std::lock_guard<std::mutex> lock(mutex);
     if (std::strcmp(verdict, "SUSPENDED") == 0) {
       ++verdicts[0];
-    }
-    else if (std::strcmp(verdict, "SATURATED") == 0) {
+    } else if (std::strcmp(verdict, "SATURATED") == 0) {
       ++verdicts[1];
-    }
-    else if (std::strcmp(verdict, "DRIVER_BLOCK") == 0) {
+    } else if (std::strcmp(verdict, "DRIVER_BLOCK") == 0) {
       ++verdicts[2];
-    }
-    else if (std::strcmp(verdict, "CPU_STOLEN") == 0) {
+    } else if (std::strcmp(verdict, "CPU_STOLEN") == 0) {
       ++verdicts[3];
-    }
-    else {
+    } else {
       ++verdicts[4];
     }
     if ((w_blocked > 0) && (first_site[0] == '\0')) {
       ++site_uninstrumented;
-    }
-    else if (w_blocked == 0) {
+    } else if (w_blocked == 0) {
       ++site_none;
     }
     if (first_site[0] != '\0') {
@@ -472,10 +460,7 @@ struct ul_stall_watchdog::impl {
     rec.runnable     = frozen_runnable; // RUNNING state, no CPU: starved
     rec.blocked      = frozen_blocked;  // WAITING/UNINTERRUPTIBLE, no CPU: blocked
     std::snprintf(rec.trigger, sizeof(rec.trigger), "%s", (trigger != nullptr) ? trigger : "?");
-    std::snprintf(rec.reporter_site,
-                  sizeof(rec.reporter_site),
-                  "%s",
-                  (reporter_site != nullptr) ? reporter_site : "-");
+    std::snprintf(rec.reporter_site, sizeof(rec.reporter_site), "%s", (reporter_site != nullptr) ? reporter_site : "-");
     rec.watched_blocked = w_blocked;
     rec.watched_starved = w_starved;
     rec.watched_running = w_running;
@@ -545,12 +530,12 @@ struct ul_stall_watchdog::impl {
           std::lock_guard<std::mutex> lock(mutex);
           ++waker_suspicions;
           const uint64_t now_t = mach_absolute_time();
-          if ((last_sample_ns == 0) || (ns_from_ticks(now_t - static_cast<uint64_t>(last_sample_ns)) >= SAMPLE_MIN_GAP_NS)) {
+          if ((last_sample_ns == 0) ||
+              (ns_from_ticks(now_t - static_cast<uint64_t>(last_sample_ns)) >= SAMPLE_MIN_GAP_NS)) {
             last_sample_ns = static_cast<int64_t>(now_t);
             ++waker_samples;
             take = true;
-          }
-          else {
+          } else {
             ++samples_throttled;
           }
         }
@@ -610,7 +595,10 @@ void ul_stall_watchdog::start_if_enabled()
   p->waker.detach();
 }
 
-void ul_stall_watchdog::notify_series_stall(int64_t value_us, const char* series_name, int64_t window_begin_ns, int64_t window_end_ns)
+void ul_stall_watchdog::notify_series_stall(int64_t     value_us,
+                                            const char* series_name,
+                                            int64_t     window_begin_ns,
+                                            int64_t     window_end_ns)
 {
   if ((p == nullptr) || !watchdog_enabled() || (value_us < STALL_FLOOR_US)) {
     return;
@@ -633,9 +621,9 @@ void ul_stall_watchdog::notify_series_stall(int64_t value_us, const char* series
   // STRICTLY INSIDE the window the series measured. A wait that ended at the window's START belongs to what came
   // BEFORE it (for `rx_loop` that is the receive call itself, which ends exactly there), and a wait that is still
   // open is not a wait the window contains either.
-  const int64_t  begin_ns = (window_begin_ns != 0) ? window_begin_ns : (fresh - value_us * 1000);
-  const int64_t  end_ns   = (window_end_ns != 0) ? window_end_ns : fresh;
-  const char*    reporter = ((last != nullptr) && (site_end > begin_ns) && (site_end <= end_ns)) ? last : nullptr;
+  const int64_t begin_ns = (window_begin_ns != 0) ? window_begin_ns : (fresh - value_us * 1000);
+  const int64_t end_ns   = (window_end_ns != 0) ? window_end_ns : fresh;
+  const char*   reporter = ((last != nullptr) && (site_end > begin_ns) && (site_end <= end_ns)) ? last : nullptr;
   p->sample_light(value_us, series_name, reporter);
 }
 
@@ -724,14 +712,14 @@ void ul_stall_watchdog::reset_for_test()
   for (impl::site_tally& t : p->sites) {
     t = impl::site_tally{};
   }
-  p->site_uninstrumented = 0;
-  p->site_none           = 0;
-  p->waker_samples       = 0;
-  p->waker_suspicions    = 0;
-  p->samples_throttled   = 0;
-  p->last_sample_ns      = 0;
+  p->site_uninstrumented        = 0;
+  p->site_none                  = 0;
+  p->waker_samples              = 0;
+  p->waker_suspicions           = 0;
+  p->samples_throttled          = 0;
+  p->last_sample_ns             = 0;
   p->series_reporter_site_known = 0;
-  p->series_total                = 0;
+  p->series_total               = 0;
   for (impl::series_tally& t : p->series) {
     t = impl::series_tally{};
   }
@@ -745,7 +733,8 @@ void ul_stall_watchdog::tick_for_test(int64_t lateness_ns)
   p->file_tick(lateness_ns);
 }
 
-const char* ul_stall_watchdog::classify_for_test(bool watchdog_late, int sys_busy_pct, int n_running, int n_runnable, int n_blocked)
+const char*
+ul_stall_watchdog::classify_for_test(bool watchdog_late, int sys_busy_pct, int n_running, int n_runnable, int n_blocked)
 {
   return impl::classify(watchdog_late, sys_busy_pct, n_running, n_runnable, n_blocked);
 }
@@ -765,13 +754,19 @@ void ul_stall_watchdog::inject_late_for_test(int64_t extra_ns)
 
 #else
 
-void ul_stall_watchdog::start_if_enabled() {}
-void ul_stall_watchdog::notify_series_stall(int64_t, const char*, int64_t, int64_t) {}
-void ul_stall_watchdog::report() {}
-void ul_stall_watchdog::reset_for_test() {}
-void ul_stall_watchdog::tick_for_test(int64_t) {}
-const char* ul_stall_watchdog::classify_for_test(bool, int, int, int, int) { return ""; }
+void        ul_stall_watchdog::start_if_enabled() {}
+void        ul_stall_watchdog::notify_series_stall(int64_t, const char*, int64_t, int64_t) {}
+void        ul_stall_watchdog::report() {}
+void        ul_stall_watchdog::reset_for_test() {}
+void        ul_stall_watchdog::tick_for_test(int64_t) {}
+const char* ul_stall_watchdog::classify_for_test(bool, int, int, int, int)
+{
+  return "";
+}
 void ul_stall_watchdog::inject_late_for_test(int64_t) {}
-bool ul_stall_watchdog::is_watched_thread_for_test(const char*) { return false; }
+bool ul_stall_watchdog::is_watched_thread_for_test(const char*)
+{
+  return false;
+}
 
 #endif

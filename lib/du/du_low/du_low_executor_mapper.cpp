@@ -5,15 +5,15 @@
 
 #include "ocudu/du/du_low/du_low_executor_mapper.h"
 #include "ocudu/adt/mpmc_queue.h"
-#include "ocudu/phy/upper/upper_phy_execution_configuration.h"
-#include "ocudu/support/executors/executor_decoration_factory.h"
 #include "ocudu/phy/phy_pipeline_report.h" // register_p0_report
-#include "ocudu/support/macos_compat.h"    // lane_grid_set_slot_duration_ns
+#include "ocudu/phy/upper/upper_phy_execution_configuration.h"
+#include "ocudu/support/error_handling.h"
+#include "ocudu/support/executors/executor_decoration_factory.h"
 #include "ocudu/support/executors/inline_task_executor.h"
 #include "ocudu/support/executors/paced_task_executor.h"
 #include "ocudu/support/executors/strand_executor.h"
 #include "ocudu/support/executors/task_fork_limiter.h"
-#include "ocudu/support/error_handling.h"
+#include "ocudu/support/macos_compat.h" // lane_grid_set_slot_duration_ns
 #include "ocudu/support/ocudu_assert.h"
 #include <algorithm> // std::max (the paced thread count)
 #include <cstdio>
@@ -190,7 +190,7 @@ public:
         // tier below the pool it replaced, and the arm would be measuring the tier as much as the pacing. With a
         // constraint declared the intent is moot - Darwin drops the QoS class and the reservation takes over,
         // which the [sched_tc] line says out loud.
-        auto paced = std::make_unique<paced_task_executor>("pusch_lane",
+        auto paced                = std::make_unique<paced_task_executor>("pusch_lane",
                                                            default_queue_size,
                                                            std::chrono::microseconds{period_us},
                                                            std::chrono::microseconds{lead_us},
@@ -278,7 +278,7 @@ public:
         // [ul_ldpc_decode] read 169us in the arm against 66us in the control. The lane's own fork limiter is not
         // involved here at all (the executor is assigned directly), so the honest value is the one the CONTROL
         // would have used: the configured PUSCH/SRS concurrency. One change per arm.
-        const unsigned inline_concurrency = std::max(1U, flexible.max_pusch_and_srs_concurrency);
+        const unsigned inline_concurrency      = std::max(1U, flexible.max_pusch_and_srs_concurrency);
         phy_config.pusch_ch_estimator_executor = {executors.back().get(), inline_concurrency};
         phy_config.pusch_executor              = {executors.back().get(), inline_concurrency};
         // THE DECODER KEEPS THE LOW-PRIORITY POOL IT ALREADY HAD - NOT `{}`, WHICH IS WHAT THE FIRST VERSION DID

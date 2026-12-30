@@ -17,18 +17,18 @@ namespace {
 /// point of this file -- the unit bookkeeping and the residual's correction factor cannot be settled by reading
 /// the expression, only by asking it for a number that was chosen in advance.
 struct scenario {
-  float channel_power;    // |H|^2
-  float noise_variance;   // sigma^2 per complex sample
-  float cfo_cycles;       // cycles per symbol
-  float scaling;          // DM-RS to data amplitude ratio
+  float    channel_power;  // |H|^2
+  float    noise_variance; // sigma^2 per complex sample
+  float    cfo_cycles;     // cycles per symbol
+  float    scaling;        // DM-RS to data amplitude ratio
   unsigned nof_layers;
 };
 
 std::vector<ul_pilot_sample> make_pilots(const scenario& s, unsigned nof_subcarriers, unsigned nof_symbols)
 {
-  std::mt19937                          rng(20261020);
-  std::normal_distribution<float>       gaussian(0.0F, std::sqrt(s.noise_variance / 2.0F));
-  std::vector<ul_pilot_sample>          pilots;
+  std::mt19937                    rng(20261020);
+  std::normal_distribution<float> gaussian(0.0F, std::sqrt(s.noise_variance / 2.0F));
+  std::vector<ul_pilot_sample>    pilots;
   pilots.reserve(nof_subcarriers * nof_symbols);
   const float amplitude = std::sqrt(s.channel_power);
   for (unsigned sym = 0; sym != nof_symbols; ++sym) {
@@ -49,8 +49,7 @@ std::vector<ul_pilot_sample> make_pilots(const scenario& s, unsigned nof_subcarr
 
 TEST(UlSlowMeasurements, epre_is_the_received_power_at_the_pilot_resource_elements)
 {
-  const scenario              s{.channel_power = 1.0F, .noise_variance = 0.1F, .cfo_cycles = 0.0F,
-                                .scaling = 1.0F, .nof_layers = 1};
+  const scenario s{.channel_power = 1.0F, .noise_variance = 0.1F, .cfo_cycles = 0.0F, .scaling = 1.0F, .nof_layers = 1};
   std::vector<ul_pilot_sample> pilots = make_pilots(s, 512, 2);
   const ul_slow_measurements   m      = measure_ul_slow(pilots, s.scaling, s.nof_layers);
   // EPRE is signal plus noise, which is what arrives at the resource elements.
@@ -59,8 +58,8 @@ TEST(UlSlowMeasurements, epre_is_the_received_power_at_the_pilot_resource_elemen
 
 TEST(UlSlowMeasurements, noise_is_recovered_from_the_pilots_alone)
 {
-  const scenario              s{.channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F,
-                                .scaling = 1.0F, .nof_layers = 1};
+  const scenario s{
+      .channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F, .scaling = 1.0F, .nof_layers = 1};
   std::vector<ul_pilot_sample> pilots = make_pilots(s, 2048, 2);
   const ul_slow_measurements   m      = measure_ul_slow(pilots, s.scaling, s.nof_layers);
 
@@ -75,8 +74,8 @@ TEST(UlSlowMeasurements, noise_is_recovered_from_the_pilots_alone)
 
 TEST(UlSlowMeasurements, snr_is_the_data_power_over_the_noise)
 {
-  const scenario s{.channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F, .scaling = 1.0F,
-                   .nof_layers = 2};
+  const scenario s{
+      .channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F, .scaling = 1.0F, .nof_layers = 2};
   std::vector<ul_pilot_sample> pilots = make_pilots(s, 2048, 2);
   const ul_slow_measurements   m      = measure_ul_slow(pilots, s.scaling, s.nof_layers);
 
@@ -87,8 +86,8 @@ TEST(UlSlowMeasurements, snr_is_the_data_power_over_the_noise)
 
 TEST(UlSlowMeasurements, snr_follows_the_dmrs_to_data_ratio)
 {
-  const scenario s{.channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F, .scaling = 0.65F,
-                   .nof_layers = 1};
+  const scenario s{
+      .channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = 0.0F, .scaling = 0.65F, .nof_layers = 1};
   std::vector<ul_pilot_sample> pilots = make_pilots(s, 2048, 2);
   const ul_slow_measurements   m      = measure_ul_slow(pilots, s.scaling, s.nof_layers);
 
@@ -100,8 +99,8 @@ TEST(UlSlowMeasurements, snr_follows_the_dmrs_to_data_ratio)
 TEST(UlSlowMeasurements, cfo_is_recovered)
 {
   for (float expected : {0.0F, 0.001F, -0.004F}) {
-    const scenario              s{.channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = expected,
-                                  .scaling = 1.0F, .nof_layers = 1};
+    const scenario s{
+        .channel_power = 1.0F, .noise_variance = 0.01F, .cfo_cycles = expected, .scaling = 1.0F, .nof_layers = 1};
     std::vector<ul_pilot_sample> pilots = make_pilots(s, 1024, 2);
     const ul_slow_measurements   m      = measure_ul_slow(pilots, s.scaling, s.nof_layers);
     EXPECT_FALSE(std::isnan(m.cfo_cycles_per_symbol));

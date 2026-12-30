@@ -40,10 +40,8 @@ dft_processor_vdsp::dft_processor_vdsp(const configuration& dft_config) :
   // the exact layout of cf_t, so no de-interleaving pass is needed. (The non-interleaved vDSP_DFT_Execute of
   // this SDK takes SEPARATE real and imaginary pointers; using it would add two conversion passes per
   // transform and make the measurement say more about the conversion than about the FFT.) Requires macOS 12.
-  setup = vDSP_DFT_Interleaved_CreateSetup(nullptr,
-                                           static_cast<vDSP_Length>(size),
-                                           vdsp_dir,
-                                           vDSP_DFT_Interleaved_ComplextoComplex);
+  setup = vDSP_DFT_Interleaved_CreateSetup(
+      nullptr, static_cast<vDSP_Length>(size), vdsp_dir, vDSP_DFT_Interleaved_ComplextoComplex);
 }
 
 dft_processor_vdsp::~dft_processor_vdsp()
@@ -69,7 +67,6 @@ span<const cf_t> dft_processor_vdsp::run()
   // Return the view of the output data.
   return output;
 }
-
 
 void dft_processor_vdsp::run(span<ci16_t> out)
 {

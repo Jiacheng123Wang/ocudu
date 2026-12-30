@@ -9,9 +9,9 @@
 #include "ocudu/support/format/custom_formattable.h"
 #include "ocudu/support/format/fmt_basic_parser.h"
 #include "ocudu/support/format/fmt_to_c_str.h"
+#include "ocudu/support/macos_compat.h"
 #include "ocudu/support/tracing/rusage_trace_recorder.h"
 #include "fmt/chrono.h"
-#include "ocudu/support/macos_compat.h"
 
 using namespace ocudu;
 using namespace std::chrono;

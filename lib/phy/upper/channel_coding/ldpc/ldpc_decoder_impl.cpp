@@ -5,10 +5,6 @@
 
 #include "ldpc_decoder_impl.h"
 #include "ldpc_decode_dump.h"
-
-#include <chrono>
-#include <cstdlib>
-#include <vector>
 #include "ldpc_luts_impl.h"
 #include "ocudu/ocuduvec/binary.h"
 #include "ocudu/ocuduvec/circ_shift.h"
@@ -16,6 +12,9 @@
 #include "ocudu/ocuduvec/zero.h"
 #include "ocudu/support/math/math_utils.h"
 #include "ocudu/support/ocudu_assert.h"
+#include <chrono>
+#include <cstdlib>
+#include <vector>
 
 using namespace ocudu;
 using namespace ocudu::ldpc;
@@ -150,9 +149,9 @@ std::optional<unsigned> ldpc_decoder_impl::decode(bit_buffer&                   
   // One predictable branch when the dump is off. When it is on, the input LLRs and the per-iteration syndrome weights
   // are kept so the caller can be handed the decoder's own view after the loop; the soft values at each iteration are
   // kept only if asked for, because that is the large part.
-  ldpc_decode_dump& dump              = ldpc_decode_dump::instance();
-  const bool        dumping           = dump.enabled();
-  const bool        dump_iterations   = dumping && dump.iterations_wanted();
+  ldpc_decode_dump&     dump            = ldpc_decode_dump::instance();
+  const bool            dumping         = dump.enabled();
+  const bool            dump_iterations = dumping && dump.iterations_wanted();
   std::vector<int8_t>   dump_soft_per_iter;
   std::vector<uint16_t> dump_syndrome;
   if (dumping) {
@@ -167,24 +166,22 @@ std::optional<unsigned> ldpc_decoder_impl::decode(bit_buffer&                   
   // THE DERATE-MATCHED INPUT IS THE DECODER'S OWN BUFFER right after load_soft_bits, i.e. in CODEWORD order. depth4's
   // message passing lives in that domain (the rate-matching permutation belongs to the assembler), so it is recorded
   // once here rather than reimplemented by every experiment.
-  const size_t   soft_input_size = static_cast<size_t>(codeblock_length);
-  const auto decode_started = std::chrono::steady_clock::now();
-  auto       record_dump    = [&](bool success, unsigned iterations) {
+  const size_t soft_input_size = static_cast<size_t>(codeblock_length);
+  const auto   decode_started  = std::chrono::steady_clock::now();
+  auto         record_dump     = [&](bool success, unsigned iterations) {
     if (!dumping) {
       return;
     }
-    const auto elapsed_us = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                                      std::chrono::steady_clock::now() - decode_started)
-                                                      .count());
+    const auto elapsed_us = static_cast<unsigned>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - decode_started)
+            .count());
     dump.record(elapsed_us,
                 span<const log_likelihood_ratio>(input.data(), input_size),
                 // BOTH the input and the final soft values are recorded over the CODEWORD, so a training set can align
                 // them index by index. Recording the final values over `input_size` -- the rate-matched length -- left
                 // the two arrays one truncation apart, which reads as a data bug in every experiment.
-                span<const log_likelihood_ratio>(soft_bits.data(),
-                                                 std::min<size_t>(soft_input_size, soft_bits.size())),
-                span<const log_likelihood_ratio>(soft_bits.data(),
-                                                 std::min<size_t>(soft_input_size, soft_bits.size())),
+                span<const log_likelihood_ratio>(soft_bits.data(), std::min<size_t>(soft_input_size, soft_bits.size())),
+                span<const log_likelihood_ratio>(soft_bits.data(), std::min<size_t>(soft_input_size, soft_bits.size())),
                 span<const int8_t>(dump_soft_per_iter),
                 span<const uint16_t>(dump_syndrome),
                 iterations,
@@ -328,7 +325,7 @@ unsigned ldpc_decoder_impl::count_unsatisfied_checks() const
     bool                      usable              = true;
     for (BG_adjacency_row_t::const_iterator this_var_index = current_var_indices.cbegin(); *this_var_index != NO_EDGE;
          ++this_var_index) {
-      unsigned shift = current_graph->get_lifted_node(i_check_node, *this_var_index);
+      unsigned                         shift = current_graph->get_lifted_node(i_check_node, *this_var_index);
       span<const log_likelihood_ratio> this_soft_bits =
           span<const log_likelihood_ratio>(soft_bits).subspan((*this_var_index) * node_size_byte, lifting_size);
       ocuduvec::circ_shift_backward(soft_shifted_bits, this_soft_bits, shift);
@@ -344,7 +341,7 @@ unsigned ldpc_decoder_impl::count_unsatisfied_checks() const
           hard_syndrome_bits.get_buffer(), hard_shifted_bits.get_buffer(), hard_syndrome_bits.get_buffer());
     }
     // An undetermined bit counts as unsatisfied: the decoder cannot call this check passed either.
-    span<const uint8_t> bytes = hard_syndrome_bits.get_buffer();
+    span<const uint8_t> bytes  = hard_syndrome_bits.get_buffer();
     bool                failed = !usable || std::any_of(bytes.begin(), bytes.end(), [](uint8_t b) { return b != 0; });
     if (failed) {
       ++unsatisfied;

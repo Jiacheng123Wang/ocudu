@@ -25,14 +25,14 @@ public:
                                                      task_executor& demodulation_executor) override
   {
     // Prepare PUxCH processor configuration.
-    puxch_processor_configuration puxch_proc_config = {.cp                = config.cp,
-                                                       .scs               = config.scs,
-                                                       .srate             = config.rate,
-                                                       .bandwidth_rb      = config.bandwidth_prb,
-                                                       .dft_window_offset = dft_window_offset,
-                                                       .center_freq_Hz    = config.center_frequency_Hz,
-                                                       .nof_rx_ports      = config.nof_rx_ports,
-                                                       .device_grid_write = config.device_grid_write,
+    puxch_processor_configuration puxch_proc_config = {.cp                      = config.cp,
+                                                       .scs                     = config.scs,
+                                                       .srate                   = config.rate,
+                                                       .bandwidth_rb            = config.bandwidth_prb,
+                                                       .dft_window_offset       = dft_window_offset,
+                                                       .center_freq_Hz          = config.center_frequency_Hz,
+                                                       .nof_rx_ports            = config.nof_rx_ports,
+                                                       .device_grid_write       = config.device_grid_write,
                                                        .grid_consumed_on_device = config.grid_consumed_on_device};
 
     // Prepare uplink processor configuration.

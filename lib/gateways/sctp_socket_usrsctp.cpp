@@ -14,8 +14,8 @@
 ///     one byte, which wakes the broker (EVFILT_READ on the read end);
 ///   - sctp_recvmsg() consumes one byte after every usrsctp_recvv() call.
 
-#include "sctp_socket_backend.h"
 #include "sctp_network_server_impl.h" // subscribe_association_to_broker (macOS stub, never called)
+#include "sctp_socket_backend.h"
 #include "ocudu/gateways/sctp_types.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include <algorithm>
@@ -25,12 +25,12 @@
 #include <mutex>
 #include <poll.h>
 #include <string>
-#include <thread>
-#include <unordered_map>
-#include <vector>
-#include <usrsctp.h>
 #include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
+#include <unordered_map>
+#include <usrsctp.h>
+#include <vector>
 
 using namespace ocudu;
 using namespace ocudu::sctp_backend;
@@ -79,12 +79,12 @@ uint16_t pick_udp_tunneling_port()
     if (fd < 0) {
       return start;
     }
-    sockaddr_in addr        = {};
-    addr.sin_len            = sizeof(addr);
-    addr.sin_family         = AF_INET;
-    addr.sin_port           = htons(port);
-    addr.sin_addr.s_addr    = htonl(INADDR_ANY);
-    bool free_port          = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    sockaddr_in addr     = {};
+    addr.sin_len         = sizeof(addr);
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    bool free_port       = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
     ::close(fd);
     if (free_port) {
       return port;
@@ -115,8 +115,8 @@ void usrsctp_once_init()
     //   udp: force SCTP-over-UDP encapsulation (e.g. for `sudo ctest -L sctp`, because macOS does not
     //        loop native SCTP packets back to a local raw socket);
     //   raw: force native SCTP over IP (requires root; associations fail without it).
-    const char* mode_override = ::getenv("OCUDU_USRSCTP_MODE");
-    const std::string mode    = (mode_override == nullptr) ? "auto" : std::string(mode_override);
+    const char*       mode_override = ::getenv("OCUDU_USRSCTP_MODE");
+    const std::string mode          = (mode_override == nullptr) ? "auto" : std::string(mode_override);
     const bool        raw_permitted = raw_sctp_socket_available();
     bool              use_raw       = raw_permitted;
     if (mode == "udp") {
@@ -145,7 +145,8 @@ void usrsctp_once_init()
       g_udp_encaps_port = pick_udp_tunneling_port();
       usrsctp_init(g_udp_encaps_port, nullptr, nullptr);
       logger.info("usrsctp initialized with SCTP-over-UDP encapsulation on port {} (mode='{}'; no root needed)",
-                  g_udp_encaps_port, mode);
+                  g_udp_encaps_port,
+                  mode);
     }
   });
 }
@@ -244,10 +245,8 @@ void shutdown_associations_gracefully(struct socket* so, const std::string& if_n
     // usrsctp rejects a null data pointer, so send a zero-length message from a dummy buffer.
     const uint8_t eof_payload = 0;
     if (usrsctp_sendv(so, &eof_payload, 0, nullptr, 0, &sndinfo, sizeof(sndinfo), SCTP_SENDV_SNDINFO, 0) < 0) {
-      logger.debug("{}: Failed to send SCTP EOF for assoc={}: {}",
-                   if_name,
-                   assoc_ids->gaids_assoc_id[i],
-                   ::strerror(errno));
+      logger.debug(
+          "{}: Failed to send SCTP EOF for assoc={}: {}", if_name, assoc_ids->gaids_assoc_id[i], ::strerror(errno));
     }
   }
 
@@ -308,8 +307,16 @@ extern "C" int sctp_connectx(int s, struct sockaddr* addrs, int addrcnt, uint32_
   return 0;
 }
 
-extern "C" int sctp_sendmsg(int s, const void* msg, size_t len, struct sockaddr* to, socklen_t tolen,
-                            uint32_t ppid, uint32_t flags, uint16_t stream_no, uint32_t timetolive, uint32_t context)
+extern "C" int sctp_sendmsg(int              s,
+                            const void*      msg,
+                            size_t           len,
+                            struct sockaddr* to,
+                            socklen_t        tolen,
+                            uint32_t         ppid,
+                            uint32_t         flags,
+                            uint16_t         stream_no,
+                            uint32_t         timetolive,
+                            uint32_t         context)
 {
   (void)tolen;
   std::lock_guard<std::mutex> lock(g_sctp_mutex);
@@ -331,19 +338,24 @@ extern "C" int sctp_sendmsg(int s, const void* msg, size_t len, struct sockaddr*
     msg = &dummy_payload;
   }
   struct sctp_sndinfo sinfo = {};
-  sinfo.sinfo_ppid           = ppid;
-  sinfo.sinfo_flags          = flags;
-  sinfo.sinfo_stream         = stream_no;
-  sinfo.sinfo_context        = context;
+  sinfo.sinfo_ppid          = ppid;
+  sinfo.sinfo_flags         = flags;
+  sinfo.sinfo_stream        = stream_no;
+  sinfo.sinfo_context       = context;
   if (to != nullptr) {
     fill_sockaddr_lengths(to, 1);
   }
-  return usrsctp_sendv(
-      it->second, msg, len, to, (to != nullptr) ? 1 : 0, &sinfo, sizeof(sinfo), SCTP_SENDV_SNDINFO, 0);
+  return usrsctp_sendv(it->second, msg, len, to, (to != nullptr) ? 1 : 0, &sinfo, sizeof(sinfo), SCTP_SENDV_SNDINFO, 0);
 }
 
-extern "C" int sctp_recvmsg(int s, void* msg, size_t len, struct sockaddr* from, socklen_t* fromlen, void* sinfo,
-                            socklen_t* sinfo_len, int* msg_flags)
+extern "C" int sctp_recvmsg(int              s,
+                            void*            msg,
+                            size_t           len,
+                            struct sockaddr* from,
+                            socklen_t*       fromlen,
+                            void*            sinfo,
+                            socklen_t*       sinfo_len,
+                            int*             msg_flags)
 {
   // usrsctp ignores SO_RCVTIMEO (its internal sbwait() is a plain condition wait), so a blocking usrsctp_recvv()
   // would never return when the peer sends nothing. Emulate the Linux SO_RCVTIMEO semantics: poll the socket with
@@ -430,8 +442,14 @@ extern "C" int sctp_recvmsg(int s, void* msg, size_t len, struct sockaddr* from,
   }
 }
 
-extern "C" int sctp_recvmsg_nowait(int s, void* msg, size_t len, struct sockaddr* from, socklen_t* fromlen,
-                                   void* sinfo, socklen_t* sinfo_len, int* msg_flags)
+extern "C" int sctp_recvmsg_nowait(int              s,
+                                   void*            msg,
+                                   size_t           len,
+                                   struct sockaddr* from,
+                                   socklen_t*       fromlen,
+                                   void*            sinfo,
+                                   socklen_t*       sinfo_len,
+                                   int*             msg_flags)
 {
   std::lock_guard<std::mutex> lock(g_sctp_mutex);
   auto                        it = g_sctp_map.find(s);
@@ -537,8 +555,8 @@ struct addrinfo sctp_backend::make_sctp_addrinfo_hints()
 }
 
 expected<unique_fd> sctp_backend::create_socket(const sctp_socket_params& params,
-                                               const std::string&        if_name,
-                                               ocudulog::basic_logger&   logger)
+                                                const std::string&        if_name,
+                                                ocudulog::basic_logger&   logger)
 {
   usrsctp_once_init();
 
@@ -575,9 +593,7 @@ expected<unique_fd> sctp_backend::create_socket(const sctp_socket_params& params
     }
     int nosigpipe = 1;
     if (::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, sizeof(nosigpipe)) < 0) {
-      logger.error("{}: Failed to set SO_NOSIGPIPE on the bridge socketpair: {}",
-                   if_name,
-                   ::strerror(errno));
+      logger.error("{}: Failed to set SO_NOSIGPIPE on the bridge socketpair: {}", if_name, ::strerror(errno));
       ::close(sv[0]);
       ::close(sv[1]);
       usrsctp_close(usr_sock);
@@ -589,8 +605,8 @@ expected<unique_fd> sctp_backend::create_socket(const sctp_socket_params& params
 
   {
     std::lock_guard<std::mutex> lock(g_sctp_mutex);
-    g_sctp_map[sv[0]]              = usr_sock;
-    g_write_fd_map[sv[0]]          = sv[1];
+    g_sctp_map[sv[0]]     = usr_sock;
+    g_write_fd_map[sv[0]] = sv[1];
     // usrsctp does not honour SO_RCVTIMEO, so sctp_recvmsg() emulates it (see there).
     g_rx_timeout_map[sv[0]] = std::chrono::duration_cast<std::chrono::milliseconds>(params.rx_timeout);
   }
@@ -703,7 +719,10 @@ bool sctp_backend::get_init_msg_opts(const unique_fd&        fd,
   return true;
 }
 
-bool sctp_backend::set_ipv6_v6only(const unique_fd& fd, int ai_family, const std::string& if_name, ocudulog::basic_logger& logger)
+bool sctp_backend::set_ipv6_v6only(const unique_fd&        fd,
+                                   int                     ai_family,
+                                   const std::string&      if_name,
+                                   ocudulog::basic_logger& logger)
 {
   if (ai_family != AF_INET6) {
     // Only applicable to IPv6 sockets
@@ -719,10 +738,10 @@ bool sctp_backend::set_ipv6_v6only(const unique_fd& fd, int ai_family, const std
   return true;
 }
 
-bool sctp_backend::apply_receive_timeout(const unique_fd&         /*fd*/,
+bool sctp_backend::apply_receive_timeout(const unique_fd& /*fd*/,
                                          const sctp_socket_params& params,
-                                         const std::string&       if_name,
-                                         ocudulog::basic_logger&  logger)
+                                         const std::string&        if_name,
+                                         ocudulog::basic_logger&   logger)
 {
   // The receive timeout is emulated by sctp_recvmsg() (usrsctp ignores SO_RCVTIMEO) and was registered for this fd
   // when the socket was created, so there is nothing to set here.
@@ -745,7 +764,7 @@ int sctp_backend::listen_socket(const unique_fd& fd)
 {
   // With one-to-many SOCK_SEQPACKET sockets, usrsctp_listen() enables incoming association requests. The
   // associations are then announced through SCTP_ASSOC_CHANGE notifications, like with the kernel stack.
-  auto* so = get_usr_socket(fd);
+  auto* so  = get_usr_socket(fd);
   int   ret = (so != nullptr) ? usrsctp_listen(so, SOMAXCONN) : -1;
   if (so == nullptr) {
     errno = EBADF;
@@ -764,9 +783,8 @@ bool sctp_backend::set_non_blocking(const unique_fd& fd, ocudulog::basic_logger&
   return true;
 }
 
-std::optional<uint16_t> sctp_backend::get_bound_port(const unique_fd&      fd,
-                                                     const std::string&    if_name,
-                                                     ocudulog::basic_logger& logger)
+std::optional<uint16_t>
+sctp_backend::get_bound_port(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger)
 {
   // The bridge fd is an AF_UNIX socketpair: get the bound port from the usrsctp socket instead.
   auto* so = get_usr_socket(fd);
@@ -808,15 +826,12 @@ std::optional<uint16_t> sctp_backend::get_bound_port(const unique_fd&      fd,
   return gw_bound_port;
 }
 
-std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
-                                                    const std::string&    if_name,
-                                                    ocudulog::basic_logger& logger)
+std::optional<int>
+sctp_backend::get_address_family(const unique_fd& fd, const std::string& if_name, ocudulog::basic_logger& logger)
 {
   auto* so = get_usr_socket(fd);
   if (so == nullptr) {
-    logger.error("{}: Failed to get the address family: SCTP socket not found for sock_fd={}",
-                 if_name,
-                 fd.value());
+    logger.error("{}: Failed to get the address family: SCTP socket not found for sock_fd={}", if_name, fd.value());
     return {};
   }
   struct sockaddr* laddrs = nullptr;
@@ -829,9 +844,7 @@ std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
     return {};
   }
   const sockaddr* gw_addr = laddrs;
-  int             family  = (gw_addr->sa_family == AF_INET or gw_addr->sa_family == AF_INET6)
-                                ? gw_addr->sa_family
-                                : 0;
+  int             family  = (gw_addr->sa_family == AF_INET or gw_addr->sa_family == AF_INET6) ? gw_addr->sa_family : 0;
   usrsctp_freeladdrs(laddrs);
   if (family == 0) {
     logger.error("{}: Unhandled address family in SCTP network gateway with sock_fd={} family={}",
@@ -846,9 +859,9 @@ std::optional<int> sctp_backend::get_address_family(const unique_fd&      fd,
 int sctp_backend::receive_available(int fd, message_sink sink, void* user)
 {
   alignas(alignof(union sctp_notification)) std::array<uint8_t, sctp_backend::max_sctp_msg_len> temp_recv_buffer;
-  struct sctp_sndrcvinfo sri       = {};
-  socklen_t              sri_len   = sizeof(sri);
-  int                    msg_flags = 0;
+  struct sctp_sndrcvinfo                                                                        sri       = {};
+  socklen_t                                                                                     sri_len   = sizeof(sri);
+  int                                                                                           msg_flags = 0;
 
   // fromlen is an in/out variable in sctp_recvmsg.
   sockaddr_storage msg_src_addr;
@@ -897,7 +910,7 @@ int sctp_backend::receive_available(int fd, message_sink sink, void* user)
   return nof_msgs;
 }
 
-int sctp_backend::recv_message_nowait(int                      fd,
+int sctp_backend::recv_message_nowait(int                     fd,
                                       void*                   msg,
                                       size_t                  len,
                                       struct sockaddr*        from,
@@ -918,16 +931,8 @@ int sctp_backend::send_eof(int                    fd,
 {
   // The shim's sctp_sendmsg() carries the EOF/ABORT flag in the sctp_sndinfo, mirroring the kernel's sendmsg +
   // SCTP_SNDINFO control-message path on Linux.
-  return ::sctp_sendmsg(fd,
-                        nullptr,
-                        0,
-                        const_cast<struct sockaddr*>(dest_addr),
-                        dest_addrlen,
-                        ppid,
-                        snd_flags,
-                        stream_no,
-                        0,
-                        0);
+  return ::sctp_sendmsg(
+      fd, nullptr, 0, const_cast<struct sockaddr*>(dest_addr), dest_addrlen, ppid, snd_flags, stream_no, 0, 0);
 }
 
 peel_off_result sctp_backend::peel_off_socket(int /*fd*/, int /*assoc_id*/)

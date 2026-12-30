@@ -136,10 +136,7 @@ public:
   }
 
 private:
-  static unsigned bucket_index(uint64_t hops)
-  {
-    return (hops > kMaxTracked) ? 0U : static_cast<unsigned>(hops);
-  }
+  static unsigned bucket_index(uint64_t hops) { return (hops > kMaxTracked) ? 0U : static_cast<unsigned>(hops); }
 
   /// Registers the at-exit report once, on the first hop (idempotent).
   static void install_report()
@@ -151,10 +148,7 @@ private:
     (void)registered;
   }
 
-  static void report_at_exit()
-  {
-    print_report(stderr);
-  }
+  static void report_at_exit() { print_report(stderr); }
 
   // Heap-allocated and never destroyed, for the reason phy_pipeline_crossings gives: the report runs
   // from an atexit handler, which runs after the static destructors of this translation unit.

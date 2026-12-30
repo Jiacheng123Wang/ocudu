@@ -5,9 +5,9 @@
 #pragma once
 
 #include "ocudu/support/executors/thread_utils.h" // cpu_relax()
-#include <zmq.h>
 #include <chrono>
 #include <thread>
+#include <zmq.h>
 
 namespace ocudu {
 
@@ -40,7 +40,7 @@ inline void zmq_circ_buffer_backoff(unsigned& nof_spins)
 inline void zmq_wait_for_socket(void* sock)
 {
   constexpr std::chrono::microseconds SPIN_WINDOW{200};
-  constexpr long                       IDLE_POLL_TIMEOUT_MS = 1;
+  constexpr long                      IDLE_POLL_TIMEOUT_MS = 1;
 
   auto   spin_deadline = std::chrono::steady_clock::now() + SPIN_WINDOW;
   int    events        = 0;

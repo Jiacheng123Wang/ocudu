@@ -94,17 +94,37 @@ static_assert(offsetof(sctp_sndrcvinfo, sinfo_assoc_id) == offsetof(sctp_rcvinfo
 // The usrsctp shim exports the Linux kernel SCTP API surface (sctp_bindx, sctp_connectx, sctp_sendmsg, ...) so the
 // shared gateway code can call the same functions as on Linux. The definitions live in the macOS-only backend
 // (lib/gateways/sctp_socket_usrsctp.cpp).
-extern "C" int  sctp_bindx(int s, struct sockaddr* addrs, int addrcnt, int flags);
-extern "C" int  sctp_connectx(int s, struct sockaddr* addrs, int addrcnt, uint32_t* id);
-extern "C" int  sctp_sendmsg(int s, const void* msg, size_t len, struct sockaddr* to, socklen_t tolen, uint32_t ppid,
-                             uint32_t flags, uint16_t stream_no, uint32_t timetolive, uint32_t context);
-extern "C" int  sctp_recvmsg(int s, void* msg, size_t len, struct sockaddr* from, socklen_t* fromlen, void* sinfo,
-                             socklen_t* sinfo_len, int* msg_flags);
+extern "C" int sctp_bindx(int s, struct sockaddr* addrs, int addrcnt, int flags);
+extern "C" int sctp_connectx(int s, struct sockaddr* addrs, int addrcnt, uint32_t* id);
+extern "C" int sctp_sendmsg(int              s,
+                            const void*      msg,
+                            size_t           len,
+                            struct sockaddr* to,
+                            socklen_t        tolen,
+                            uint32_t         ppid,
+                            uint32_t         flags,
+                            uint16_t         stream_no,
+                            uint32_t         timetolive,
+                            uint32_t         context);
+extern "C" int sctp_recvmsg(int              s,
+                            void*            msg,
+                            size_t           len,
+                            struct sockaddr* from,
+                            socklen_t*       fromlen,
+                            void*            sinfo,
+                            socklen_t*       sinfo_len,
+                            int*             msg_flags);
 /// Non-waiting receive: performs a single non-blocking read and returns EAGAIN when nothing is queued, without the
 /// emulated SO_RCVTIMEO wait of sctp_recvmsg(). Used by the gateway receive callbacks to drain every message queued
 /// behind one broker wake-up without stalling the io thread on an empty queue.
-extern "C" int  sctp_recvmsg_nowait(int s, void* msg, size_t len, struct sockaddr* from, socklen_t* fromlen,
-                                    void* sinfo, socklen_t* sinfo_len, int* msg_flags);
+extern "C" int  sctp_recvmsg_nowait(int              s,
+                                    void*            msg,
+                                    size_t           len,
+                                    struct sockaddr* from,
+                                    socklen_t*       fromlen,
+                                    void*            sinfo,
+                                    socklen_t*       sinfo_len,
+                                    int*             msg_flags);
 extern "C" int  sctp_getpaddrs(int s, uint32_t assoc_id, struct sockaddr** addrs);
 extern "C" void sctp_freepaddrs(struct sockaddr* addrs);
 extern "C" int  sctp_getladdrs(int s, uint32_t assoc_id, struct sockaddr** addrs);
@@ -112,8 +132,8 @@ extern "C" void sctp_freeladdrs(struct sockaddr* addrs);
 /// SCTP-level get/setsockopt for the usrsctp-backed sockets. The fd handed out by sctp_socket is only a bridge
 /// socketpair used to wake the io_broker, so SCTP options must be routed to the usrsctp socket instead of being
 /// passed to ::getsockopt()/::setsockopt() (which would silently act on the AF_UNIX socketpair).
-extern "C" int  sctp_getsockopt(int s, int level, int optname, void* optval, socklen_t* optlen);
-extern "C" int  sctp_setsockopt(int s, int level, int optname, const void* optval, socklen_t optlen);
+extern "C" int sctp_getsockopt(int s, int level, int optname, void* optval, socklen_t* optlen);
+extern "C" int sctp_setsockopt(int s, int level, int optname, const void* optval, socklen_t optlen);
 /// Returns the SCTP-over-UDP encapsulation port in use (0 when packets are sent as plain SCTP).
 extern "C" uint16_t sctp_udp_encapsulation_port(void);
 #else

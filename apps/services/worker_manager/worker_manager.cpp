@@ -739,9 +739,8 @@ void worker_manager::create_lower_phy_executors(const worker_manager_config::ru_
   fmt::print("Lower PHY worker wait: {} (baseband), {} (radio).\n",
              phy_wait_phy.sleep_time.has_value() ? fmt::format("poll every {} us", phy_wait_phy.sleep_time->count())
                                                  : std::string("condition variable, woken on push"),
-             phy_wait_radio.sleep_time.has_value()
-                 ? fmt::format("poll every {} us", phy_wait_radio.sleep_time->count())
-                 : std::string("condition variable, woken on push"));
+             phy_wait_radio.sleep_time.has_value() ? fmt::format("poll every {} us", phy_wait_radio.sleep_time->count())
+                                                   : std::string("condition variable, woken on push"));
 
   // Radio Unit worker and executor. As the radio is unique per application, use the first cell of the affinity manager.
   create_prio_worker("radio",

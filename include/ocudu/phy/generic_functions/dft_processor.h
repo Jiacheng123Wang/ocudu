@@ -214,7 +214,8 @@ public:
 
   virtual span<const cf_t> run_batch(unsigned nof_transforms)
   {
-    ocudu_assert(nof_transforms == 1, "Batched DFT is not supported by this processor (requested {} transforms).",
+    ocudu_assert(nof_transforms == 1,
+                 "Batched DFT is not supported by this processor (requested {} transforms).",
                  nof_transforms);
     return run();
   }

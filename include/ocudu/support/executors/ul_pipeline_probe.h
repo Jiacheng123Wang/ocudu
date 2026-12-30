@@ -5,9 +5,9 @@
 #pragma once
 
 #include "ocudu/phy/phy_pipeline_mode.h"
-#include "ocudu/support/executors/ul_stall_watchdog.h" // 1 ms stall watchdog: classify the stalls (plan D)
-#include "ocudu/support/scheduling/thread_sched_snapshot.h" // this_thread_sched_snapshot (P1: per-thread CPU)
+#include "ocudu/support/executors/ul_stall_watchdog.h"      // 1 ms stall watchdog: classify the stalls (plan D)
 #include "ocudu/support/executors/unique_thread.h"          // this_thread_name()
+#include "ocudu/support/scheduling/thread_sched_snapshot.h" // this_thread_sched_snapshot (P1: per-thread CPU)
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,15 +15,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <deque>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <deque>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <cstring>
 #include <vector>
 #if !defined(_WIN32)
 #include <sys/resource.h> // getrusage: the only reading that says whether THIS PROCESS got the CPU
@@ -230,13 +230,13 @@ public:
   /// A field left at NaN means "this landmark was not reached for this slot" (a CRC failure has no crc_ok, a
   /// slot with no PUSCH has no ce/ldpc_start) - which is why they default to NaN rather than to 0.
   struct slot_trace_entry {
-    uint64_t        slot   = 0;
-    double          t2f_us        = std::numeric_limits<double>::quiet_NaN();
-    double          ce_us         = std::numeric_limits<double>::quiet_NaN();
-    double          ldpc_start_us = std::numeric_limits<double>::quiet_NaN();
-    double          crc_ok_us     = std::numeric_limits<double>::quiet_NaN();
-    double          rx_wait_us    = std::numeric_limits<double>::quiet_NaN();
-    double          pipeline_us   = std::numeric_limits<double>::quiet_NaN();
+    uint64_t slot          = 0;
+    double   t2f_us        = std::numeric_limits<double>::quiet_NaN();
+    double   ce_us         = std::numeric_limits<double>::quiet_NaN();
+    double   ldpc_start_us = std::numeric_limits<double>::quiet_NaN();
+    double   crc_ok_us     = std::numeric_limits<double>::quiet_NaN();
+    double   rx_wait_us    = std::numeric_limits<double>::quiet_NaN();
+    double   pipeline_us   = std::numeric_limits<double>::quiet_NaN();
     /// \brief The MAC PDU (transport block) this slot delivered, in bytes - the SIZE of the slot's work.
     ///
     /// This is the descriptor a reader needs to tell a slow slot that had a lot to do from a slow slot that had
@@ -246,7 +246,7 @@ public:
     /// and the one that says how many LLRs the demapper produced and how many codeblocks the decoder ran.
     /// NaN for a slot whose entry was created but whose PDU never completed (the trace is keyed on the first
     /// codeblock decode invocation, so this can only be an aborted or failed hop).
-    double          tb_bytes      = std::numeric_limits<double>::quiet_NaN();
+    double tb_bytes = std::numeric_limits<double>::quiet_NaN();
     /// \brief The two raw instants this row's deltas were computed against, SNAPSHOTTED at the row's last
     /// update rather than looked up when the report is printed.
     ///
@@ -256,8 +256,8 @@ public:
     /// repeat carries no PUSCH there is no landmark update to refresh the row, so the printed base belonged to
     /// the NEW frame while the deltas beside it belonged to the old one. Measured on `s58-trace64`: 40 of 64
     /// rows, every one of them off by 10.238 s, which is the 10.24 s SFN cycle of this configuration.
-    double          base_epoch_s  = std::numeric_limits<double>::quiet_NaN();
-    double          mark_epoch_s  = std::numeric_limits<double>::quiet_NaN();
+    double base_epoch_s = std::numeric_limits<double>::quiet_NaN();
+    double mark_epoch_s = std::numeric_limits<double>::quiet_NaN();
   };
 
   /// Records the start of the UL processing of a slot (call from the lower PHY baseband processor).
@@ -273,7 +273,7 @@ public:
   void record_start(uint64_t slot)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
+    const auto                  now = std::chrono::high_resolution_clock::now();
     if (pending_starts.find(slot) == pending_starts.end()) {
       pending_starts[slot] = {now, next_start_seq++};
     }
@@ -290,7 +290,7 @@ public:
   void record_ldpc_start(uint64_t slot)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
+    const auto                  now = std::chrono::high_resolution_clock::now();
     trace_slot(slot, slot_trace_what::ldpc_start, now);
     // The baseline for the LDPC window, which starts at this instant (dev doc 10.15 (3)).
     pending_ldpc_starts[slot] = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
@@ -440,7 +440,7 @@ public:
       return;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now         = std::chrono::high_resolution_clock::now();
+    const auto                  now = std::chrono::high_resolution_clock::now();
     // ... and the baseline for the CE window, which starts at this instant.
     pending_t2f_ends[slot] = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
     evict_oldest(pending_t2f_ends);
@@ -496,8 +496,8 @@ public:
   /// process - the same trap the window-stability test hit on 2026-10-01).
   void reset_thread_cpu_accounting_for_test()
   {
-    thread_cpu_accounting& own = this_thread_cpu_accounting();
-    const uint64_t         tid = own.thread_id;
+    thread_cpu_accounting& own                  = this_thread_cpu_accounting();
+    const uint64_t         tid                  = own.thread_id;
     char                   nm[sizeof(own.name)] = {};
     std::snprintf(nm, sizeof(nm), "%s", own.name);
     own = thread_cpu_accounting{};
@@ -519,7 +519,7 @@ public:
   /// to depend on its layout, and the arithmetic under test is exactly these four numbers.
   std::array<int64_t, 4> thread_cpu_account_values_for_test(size_t index)
   {
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex>  lock(mutex);
     const thread_cpu_accounting& acc = *thread_cpu_accounts.at(index);
     return {static_cast<int64_t>(acc.slots), acc.sum_ns, acc.max_ns, thread_cpu_quantile_ns(acc, 0.999)};
   }
@@ -529,11 +529,10 @@ public:
   /// that could only see one of them could not test the ratio.
   std::array<int64_t, 3> thread_cpu_account_wall_values_for_test(size_t index)
   {
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex>  lock(mutex);
     const thread_cpu_accounting& acc = *thread_cpu_accounts.at(index);
-    return {acc.sum_wall_ns,
-            acc.max_wall_ns,
-            thread_cpu_quantile_ns(acc.wall_buckets, acc.max_wall_ns, acc.slots, 0.5)};
+    return {
+        acc.sum_wall_ns, acc.max_wall_ns, thread_cpu_quantile_ns(acc.wall_buckets, acc.max_wall_ns, acc.slots, 0.5)};
   }
 
   /// \brief Slot-grid residuals: when each slot's work actually LANDED, against the grid it was supposed to land on.
@@ -610,10 +609,9 @@ public:
       // "more than half the observed range" while the code accepted any backward step at all. Test:
       // slot_grid_counts_a_late_completion_instead_of_inventing_a_wrap.
       if ((acc.last_raw - raw) > ((acc.raw_max + 1) / 2)) {
-        acc.base    += acc.raw_max + 1;
-        acc.raw_max  = raw;
-      }
-      else {
+        acc.base += acc.raw_max + 1;
+        acc.raw_max = raw;
+      } else {
         // A SMALL inversion is a real observation and is KEPT: two hops overlap by design, so adjacent slots
         // finish in either order and the sample is worth the one slot of residual it carries.
         //
@@ -713,7 +711,7 @@ public:
     }
     const std::vector<slot_grid_sample>& samples = acc.samples;
     // Least squares of time against unwrapped slot: slope = measured slot period, residual = lateness.
-    const double n = static_cast<double>(samples.size());
+    const double n  = static_cast<double>(samples.size());
     double       sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (const slot_grid_sample& p : samples) {
       const double x = static_cast<double>(p.unwrapped_slot - samples.front().unwrapped_slot);
@@ -807,9 +805,9 @@ public:
         continue;
       }
       const double slots = static_cast<double>(acc->slots);
-      const double duty  = (acc->sum_wall_ns > 0) ? (100.0 * static_cast<double>(acc->sum_ns) /
-                                                     static_cast<double>(acc->sum_wall_ns))
-                                                  : 0.0;
+      const double duty  = (acc->sum_wall_ns > 0)
+                               ? (100.0 * static_cast<double>(acc->sum_ns) / static_cast<double>(acc->sum_wall_ns))
+                               : 0.0;
       std::fprintf(stderr,
                    "[ul_thread_cpu]   thread=%-16s id=%llu slots=%llu cpu mean=%.1fus p99.9<=%.1fus max=%.1fus | "
                    "window mean=%.2fms median=%.2fms max=%.1fms | duty=%.1f%%\n",
@@ -842,7 +840,7 @@ public:
       return;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now        = std::chrono::high_resolution_clock::now();
+    const auto                  now = std::chrono::high_resolution_clock::now();
     // ... and the baseline for the EQUALIZATION+DEMOD window, which starts at this instant.
     pending_ce_ends[slot] = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
     evict_oldest(pending_ce_ends);
@@ -857,8 +855,8 @@ public:
       return;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
-    pending_demod_enters[slot] = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
+    const auto                  now = std::chrono::high_resolution_clock::now();
+    pending_demod_enters[slot]      = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
     evict_oldest(pending_demod_enters);
   }
 
@@ -870,8 +868,8 @@ public:
       return;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
-    pending_demod_returns[slot] = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
+    const auto                  now = std::chrono::high_resolution_clock::now();
+    pending_demod_returns[slot]     = {now, next_start_seq++, phase_baseline_for(to_ns(now))};
     evict_oldest(pending_demod_returns);
   }
 
@@ -880,7 +878,7 @@ public:
   std::optional<ul_phase_durations> get_phase_durations(uint64_t slot)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
+    const auto                  now = std::chrono::high_resolution_clock::now();
     // Exact key: the phases entry was assembled for the same FAPI slot reference the caller carries.
     auto it = pending_phases.find(slot);
     if (it == pending_phases.end() || now - it->second.tp > max_entry_age) {
@@ -954,8 +952,7 @@ public:
     // scale, well inside max_entry_age). The staleness gate still rejects previous-cycle leftovers.
     auto ldpc_it = find_fresh_exact(pending_ldpc_starts, slot, now);
     if (ldpc_it != pending_ldpc_starts.end()) {
-      const auto ldpc_us =
-          std::chrono::duration_cast<std::chrono::microseconds>(now - ldpc_it->second.tp);
+      const auto ldpc_us = std::chrono::duration_cast<std::chrono::microseconds>(now - ldpc_it->second.tp);
       // The decode's own tail event (P1): both ends of this segment are recorded on a POOL thread (the codeblock
       // task starts the decoder, the notifier completes it), so this is the one series whose window a single
       // thread owns end to end - and therefore the one whose `tcpu=` is a real per-thread reading whenever the
@@ -1018,15 +1015,14 @@ public:
   void record_fapi_mac_end(uint64_t slot)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto now = std::chrono::high_resolution_clock::now();
-    auto       it  = find_fresh_exact(pending_crc_ok_ends, slot, now);
+    const auto                  now = std::chrono::high_resolution_clock::now();
+    auto                        it  = find_fresh_exact(pending_crc_ok_ends, slot, now);
     if (it == pending_crc_ok_ends.end()) {
       // No CRC-OK completion on record for this slot (already consumed, dropped at the FAPI gate, or a stale
       // entry from a previous slot-count wrap cycle).
       return;
     }
-    const int64_t fapi_mac_ns =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(now - it->second.tp).count();
+    const int64_t fapi_mac_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - it->second.tp).count();
     pending_crc_ok_ends.erase(it);
     // Negative durations can only come from a mismatched pairing: drop the sample.
     if (fapi_mac_ns >= 0) {
@@ -1054,13 +1050,13 @@ public:
   /// receive wait's (measured over the 7 newest n78/gpu legs: `ul_channel_estimation` p99 163..166 us against a
   /// max of 1228..4792 us) but which had NO event record at all before - only an aggregate.
   enum class timing_event_kind : unsigned {
-    rx_wait    = 0, ///< [ul_rx_wait]: how long the receive blocked (floor 1 ms).
+    rx_wait     = 0, ///< [ul_rx_wait]: how long the receive blocked (floor 1 ms).
     dl_handover = 1, ///< [dl_tx_slack]: a hand-over's margin (floor 500 us, ranked downwards).
-    phase_t2f  = 2, ///< [ul_time_frequency]
-    phase_ce   = 3, ///< [ul_channel_estimation]
+    phase_t2f   = 2, ///< [ul_time_frequency]
+    phase_ce    = 3, ///< [ul_channel_estimation]
     phase_eqdem = 4, ///< [ul_equalization_demod]
-    phase_ldpc = 5, ///< [ul_ldpc_decode]
-    count      = 6
+    phase_ldpc  = 5, ///< [ul_ldpc_decode]
+    count       = 6
   };
 
   /// One kept event: the quantity it is ranked by, its own window on the steady clock, the WALL clock at the
@@ -1071,18 +1067,18 @@ public:
   /// timestamps and are written by a different thread in a different logger. Printing the epoch milliseconds as
   /// well as the ISO string means the alignment survives any timezone or format difference between the two files.
   struct timing_event {
-    int64_t  value_us   = 0;  ///< the ranked quantity: the receive wait, or a hand-over's margin (negative = late)
+    int64_t value_us = 0; ///< the ranked quantity: the receive wait, or a hand-over's margin (negative = late)
     /// WHICH SERIES this event belongs to. Until P1 the list only had two kinds and the kind was implicit in the
     /// list it lived in; the phase segments (t2f/ce/eqdem/ldpc) are four more, and a reader must be able to tell
     /// "the receive blocked 12 ms" from "the channel-estimation segment took 12 ms" without knowing which block
     /// of the report it came from.
-    timing_event_kind kind = timing_event_kind::rx_wait;
-    int64_t  begin_ns   = 0;  ///< steady-clock instant the measured window began (0 when the caller had none)
-    int64_t  end_ns     = 0;  ///< ... and ended
-    int64_t  wall_ms    = 0;  ///< system_clock at the moment the event was KEPT (see record_timing_event_rx)
-    int64_t  air_us     = 0;  ///< the block's air time, receive events only (0 = not reported)
-    int64_t  due_ts     = 0;  ///< the radio's due timestamp, hand-over events only
-    int64_t  load1_x100 = -1; ///< getloadavg(1) at that instant, x100 (-1 = the caller had none)
+    timing_event_kind kind       = timing_event_kind::rx_wait;
+    int64_t           begin_ns   = 0;  ///< steady-clock instant the measured window began (0 when the caller had none)
+    int64_t           end_ns     = 0;  ///< ... and ended
+    int64_t           wall_ms    = 0;  ///< system_clock at the moment the event was KEPT (see record_timing_event_rx)
+    int64_t           air_us     = 0;  ///< the block's air time, receive events only (0 = not reported)
+    int64_t           due_ts     = 0;  ///< the radio's due timestamp, hand-over events only
+    int64_t           load1_x100 = -1; ///< getloadavg(1) at that instant, x100 (-1 = the caller had none)
     /// WHICH THREAD recorded the event (dev doc P1, "attributable"). The name is a bounded COPY, not a pointer: the
     /// probe keeps events for the whole run and hands them out at report time, so a pointer into the recording
     /// thread's storage would dangle (or, worse, name the reporting thread).
@@ -1108,25 +1104,25 @@ public:
     /// 12 ms stall (measured on p178: 3.61 and 4.03 on 14 cores, neither supporting nor refuting contention).
     ///   * cpu_ns ~= the window  => the process kept its cores; the samples were late on the RADIO/USB side;
     ///   * cpu_ns ~= 0 (and/or ivcsw > 0) => the process was NOT scheduled; that is host scheduling.
-    int64_t  cpu_ns     = -1; ///< (utime + stime) consumed by the whole process during the window (-1 = no baseline)
-    int64_t  ivcsw      = -1; ///< involuntary context switches of the process during the window (-1 = no baseline)
-    int64_t  nvcsw      = -1; ///< voluntary ones, for the same window (a blocked thread switches voluntarily)
-    int64_t  base_age_us = -1;///< how long BEFORE the window began the baseline was taken (the reading's slack)
+    int64_t cpu_ns      = -1; ///< (utime + stime) consumed by the whole process during the window (-1 = no baseline)
+    int64_t ivcsw       = -1; ///< involuntary context switches of the process during the window (-1 = no baseline)
+    int64_t nvcsw       = -1; ///< voluntary ones, for the same window (a blocked thread switches voluntarily)
+    int64_t base_age_us = -1; ///< how long BEFORE the window began the baseline was taken (the reading's slack)
     /// The WIDTH of the window the CPU delta covers. For a receive event that is its wait; for a hand-over it is
     /// the distance back to the baseline the receive path last took (~1 ms in steady state, the whole stall when
     /// the receive path is stalled). It is printed because `cpu` without it cannot be read: measured on
     /// `p180-n78-stress`, the transmit lines printed `cpu=0.00ms base_age=0us` - and `base_age` is 0 for a
     /// hand-over BY CONSTRUCTION (its window IS the baseline), so the pair said nothing at all (dev doc 6.245).
-    int64_t  win_us     = -1;
+    int64_t win_us = -1;
   };
 
   /// The baseline for the deltas above: process-wide CPU time and switch counts, taken by the caller just before
   /// the measured call, at most once per timing_event_cpu_period_ns() so the instrument stays cheap.
   struct cpu_snapshot {
-    int64_t  ns            = 0;
-    int64_t  cpu_ns        = 0;
-    int64_t  nvcsw         = 0;
-    int64_t  ivcsw         = 0;
+    int64_t ns     = 0;
+    int64_t cpu_ns = 0;
+    int64_t nvcsw  = 0;
+    int64_t ivcsw  = 0;
     /// THE SAME READING FOR THE THREAD THAT TOOK IT (P1). Both halves are needed and they answer different
     /// questions: cpu_ns is RUSAGE_SELF (every thread), thread_cpu_ns is the calling thread alone. Keeping the
     /// thread id beside the value is what makes the subtraction legal - see timing_event::tcpu_ns.
@@ -1194,8 +1190,8 @@ public:
   std::array<std::vector<timing_event>, 4> worst_phase_events{};
   /// Candidates SEEN above the floor, kept or not (the list is bounded, this is not): it is what separates "the
   /// instrument was on and nothing was slow" from "the instrument was never called", which otherwise look alike.
-  uint64_t rx_event_candidates{0};
-  uint64_t tx_event_candidates{0};
+  uint64_t                rx_event_candidates{0};
+  uint64_t                tx_event_candidates{0};
   std::array<uint64_t, 4> phase_event_candidates{};
   /// Process+thread snapshots taken by the PER-HOP path (the phase landmarks and the phase events). It is the
   /// observable half of the "knob unset => no clock, no cost" rule for that path: the candidate counters only
@@ -1318,7 +1314,7 @@ public:
   void attach_cpu_delta(timing_event&       ev,
                         int64_t             begin_ns,
                         int64_t             end_ns,
-                        bool                count_late = true,
+                        bool                count_late    = true,
                         const cpu_snapshot* explicit_base = nullptr)
   {
     // An event may carry its own baseline (the phase landmarks; see start_entry::base). The rules below are the
@@ -1385,8 +1381,9 @@ public:
     }
     stamp_wall_clock(ev);
     worst_rx_events.push_back(ev);
-    std::sort(worst_rx_events.begin(), worst_rx_events.end(),
-              [](const timing_event& lhs, const timing_event& rhs) { return lhs.value_us > rhs.value_us; });
+    std::sort(worst_rx_events.begin(), worst_rx_events.end(), [](const timing_event& lhs, const timing_event& rhs) {
+      return lhs.value_us > rhs.value_us;
+    });
   }
 
   /// \brief The same for hand-over margins, where the quantity goes wrong DOWNWARDS: the worst is the MOST
@@ -1405,8 +1402,9 @@ public:
     }
     stamp_wall_clock(ev);
     worst_tx_events.push_back(ev);
-    std::sort(worst_tx_events.begin(), worst_tx_events.end(),
-              [](const timing_event& lhs, const timing_event& rhs) { return lhs.value_us < rhs.value_us; });
+    std::sort(worst_tx_events.begin(), worst_tx_events.end(), [](const timing_event& lhs, const timing_event& rhs) {
+      return lhs.value_us < rhs.value_us;
+    });
   }
 
   /// The WALL clock is read HERE, i.e. only for an event that enters a list, and at the instant the event is
@@ -1414,9 +1412,9 @@ public:
   /// instrument costs one system_clock call per kept event and zero when the knob is unset.
   static void stamp_wall_clock(timing_event& ev)
   {
-    ev.wall_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::system_clock::now().time_since_epoch())
-                     .count();
+    ev.wall_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
   }
 
   /// Index of a phase series in the per-series arrays (0..3), or 4 when \p kind is not a phase series.
@@ -1451,10 +1449,10 @@ public:
   /// \param[in] value_us  The segment's duration in microseconds (what the series' aggregate distribution holds).
   /// \param[in] begin_ns  Steady instant the segment's window began (its own start landmark).
   /// \param[in] end_ns    Steady instant it ended (the call site's `now`).
-  void record_phase_timing_event(timing_event_kind kind,
-                                 int64_t           value_us,
-                                 int64_t           begin_ns,
-                                 int64_t           end_ns,
+  void record_phase_timing_event(timing_event_kind   kind,
+                                 int64_t             value_us,
+                                 int64_t             begin_ns,
+                                 int64_t             end_ns,
                                  const cpu_snapshot* base = nullptr)
   {
     // The gate lives in the body (see _locked); this wrapper only avoids taking the lock when the answer is
@@ -1512,8 +1510,8 @@ public:
   /// and the wall-clock read happens only for an event that is actually kept.
   void take_phase_timing_event(size_t idx, timing_event& ev)
   {
-    std::vector<timing_event>& list = worst_phase_events[idx];
-    const size_t                limit = timing_events_limit();
+    std::vector<timing_event>& list  = worst_phase_events[idx];
+    const size_t               limit = timing_events_limit();
     if (limit == 0) {
       return;
     }
@@ -1574,9 +1572,9 @@ public:
   /// grid (measured on air: 7 samples, matching the symbol-block size), so no block ever ENDS on a slot boundary
   /// - the slot's last sample merely falls INSIDE one. Asking the caller to test "ends on a boundary" is what
   /// made a half-slot leg capture nothing at all while looking perfectly reasonable in review.
-  void record_slot_samples_complete(uint64_t                                      slot,
-                                    unsigned                                      block_size,
-                                    int64_t                                       wait_ns,
+  void record_slot_samples_complete(uint64_t                                       slot,
+                                    unsigned                                       block_size,
+                                    int64_t                                        wait_ns,
                                     std::chrono::high_resolution_clock::time_point now)
   {
     if (!slot_trace_enabled() || (block_size == 0)) {
@@ -1725,7 +1723,7 @@ public:
   void timing_event_snapshot(int64_t now_ns)
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const cpu_snapshot fresh = read_cpu_snapshot(now_ns);
+    const cpu_snapshot          fresh = read_cpu_snapshot(now_ns);
     if (!fresh.valid) {
       return;
     }
@@ -1756,11 +1754,11 @@ public:
       return snap;
     }
     const thread_sched_snapshot self = this_thread_sched_snapshot();
-    snap.ns     = now_ns;
+    snap.ns                          = now_ns;
     snap.cpu_ns = (static_cast<int64_t>(ru.ru_utime.tv_sec) + static_cast<int64_t>(ru.ru_stime.tv_sec)) * 1000000000LL +
                   (static_cast<int64_t>(ru.ru_utime.tv_usec) + static_cast<int64_t>(ru.ru_stime.tv_usec)) * 1000LL;
-    snap.nvcsw  = static_cast<int64_t>(ru.ru_nvcsw);
-    snap.ivcsw  = static_cast<int64_t>(ru.ru_nivcsw);
+    snap.nvcsw         = static_cast<int64_t>(ru.ru_nvcsw);
+    snap.ivcsw         = static_cast<int64_t>(ru.ru_nivcsw);
     snap.thread_id     = self.thread_id;
     snap.thread_cpu_ns = self.cpu_ns;
     snap.valid         = true;
@@ -1811,9 +1809,8 @@ public:
       by_span.emplace_back(span, slot);
     }
     // stable_sort keeps the age order on a tie, so the older of two equally slow rows is the one dropped.
-    std::stable_sort(by_span.begin(), by_span.end(), [](const auto& lhs, const auto& rhs) {
-      return lhs.first > rhs.first;
-    });
+    std::stable_sort(
+        by_span.begin(), by_span.end(), [](const auto& lhs, const auto& rhs) { return lhs.first > rhs.first; });
     std::vector<uint64_t> kept;
     for (size_t i = 0; (i != by_span.size()) && (kept.size() != slot_trace_slow_reserve()); ++i) {
       kept.push_back(by_span[i].second);
@@ -1846,12 +1843,12 @@ public:
   ///                 when the caller can supply it: that is what turns this series into the same-leg test for the
   ///                 receive tail (see the overlap account below). 0 means "duration only".
   void record_dft_wait(int64_t wait_ns,
-                       int64_t begin_ns         = 0,
-                       int64_t end_ns           = 0,
-                       int64_t commit_begin_ns  = 0,
-                       int64_t gpu_begin_ns     = 0,
-                       int64_t gpu_end_ns       = 0,
-                       int64_t gpu_offset_ns    = 0)
+                       int64_t begin_ns        = 0,
+                       int64_t end_ns          = 0,
+                       int64_t commit_begin_ns = 0,
+                       int64_t gpu_begin_ns    = 0,
+                       int64_t gpu_end_ns      = 0,
+                       int64_t gpu_offset_ns   = 0)
   {
     if (wait_ns < 0) {
       return;
@@ -1862,9 +1859,9 @@ public:
       if ((b == 0) || (e <= b)) {
         return;
       }
-      const size_t k                       = static_cast<size_t>(kind);
+      const size_t k                          = static_cast<size_t>(kind);
       dft_block_windows[k][dft_block_next[k]] = dft_block_window{b, e};
-      dft_block_next[k]                    = (dft_block_next[k] + 1) % max_dft_block_windows;
+      dft_block_next[k]                       = (dft_block_next[k] + 1) % max_dft_block_windows;
       ++dft_block_count[k];
       dft_block_total_ns[k] += static_cast<uint64_t>(e - b);
     };
@@ -2022,10 +2019,11 @@ public:
     // rebase dropped (see record_slot_samples_complete - expected to be large on an air leg, one per traced slot
     // per SFN cycle), and `negative` must read 0. A reader who sees a delta of -10.24 s and a `negative=0` beside
     // it knows the row is describing one cycle.
-    std::fprintf(stderr,
-                 "[ul_slot_trace] rebased=%llu landmark(s) dropped with a refreshed base; negative deltas refused=%llu\n",
-                 static_cast<unsigned long long>(slot_trace_rebased),
-                 static_cast<unsigned long long>(slot_trace_negative));
+    std::fprintf(
+        stderr,
+        "[ul_slot_trace] rebased=%llu landmark(s) dropped with a refreshed base; negative deltas refused=%llu\n",
+        static_cast<unsigned long long>(slot_trace_rebased),
+        static_cast<unsigned long long>(slot_trace_negative));
     std::fprintf(stderr,
                  "  %-8s %10s %10s %10s %10s %10s %10s %10s %12s %12s\n",
                  "slot",
@@ -2203,10 +2201,10 @@ public:
   /// \param[in] time_ordered The series' samples IN THE ORDER THEY WERE RECORDED (which is what makes the windows
   ///            mean something); the whole-run reference values are computed from the same vector, so the
   ///            comparison cannot drift from the series it is about.
-  static void print_window_stability(const char*            name,
+  static void print_window_stability(const char*                name,
                                      const std::vector<double>& time_ordered,
-                                     unsigned               windows,
-                                     double                 tail_floor_us)
+                                     unsigned                   windows,
+                                     double                     tail_floor_us)
   {
     if (time_ordered.size() < static_cast<size_t>(windows) * 8) {
       // Too few samples for the cut to say anything: SAY so rather than print a table of 3-sample windows, whose
@@ -2230,8 +2228,8 @@ public:
     std::string  tails;
     double       worst_dev = 0.0;
     for (unsigned w = 0; w != windows; ++w) {
-      const size_t begin = w * per_window;
-      const size_t end   = (w + 1 == windows) ? time_ordered.size() : begin + per_window;
+      const size_t              begin = w * per_window;
+      const size_t              end   = (w + 1 == windows) ? time_ordered.size() : begin + per_window;
       const std::vector<double> slice(time_ordered.begin() + begin, time_ordered.begin() + end);
       const double              med = stat_of(slice, 0.5);
       const double              p95 = stat_of(slice, 0.95);
@@ -2249,9 +2247,8 @@ public:
       // 314 on the 2026-10-02 long legs, purely from that boundary. The floor line is the established reading (the
       // registered bounds and every derivation quoted it), so the window view is the one that moves. The test
       // `window_counts_agree_with_the_floor_line` pins the two together.
-      const size_t over = static_cast<size_t>(std::count_if(slice.begin(), slice.end(), [tail_floor_us](double v) {
-        return v >= tail_floor_us;
-      }));
+      const size_t over = static_cast<size_t>(
+          std::count_if(slice.begin(), slice.end(), [tail_floor_us](double v) { return v >= tail_floor_us; }));
       std::snprintf(buf, sizeof(buf), " %zu", over);
       tails += buf;
       if (ref_median > 0) {
@@ -2525,7 +2522,10 @@ public:
       return "-";
     }
     char buf[24];
-    std::snprintf(buf, sizeof(buf), "%lld.%02lldms", static_cast<long long>(cpu_ns / 1000000),
+    std::snprintf(buf,
+                  sizeof(buf),
+                  "%lld.%02lldms",
+                  static_cast<long long>(cpu_ns / 1000000),
                   static_cast<long long>((cpu_ns % 1000000) / 10000));
     return buf;
   }
@@ -2586,7 +2586,10 @@ public:
     // smaller buffer - which it only ever saw on Linux, where this probe had never been built with
     // ENABLE_FLOW_PROBES=ON until 2026-10-01 (the bench runs the project default, probes OFF).
     char buf[24];
-    std::snprintf(buf, sizeof(buf), "%lld.%02lld", static_cast<long long>(load1_x100 / 100),
+    std::snprintf(buf,
+                  sizeof(buf),
+                  "%lld.%02lld",
+                  static_cast<long long>(load1_x100 / 100),
                   static_cast<long long>(load1_x100 % 100));
     return buf;
   }
@@ -2660,20 +2663,20 @@ public:
     std::vector<double> sorted_dft_wait;
     {
       std::lock_guard<std::mutex> lock(mutex);
-      sorted_pipeline     = latencies_us;
-      sorted_ldpc         = ldpc_latencies_us;
-      sorted_pdu_sizes    = mac_pdu_sizes_bytes;
-      sorted_t2f          = t2f_latencies_us;
-      sorted_ce           = ce_latencies_us;
-      sorted_eqdem        = eqdem_latencies_us;
-      sorted_gpu_pipeline = gpu_pipeline_latencies_us;
+      sorted_pipeline           = latencies_us;
+      sorted_ldpc               = ldpc_latencies_us;
+      sorted_pdu_sizes          = mac_pdu_sizes_bytes;
+      sorted_t2f                = t2f_latencies_us;
+      sorted_ce                 = ce_latencies_us;
+      sorted_eqdem              = eqdem_latencies_us;
+      sorted_gpu_pipeline       = gpu_pipeline_latencies_us;
       sorted_stale_pipeline     = stale_pipeline_us;
       sorted_stale_gpu_pipeline = stale_gpu_pipeline_us;
-      sorted_fapi_mac     = fapi_mac_latencies_us;
-      sorted_rx_wait      = rx_wait_us;
-      sorted_rx_wait_hop  = rx_wait_hop_us;
-      startup_rx_wait_us  = rx_wait_startup_us;
-      sorted_dft_wait     = dft_wait_us;
+      sorted_fapi_mac           = fapi_mac_latencies_us;
+      sorted_rx_wait            = rx_wait_us;
+      sorted_rx_wait_hop        = rx_wait_hop_us;
+      startup_rx_wait_us        = rx_wait_startup_us;
+      sorted_dft_wait           = dft_wait_us;
     }
     auto pct = [](const std::vector<double>& sorted, double p) {
       return sorted[static_cast<size_t>((sorted.size() - 1) * p)];
@@ -2798,13 +2801,14 @@ public:
           return;
         }
         std::sort(vals.begin(), vals.end());
-        const size_t n = vals.size();
+        const size_t n   = vals.size();
         double       sum = 0;
         for (double v : vals) {
           sum += v;
         }
         std::fprintf(stderr,
-                     "[ul_phase_interior] %s samples=%zu mean=%.1fus median=%.1fus min=%.1fus p95=%.1fus p99=%.1fus max=%.1fus\n",
+                     "[ul_phase_interior] %s samples=%zu mean=%.1fus median=%.1fus min=%.1fus p95=%.1fus p99=%.1fus "
+                     "max=%.1fus\n",
                      name,
                      n,
                      sum / static_cast<double>(n),
@@ -2820,11 +2824,11 @@ public:
                    static_cast<unsigned long long>(interior_seen),
                    static_cast<unsigned long long>(interior_missing),
                    static_cast<unsigned long long>(interior_mismatched));
-      std::fprintf(stderr,
-                   "[ul_phase_interior]   A = record_ce_end -> demod_enter   (the host's own setup)\n");
+      std::fprintf(stderr, "[ul_phase_interior]   A = record_ce_end -> demod_enter   (the host's own setup)\n");
       print_interior("A_setup  ", interior_setup_us);
-      std::fprintf(stderr,
-                   "[ul_phase_interior]   B = demod_enter -> demod_return   (equalizer+demapper, and any device wait)\n");
+      std::fprintf(
+          stderr,
+          "[ul_phase_interior]   B = demod_enter -> demod_return   (equalizer+demapper, and any device wait)\n");
       print_interior("B_demod  ", interior_demod_us);
       std::fprintf(stderr,
                    "[ul_phase_interior]   C = demod_return -> record_ldpc_start (the handoff to the codeblock task)\n");
@@ -2972,7 +2976,8 @@ public:
       // The NUMERATORS are printed, not only the rates: a rate alone cannot be checked (or compared between two
       // legs whose receive counts differ), and a reader who wants "how many of the slow ones fell in the GPU span"
       // should not have to reconstruct it from two percentages.
-      std::fprintf(stderr, "[ul_rx_wait] DFT-window overlap: %llu slow of %llu receive(s) accounted",
+      std::fprintf(stderr,
+                   "[ul_rx_wait] DFT-window overlap: %llu slow of %llu receive(s) accounted",
                    static_cast<unsigned long long>(rx_slow_seen),
                    static_cast<unsigned long long>(rx_overlap_seen));
       for (size_t k = 0; k != static_cast<size_t>(dft_window_kind::count); ++k) {
@@ -2988,7 +2993,8 @@ public:
                      static_cast<unsigned long long>(rx_overlap_seen),
                      rate(k, rx_overlap_total, rx_overlap_seen));
       }
-      std::fprintf(stderr, "; gpu-clock offset last %.0fus over %llu sample(s)\n",
+      std::fprintf(stderr,
+                   "; gpu-clock offset last %.0fus over %llu sample(s)\n",
                    static_cast<double>(gpu_clock_offset_ns) / 1e3,
                    static_cast<unsigned long long>(gpu_clock_samples));
     }
@@ -3111,13 +3117,13 @@ private:
     uint64_t thread_id = 0;
     char     name[24]  = {};
     /// Windows closed so far (one per slot change this thread observed).
-    uint64_t slots = 0;
+    uint64_t slots  = 0;
     int64_t  sum_ns = 0;
     int64_t  max_ns = 0;
     /// The WALL span of the same windows, so the report can say how much of each window was work and how much was
     /// being off-CPU. See file_thread_cpu_window() for why the two must travel together.
-    int64_t  sum_wall_ns = 0;
-    int64_t  max_wall_ns = 0;
+    int64_t sum_wall_ns = 0;
+    int64_t max_wall_ns = 0;
     /// The slot whose window is open, -1 when none, and this thread's CPU/wall at the moment it was opened.
     int64_t open_slot    = -1;
     int64_t open_cpu_ns  = -1;
@@ -3147,7 +3153,7 @@ private:
   {
     static thread_local thread_cpu_accounting* acc = nullptr;
     if (acc == nullptr) {
-      acc = new thread_cpu_accounting();
+      acc                              = new thread_cpu_accounting();
       const thread_sched_snapshot self = this_thread_sched_snapshot();
       acc->thread_id                   = self.thread_id;
       std::snprintf(acc->name, sizeof(acc->name), "%s", this_thread_name());
@@ -3188,7 +3194,7 @@ private:
     if (cpu_ns > acc.max_ns) {
       acc.max_ns = cpu_ns;
     }
-    unsigned  bucket = 0;
+    unsigned bucket = 0;
     for (int64_t v = cpu_ns >> 1; (v != 0) && (bucket + 1 < 40); v >>= 1) {
       ++bucket;
     }
@@ -3243,8 +3249,8 @@ private:
   ///       off: taking it costs a getrusage plus a Mach call, so it is behind the same gate as the list itself.
   struct start_entry {
     std::chrono::time_point<std::chrono::high_resolution_clock> tp;
-    uint64_t                                                     seq;
-    cpu_snapshot                                                 base;
+    uint64_t                                                    seq;
+    cpu_snapshot                                                base;
   };
 
   using start_registry = std::map<uint64_t, start_entry>;
@@ -3255,9 +3261,9 @@ private:
   /// cannot be recovered later because the landmark maps have moved on by the time the completion is recorded.
   struct phases_entry {
     std::chrono::time_point<std::chrono::high_resolution_clock> tp;
-    int64_t  t2f_ns;
-    int64_t  ce_ns;
-    int64_t  eqdem_ns;
+    int64_t                                                     t2f_ns;
+    int64_t                                                     ce_ns;
+    int64_t                                                     eqdem_ns;
     int64_t  t2f_begin_ns; ///< the slot's first samples arrived (record_start).
     int64_t  t2f_end_ns;   ///< the FFT of the whole slot completed (record_t2f_end).
     int64_t  ce_end_ns;    ///< the channel estimates were ready (record_ce_end).
@@ -3327,8 +3333,7 @@ private:
   /// version stamped `to_ns(landmark.tp)` beside a baseline taken at the same landmark, and every `ce` line still
   /// read `cpu=-`. Using the baseline's instant for both makes the comparison exact, and keeps the window's own
   /// duration in the time_points where it was always measured.
-  static int64_t window_start_ns(const cpu_snapshot&                                  base,
-                                 const std::chrono::high_resolution_clock::time_point& tp)
+  static int64_t window_start_ns(const cpu_snapshot& base, const std::chrono::high_resolution_clock::time_point& tp)
   {
     return base.valid ? base.ns : to_ns(tp);
   }
@@ -3336,9 +3341,7 @@ private:
   /// Finds the entry of \c registry for \c slot with the completion-time tolerance (slot, slot-1, slot-2),
   /// skipping entries older than max_entry_age (stale entries from previous slot-count wrap cycles).
   static start_registry::iterator
-  find_fresh(start_registry&                                        registry,
-             uint64_t                                               slot,
-             const std::chrono::high_resolution_clock::time_point& now)
+  find_fresh(start_registry& registry, uint64_t slot, const std::chrono::high_resolution_clock::time_point& now)
   {
     auto consider = [&](uint64_t s) {
       auto it = registry.find(s);
@@ -3361,9 +3364,7 @@ private:
   /// max_entry_age. Used for the series whose start and completion both carry the same slot reference (the FAPI
   /// pdu.slot), where the offset tolerance of find_fresh() would only enable same-cycle mis-pairings.
   static start_registry::iterator
-  find_fresh_exact(start_registry&                                        registry,
-                   uint64_t                                               slot,
-                   const std::chrono::high_resolution_clock::time_point& now)
+  find_fresh_exact(start_registry& registry, uint64_t slot, const std::chrono::high_resolution_clock::time_point& now)
   {
     auto it = registry.find(slot);
     if (it != registry.end() && now - it->second.tp > max_entry_age) {
@@ -3380,23 +3381,24 @@ private:
     if (registry.size() <= 256) {
       return;
     }
-    auto oldest = std::min_element(
-        registry.begin(), registry.end(), [](const auto& lhs, const auto& rhs) { return lhs.second.seq < rhs.second.seq; });
+    auto oldest = std::min_element(registry.begin(), registry.end(), [](const auto& lhs, const auto& rhs) {
+      return lhs.second.seq < rhs.second.seq;
+    });
     registry.erase(oldest);
   }
 
-  std::mutex       mutex;
+  std::mutex mutex;
   /// The per-thread CPU accounting blocks (see thread_cpu_accounting). Guarded by `mutex` for the registry
   /// itself, which is only touched when a thread registers; each block is written by its owning thread alone.
   std::vector<thread_cpu_accounting*> thread_cpu_accounts;
   /// Slot-grid anchor (P5.0): one account per LANDMARK (CE and commit), each with its own unwrapping state.
-  slot_grid_account slot_grid_ce;
-  slot_grid_account slot_grid_commit;
-  start_registry   pending_starts;
-  uint64_t         next_start_seq = 0;
+  slot_grid_account   slot_grid_ce;
+  slot_grid_account   slot_grid_commit;
+  start_registry      pending_starts;
+  uint64_t            next_start_seq = 0;
   std::vector<double> latencies_us;
   /// Slot-keyed timestamps of the current TBs' LDPC decoder starts (see record_ldpc_start()).
-  start_registry   pending_ldpc_starts;
+  start_registry      pending_ldpc_starts;
   std::vector<double> ldpc_latencies_us;
   /// Sizes in bytes of the CRC-OK MAC PDUs (data bursts), recorded together with the LDPC latency samples.
   std::vector<double> mac_pdu_sizes_bytes;
@@ -3423,8 +3425,8 @@ private:
   ///
   /// Boundaries chosen around what a 5 MHz cell actually shows (measured on the bridge config: median 157 B,
   /// p95 640 B, max ~1.1 kB), so each bucket collects enough hops to have a median worth reading.
-  static constexpr size_t  nof_size_buckets = 4;
-  static size_t            size_bucket_of(uint64_t bytes)
+  static constexpr size_t nof_size_buckets = 4;
+  static size_t           size_bucket_of(uint64_t bytes)
   {
     if (bytes < 128) {
       return 0;
@@ -3450,15 +3452,15 @@ private:
   std::map<uint64_t, double> pending_iq2llr_us;
 
   /// Slot-keyed timestamps of the whole-slot FFT completions (see record_t2f_end()).
-  start_registry   pending_t2f_ends;
+  start_registry pending_t2f_ends;
   /// Slot-keyed timestamps of the PUSCH channel estimation completions (see record_ce_end()).
-  start_registry   pending_ce_ends;
+  start_registry pending_ce_ends;
   /// ★ The two interior landmarks of the equalization+demodulation segment (see
   /// phase_interior_enabled()). Slot-keyed like pending_ce_ends, because the two ends are recorded on
   /// DIFFERENT threads: the entry and the return on the PUSCH processor's, the segment's own end on the
   /// codeblock task's.
-  start_registry   pending_demod_enters;
-  start_registry   pending_demod_returns;
+  start_registry pending_demod_enters;
+  start_registry pending_demod_returns;
   /// ★ The three interior parts of that segment, per hop, pushed when the segment is assembled at
   /// record_ldpc_start(). Reported next to the phase segments; empty (and free) while the knob is off.
   std::vector<double> interior_setup_us;   ///< record_ce_end -> demod_enter
@@ -3470,10 +3472,10 @@ private:
   uint64_t interior_mismatched = 0; ///< hops whose pairing produced a negative part (a shifted slot)
   /// Slot-keyed timestamps of the CRC-OK completions (see record_end_crc_ok()); consumed by
   /// record_fapi_mac_end() to produce the FAPI->MAC tail-latency series.
-  start_registry   pending_crc_ok_ends;
+  start_registry pending_crc_ok_ends;
   /// Slot-keyed phase-segment durations assembled at the LDPC decode start (see record_ldpc_start()); erased
   /// when the matching CRC-OK completion records them into the summary series.
-  phases_registry  pending_phases;
+  phases_registry pending_phases;
   /// Phase-segment latencies of the CRC-OK PUSCH completions (µs), in lockstep with [ul_ldpc_decode].
   std::vector<double> t2f_latencies_us;
   std::vector<double> ce_latencies_us;
@@ -3532,7 +3534,7 @@ private:
   static constexpr size_t max_dft_block_windows = 16;
 
   std::array<std::array<dft_block_window, max_dft_block_windows>, static_cast<size_t>(dft_window_kind::count)>
-      dft_block_windows{};
+                                                                    dft_block_windows{};
   std::array<size_t, static_cast<size_t>(dft_window_kind::count)>   dft_block_next{};
   std::array<uint64_t, static_cast<size_t>(dft_window_kind::count)> dft_block_count{};
   std::array<uint64_t, static_cast<size_t>(dft_window_kind::count)> dft_block_total_ns{};
@@ -3544,7 +3546,7 @@ private:
   uint64_t gpu_clock_samples   = 0;
   /// Receive calls the account could be applied to at all, then those whose window overlapped one of the
   /// submission's windows, per kind, and of those the slow (>1 ms) ones.
-  uint64_t rx_overlap_seen = 0;
+  uint64_t                                                          rx_overlap_seen = 0;
   std::array<uint64_t, static_cast<size_t>(dft_window_kind::count)> rx_overlap_total{};
   std::array<uint64_t, static_cast<size_t>(dft_window_kind::count)> rx_overlap_slow{};
   /// Every slow receive, whether it overlapped or not: without this denominator the ratio above says nothing
@@ -3629,8 +3631,12 @@ public:
   void record_demod_return(uint64_t /*slot*/) {}
   void record_end_crc_ok(uint64_t /*slot*/, size_t /*mac_pdu_bytes*/) {}
   void record_fapi_mac_end(uint64_t /*slot*/) {}
-  void record_rx_wait(int64_t /*wait_ns*/, bool /*spans_stream_start*/ = false, int64_t /*begin_ns*/ = 0,
-                      int64_t /*end_ns*/ = 0, int64_t /*air_us*/ = 0, int64_t /*load1_x100*/ = -1)
+  void record_rx_wait(int64_t /*wait_ns*/,
+                      bool /*spans_stream_start*/ = false,
+                      int64_t /*begin_ns*/        = 0,
+                      int64_t /*end_ns*/          = 0,
+                      int64_t /*air_us*/          = 0,
+                      int64_t /*load1_x100*/      = -1)
   {
   }
   /// The worst-K timing-event list is part of the probe, so its interface must exist in BOTH arms with the same
@@ -3641,8 +3647,10 @@ public:
   static bool     timing_event_wanted_tx(int64_t /*margin_us*/) { return false; }
   bool            timing_event_snapshot_wanted(int64_t /*now_ns*/) const { return false; }
   void            timing_event_snapshot(int64_t /*now_ns*/) {}
-  void record_tx_timing_event(int64_t /*margin_us*/, uint64_t /*due_ts*/, int64_t /*end_ns*/ = 0,
-                              int64_t /*load1_x100*/ = -1)
+  void            record_tx_timing_event(int64_t /*margin_us*/,
+                                         uint64_t /*due_ts*/,
+                                         int64_t /*end_ns*/     = 0,
+                                         int64_t /*load1_x100*/ = -1)
   {
   }
   void record_slot_rx_wait(uint64_t /*slot*/, int64_t /*wait_ns*/, bool /*spans_stream_start*/ = false) {}
@@ -3664,7 +3672,7 @@ public:
   /// No phase samples were ever recorded (the probe is compiled out), so the account reads zero - which is
   /// also what the lane probe reports for a leg whose segments were off.
   size_t phase_samples_recorded() { return 0; }
-  void report() {}
+  void   report() {}
 
 private:
   ul_pipeline_probe() = default;

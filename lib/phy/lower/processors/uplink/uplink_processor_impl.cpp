@@ -63,8 +63,7 @@ public:
   void observe(float cfo_Hz, uint64_t nof_commands)
   {
     uint64_t seen = commands.load(std::memory_order_relaxed);
-    while ((nof_commands > seen) &&
-           !commands.compare_exchange_weak(seen, nof_commands, std::memory_order_relaxed)) {
+    while ((nof_commands > seen) && !commands.compare_exchange_weak(seen, nof_commands, std::memory_order_relaxed)) {
     }
     cfo_hz.store(cfo_Hz, std::memory_order_relaxed);
   }
@@ -105,26 +104,25 @@ ul_host_stats& ul_host_counters()
 /// Registers the host-side requirements with the pipeline contract.
 void register_ul_host_contract_checks()
 {
-  register_phy_pipeline_check(
-      {"cfo compensation", []() -> std::optional<bool> {
-         const ul_host_stats& c           = ul_host_counters();
-         uint64_t             round_trips = c.get_round_trips();
-         uint64_t             commands    = c.get_commands();
-         float                cfo_hz      = c.get_cfo_hz();
-         std::fprintf(stderr,
-                      "%llu round trips over %llu symbols, %llu commands, offset %.3f Hz",
-                      static_cast<unsigned long long>(round_trips),
-                      static_cast<unsigned long long>(c.get_symbols()),
-                      static_cast<unsigned long long>(commands),
-                      static_cast<double>(cfo_hz));
-         if (!phy_pipeline_mode_registry::is_published()) {
-           return std::nullopt;
-         }
-         // Every round trip is counted only while an offset is in effect. A command was accepted at some
-         // point in the run, so a non-zero round-trip count is legitimate even if the last observed offset
-         // is zero again by shutdown.
-         return (round_trips == 0) || (commands != 0);
-       }});
+  register_phy_pipeline_check({"cfo compensation", []() -> std::optional<bool> {
+                                 const ul_host_stats& c           = ul_host_counters();
+                                 uint64_t             round_trips = c.get_round_trips();
+                                 uint64_t             commands    = c.get_commands();
+                                 float                cfo_hz      = c.get_cfo_hz();
+                                 std::fprintf(stderr,
+                                              "%llu round trips over %llu symbols, %llu commands, offset %.3f Hz",
+                                              static_cast<unsigned long long>(round_trips),
+                                              static_cast<unsigned long long>(c.get_symbols()),
+                                              static_cast<unsigned long long>(commands),
+                                              static_cast<double>(cfo_hz));
+                                 if (!phy_pipeline_mode_registry::is_published()) {
+                                   return std::nullopt;
+                                 }
+                                 // Every round trip is counted only while an offset is in effect. A command was
+                                 // accepted at some point in the run, so a non-zero round-trip count is legitimate even
+                                 // if the last observed offset is zero again by shutdown.
+                                 return (round_trips == 0) || (commands != 0);
+                               }});
 
   register_phy_pipeline_check(
       {"host sample assembly", []() -> std::optional<bool> {
@@ -338,7 +336,7 @@ void lower_phy_uplink_processor_impl::process_collecting(const baseband_gateway_
 
   // Samples of the current OFDM symbol. If the symbol is entirely contained in the input buffer and it does not require
   // CFO compensation, the view shares the input buffer. Otherwise, the symbol is assembled in a buffer from the pool.
-  baseband_gateway_buffer_ptr_view samples_view = samples.slice(0, nof_samples);
+  baseband_gateway_buffer_ptr_view samples_view     = samples.slice(0, nof_samples);
   bool                             symbol_assembled = (filling_buffer != nullptr);
   if ((nof_samples != current_symbol_size) || cfo_processor.has_cfo()) {
     symbol_assembled = true;

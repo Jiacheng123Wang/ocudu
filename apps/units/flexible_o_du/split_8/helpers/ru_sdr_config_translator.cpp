@@ -72,7 +72,7 @@ static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_
   out_cfg.device_resource_grid       = device_resource_grid;
   out_cfg.max_processing_delay_slots = max_processing_delay_slot;
   out_cfg.srate                      = sampling_rate::from_MHz(ru_cfg.srate_MHz);
-  out_cfg.ta_offset = band_helper::get_ta_offset(config.band, false /* 5G SA mode */);
+  out_cfg.ta_offset                  = band_helper::get_ta_offset(config.band, false /* 5G SA mode */);
 
   if (ru_cfg.time_alignment_calibration.has_value()) {
     // Selects the user specific value.
@@ -279,7 +279,7 @@ static void generate_radio_config(radio_configuration::radio&                   
 
 ru_sdr_configuration ocudu::generate_ru_sdr_config(const ru_sdr_unit_config&                        ru_cfg,
                                                    span<const flexible_o_du_ru_config::cell_config> cells,
-                                                   unsigned            max_processing_delay_slots,
+                                                   unsigned           max_processing_delay_slots,
                                                    const std::string& dft_processor_type,
                                                    bool               device_resource_grid)
 {
@@ -291,9 +291,8 @@ ru_sdr_configuration ocudu::generate_ru_sdr_config(const ru_sdr_unit_config&    
 
   unsigned sector_id = 0;
   for (const auto& cell : cells) {
-    out_cfg.lower_phy_config.push_back(
-        generate_lower_phy_config(
-            cell, ru_cfg, max_processing_delay_slots, sector_id++, dft_processor_type, device_resource_grid));
+    out_cfg.lower_phy_config.push_back(generate_lower_phy_config(
+        cell, ru_cfg, max_processing_delay_slots, sector_id++, dft_processor_type, device_resource_grid));
   }
 
   return out_cfg;

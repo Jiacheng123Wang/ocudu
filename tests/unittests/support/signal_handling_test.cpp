@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/signal_handling.h"
-#include <gtest/gtest.h>
 #include <csignal>
 #include <cstdlib>
+#include <gtest/gtest.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -79,7 +79,7 @@ TEST(signal_handling_test, a_duplicate_interrupt_is_ignored_and_a_deliberate_one
   char byte = 0;
   ASSERT_EQ(::read(started[0], &byte, 1), 1) << "the child did not install its handlers";
 
-  auto alive = [&]() { return ::kill(pid, 0) == 0; };
+  auto alive         = [&]() { return ::kill(pid, 0) == 0; };
   auto wait_for_exit = [&](unsigned tenths) {
     int   status = 0;
     pid_t waited = 0;

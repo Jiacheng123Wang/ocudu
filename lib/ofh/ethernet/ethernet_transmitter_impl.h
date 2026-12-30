@@ -34,9 +34,9 @@ public:
 
 private:
 #ifdef __linux__
-  ocudulog::basic_logger&            logger;
-  int                                socket_fd = -1;
-  sockaddr_ll                      socket_address;
+  ocudulog::basic_logger& logger;
+  int                     socket_fd = -1;
+  sockaddr_ll             socket_address;
 #endif
   transmitter_metrics_collector_impl metrics_collector;
 };

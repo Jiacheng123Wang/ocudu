@@ -48,9 +48,7 @@ public:
   /// \param[in] end_symbol_index Symbol index of the symbol that has just been received.
   /// \param[in] grid             The slot's resource grid, holding every symbol received so far.
   /// \param[in] is_valid         Whether the symbol's data is valid.
-  virtual void handle_rx_symbol(unsigned                    end_symbol_index,
-                                const shared_resource_grid& grid,
-                                bool                        is_valid) = 0;
+  virtual void handle_rx_symbol(unsigned end_symbol_index, const shared_resource_grid& grid, bool is_valid) = 0;
 
   /// \brief Processes the PRACH using the given configuration and context.
   ///

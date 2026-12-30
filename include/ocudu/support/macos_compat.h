@@ -6,9 +6,9 @@
 
 #include "ocudu/support/executors/task_executor.h"
 #include "ocudu/support/executors/unique_thread.h" // os_thread_realtime_priority, os_sched_affinity_bitmask
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <chrono>
 #include <future>
 #include <pthread.h>
 #include <string>
@@ -201,8 +201,8 @@ bool set_thread_name(::pthread_t thread, const char* name);
 ///        bind_thread_to_performance_core().
 /// Linux: no-op.
 void apply_worker_thread_scheduling(const os_thread_realtime_priority& prio,
-                                    const os_sched_affinity_bitmask&  cpu_mask,
-                                    std::string_view                  thread_name);
+                                    const os_sched_affinity_bitmask&   cpu_mask,
+                                    std::string_view                   thread_name);
 
 /// \brief Applies the CPU affinity mask to the given thread.
 ///
@@ -210,9 +210,7 @@ void apply_worker_thread_scheduling(const os_thread_realtime_priority& prio,
 ///        IDs and returns false on failure. macOS: no-op, returns true (XNU
 ///        exposes no user-space pinning; the QoS class and affinity tag are
 ///        the scheduling mechanisms).
-bool set_thread_affinity(::pthread_t                      thread,
-                         const os_sched_affinity_bitmask& cpu_mask,
-                         const std::string&               thread_name);
+bool set_thread_affinity(::pthread_t thread, const os_sched_affinity_bitmask& cpu_mask, const std::string& thread_name);
 
 /// \brief Prints the current thread affinity to the console (debug aid).
 ///
@@ -335,7 +333,6 @@ bool poll_rx_wait_enabled();
 /// this path has no known deadline - it is waiting for data.
 void sprint_wait();
 
-
 /// \brief P6.1: the LANE GRID - the host-time grid a hop's commit is supposed to land on.
 ///
 /// WHY (plan doc §11, P6.1-SLOT). The UL pipeline's commit instants are today a function of WHEN THE DATA
@@ -405,10 +402,7 @@ void lane_grid_report();
 /// \brief The grid arithmetic, pure so it can be tested without a clock (see the unit test).
 ///
 /// \return the host instant \p slot is due at, or -1 when the grid is unarmed.
-int64_t lane_grid_target_ns(int64_t anchor_host_ns,
-                            int64_t distance_slots,
-                            int64_t slot_duration_ns,
-                            int64_t lead_ns);
+int64_t lane_grid_target_ns(int64_t anchor_host_ns, int64_t distance_slots, int64_t slot_duration_ns, int64_t lead_ns);
 
 /// \brief Pure: the UNWRAPPED distance from the previous observation to \p slot, in slots.
 ///
@@ -417,10 +411,8 @@ int64_t lane_grid_target_ns(int64_t anchor_host_ns,
 /// was a whole hyperframe out. On air that read as `late = 323176 of 323176 hops` (control) and
 /// `234285 of 234285` (arm), i.e. the clamp was inert for the entire useful part of BOTH legs, and the delivery
 /// lag's `max` was 10240070 us - one hyperframe exactly. The distance has to be accumulated, not recomputed.
-int64_t lane_grid_unwrap_distance(uint64_t prev_slot,
-                                  int64_t  prev_distance,
-                                  uint64_t slot,
-                                  uint64_t slots_per_hyperframe);
+int64_t
+lane_grid_unwrap_distance(uint64_t prev_slot, int64_t prev_distance, uint64_t slot, uint64_t slots_per_hyperframe);
 
 /// \brief The grid's state after ONE observation - pure, so the filter rule itself is testable.
 struct lane_grid_update {
@@ -439,12 +431,12 @@ struct lane_grid_update {
 /// THE RULE THE TEST PINS DOWN: a LATE observation must NOT move the grid. That is what separates a filter
 /// from a follower - a grid that moved on late arrivals would inherit the very jitter it exists to remove -
 /// and it is the reverse arm of the unit test.
-lane_grid_update lane_grid_update_ns(int64_t anchor_host_ns,
-                                     int64_t anchor_slot,
-                                     int64_t distance_slots,
-                                     int64_t host_ns,
-                                     int64_t slot_duration_ns,
-                                     int64_t gain_shift,
+lane_grid_update lane_grid_update_ns(int64_t  anchor_host_ns,
+                                     int64_t  anchor_slot,
+                                     int64_t  distance_slots,
+                                     int64_t  host_ns,
+                                     int64_t  slot_duration_ns,
+                                     int64_t  gain_shift,
                                      uint64_t slots_per_hyperframe);
 
 /// \brief Host <-> little-endian byte-order conversions used by the MAC PDU decoders.

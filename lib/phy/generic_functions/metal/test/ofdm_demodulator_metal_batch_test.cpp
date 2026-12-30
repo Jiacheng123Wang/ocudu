@@ -19,19 +19,18 @@
 /// The two resource grids must match within an NMSE gate, which validates the batched
 /// fill/run/process path end to end, plus the slot latency of both paths.
 
+#include "../dft_processor_metal.h"
 #include "ocudu/adt/span.h"
 #include "ocudu/phy/generic_functions/dft_processor.h"
-#include "../dft_processor_metal.h"
 #include "ocudu/phy/generic_functions/generic_functions_factories.h"
 #include "ocudu/phy/lower/modulation/modulation_factories.h"
 #include "ocudu/phy/lower/modulation/ofdm_demodulator.h"
+#include "ocudu/phy/phy_pipeline_grid_ready.h"
 #include "ocudu/phy/support/resource_grid.h"
 #include "ocudu/phy/support/resource_grid_reader.h"
-#include "ocudu/phy/phy_pipeline_grid_ready.h"
 #include "ocudu/phy/support/resource_grid_writer.h"
 #include "ocudu/phy/support/support_factories.h"
 #include "ocudu/ran/cyclic_prefix.h"
-
 #include "ocudu/ran/subcarrier_spacing.h"
 #include <chrono>
 #include <cmath>
@@ -56,7 +55,8 @@ double nmse_db(span<const cf_t> x, span<const cf_t> y)
 }
 
 /// Copies the whole resource grid into a flat vector for comparison.
-std::vector<cf_t> grid_to_vector(const resource_grid_reader& grid, unsigned nof_ports, unsigned nof_symbols, unsigned rg_size)
+std::vector<cf_t>
+grid_to_vector(const resource_grid_reader& grid, unsigned nof_ports, unsigned nof_symbols, unsigned rg_size)
 {
   std::vector<cf_t> out(static_cast<size_t>(nof_ports) * nof_symbols * rg_size);
   std::vector<cf_t> symbol(rg_size);
@@ -101,16 +101,16 @@ int main()
                 dft_size,
                 bw_rb);
   }
-  const subcarrier_spacing scs     = subcarrier_spacing::kHz30;
-  const cyclic_prefix      cp      = cyclic_prefix::NORMAL;
-  const unsigned           rg_size = bw_rb * NOF_SUBCARRIERS_PER_RB;
-  const unsigned           nsymb   = get_nsymb_per_slot(cp);
+  const subcarrier_spacing scs        = subcarrier_spacing::kHz30;
+  const cyclic_prefix      cp         = cyclic_prefix::NORMAL;
+  const unsigned           rg_size    = bw_rb * NOF_SUBCARRIERS_PER_RB;
+  const unsigned           nsymb      = get_nsymb_per_slot(cp);
   const unsigned           slot_index = 0;
   const float              scale      = 1.0e-4F;
 
   // Random time-domain samples for the whole slot.
-  unsigned sampling_rate_Hz = to_sampling_rate_Hz(scs, dft_size);
-  unsigned slot_size        = 0;
+  unsigned              sampling_rate_Hz = to_sampling_rate_Hz(scs, dft_size);
+  unsigned              slot_size        = 0;
   std::vector<unsigned> symbol_sizes(nsymb);
   for (unsigned s = 0; s != nsymb; ++s) {
     symbol_sizes[s] = cp.get_length(nsymb * slot_index + s, scs).to_samples(sampling_rate_Hz) + dft_size;
@@ -120,28 +120,28 @@ int main()
   // (baseband_gateway_buffer_dynamic_aligned), which is what lets the DFT engine read them zero-copy
   // (see dft_grid_write_params::time_samples). A plain vector would make the engine refuse and stage
   // the input on the host, so the test would not exercise that path at all.
-  const size_t page      = compat::page_size();
-  const size_t data_page = ((static_cast<size_t>(slot_size) * sizeof(ci16_t) + page - 1) / page) * page;
+  const size_t page              = compat::page_size();
+  const size_t data_page         = ((static_cast<size_t>(slot_size) * sizeof(ci16_t) + page - 1) / page) * page;
   ci16_t*      aligned_time_data = static_cast<ci16_t*>(compat::aligned_alloc(page, data_page));
   if (aligned_time_data == nullptr) {
     std::fprintf(stderr, "FAIL: the aligned sample allocation failed\n");
     return 1;
   }
-  span<ci16_t> time_data(aligned_time_data, slot_size);
-  std::mt19937        rng(20260912);
+  span<ci16_t>                       time_data(aligned_time_data, slot_size);
+  std::mt19937                       rng(20260912);
   std::uniform_int_distribution<int> dist(-2000, 2000);
   for (auto& sample : time_data) {
     sample = ci16_t(static_cast<int16_t>(dist(rng)), static_cast<int16_t>(dist(rng)));
   }
 
   ofdm_demodulator_configuration config = {};
-  config.numerology               = static_cast<unsigned>(scs);
-  config.bw_rb                    = bw_rb;
-  config.dft_size                 = dft_size;
-  config.cp                       = cp;
-  config.nof_samples_window_offset = 0;
-  config.scale                    = scale;
-  config.center_freq_Hz           = 3.5e9;
+  config.numerology                     = static_cast<unsigned>(scs);
+  config.bw_rb                          = bw_rb;
+  config.dft_size                       = dft_size;
+  config.cp                             = cp;
+  config.nof_samples_window_offset      = 0;
+  config.scale                          = scale;
+  config.center_freq_Hz                 = 3.5e9;
 
   // Metal DFT factory (batching) and CPU reference DFT factory.
   std::shared_ptr<dft_processor_factory> metal_dft_factory = create_dft_processor_factory_metal();
@@ -149,7 +149,7 @@ int main()
   if (cpu_dft_factory == nullptr) {
     cpu_dft_factory = create_dft_processor_factory_generic();
   }
-  auto grid_factory      = create_resource_grid_factory();
+  auto grid_factory = create_resource_grid_factory();
   if ((metal_dft_factory == nullptr) || (cpu_dft_factory == nullptr) || (grid_factory == nullptr)) {
     std::fprintf(stderr, "FAIL: factory creation\n");
     return 1;
@@ -192,14 +192,13 @@ int main()
 
   bool ok = (nmse <= -60.0);
 
-
   // Device grid write (S-7b-3): the pipelined path the gNB actually uses (submit_symbol / finish_symbol, one transform
   // per symbol) with the grid written from the device must produce EXACTLY the grid the host path produces - the same
   // transform values, the same compensation and the same bf16 rounding. A single differing resource element fails the
   // check: the grid feeds the channel estimator and the equalizer, so a drift here would only surface much later.
   {
     ofdm_demodulator_configuration device_config = config;
-    device_config.device_grid_write               = true;
+    device_config.device_grid_write              = true;
 
     auto device_demod = metal_factory->create_ofdm_symbol_demodulator(device_config);
     auto host_demod   = metal_factory->create_ofdm_symbol_demodulator(config);
@@ -235,7 +234,7 @@ int main()
           in_flight.erase(in_flight.begin());
         }
         span<const ci16_t> symbol_samples = time_data.subspan(offset, symbol_sizes[s]);
-        const unsigned slot = s % depth;
+        const unsigned     slot           = s % depth;
         demod.submit_symbol(grid.get_writer(), symbol_samples, 0, s, slot);
         in_flight.push_back(slot);
         offset += symbol_sizes[s];
@@ -267,7 +266,8 @@ int main()
         ++mismatching;
       }
     }
-    std::printf("[grid]  pipelined device write vs host write: REs=%zu mismatching=%u\n", device_out.size(), mismatching);
+    std::printf(
+        "[grid]  pipelined device write vs host write: REs=%zu mismatching=%u\n", device_out.size(), mismatching);
     if (mismatching != 0) {
       std::fprintf(stderr, "FAIL: the device grid write differs from the host grid write\n");
       ok = false;
@@ -317,8 +317,8 @@ int main()
         ok = false;
       }
 
-      std::vector<cf_t> armed_out = grid_to_vector(grid_armed->get_reader(), 1, nsymb, rg_size);
-      std::vector<cf_t> ref_out   = grid_to_vector(grid_ref->get_reader(), 1, nsymb, rg_size);
+      std::vector<cf_t> armed_out         = grid_to_vector(grid_armed->get_reader(), 1, nsymb, rg_size);
+      std::vector<cf_t> ref_out           = grid_to_vector(grid_ref->get_reader(), 1, nsymb, rg_size);
       unsigned          armed_mismatching = 0;
       for (unsigned i = 0; i != armed_out.size(); ++i) {
         if (armed_out[i] != ref_out[i]) {
@@ -334,7 +334,8 @@ int main()
           ++armed_mismatching;
         }
       }
-      std::printf("[armed] hand-over grid vs host write: REs=%zu mismatching=%u\n", armed_out.size(), armed_mismatching);
+      std::printf(
+          "[armed] hand-over grid vs host write: REs=%zu mismatching=%u\n", armed_out.size(), armed_mismatching);
       if (armed_mismatching != 0) {
         std::fprintf(stderr, "FAIL: the grid of the armed hand-over differs from the host grid write\n");
         ok = false;
@@ -358,8 +359,8 @@ int main()
       // rewritten after the transform that read it has been finished. Every symbol must come out
       // right - which can only happen if the transform reads the caller's memory and the caller
       // keeps it valid for as long as the transform runs.
-      const unsigned depth          = device_demod->get_pipeline_depth();
-      const size_t   max_symbol_len = *std::max_element(symbol_sizes.begin(), symbol_sizes.end());
+      const unsigned            depth          = device_demod->get_pipeline_depth();
+      const size_t              max_symbol_len = *std::max_element(symbol_sizes.begin(), symbol_sizes.end());
       std::vector<span<ci16_t>> slot_buffer(depth);
       for (span<ci16_t>& buffer : slot_buffer) {
         ci16_t* mem = alloc_aligned(max_symbol_len);
@@ -399,16 +400,15 @@ int main()
         return 1;
       }
       run_pipelined_with_ring(*device_demod, *grid_ring);
-      std::vector<cf_t> ring_out = grid_to_vector(grid_ring->get_reader(), 1, nsymb, rg_size);
+      std::vector<cf_t> ring_out         = grid_to_vector(grid_ring->get_reader(), 1, nsymb, rg_size);
       unsigned          ring_mismatching = 0;
       for (unsigned i = 0; i != ring_out.size(); ++i) {
         if (ring_out[i] != host_out[i]) {
           ++ring_mismatching;
         }
       }
-      std::printf("[reuse] one buffer per symbol in flight: REs=%zu mismatching=%u\n",
-                  ring_out.size(),
-                  ring_mismatching);
+      std::printf(
+          "[reuse] one buffer per symbol in flight: REs=%zu mismatching=%u\n", ring_out.size(), ring_mismatching);
       if (ring_mismatching != 0) {
         std::fprintf(stderr,
                      "FAIL: a symbol came out wrong although its buffer was kept valid until its transform was "
@@ -441,8 +441,8 @@ int main()
             demod.finish_symbol(grid.get_writer(), in_flight.front());
             in_flight.erase(in_flight.begin());
           }
-          span<ci16_t> symbol_samples = probe.subspan(offset, symbol_sizes[s]);
-          const unsigned slot         = s % depth;
+          span<ci16_t>   symbol_samples = probe.subspan(offset, symbol_sizes[s]);
+          const unsigned slot           = s % depth;
           demod.submit_symbol(grid.get_writer(), symbol_samples, 0, s, slot);
           // The next symbol is assembled into the same buffer right away.
           for (ci16_t& sample : symbol_samples) {
@@ -463,7 +463,7 @@ int main()
         return 1;
       }
       run_pipelined_reusing_buffer(*device_demod, *grid_reuse);
-      std::vector<cf_t> reuse_out = grid_to_vector(grid_reuse->get_reader(), 1, nsymb, rg_size);
+      std::vector<cf_t> reuse_out         = grid_to_vector(grid_reuse->get_reader(), 1, nsymb, rg_size);
       unsigned          reuse_mismatching = 0;
       for (unsigned i = 0; i != reuse_out.size(); ++i) {
         if (reuse_out[i] != host_out[i]) {
@@ -496,7 +496,7 @@ int main()
     for (unsigned r = 0; r != grid_rounds; ++r) {
       run_pipelined(*host_demod, *grid_host);
     }
-    auto         g2            = std::chrono::steady_clock::now();
+    auto         g2             = std::chrono::steady_clock::now();
     const double device_slot_us = std::chrono::duration<double, std::micro>(g1 - g0).count() / grid_rounds;
     const double host_slot_us   = std::chrono::duration<double, std::micro>(g2 - g1).count() / grid_rounds;
     std::printf("[time] slot pipelined: device-grid=%.1fus host-grid=%.1fus\n", device_slot_us, host_slot_us);
@@ -504,7 +504,7 @@ int main()
 
   // Latency: one batched slot versus the per-symbol path.
   constexpr unsigned rounds = 20;
-  auto t0 = std::chrono::steady_clock::now();
+  auto               t0     = std::chrono::steady_clock::now();
   for (unsigned r = 0; r != rounds; ++r) {
     metal_demod->demodulate(grid_metal->get_writer(), time_data, 0, slot_index);
   }

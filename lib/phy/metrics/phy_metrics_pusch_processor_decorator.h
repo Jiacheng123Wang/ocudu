@@ -54,8 +54,8 @@ public:
       processor->process(*this, grid, common, ues);
     }
     cpu_time_usage_ns.store(measurements.duration.count(), std::memory_order_relaxed);
-    elapsed_data_and_return_ns |=
-        std::min<std::chrono::nanoseconds::rep>(std::chrono::nanoseconds(std::chrono::steady_clock::now() - time_start).count(), 0xffffffff);
+    elapsed_data_and_return_ns |= std::min<std::chrono::nanoseconds::rep>(
+        std::chrono::nanoseconds(std::chrono::steady_clock::now() - time_start).count(), 0xffffffff);
 
     // Notify metrics.
     notify_metrics();
@@ -85,7 +85,9 @@ private:
 
     // Save data reporting time.
     elapsed_data_and_return_ns |=
-        std::min<std::chrono::nanoseconds::rep>(std::chrono::nanoseconds(std::chrono::steady_clock::now() - time_start).count(), 0xffffffff) << 32;
+        std::min<std::chrono::nanoseconds::rep>(
+            std::chrono::nanoseconds(std::chrono::steady_clock::now() - time_start).count(), 0xffffffff)
+        << 32;
 
     // Notify metrics.
     notify_metrics();

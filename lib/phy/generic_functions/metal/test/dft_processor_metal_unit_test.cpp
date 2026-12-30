@@ -18,22 +18,22 @@
 #include "ocudu/ocuduvec/prod.h"
 #include "ocudu/ocuduvec/sc_prod.h"
 #include "ocudu/phy/generic_functions/generic_functions_factories.h"
-#include "ocudu/phy/support/resource_grid.h"
-#include "ocudu/phy/support/resource_grid_reader.h"
-#include "ocudu/phy/support/resource_grid_writer.h"
 #include "ocudu/phy/phy_pipeline_contract.h"
 #include "ocudu/phy/phy_pipeline_crossings.h"
 #include "ocudu/phy/phy_pipeline_mode.h"
+#include "ocudu/phy/support/resource_grid.h"
+#include "ocudu/phy/support/resource_grid_reader.h"
+#include "ocudu/phy/support/resource_grid_writer.h"
 #include "ocudu/phy/support/support_factories.h"
 #include "ocudu/support/macos_compat.h"
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <string>
-#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <string>
+#include <unistd.h>
 #include <vector>
 
 using namespace ocudu;
@@ -60,7 +60,7 @@ double roundtrip_max_rel_err(span<const cf_t> x, span<const cf_t> y, unsigned si
 {
   double worst = 0.0;
   for (unsigned i = 0; i != x.size(); ++i) {
-    const cf_t  ref  = x[i] * static_cast<float>(size);
+    const cf_t   ref = x[i] * static_cast<float>(size);
     const double err = std::abs(y[i] - ref);
     const double mag = std::abs(ref);
     if (mag > 0.0) {
@@ -145,7 +145,6 @@ int main()
       return verdict;
     };
 
-
     // (b) host device data crossings: one host read of device data, on a run with a device hop, must break
     // the gpu-mode claim (0.00 of each per hop).
     {
@@ -166,13 +165,10 @@ int main()
                      evidence.c_str(),
                      armed_evidence.c_str());
         ok = false;
-      }
-      else {
-        std::printf("  host device data crossings arm: control OK -> one host read -> %s\n",
-                    armed_evidence.c_str());
+      } else {
+        std::printf("  host device data crossings arm: control OK -> one host read -> %s\n", armed_evidence.c_str());
       }
     }
-
 
     auto contract_line = []() -> std::string {
       // report_phy_pipeline_contract() writes to stderr, so it is captured exactly as the operator reads it.
@@ -221,7 +217,7 @@ int main()
       std::string               evidence;
       const std::optional<bool> verdict = evaluate_named("dft radio inputs", evidence);
       const std::string         line    = contract_line();
-      const bool declined = !verdict.has_value() && (line.find("-> not applicable") != std::string::npos);
+      const bool declined               = !verdict.has_value() && (line.find("-> not applicable") != std::string::npos);
       if (!declined) {
         std::fprintf(stderr,
                      "FAIL: with no Metal transform in the process this check must DECLINE (the host-written "
@@ -230,8 +226,7 @@ int main()
                      line.c_str(),
                      evidence.c_str());
         ok = false;
-      }
-      else {
+      } else {
         std::printf("  dft radio inputs, no transform: [%s]\n", line.c_str());
       }
     }
@@ -248,7 +243,7 @@ int main()
       }
       return 512U; // nothing smaller is worth driving the arms with; a device that refuses this has no engine
     }();
-    constexpr unsigned k_batch = 16;   // dft_processor_metal::max_batch: the engine wraps the WHOLE batch
+    constexpr unsigned k_batch = 16; // dft_processor_metal::max_batch: the engine wraps the WHOLE batch
     const std::size_t  page    = compat::page_size(); // 16 KiB on Apple Silicon, NOT 4 KiB
     // wrap_buffer() is asked for the whole BATCH, not for the transforms this call submits (measured:
     // 1536 x 16 x 8 = 196608 bytes for a one-transform run), so a buffer sized for the transforms alone is
@@ -267,8 +262,7 @@ int main()
     if (!engine_ok || (ctrl_in == nullptr) || (ctrl_out == nullptr) || (arm_in == nullptr) || (arm_out == nullptr)) {
       std::fprintf(stderr, "FAIL: could not set up the dft radio inputs arms (engine=%d)\n", engine_ok ? 1 : 0);
       ok = false;
-    }
-    else {
+    } else {
       const bool        control_ran = engine.run(ctrl_in, ctrl_out, 1);
       const std::string control     = contract_line();
       if (!control_ran || (control.find("-> OK") == std::string::npos)) {
@@ -288,8 +282,7 @@ int main()
                      "must be refused and the input staged) did not turn the check red: line=[%s]\n",
                      armed.c_str());
         ok = false;
-      }
-      else {
+      } else {
         std::printf("  dft radio inputs arm: control [%s] -> armed [%s]\n", control.c_str(), armed.c_str());
       }
     }
@@ -307,9 +300,9 @@ int main()
       if (at == std::string::npos) {
         return {-1, -1};
       }
-      const std::size_t own = line.find(" got their own command buffer", at);
-      const std::size_t blk = line.find(" joined an open block", at);
-      auto number_before = [&line](std::size_t pos) -> long {
+      const std::size_t own           = line.find(" got their own command buffer", at);
+      const std::size_t blk           = line.find(" joined an open block", at);
+      auto              number_before = [&line](std::size_t pos) -> long {
         while ((pos > 0) && ((line[pos - 1] == ' ') || ((line[pos - 1] >= '0') && (line[pos - 1] <= '9')))) {
           --pos;
         }
@@ -327,7 +320,10 @@ int main()
       std::fprintf(stderr,
                    "FAIL: a transform with no block open was not counted as its own command buffer "
                    "(before [%ld, %ld], after [%ld, %ld])\n",
-                   before_own[0], before_own[1], after_own[0], after_own[1]);
+                   before_own[0],
+                   before_own[1],
+                   after_own[0],
+                   after_own[1]);
       ok = false;
     }
 
@@ -335,8 +331,7 @@ int main()
     if (!engine.begin_block()) {
       std::fprintf(stderr, "FAIL: begin_block() refused with the block batching on\n");
       ok = false;
-    }
-    else {
+    } else {
       (void)engine.run(ctrl_in, ctrl_out, 1);
       const std::array<long, 2> after_block = plain_counts();
       const bool                committed   = engine.commit_open();
@@ -344,10 +339,13 @@ int main()
         std::fprintf(stderr,
                      "FAIL: a transform submitted with a block open did not join it (own %ld -> %ld, "
                      "block %ld -> %ld, commit_open=%d)\n",
-                     after_own[0], after_block[0], after_own[1], after_block[1], committed ? 1 : 0);
+                     after_own[0],
+                     after_block[0],
+                     after_own[1],
+                     after_block[1],
+                     committed ? 1 : 0);
         ok = false;
-      }
-      else {
+      } else {
         std::printf("  plain route arms: own command buffer +1 with no block, joined block +1 with one -> %s\n",
                     contract_line().c_str());
       }
@@ -368,7 +366,6 @@ int main()
     compat::aligned_free(arm_in);
     compat::aligned_free(arm_out);
   }
-
 
   // The factory entry point production uses: the delegation checks below need it too.
   std::shared_ptr<dft_processor_factory> metal_factory = create_dft_processor_factory_metal();
@@ -419,7 +416,8 @@ int main()
 
       dft_processor_metal metal(config);
       if (!metal.is_valid()) {
-        std::fprintf(stderr, "FAIL: Metal DFT processor invalid (size=%u dir=%s)\n",
+        std::fprintf(stderr,
+                     "FAIL: Metal DFT processor invalid (size=%u dir=%s)\n",
                      size,
                      dft_processor::direction_to_string(dir).c_str());
         ok = false;
@@ -427,7 +425,8 @@ int main()
       }
       auto ref = ref_factory->create(config);
       if (ref == nullptr) {
-        std::fprintf(stderr, "FAIL: reference processor creation failed (size=%u dir=%s)\n",
+        std::fprintf(stderr,
+                     "FAIL: reference processor creation failed (size=%u dir=%s)\n",
                      size,
                      dft_processor::direction_to_string(dir).c_str());
         ok = false;
@@ -439,8 +438,8 @@ int main()
       for (unsigned i = 0; i != size; ++i) {
         const cf_t sample{dist(rng), dist(rng)};
         metal.get_input()[i] = sample;
-        ref->get_input()[i]   = sample;
-        input_copy[i]         = sample;
+        ref->get_input()[i]  = sample;
+        input_copy[i]        = sample;
       }
 
       const auto metal_out = metal.run();
@@ -564,10 +563,9 @@ int main()
         (void)metal.run();
       }
     }
-    auto         t2       = std::chrono::steady_clock::now();
-    const double batch_us = std::chrono::duration<double, std::micro>(t1 - t0).count() / rounds;
-    const double per_sym_us =
-        std::chrono::duration<double, std::micro>(t2 - t1).count() / (rounds * nof_transforms);
+    auto         t2         = std::chrono::steady_clock::now();
+    const double batch_us   = std::chrono::duration<double, std::micro>(t1 - t0).count() / rounds;
+    const double per_sym_us = std::chrono::duration<double, std::micro>(t2 - t1).count() / (rounds * nof_transforms);
     std::printf("[time]  size=%4u slot batch(14)=%.1fus  per-symbol dispatch=%.1fus  (%.1fx)\n",
                 size,
                 batch_us,
@@ -628,7 +626,6 @@ int main()
     }
   }
 
-
   // Grid write (S-7b, "FFT phase 2"): the transform and the write of one grid symbol are encoded in ONE command buffer,
   // and the result must be identical to the host post-processing of the same transform output - the same complex
   // products in the same order and the same bf16 rounding, including the upper/lower band mapping. A single
@@ -660,7 +657,7 @@ int main()
       return 1;
     }
 
-    const resource_grid_device_view view = device_grid->get_writer().get_device_view();
+    const resource_grid_device_view view        = device_grid->get_writer().get_device_view();
     auto*                           grid_writer = static_cast<dft_processor_grid_write*>(&metal);
     if (!view.is_valid() || !grid_writer->supports_grid_write(view)) {
       std::fprintf(stderr, "FAIL: the Metal DFT cannot write the resource grid (view valid=%d)\n", view.is_valid());
@@ -675,13 +672,13 @@ int main()
 
     // Reference transform: run it synchronously (slot 0) and keep its output.
     std::copy(input.begin(), input.end(), metal.get_input().begin());
-    span<const cf_t> reference_transform = metal.run();
+    span<const cf_t>  reference_transform = metal.run();
     std::vector<cf_t> transform_out(reference_transform.begin(), reference_transform.end());
 
     // Compensation of the grid write: a per-symbol coefficient (phase compensation times the output scaling) and, in
     // the second round, the DFT window table.
-    const cf_t coefficient              = cf_t(0.937F, -0.349F);
-    const unsigned map_offset           = size - nof_subc / 2;
+    const cf_t     coefficient = cf_t(0.937F, -0.349F);
+    const unsigned map_offset  = size - nof_subc / 2;
 
     for (bool with_window : {false, true}) {
       std::vector<cf_t> window;
@@ -733,8 +730,8 @@ int main()
         writer.put(port, symbol, nof_subc / 2, span<const cf_t>(&compensated[0], nof_subc / 2));
       }
 
-      const span<const cbf16_t> got  = device_grid->get_reader().get_view(port, symbol).first(nof_subc);
-      const span<const cbf16_t> want = host_grid->get_reader().get_view(port, symbol).first(nof_subc);
+      const span<const cbf16_t> got        = device_grid->get_reader().get_view(port, symbol).first(nof_subc);
+      const span<const cbf16_t> want       = host_grid->get_reader().get_view(port, symbol).first(nof_subc);
       unsigned                  mismatches = 0;
       for (unsigned k = 0; k != nof_subc; ++k) {
         if ((got[k] != want[k])) {
@@ -770,10 +767,10 @@ int main()
       const float gain = 1.0F / ocuduvec::scaling_factor_ci16_to_cf;
 
       // A cyclic prefix in front of the transform, and the window offset the demodulator applies.
-      const unsigned cp_len = 64;
-      const unsigned offset = cp_len - 8;
-      const size_t   page   = compat::page_size();
-      const size_t   bytes  = ((static_cast<size_t>(cp_len + size) * sizeof(ci16_t) + page - 1) / page) * page;
+      const unsigned cp_len  = 64;
+      const unsigned offset  = cp_len - 8;
+      const size_t   page    = compat::page_size();
+      const size_t   bytes   = ((static_cast<size_t>(cp_len + size) * sizeof(ci16_t) + page - 1) / page) * page;
       ci16_t*        samples = static_cast<ci16_t*>(compat::aligned_alloc(page, bytes));
       if (samples == nullptr) {
         std::fprintf(stderr, "FAIL: the aligned sample allocation failed\n");
@@ -782,8 +779,8 @@ int main()
       std::vector<cf_t> time_input(size);
       for (unsigned i = 0; i != size; ++i) {
         // Round numbers so that the float product below is the value the kernel computes exactly.
-        const auto qi = static_cast<int16_t>(static_cast<int>(dist(rng)) % 30000);
-        const auto qq = static_cast<int16_t>(static_cast<int>(dist(rng)) % 30000);
+        const auto qi       = static_cast<int16_t>(static_cast<int>(dist(rng)) % 30000);
+        const auto qq       = static_cast<int16_t>(static_cast<int>(dist(rng)) % 30000);
         samples[offset + i] = ci16_t(qi, qq);
         time_input[i]       = cf_t(static_cast<float>(qi) * gain, static_cast<float>(qq) * gain);
       }
@@ -792,7 +789,7 @@ int main()
       // dispatch below must produce the reference grid anyway, which proves it reads the samples and
       // not the engine's own input buffer.
       std::copy(time_input.begin(), time_input.end(), metal.get_input().begin());
-      span<const cf_t> staged_transform = metal.run();
+      span<const cf_t>  staged_transform = metal.run();
       std::vector<cf_t> staged_out(staged_transform.begin(), staged_transform.end());
       for (cf_t& x : metal.get_input()) {
         x = cf_t(1234.5F, -6789.0F);
@@ -829,8 +826,8 @@ int main()
         writer.put(port, symbol, 0, span<const cf_t>(&compensated[size - nof_subc / 2], nof_subc / 2));
         writer.put(port, symbol, nof_subc / 2, span<const cf_t>(&compensated[0], nof_subc / 2));
       }
-      const span<const cbf16_t> got  = device_grid->get_reader().get_view(port, symbol).first(nof_subc);
-      const span<const cbf16_t> want = host_grid->get_reader().get_view(port, symbol).first(nof_subc);
+      const span<const cbf16_t> got        = device_grid->get_reader().get_view(port, symbol).first(nof_subc);
+      const span<const cbf16_t> want       = host_grid->get_reader().get_view(port, symbol).first(nof_subc);
       unsigned                  mismatches = 0;
       for (unsigned k = 0; k != nof_subc; ++k) {
         if (got[k] != want[k]) {
@@ -859,14 +856,13 @@ int main()
   // compensation applied, so it replaces the plain store instead of adding a dispatch. Measured warm (the first
   // submission of a grid pays the one-off mapping of its buffer, which a ring reuses for the whole run).
   {
-    constexpr unsigned size     = 2048;
-    constexpr unsigned nof_subc = 1272;
+    constexpr unsigned  size     = 2048;
+    constexpr unsigned  nof_subc = 1272;
     dft_processor_metal metal({size, dft_processor::direction::DIRECT});
     if (!metal.is_valid()) {
       // A Metal-engine measurement: on a device that delegates this size there is no engine here to time.
       // Which sizes those are is reported by the A/B loop above, so this says so instead of failing.
-      std::printf("[DEL] the grid-write cost probe needs the Metal engine at size %u - skipped on this device\n",
-                  size);
+      std::printf("[DEL] the grid-write cost probe needs the Metal engine at size %u - skipped on this device\n", size);
     } else {
       auto       grid = create_resource_grid_factory()->create(1, 14, nof_subc);
       const auto view = grid->get_writer().get_device_view();
@@ -882,7 +878,7 @@ int main()
       params.map_offset  = size - nof_subc / 2;
       params.coefficient = cf_t(0.9F, -0.3F);
 
-      constexpr unsigned iters   = 200;
+      constexpr unsigned iters      = 200;
       constexpr unsigned nof_warmup = 8;
       for (unsigned i = 0; i != nof_warmup; ++i) {
         metal.run_async(0);
@@ -904,7 +900,8 @@ int main()
       }
       auto         t2       = std::chrono::steady_clock::now();
       const double grid_gpu = metal.engine_gpu_wait_us();
-      std::printf("[grid-time] size=%u subcarriers=%u plain=%.1fus/transform (gpu %.1f) with-grid=%.1fus/transform (gpu %.1f)\n",
+      std::printf("[grid-time] size=%u subcarriers=%u plain=%.1fus/transform (gpu %.1f) with-grid=%.1fus/transform "
+                  "(gpu %.1f)\n",
                   size,
                   nof_subc,
                   std::chrono::duration<double, std::micro>(t1 - t0).count() / iters,
@@ -952,7 +949,7 @@ int main()
   // a capacity measurement, and the number a reader needs to judge whether batching is worth it.
   // ---------------------------------------------------------------------------------------------
   {
-    const unsigned  size = 1024;
+    const unsigned      size = 1024;
     dft_processor_metal metal({size, dft_processor::direction::DIRECT});
     if (!metal.is_valid()) {
       // A capacity measurement of the Metal engine: a device that delegates this size has none to measure.

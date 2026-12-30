@@ -9,12 +9,11 @@
 //      (generic) and the Metal layered-NMS decoder created through the factory ("metal"
 //      type); CRC pass rates (BLER) and the decoded bits must agree.
 
+#include "ldpc_decoder_metal.h"
+#include "ldpc_graph_impl.h"
+#include "ocudu/adt/bit_buffer.h"
 #include "ocudu/phy/upper/channel_coding/channel_coding_factories.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc_encoder_buffer.h"
-#include "ldpc_graph_impl.h"
-#include "ldpc_decoder_metal.h"
-#include "ocudu/adt/bit_buffer.h"
-
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -28,44 +27,44 @@ using namespace ocudu;
 namespace {
 
 struct test_case {
-  const char*            name;
-  ldpc_base_graph_type   bg;
-  ldpc::lifting_size_t   ls;
-  double                 snr_db;
+  const char*          name;
+  ldpc_base_graph_type bg;
+  ldpc::lifting_size_t ls;
+  double               snr_db;
 };
 
 /// One full encode -> AWGN -> decode round trip; returns CRC results for both decoders
 /// and whether the decoded bits agree (when both succeed).
 struct round_trip_result {
-  bool cpu_ok              = false;
-  bool gpu_ok              = false;
-  bool gpu_flood_ok        = false;
-  bool gpu_persist_ok      = false;
-  bool gpu_async_ok        = false;
-  bool gpu_layered_ok      = false;
-  bool gpu_layered_et_off_ok = false;
-  bool gpu_lls_ok          = false;
-  bool bits_eq             = false;
-  bool layered_et_ab_eq    = true; // ET on/off must decode identically
-  int  gpu_iters           = -1;
-  int  gpu_layered_iters      = -1;
+  bool cpu_ok                   = false;
+  bool gpu_ok                   = false;
+  bool gpu_flood_ok             = false;
+  bool gpu_persist_ok           = false;
+  bool gpu_async_ok             = false;
+  bool gpu_layered_ok           = false;
+  bool gpu_layered_et_off_ok    = false;
+  bool gpu_lls_ok               = false;
+  bool bits_eq                  = false;
+  bool layered_et_ab_eq         = true; // ET on/off must decode identically
+  int  gpu_iters                = -1;
+  int  gpu_layered_iters        = -1;
   int  gpu_layered_et_off_iters = -1;
-  int  gpu_lls_iters        = -1;
+  int  gpu_lls_iters            = -1;
 };
 
-round_trip_result run_round_trip(std::mt19937&                         rng,
-                                 ldpc_encoder&                        encoder,
-                                 crc_calculator&                      crc16,
-                                 ldpc_decoder&                        cpu_decoder,
-                                 ldpc_decoder&                        gpu_decoder,
-                                 ldpc_decoder*                       gpu_flood_decoder,
-                                 ldpc_decoder*                       gpu_persist_decoder,
-                                 ldpc_decoder*                       gpu_async_decoder,
-                                 ldpc_decoder*                       gpu_layered_decoder,
-                                 ldpc_decoder*                       gpu_layered_et_off_decoder,
-                                 ldpc_decoder*                       gpu_lls_decoder,
-                                 const test_case&                     tc,
-                                 double                               sigma)
+round_trip_result run_round_trip(std::mt19937&    rng,
+                                 ldpc_encoder&    encoder,
+                                 crc_calculator&  crc16,
+                                 ldpc_decoder&    cpu_decoder,
+                                 ldpc_decoder&    gpu_decoder,
+                                 ldpc_decoder*    gpu_flood_decoder,
+                                 ldpc_decoder*    gpu_persist_decoder,
+                                 ldpc_decoder*    gpu_async_decoder,
+                                 ldpc_decoder*    gpu_layered_decoder,
+                                 ldpc_decoder*    gpu_layered_et_off_decoder,
+                                 ldpc_decoder*    gpu_lls_decoder,
+                                 const test_case& tc,
+                                 double           sigma)
 {
   const unsigned z      = static_cast<unsigned>(tc.ls);
   const unsigned n_full = tc.bg == ldpc_base_graph_type::BG1 ? 68 : 52;
@@ -74,8 +73,8 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   const unsigned nof_tx = (n_full - 2) * z;
 
   // Message: K-16 random bits + CRC16.
-  std::vector<uint8_t> message_bytes((K + 7) / 8);
-  bit_buffer           message = bit_buffer::from_bytes(message_bytes);
+  std::vector<uint8_t>               message_bytes((K + 7) / 8);
+  bit_buffer                         message = bit_buffer::from_bytes(message_bytes);
   std::uniform_int_distribution<int> bit_dist(0, 1);
   for (unsigned i = 0; i != K - 16; ++i) {
     message.insert(static_cast<uint8_t>(bit_dist(rng)), i, 1);
@@ -87,14 +86,14 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   }
 
   // Encode. Note: the ldpc_encoder_buffer interface is UNPACKED - one byte per bit.
-  const ldpc_encoder::configuration enc_cfg = {.base_graph = tc.bg, .lifting_size = tc.ls, .Nref = 0};
+  const ldpc_encoder::configuration enc_cfg   = {.base_graph = tc.bg, .lifting_size = tc.ls, .Nref = 0};
   const ldpc_encoder_buffer&        codeblock = encoder.encode(message, enc_cfg);
   ocudu_assert(codeblock.get_codeblock_length() == nof_tx, "Unexpected encoder output length");
   std::vector<uint8_t> packed_tx(nof_tx);
   codeblock.write_codeblock(packed_tx, 0);
 
   // BPSK + AWGN + int8 LLR quantization (sigma == 0 selects the noiseless mode).
-  std::normal_distribution<double> noise(0.0, sigma);
+  std::normal_distribution<double>  noise(0.0, sigma);
   std::vector<log_likelihood_ratio> llrs(nof_tx);
   for (unsigned i = 0; i != nof_tx; ++i) {
     const unsigned bit = packed_tx[i] & 1U;
@@ -102,8 +101,8 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
     if (sigma > 0.0) {
       y += noise(rng);
     }
-    int q = (sigma > 0.0) ? static_cast<int>(std::lround(2.0 * y / (sigma * sigma))) : (y < 0 ? -64 : 64);
-    q     = std::clamp(q, -64, 64);
+    int q   = (sigma > 0.0) ? static_cast<int>(std::lround(2.0 * y / (sigma * sigma))) : (y < 0 ? -64 : 64);
+    q       = std::clamp(q, -64, 64);
     llrs[i] = q;
   }
 
@@ -119,15 +118,15 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   round_trip_result res;
 
   std::vector<uint8_t> cpu_out_bytes((K + 7) / 8);
-  bit_buffer           cpu_out = bit_buffer::from_bytes(cpu_out_bytes);
+  bit_buffer           cpu_out   = bit_buffer::from_bytes(cpu_out_bytes);
   auto                 cpu_iters = cpu_decoder.decode(cpu_out, llrs, &crc16, dec_cfg);
   res.cpu_ok                     = cpu_iters.has_value();
 
   std::vector<uint8_t> gpu_out_bytes((K + 7) / 8);
-  bit_buffer           gpu_out = bit_buffer::from_bytes(gpu_out_bytes);
+  bit_buffer           gpu_out   = bit_buffer::from_bytes(gpu_out_bytes);
   auto                 gpu_iters = gpu_decoder.decode(gpu_out, llrs, &crc16, dec_cfg);
-  res.gpu_ok     = gpu_iters.has_value();
-  res.gpu_iters  = gpu_iters.has_value() ? static_cast<int>(*gpu_iters) : -1;
+  res.gpu_ok                     = gpu_iters.has_value();
+  res.gpu_iters                  = gpu_iters.has_value() ? static_cast<int>(*gpu_iters) : -1;
 
   if (res.cpu_ok && res.gpu_ok) {
     // Compare the information bits (the CRC16 tail is part of the K-bit message; compare all).
@@ -154,7 +153,7 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   if (gpu_flood_decoder != nullptr) {
     std::vector<uint8_t> flood_out_bytes((K + 7) / 8);
     bit_buffer           flood_out = bit_buffer::from_bytes(flood_out_bytes);
-    res.gpu_flood_ok = gpu_flood_decoder->decode(flood_out, llrs, &crc16, dec_cfg).has_value();
+    res.gpu_flood_ok               = gpu_flood_decoder->decode(flood_out, llrs, &crc16, dec_cfg).has_value();
     if (res.gpu_flood_ok) {
       res.bits_eq = res.bits_eq && [&]() {
         for (unsigned i = 0; i != K; ++i) {
@@ -170,7 +169,7 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   if (gpu_persist_decoder != nullptr) {
     std::vector<uint8_t> persist_out_bytes((K + 7) / 8);
     bit_buffer           persist_out = bit_buffer::from_bytes(persist_out_bytes);
-    res.gpu_persist_ok = gpu_persist_decoder->decode(persist_out, llrs, &crc16, dec_cfg).has_value();
+    res.gpu_persist_ok               = gpu_persist_decoder->decode(persist_out, llrs, &crc16, dec_cfg).has_value();
     if (res.gpu_persist_ok) {
       res.bits_eq = res.bits_eq && [&]() {
         for (unsigned i = 0; i != K; ++i) {
@@ -186,7 +185,7 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   if (gpu_async_decoder != nullptr) {
     std::vector<uint8_t> async_out_bytes((K + 7) / 8);
     bit_buffer           async_out = bit_buffer::from_bytes(async_out_bytes);
-    res.gpu_async_ok = gpu_async_decoder->decode(async_out, llrs, &crc16, dec_cfg).has_value();
+    res.gpu_async_ok               = gpu_async_decoder->decode(async_out, llrs, &crc16, dec_cfg).has_value();
     if (res.gpu_async_ok) {
       res.bits_eq = res.bits_eq && [&]() {
         for (unsigned i = 0; i != K; ++i) {
@@ -202,9 +201,9 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   std::vector<uint8_t> gpu_layered_out_bytes((K + 7) / 8);
   bit_buffer           gpu_layered_out = bit_buffer::from_bytes(gpu_layered_out_bytes);
   if (gpu_layered_decoder != nullptr) {
-    auto layered_iters = gpu_layered_decoder->decode(gpu_layered_out, llrs, &crc16, dec_cfg);
-    res.gpu_layered_ok      = layered_iters.has_value();
-    res.gpu_layered_iters   = layered_iters.has_value() ? static_cast<int>(*layered_iters) : -1;
+    auto layered_iters    = gpu_layered_decoder->decode(gpu_layered_out, llrs, &crc16, dec_cfg);
+    res.gpu_layered_ok    = layered_iters.has_value();
+    res.gpu_layered_iters = layered_iters.has_value() ? static_cast<int>(*layered_iters) : -1;
     if (res.gpu_layered_ok) {
       res.bits_eq = res.bits_eq && [&]() {
         for (unsigned i = 0; i != K; ++i) {
@@ -222,10 +221,9 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   if (gpu_layered_et_off_decoder != nullptr && gpu_layered_decoder != nullptr) {
     std::vector<uint8_t> gpu_layered_et_off_bytes((K + 7) / 8);
     bit_buffer           gpu_layered_et_off_out = bit_buffer::from_bytes(gpu_layered_et_off_bytes);
-    auto                 et_off_iters =
-        gpu_layered_et_off_decoder->decode(gpu_layered_et_off_out, llrs, &crc16, dec_cfg);
-    res.gpu_layered_et_off_ok      = et_off_iters.has_value();
-    res.gpu_layered_et_off_iters   = et_off_iters.has_value() ? static_cast<int>(*et_off_iters) : -1;
+    auto et_off_iters            = gpu_layered_et_off_decoder->decode(gpu_layered_et_off_out, llrs, &crc16, dec_cfg);
+    res.gpu_layered_et_off_ok    = et_off_iters.has_value();
+    res.gpu_layered_et_off_iters = et_off_iters.has_value() ? static_cast<int>(*et_off_iters) : -1;
     if (res.gpu_layered_et_off_ok != res.gpu_layered_ok) {
       res.layered_et_ab_eq = false;
     } else if (res.gpu_layered_ok) {
@@ -242,10 +240,10 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
   // weaker than the layered NMS - asserted only for no false passes and bit-exact CRC passes.
   if (gpu_lls_decoder != nullptr) {
     std::vector<uint8_t> lls_out_bytes((K + 7) / 8);
-    bit_buffer           lls_out = bit_buffer::from_bytes(lls_out_bytes);
+    bit_buffer           lls_out   = bit_buffer::from_bytes(lls_out_bytes);
     auto                 lls_iters = gpu_lls_decoder->decode(lls_out, llrs, &crc16, dec_cfg);
-    res.gpu_lls_ok      = lls_iters.has_value();
-    res.gpu_lls_iters   = lls_iters.has_value() ? static_cast<int>(*lls_iters) : -1;
+    res.gpu_lls_ok                 = lls_iters.has_value();
+    res.gpu_lls_iters              = lls_iters.has_value() ? static_cast<int>(*lls_iters) : -1;
     if (res.gpu_lls_ok) {
       res.bits_eq = res.bits_eq && [&]() {
         for (unsigned i = 0; i != K; ++i) {
@@ -263,13 +261,13 @@ round_trip_result run_round_trip(std::mt19937&                         rng,
 
 /// Builds one noiseless codeblock (message + CRC16 + encode + hard LLRs) for the
 /// multi-threaded shared-instance stress test. Deterministic per seed.
-void build_noiseless_block(std::mt19937&                        rng,
-                           ldpc_encoder&                       encoder,
-                           crc_calculator&                     crc16,
-                           ldpc_base_graph_type                bg,
-                           ldpc::lifting_size_t                ls,
-                           std::vector<log_likelihood_ratio>&  llrs_out,
-                           std::vector<uint8_t>&               ref_bits_out)
+void build_noiseless_block(std::mt19937&                      rng,
+                           ldpc_encoder&                      encoder,
+                           crc_calculator&                    crc16,
+                           ldpc_base_graph_type               bg,
+                           ldpc::lifting_size_t               ls,
+                           std::vector<log_likelihood_ratio>& llrs_out,
+                           std::vector<uint8_t>&              ref_bits_out)
 {
   const unsigned z      = static_cast<unsigned>(ls);
   const unsigned n_full = bg == ldpc_base_graph_type::BG1 ? 68 : 52;
@@ -277,8 +275,8 @@ void build_noiseless_block(std::mt19937&                        rng,
   const unsigned K      = bg_k * z;
   const unsigned nof_tx = (n_full - 2) * z;
 
-  std::vector<uint8_t> msg_bytes((K + 7) / 8);
-  bit_buffer           msg = bit_buffer::from_bytes(msg_bytes);
+  std::vector<uint8_t>               msg_bytes((K + 7) / 8);
+  bit_buffer                         msg = bit_buffer::from_bytes(msg_bytes);
   std::uniform_int_distribution<int> bit_dist(0, 1);
   for (unsigned i = 0; i != K - 16; ++i) {
     msg.insert(static_cast<uint8_t>(bit_dist(rng)), i, 1);
@@ -288,7 +286,7 @@ void build_noiseless_block(std::mt19937&                        rng,
     msg.insert(static_cast<uint8_t>((crc >> (15 - i)) & 1U), K - 16 + i, 1);
   }
 
-  const ldpc_encoder::configuration enc_cfg = {.base_graph = bg, .lifting_size = ls, .Nref = 0};
+  const ldpc_encoder::configuration enc_cfg   = {.base_graph = bg, .lifting_size = ls, .Nref = 0};
   const ldpc_encoder_buffer&        codeblock = encoder.encode(msg, enc_cfg);
   std::vector<uint8_t>              packed(nof_tx);
   codeblock.write_codeblock(packed, 0);
@@ -323,13 +321,18 @@ int main(int argc, char** argv)
   auto gpu_persist_dec = create_ldpc_decoder_factory_sw("metal_persistent", dec_factory_cfg)->create();
   auto gpu_async_dec   = create_ldpc_decoder_factory_sw("metal_async", dec_factory_cfg)->create();
   auto gpu_lls_dec     = create_ldpc_decoder_factory_sw("metal_lls", dec_factory_cfg)->create();
-  auto gpu_layered_dec = std::make_unique<ldpc_decoder_metal>(
-      dec_factory_cfg.force_decoding, dec_factory_cfg.early_stop_syndrome,
-      ocudu::metal::decoder_engine::algo::layered, 0.7F, 0.5F);
+  auto gpu_layered_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
+                                                              dec_factory_cfg.early_stop_syndrome,
+                                                              ocudu::metal::decoder_engine::algo::layered,
+                                                              0.7F,
+                                                              0.5F);
   // ET off twin for the A/B: same algorithm, no per-round gate dispatch.
-  auto gpu_layered_et_off_dec =
-      std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding, dec_factory_cfg.early_stop_syndrome,
-                                           ocudu::metal::decoder_engine::algo::layered, 0.7F, 0.5F, false);
+  auto gpu_layered_et_off_dec = std::make_unique<ldpc_decoder_metal>(dec_factory_cfg.force_decoding,
+                                                                     dec_factory_cfg.early_stop_syndrome,
+                                                                     ocudu::metal::decoder_engine::algo::layered,
+                                                                     0.7F,
+                                                                     0.5F,
+                                                                     false);
   if (!cpu_dec || !gpu_dec || !gpu_flood_dec || !gpu_persist_dec || !gpu_async_dec || !gpu_lls_dec ||
       !gpu_layered_dec || !gpu_layered_et_off_dec) {
     std::printf("FAIL: factory did not create the decoders (metal type registered?)\n");
@@ -362,18 +365,25 @@ int main(int argc, char** argv)
 
     const unsigned nof_trials = (tc.ls >= ldpc::LS256) ? 20 : 100;
     unsigned       cpu_pass = 0, gpu_pass = 0, gpu_flood_pass = 0, gpu_persist_pass = 0, gpu_async_pass = 0,
-                   gpu_layered_pass = 0, gpu_lls_pass = 0,
-                   both_pass_same = 0, disagreements = 0, et_ab_mismatches = 0;
-    int            iters_min = 999, iters_max = 0;
-    int            layered_iters_min = 999, layered_iters_max = 0, et_off_iters_min = 999, et_off_iters_max = 0;
-    int            lls_iters_min = 999, lls_iters_max = 0;
+             gpu_layered_pass = 0, gpu_lls_pass = 0, both_pass_same = 0, disagreements = 0, et_ab_mismatches = 0;
+    int iters_min = 999, iters_max = 0;
+    int layered_iters_min = 999, layered_iters_max = 0, et_off_iters_min = 999, et_off_iters_max = 0;
+    int lls_iters_min = 999, lls_iters_max = 0;
 
     for (unsigned t = 0; t != nof_trials; ++t) {
-      const round_trip_result r = run_round_trip(rng, *encoder, *crc16, *cpu_dec, *gpu_dec,
-                                                  gpu_flood_dec.get(), gpu_persist_dec.get(),
-                                                  gpu_async_dec.get(),
-                                                  gpu_layered_dec.get(),
-                                                  gpu_layered_et_off_dec.get(), gpu_lls_dec.get(), tc, sigma);
+      const round_trip_result r = run_round_trip(rng,
+                                                 *encoder,
+                                                 *crc16,
+                                                 *cpu_dec,
+                                                 *gpu_dec,
+                                                 gpu_flood_dec.get(),
+                                                 gpu_persist_dec.get(),
+                                                 gpu_async_dec.get(),
+                                                 gpu_layered_dec.get(),
+                                                 gpu_layered_et_off_dec.get(),
+                                                 gpu_lls_dec.get(),
+                                                 tc,
+                                                 sigma);
       if (r.gpu_flood_ok) {
         gpu_flood_pass++;
       }
@@ -391,7 +401,8 @@ int main(int argc, char** argv)
         lls_iters_min = std::min(lls_iters_min, r.gpu_lls_iters);
         lls_iters_max = std::max(lls_iters_max, r.gpu_lls_iters);
       }
-      if (r.cpu_ok) cpu_pass++;
+      if (r.cpu_ok)
+        cpu_pass++;
       if (r.gpu_ok) {
         gpu_pass++;
         iters_min = std::min(iters_min, r.gpu_iters);
@@ -407,8 +418,11 @@ int main(int argc, char** argv)
       }
       if (!r.layered_et_ab_eq) {
         et_ab_mismatches++;
-        std::printf("  [%s] trial %u: layered ET on/off mismatch (et_on=%d et_off=%d)\n", tc.name, t,
-                    r.gpu_layered_ok, r.gpu_layered_et_off_ok);
+        std::printf("  [%s] trial %u: layered ET on/off mismatch (et_on=%d et_off=%d)\n",
+                    tc.name,
+                    t,
+                    r.gpu_layered_ok,
+                    r.gpu_layered_et_off_ok);
       }
       if (r.cpu_ok && r.gpu_ok) {
         both_pass_same++;
@@ -427,20 +441,41 @@ int main(int argc, char** argv)
     // the ET on/off A/B must be identical (same pass/fail, same bits). The LLS decoder
     // is ~5-8 dB weaker than the layered NMS on BLER (bit-flipping family, PLAN.md 4.12).
     const bool ok =
-        noiseless ? ((cpu_pass == nof_trials) && (gpu_pass == nof_trials) && (gpu_layered_pass == nof_trials) &&
-                     (gpu_persist_pass == nof_trials) && (gpu_lls_pass == nof_trials) &&
-                     (disagreements == 0) && (et_ab_mismatches == 0) &&
-                     (layered_iters_min == 1) && (layered_iters_max == 1) &&
-                     (et_off_iters_min == 6) && (et_off_iters_max == 6))
-                  : ((disagreements == 0) && (et_ab_mismatches == 0) && (gpu_pass <= cpu_pass) &&
-                     (gpu_lls_pass <= cpu_pass));
-    std::printf("[parity] %-9s SNR %.1f dB: cpu %u/%u, gpu %u/%u, flood %u/%u, persist %u/%u, async %u/%u, layered %u/%u, lls %u/%u, same %u, disagreements %u, gpu iters [%d,%d], layered iters [%d,%d] (et-off [%d,%d]), lls iters [%d,%d] -> %s\n",
-                tc.name, tc.snr_db, cpu_pass, nof_trials, gpu_pass, nof_trials, gpu_flood_pass, nof_trials,
-                gpu_persist_pass, nof_trials, gpu_async_pass, nof_trials,
-                gpu_layered_pass, nof_trials, gpu_lls_pass, nof_trials, both_pass_same, disagreements,
-                (gpu_pass != 0) ? iters_min : -1, (gpu_pass != 0) ? iters_max : -1,
-                layered_iters_min, layered_iters_max, et_off_iters_min, et_off_iters_max,
-                (gpu_lls_pass != 0) ? lls_iters_min : -1, (gpu_lls_pass != 0) ? lls_iters_max : -1,
+        noiseless
+            ? ((cpu_pass == nof_trials) && (gpu_pass == nof_trials) && (gpu_layered_pass == nof_trials) &&
+               (gpu_persist_pass == nof_trials) && (gpu_lls_pass == nof_trials) && (disagreements == 0) &&
+               (et_ab_mismatches == 0) && (layered_iters_min == 1) && (layered_iters_max == 1) &&
+               (et_off_iters_min == 6) && (et_off_iters_max == 6))
+            : ((disagreements == 0) && (et_ab_mismatches == 0) && (gpu_pass <= cpu_pass) && (gpu_lls_pass <= cpu_pass));
+    std::printf("[parity] %-9s SNR %.1f dB: cpu %u/%u, gpu %u/%u, flood %u/%u, persist %u/%u, async %u/%u, layered "
+                "%u/%u, lls %u/%u, same %u, disagreements %u, gpu iters [%d,%d], layered iters [%d,%d] (et-off "
+                "[%d,%d]), lls iters [%d,%d] -> %s\n",
+                tc.name,
+                tc.snr_db,
+                cpu_pass,
+                nof_trials,
+                gpu_pass,
+                nof_trials,
+                gpu_flood_pass,
+                nof_trials,
+                gpu_persist_pass,
+                nof_trials,
+                gpu_async_pass,
+                nof_trials,
+                gpu_layered_pass,
+                nof_trials,
+                gpu_lls_pass,
+                nof_trials,
+                both_pass_same,
+                disagreements,
+                (gpu_pass != 0) ? iters_min : -1,
+                (gpu_pass != 0) ? iters_max : -1,
+                layered_iters_min,
+                layered_iters_max,
+                et_off_iters_min,
+                et_off_iters_max,
+                (gpu_lls_pass != 0) ? lls_iters_min : -1,
+                (gpu_lls_pass != 0) ? lls_iters_max : -1,
                 ok ? "OK" : "FAIL");
     if (!ok) {
       failures++;
@@ -452,37 +487,45 @@ int main(int argc, char** argv)
   // Deterministic (same LLRs every repeat), so any scratch/buffer-cache race shows up
   // as a mismatch or a failed CRC.
   {
-    const unsigned      n_threads = 4, reps = 100;
-    std::atomic<bool>   all_ok{true};
+    const unsigned           n_threads = 4, reps = 100;
+    std::atomic<bool>        all_ok{true};
     std::vector<std::thread> threads;
     for (unsigned i = 0; i != n_threads; ++i) {
       threads.emplace_back([&, i]() {
-        std::mt19937                    rng(1000 + i);
+        std::mt19937                      rng(1000 + i);
         std::vector<log_likelihood_ratio> llrs;
-        std::vector<uint8_t>            ref_bytes;
+        std::vector<uint8_t>              ref_bytes;
         // The generic encoder is NOT thread-safe (encode() returns a reference to an
         // internal buffer), so each thread builds its block with its own encoder.
         auto thread_encoder = create_ldpc_encoder_factory_sw("generic")->create();
         build_noiseless_block(rng, *thread_encoder, *crc16, ldpc_base_graph_type::BG2, ldpc::LS16, llrs, ref_bytes);
-        const bit_buffer ref = bit_buffer::from_bytes(ref_bytes);
-        const unsigned   K   = 10 * 16; // BG2 Z16
-        const ldpc_decoder::configuration dec_cfg = {
-            .base_graph = ldpc_base_graph_type::BG2, .lifting_size = ldpc::LS16,
-            .nof_filler_bits = 0, .nof_crc_bits = 16, .max_iterations = 6};
+        const bit_buffer                  ref     = bit_buffer::from_bytes(ref_bytes);
+        const unsigned                    K       = 10 * 16; // BG2 Z16
+        const ldpc_decoder::configuration dec_cfg = {.base_graph      = ldpc_base_graph_type::BG2,
+                                                     .lifting_size    = ldpc::LS16,
+                                                     .nof_filler_bits = 0,
+                                                     .nof_crc_bits    = 16,
+                                                     .max_iterations  = 6};
         for (unsigned r = 0; r != reps && all_ok.load(); ++r) {
           std::vector<uint8_t> out_bytes((K + 7) / 8);
-          bit_buffer           out = bit_buffer::from_bytes(out_bytes);
+          bit_buffer           out   = bit_buffer::from_bytes(out_bytes);
           const auto           iters = gpu_layered_dec->decode(out, llrs, &*crc16, dec_cfg);
           if (!iters.has_value()) {
-            std::printf("  [mt] thread %u rep %u: CRC FAIL (iters=%d)\n", i, r,
+            std::printf("  [mt] thread %u rep %u: CRC FAIL (iters=%d)\n",
+                        i,
+                        r,
                         iters.has_value() ? static_cast<int>(*iters) : -1);
             all_ok.store(false);
             break;
           }
           for (unsigned b = 0; b != K; ++b) {
             if ((out.extract(b, 1) & 1U) != (ref.extract(b, 1) & 1U)) {
-              std::printf("  [mt] thread %u rep %u: bit %u mismatch (dec=%u ref=%u)\n", i, r, b,
-                          (out.extract(b, 1) & 1U), (ref.extract(b, 1) & 1U));
+              std::printf("  [mt] thread %u rep %u: bit %u mismatch (dec=%u ref=%u)\n",
+                          i,
+                          r,
+                          b,
+                          (out.extract(b, 1) & 1U),
+                          (ref.extract(b, 1) & 1U));
               all_ok.store(false);
               break;
             }
@@ -493,7 +536,9 @@ int main(int argc, char** argv)
     for (auto& t : threads) {
       t.join();
     }
-    std::printf("[mt-stress] shared layered decoder, %u threads x %u decodes -> %s\n", n_threads, reps,
+    std::printf("[mt-stress] shared layered decoder, %u threads x %u decodes -> %s\n",
+                n_threads,
+                reps,
                 all_ok.load() ? "OK" : "FAIL");
     if (!all_ok.load()) {
       failures++;

@@ -4,9 +4,8 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_depth3_measurements.h"
-
-#include <array>
 #include "pusch_depth3_input_plane.h"
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -18,15 +17,14 @@ using plane = pusch_depth3_input_plane;
 
 } // namespace
 
-depth3_plane_measurements ocudu::measure_depth3_plane(span<const __fp16>   plane_values,
-                                                       unsigned             plane_channels,
-                                                       float                reference_amplitude,
-                                                       span<ul_pilot_sample> scratch)
+depth3_plane_measurements ocudu::measure_depth3_plane(span<const __fp16>    plane_values,
+                                                      unsigned              plane_channels,
+                                                      float                 reference_amplitude,
+                                                      span<ul_pilot_sample> scratch)
 {
   depth3_plane_measurements out;
 
-  const size_t plane_size =
-      static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
+  const size_t plane_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
   if (plane_values.size() != plane_size) {
     return out;
   }
@@ -72,10 +70,10 @@ depth3_plane_measurements ocudu::measure_depth3_plane(span<const __fp16>   plane
 
   const ul_slow_measurements shared =
       measure_ul_slow(span<const ul_pilot_sample>(scratch.first(pilot_count)), out.scaling, out.nof_layers);
-  out.noise_lin      = shared.noise_lin;
-  out.snr_lin        = shared.snr_lin;
-  out.nof_residuals  = shared.nof_residuals;
-  out.cfo_cycles     = estimate_cfo_from_plane(plane_values, plane_channels);
+  out.noise_lin     = shared.noise_lin;
+  out.snr_lin       = shared.snr_lin;
+  out.nof_residuals = shared.nof_residuals;
+  out.cfo_cycles    = estimate_cfo_from_plane(plane_values, plane_channels);
   return out;
 }
 
@@ -90,9 +88,8 @@ depth3_measurements ocudu::measure_depth3_heads(const depth3_plane_measurements&
 {
   depth3_measurements measurements;
 
-  const size_t plane_size =
-      static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
-  const size_t head_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * 2;
+  const size_t plane_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
+  const size_t head_size  = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * 2;
   if ((plane_values.size() != plane_size) || (channel_head.size() != head_size)) {
     return measurements;
   }
@@ -101,16 +98,15 @@ depth3_measurements ocudu::measure_depth3_heads(const depth3_plane_measurements&
   }
 
   // The plane half, carried over: the publication must judge on the number the gate judged on (19.263).
-  measurements.nof_pilot_re               = plane_half.nof_pilot_re;
-  measurements.epre_lin                   = plane_half.epre_lin;
-  measurements.residual_plane_units_lin   = plane_half.noise_lin;
+  measurements.nof_pilot_re                = plane_half.nof_pilot_re;
+  measurements.epre_lin                    = plane_half.epre_lin;
+  measurements.residual_plane_units_lin    = plane_half.noise_lin;
   measurements.residual_noise_variance_lin = plane_half.noise_lin;
-  measurements.residual_snr_lin           = plane_half.snr_lin;
-  measurements.nof_residuals              = plane_half.nof_residuals;
+  measurements.residual_snr_lin            = plane_half.snr_lin;
+  measurements.nof_residuals               = plane_half.nof_residuals;
 
   // The contract's model-external noise map, section 0.2(e) head 4.
-  const float noise_plane_units =
-      std::pow(10.0F, noise_scale_decades * noise_shape + noise_scale_center);
+  const float noise_plane_units   = std::pow(10.0F, noise_scale_decades * noise_shape + noise_scale_center);
   measurements.noise_variance_lin = reference_amplitude * reference_amplitude * noise_plane_units;
 
   // RSRP: head 3 carries `H/r` (contract section 0.2(d)).
@@ -128,15 +124,14 @@ depth3_measurements ocudu::measure_depth3_heads(const depth3_plane_measurements&
     }
   }
 
-  const float scaling    = plane_half.scaling;
-  const float nof_layers = plane_half.nof_layers;
+  const float scaling       = plane_half.scaling;
+  const float nof_layers    = plane_half.nof_layers;
   const float rsrp_gain_lin = static_cast<float>(rsrp_sum / static_cast<double>(plane_half.nof_pilot_re));
   measurements.rsrp_lin     = rsrp_gain_lin * scaling * scaling;
 
   const float data_rsrp = rsrp_gain_lin * nof_layers / (scaling * scaling);
-  measurements.snr_lin  = (measurements.noise_variance_lin > 0.0F)
-                              ? (data_rsrp / measurements.noise_variance_lin)
-                              : 0.0F;
+  measurements.snr_lin =
+      (measurements.noise_variance_lin > 0.0F) ? (data_rsrp / measurements.noise_variance_lin) : 0.0F;
 
   if (!std::isfinite(measurements.epre_lin) || !std::isfinite(measurements.rsrp_lin) ||
       !std::isfinite(measurements.snr_lin) || !std::isfinite(measurements.noise_variance_lin)) {
@@ -145,23 +140,22 @@ depth3_measurements ocudu::measure_depth3_heads(const depth3_plane_measurements&
   return measurements;
 }
 
-depth3_measurements ocudu::measure_depth3(span<const __fp16>   plane_values,
-                                          unsigned             plane_channels,
-                                          span<const __fp16>   channel_head,
-                                          float                reference_amplitude,
-                                          float                noise_shape,
-                                          float                noise_scale_decades,
-                                          float                noise_scale_center,
+depth3_measurements ocudu::measure_depth3(span<const __fp16>    plane_values,
+                                          unsigned              plane_channels,
+                                          span<const __fp16>    channel_head,
+                                          float                 reference_amplitude,
+                                          float                 noise_shape,
+                                          float                 noise_scale_decades,
+                                          float                 noise_scale_center,
                                           span<ul_pilot_sample> scratch)
 {
   // The composition, kept so existing callers and tests keep their one call: the plane half first, then the
   // heads on top of it (design section 19.263).
   depth3_measurements measurements;
 
-  const size_t plane_size =
-      static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
-  const size_t head_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * 2;
-  const bool   has_head  = !channel_head.empty();
+  const size_t plane_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
+  const size_t head_size  = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * 2;
+  const bool   has_head   = !channel_head.empty();
   if ((plane_values.size() != plane_size) || (has_head && (channel_head.size() != head_size))) {
     return measurements;
   }
@@ -190,8 +184,7 @@ depth3_measurements ocudu::measure_depth3(span<const __fp16>   plane_values,
 
 float ocudu::estimate_cfo_from_plane(span<const __fp16> plane_values, unsigned plane_channels)
 {
-  const size_t plane_size =
-      static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
+  const size_t plane_size = static_cast<size_t>(plane::NOF_SUBCARRIERS) * plane::NOF_SYMBOLS * plane_channels;
   if (plane_values.size() != plane_size) {
     return std::numeric_limits<float>::quiet_NaN();
   }
@@ -234,7 +227,7 @@ float ocudu::estimate_cfo_from_plane(span<const __fp16> plane_values, unsigned p
     const float a_im = static_cast<float>(re1[plane::CH_LS_IM]);
     const float b_re = static_cast<float>(re0[plane::CH_LS_RE]);
     const float b_im = static_cast<float>(re0[plane::CH_LS_IM]);
-    acc_re += a_re * b_re + a_im * b_im;   // ls1 * conj(ls0)
+    acc_re += a_re * b_re + a_im * b_im; // ls1 * conj(ls0)
     acc_im += a_im * b_re - a_re * b_im;
   }
   if ((acc_re == 0.0F) && (acc_im == 0.0F)) {

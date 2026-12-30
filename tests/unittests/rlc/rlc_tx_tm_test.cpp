@@ -21,7 +21,6 @@
 #define RLC_TEST_HOL_TOA_LE EXPECT_LT
 #endif
 
-
 using namespace ocudu;
 
 /// Mocking class of the surrounding layers invoked by the RLC TM Tx entity.
@@ -257,7 +256,7 @@ TEST_F(rlc_tx_tm_test, test_tx)
   bs = rlc->get_buffer_state();
   EXPECT_TRUE(bs.hol_toa.has_value());
   RLC_TEST_HOL_TOA_GE(bs.hol_toa.value(), t_start); // these are the times from the older SDU
-  EXPECT_GT(bs.hol_toa.value(), t_end);   // these are the times from the older SDU - new SDU must be younger
+  EXPECT_GT(bs.hol_toa.value(), t_end);             // these are the times from the older SDU - new SDU must be younger
   EXPECT_EQ(bs.pending_bytes, sdu_size);
   EXPECT_EQ(tester->bsr.pending_bytes, 2 * sdu_size);
   EXPECT_TRUE(tester->bsr.hol_toa.has_value());

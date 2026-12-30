@@ -33,8 +33,7 @@ inline bool phy_pipeline_strict_enabled()
   if (const char* env = std::getenv("OCUDU_GPU_STRICT")) {
     return env[0] != '0';
   }
-  return phy_pipeline_mode_registry::is_published() &&
-         (phy_pipeline_mode_registry::get() == phy_pipeline_mode::gpu);
+  return phy_pipeline_mode_registry::is_published() && (phy_pipeline_mode_registry::get() == phy_pipeline_mode::gpu);
 }
 
 } // namespace ocudu

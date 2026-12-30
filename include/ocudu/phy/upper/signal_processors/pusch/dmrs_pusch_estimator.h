@@ -9,14 +9,13 @@
 #pragma once
 
 #include "ocudu/adt/static_vector.h"
-#include "ocudu/phy/upper/signal_processors/channel_estimator/port_channel_estimator.h"
 #include "ocudu/phy/upper/channel_state_information.h"
 #include "ocudu/phy/upper/dmrs_mapping.h"
+#include "ocudu/phy/upper/signal_processors/channel_estimator/port_channel_estimator.h"
 #include "ocudu/ran/cyclic_prefix.h"
 #include "ocudu/ran/slot_point.h"
-#include <variant>
-
 #include <string>
+#include <variant>
 
 namespace ocudu {
 

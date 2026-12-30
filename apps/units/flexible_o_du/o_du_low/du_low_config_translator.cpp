@@ -7,8 +7,6 @@
 #include "apps/services/worker_manager/worker_manager_config.h"
 #include "du_low_config.h"
 #include "du_low_phy_pipeline.h"
-
-#include <cstdlib>
 #include "ocudu/adt/format.h"
 #include "ocudu/ocudulog/ocudulog.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
@@ -19,6 +17,7 @@
 #include "ocudu/support/cpu_architecture_info.h"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 using namespace ocudu;
@@ -66,8 +65,9 @@ static void log_phy_pipeline_config(const du_low_unit_expert_upper_phy_config& c
               config.phy_pipeline);
 
   // The demapper has no backend knob of its own: it follows the channel equalizer (see the upper PHY factory).
-  const char* demapper =
-      is_cpu_phy_backend(effective.equalizer) ? "cpu" : (effective.equalizer == "metal" ? "metal" : "follows-equalizer");
+  const char* demapper = is_cpu_phy_backend(effective.equalizer)
+                             ? "cpu"
+                             : (effective.equalizer == "metal" ? "metal" : "follows-equalizer");
   logger.info("[phy_pipeline]   dft={} channel_estimator={} equalizer={} demapper={} ldpc_decoder={}",
               describe_backend(config.pusch_dft_type, effective.dft),
               describe_backend(config.pusch_channel_estimator_algo, effective.ch_est),
@@ -177,7 +177,7 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
       du_low.loggers.phy_rx_symbol_printer.triggers.pucch_threshold_sinr_dB;
   upper_phy_factory_config.rx_symbol_printer.triggers.srs_threshold_rsrp_dB =
       du_low.loggers.phy_rx_symbol_printer.triggers.srs_threshold_rsrp_dB;
-  upper_phy_factory_config.ldpc_encoder_type          = "auto";
+  upper_phy_factory_config.ldpc_encoder_type = "auto";
   // Effective backends of the uplink pipeline mode: resolved once above, so the factories only ever see a concrete
   // implementation (the LDPC decoder honors the expert knob when the Metal codec is built in, and stays on the CPU
   // default otherwise - it is not part of the fused lane).
@@ -209,13 +209,13 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
   // it by saying so.
   if ((effective.mode == phy_pipeline_mode::npu) && (std::getenv("OCUDU_DEPTH3_FALLBACK") == nullptr)) {
     setenv("OCUDU_DEPTH3_FALLBACK", "none", 1);
-    ocudulog::fetch_basic_logger("PHY")
-        .info("[phy_pipeline]   npu implies PURE: OCUDU_DEPTH3_FALLBACK=none, the classical estimator is not called");
+    ocudulog::fetch_basic_logger("PHY").info(
+        "[phy_pipeline]   npu implies PURE: OCUDU_DEPTH3_FALLBACK=none, the classical estimator is not called");
   }
-  upper_phy_factory_config.pusch_receiver_backend  = effective.receiver;
+  upper_phy_factory_config.pusch_receiver_backend = effective.receiver;
   // The RESOLVED model: the requested one, or the build's default when the knob is absent (see
   // resolve_phy_pipeline). The factory must not see an empty path here, because an empty path is the identity arm.
-  upper_phy_factory_config.pusch_receiver_model_path = effective.receiver_model;
+  upper_phy_factory_config.pusch_receiver_model_path  = effective.receiver_model;
   upper_phy_factory_config.pusch_receiver_model_slots = du_low.expert_phy_cfg.pusch_receiver_model_slots;
   // Whether the fallback is the BUILD's default is a fact only this layer knows (the resolver filled it), and the
   // coverage line says it: a model the operator never asked for is exactly what has to be visible.
@@ -224,7 +224,7 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
   // network's heads when it says `net` -- and declines, counted and named, the receptions whose SNR lies outside
   // what the bound model's reporting heads were trained on (the domain guard; design section 19.115).
   upper_phy_factory_config.pusch_reporting_source = du_low.expert_phy_cfg.pusch_reporting_source;
-  upper_phy_factory_config.depth3_startup_grace_s  = du_low.expert_phy_cfg.depth3_startup_grace_s;
+  upper_phy_factory_config.depth3_startup_grace_s = du_low.expert_phy_cfg.depth3_startup_grace_s;
   if (du_low.expert_phy_cfg.pusch_reporting_source == "net") {
     // A startup line, because this is the knob that decides whether the scheduler acts on the network's numbers:
     // a leg log has to say which source produced them without the reader inferring it from a flag.
@@ -530,8 +530,8 @@ void ocudu::fill_du_low_worker_manager_config(worker_manager_config&         con
   {
     std::string inputs;
     for (const du_low_cell_config& c : cell_params) {
-      inputs += fmt::format(
-          " bw={}MHz layers={} ul_ratio={:.2f};", c.channel_bw_mhz, c.pusch_max_nof_layers, c.ul_ratio);
+      inputs +=
+          fmt::format(" bw={}MHz layers={} ul_ratio={:.2f};", c.channel_bw_mhz, c.pusch_max_nof_layers, c.ul_ratio);
     }
     std::fprintf(stderr,
                  "[ul_lane_exec] PUSCH/SRS concurrency = %u (%s;%s available cpus=%u)"

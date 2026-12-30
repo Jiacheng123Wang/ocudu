@@ -27,7 +27,7 @@ namespace metal {
 class dft_metal_engine
 {
 public:
-  dft_metal_engine()  = default;
+  dft_metal_engine() = default;
   ~dft_metal_engine();
 
   dft_metal_engine(const dft_metal_engine&)            = delete;
@@ -185,9 +185,9 @@ public:
   /// \brief Q9-F4 (dev doc 6.30): how many front-end dispatches carried MORE THAN ONE transform, and how
   /// many transforms they carried in total.
   ///
-  /// The batched front end (OCUDU_DFT_BATCH_SYMBOLS=N, **DEFAULT AUTO = one slot's own symbol count**) DEFERS the transforms of an open
-  /// block and encodes them as one dispatch of N threadgroups: offline the same 14 n=768 transforms cost
-  /// 171us of device window as 14 single-threadgroup dispatches and 13.75us as one, because a
+  /// The batched front end (OCUDU_DFT_BATCH_SYMBOLS=N, **DEFAULT AUTO = one slot's own symbol count**) DEFERS the
+  /// transforms of an open block and encodes them as one dispatch of N threadgroups: offline the same 14 n=768
+  /// transforms cost 171us of device window as 14 single-threadgroup dispatches and 13.75us as one, because a
   /// single-threadgroup dispatch is latency-bound and does not overlap its neighbours.
   ///
   /// `cap` is the EFFECTIVE number of transforms one dispatch may carry in this process (1 = no batching),
@@ -196,10 +196,10 @@ public:
   /// `cap > 1` next to `dispatches == 0` says the deferral never happened - a finding rather than a silent
   /// no-op. Read by the self-test (arm 17) and printed on the `[metal_stats] dft` line.
   struct batch_stats_t {
-    uint64_t dispatches    = 0;
-    uint64_t transforms    = 0;
-    unsigned cap           = 1;
-    unsigned told_symbols  = 0;
+    uint64_t dispatches     = 0;
+    uint64_t transforms     = 0;
+    unsigned cap            = 1;
+    unsigned told_symbols   = 0;
     unsigned override_value = 0;
   };
   static batch_stats_t batch_stats();
@@ -287,7 +287,6 @@ public:
   // NOTE (5.9.65, user ruling A): the front-end fence's accessors and self-test were declared here and have
   // been retired with the mechanism (see the note in ocudu_metal_queue.h).
 
-
   /// \brief Commits the transform held in slot \c slot of the batch buffers without waiting.
   ///
   /// The input and output buffers cover max_batch() transforms; this entry point lets a pipelined
@@ -345,7 +344,7 @@ public:
     /// allocation, or when the slice (as \c time_window_start + the transform size) does not fit in
     /// it: the caller then stages its input on the host, exactly as before this existed.
     ///@{
-    const void* time_samples      = nullptr;
+    const void* time_samples       = nullptr;
     size_t      time_samples_bytes = 0;
     uint32_t    time_window_start  = 0;
     float       time_gain          = 1.0F;
@@ -375,8 +374,7 @@ public:
 private:
   /// \brief Encodes and commits \c nof_transforms transforms starting at slot \c first_slot;
   /// \c wait_for_completion selects the synchronous run() path or the non-waiting submit() path.
-  bool submit_at(
-      const void* in, void* out, unsigned nof_transforms, unsigned first_slot, bool wait_for_completion);
+  bool submit_at(const void* in, void* out, unsigned nof_transforms, unsigned first_slot, bool wait_for_completion);
 
   void* impl = nullptr;
 };

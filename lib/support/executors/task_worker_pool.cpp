@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 
 #include "ocudu/support/executors/task_worker_pool.h"
-#include "ocudu/support/executors/stall_site.h"
 #include "execution_context_description_setup.h"
+#include "ocudu/support/executors/stall_site.h"
 #include "ocudu/support/synchronization/sync_event.h"
 
 using namespace ocudu;

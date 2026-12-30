@@ -80,7 +80,6 @@ public:
   // See interface for documentation.
   puxch_processor_baseband& get_baseband() override { return *this; }
 
-
   // See interface for documentation.
   lower_phy_center_freq_controller& get_center_freq_control() override;
 
