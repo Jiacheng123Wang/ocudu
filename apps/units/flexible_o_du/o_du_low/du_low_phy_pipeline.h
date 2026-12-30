@@ -172,6 +172,9 @@ set_phy_pipeline_conflict(std::string& error, phy_pipeline_mode mode, std::strin
   if (mode == phy_pipeline_mode::cpu) {
     error += ": the CPU pipeline requires a CPU backend for every module (use --phy_pipeline cpu_gpu to offload "
              "individual modules)";
+  } else if (mode == phy_pipeline_mode::npu) {
+    error += ": the npu mode runs every PHY module on the CPU/DSP (only the learned depth-3 receiver runs on the "
+             "ANE), so the module backend knobs must stay at auto/cpu";
   } else {
     error += ": the fused lane runs the whole chain on the device, so the backend of every module it owns is the "
              "lane's own (leave the knob at its default \"auto\"); the module knobs only choose backends in "

@@ -275,7 +275,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              "--phy_pipeline",
              expert_phy_params.phy_pipeline,
              "Uplink PHY pipeline mode: auto (derive from the module backends), cpu (whole chain on the CPU), cpu_gpu "
-             "(module-level offload) and gpu (fused IQ->LLR GPU pipeline).")
+             "(module-level offload), gpu (fused IQ->LLR GPU pipeline) and npu (whole PHY on the CPU/DSP with only "
+             "the learned depth-3 receiver on the ANE).")
       ->capture_default_str()
       ->check(phy_pipeline_check);
   add_option(app,
@@ -298,19 +299,20 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
       "--pusch_receiver_backend",
       expert_phy_params.pusch_receiver_backend,
       "Which receiver computes the PUSCH depth-3 unit (channel estimation + equalization + demapping): auto "
-      "(the effective mode's classic receiver, bit for bit), classic (the same, said explicitly) and ai (the "
-      "learned depth-3 receiver of the LLR AI detection workflow).\nOne knob, not three: depth 3 is one unit, "
-      "and the grid's writer stays a separate knob (--pusch_dft_type), so an A/B against the fused lane "
-      "changes exactly one thing.\n"
-      "LEGAL COMBINATIONS: gpu + auto/classic (bit-for-bit the classic receiver, the regression gate); "
-      "gpu + ai (the AI arm; it binds --pusch_receiver_model when given and this build's default model when not, "
-      "and the startup log says which one bound and whether the forward "
-      "pass is actually bound); cpu_gpu + classic; and gpu + ai + --pusch_dft_type metal, which is a "
-      "SEPARATE arm because the grid writer changes with it.\n"
+      "(the effective mode's receiver, bit for bit: ai in npu, classic otherwise), classic (the same, said "
+      "explicitly) and ai (the learned depth-3 receiver of the LLR AI detection workflow).\nOne knob, not three: "
+      "depth 3 is one unit, "
+      "and the grid's writer stays a separate knob (--pusch_dft_type).\n"
+      "LEGAL COMBINATIONS: cpu, cpu_gpu and gpu with auto/classic (the classical receiver, bit for bit; gpu "
+      "uses the fused lane when its module knobs stay at auto); npu with auto/ai (npu implies ai, and the AI arm "
+      "binds --pusch_receiver_model when given and this build's default model when not; the startup log says "
+      "which model bound and whether the forward pass is actually bound).\n"
       "ILLEGAL, each refused with an error and a log line rather than silently overridden: cpu + ai (the cpu "
       "mode forbids every offload); cpu_gpu + ai (per-module offload cannot express 'these three modules at "
-      "once'); and a model path that DOES NOT EXIST (it could never bind, so the run would report receiver=ai "
-      "while the classical chain produced its output).\n"
+      "once'); gpu + ai (retired: it measured the arm against the GPU lane's classical chain rather than the CPU "
+      "one; use npu); npu + classic (without the network it is exactly cpu); and a model path that DOES NOT "
+      "EXIST (it could never bind, so the run would report receiver=ai while the classical chain produced its "
+      "output).\n"
       "An 'ai' run without a bound model reports that its output is the CLASSICAL result; never read such "
       "a run as an AI result.")
       ->capture_default_str()
@@ -365,8 +367,9 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              expert_phy_params.pusch_reporting_source,
              "Which measurements the chain reports to the scheduler: 'classic' (the classical estimator's, the "
              "default) or 'net' (the AI arm's reporting heads: post-equalisation SINR, RSRP and EPRE).\n"
-             "'net' needs --pusch_receiver_backend ai: with no arm computing there are no heads to report, and the "
-             "value would be carried without being honoured, so that combination is refused at startup.\n"
+             "'net' needs the AI receiver (npu mode, or --pusch_receiver_backend ai): with no arm computing there "
+             "are no heads to report, and the value would be carried without being honoured, so that combination is "
+             "refused at startup.\n"
              "A model whose reporting heads were trained over a narrower SNR range than the reception's must not "
              "have its measurements published there: the arm declines those receptions (counted, named in the "
              "log) and the classical estimator's values stay in force for them.")
@@ -424,8 +427,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              expert_phy_params.ldpc_decoder_type,
              "PUSCH LDPC decoder type: auto, generic, neon, avx2, avx512, metal, metal_flooding, metal_persistent, "
              "metal_async and metal_lls.\nModule-level offload selection: only meaningful with --phy_pipeline "
-             "cpu_gpu (cpu fixes it; the fused gpu lane keeps it, since the LLRs still leave the device for the "
-             "decoder).")
+             "cpu_gpu (cpu and npu fix it; the fused gpu lane keeps it, since the LLRs still leave the device for "
+             "the decoder).")
       ->capture_default_str()
       ->check(ldpc_decoder_type_check);
 
@@ -458,7 +461,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
       "--pusch_channel_estimator_algo",
       expert_phy_params.pusch_channel_estimator_algo,
       "PUSCH channel estimator algorithm: auto, cpu, metal_mmse, metal_nn_mmse and helena (Apple Silicon "
-      "only).\nModule-level offload selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
+      "only).\nModule-level offload selection: only meaningful with --phy_pipeline cpu_gpu (cpu, gpu and npu fix "
+      "it).")
       ->capture_default_str()
       ->check(pusch_channel_estimator_algo_method_check);
 
@@ -521,7 +525,8 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
              "--pusch_channel_equalizer_backend",
              expert_phy_params.pusch_channel_equalizer_backend,
              "PUSCH channel equalizer backend: auto, cpu and metal (Apple Silicon only).\nModule-level offload "
-             "selection: only meaningful with --phy_pipeline cpu_gpu (cpu and gpu fix it).")
+             "selection: only meaningful with --phy_pipeline cpu_gpu (cpu, gpu and npu fix it). The soft demapper "
+             "has no separate backend knob in cpu_gpu mode; it follows the equalizer.")
       ->capture_default_str()
       ->check(pusch_channel_equalizer_backend_check);
   add_option(app,
