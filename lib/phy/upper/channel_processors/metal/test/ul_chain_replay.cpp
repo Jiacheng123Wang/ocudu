@@ -54,6 +54,7 @@
 #include "ocudu/phy/lower/modulation/ofdm_demodulator.h"
 // The D1 hand-over as the CONSUMER sees it (see --dft and write_grid()): the hook is a no-op in a build
 // without Metal, which is what keeps this tool usable as a plain replay.
+#include "ocudu/phy/phy_pipeline_contract.h"
 #include "ocudu/phy/phy_pipeline_grid_ready.h"
 #include "ocudu/phy/phy_pipeline_mode.h"
 #include "ocudu/phy/support/resource_grid.h"
@@ -1379,6 +1380,8 @@ int main(int argc, char** argv)
           (use_metal_ce || use_metal_demod || use_metal_decoder) ? phy_pipeline_mode::cpu_gpu : phy_pipeline_mode::cpu;
     }
     phy_pipeline_mode_registry::set(published);
+    phy_pipeline_ce_expectation::set(use_metal_ce ? phy_pipeline_ce_expectation::backend::device
+                                                  : phy_pipeline_ce_expectation::backend::host);
     std::printf(
         "[phy_pipeline] mode=%s published, decoder=%s\n", to_string(published), use_metal_decoder ? "metal" : "cpu");
   }

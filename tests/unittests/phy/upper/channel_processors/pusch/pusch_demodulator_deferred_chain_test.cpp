@@ -943,23 +943,17 @@ private:
 } // namespace
 
 #if defined(OCUDU_HAS_METAL_PUSCH_CHAIN)
-/// The "ce device estimates" contract, BOTH arms.
+/// The "ce device estimates" contract, host and device expectations.
 ///
-/// The check claims the offloaded pipeline estimates on the DEVICE, and the failure it was written for is
-/// S-7f-6a: a run whose device path has gone missing while the host silently covered for it. That is
-/// exactly what a demodulator wired to the GENERIC (host) equalizer does - it exposes no device channel
-/// estimate view, so every symbol is taken from the host copy - and this case drives that deliberately,
-/// with the gpu mode published, and requires the check to go RED. Until this case existed the criterion
-/// was only ever read on legs that passed it (see design document 5.9.102, pass 3).
+/// The expected estimator location comes from the effective backend, not the pipeline mode: cpu_gpu can
+/// select either. A host expectation must see host estimates and no device estimates; a device expectation
+/// must see at least one device estimate. The ARM runs without a device view and requires the device
+/// expectation to go RED; the CONTROL adds the device view and requires it to pass. The ARM is only
+/// meaningful while the device counter is still zero, which is why this case has its own ctest entry and
+/// SKIPS when an earlier case in the same process already produced device estimates.
 ///
-/// The CONTROL runs after the arm, in the same case: the same demodulation with the device view available,
-/// which must satisfy the claim. The verdict is `device > 0`, so the ARM is only meaningful while that
-/// counter is still zero - which is why this case is registered as its own ctest entry (see CMakeLists.txt)
-/// and why it SKIPS, loudly, when it is run inside a process where an earlier case already produced device
-/// estimates.
-///
-/// \note Publishing the mode here cannot change what this binary runs: the only FUNCTIONAL reader of the
-///       registry is lower_phy_factory.cpp:111, and this test builds no lower PHY. Every other reader is a
+/// \note Publishing the expectation here cannot change what this binary runs: the only FUNCTIONAL reader of
+///       the registry is lower_phy_factory.cpp:111, and this test builds no lower PHY. Every other reader is a
 ///       probe (the contract checks themselves).
 TEST_F(pusch_demodulator_deferred_chain_test, the_device_estimate_contract_arms)
 {
@@ -972,8 +966,6 @@ TEST_F(pusch_demodulator_deferred_chain_test, the_device_estimate_contract_arms)
   // configuration this workstream flies.
   GTEST_SKIP() << "the device/host split is only observable with OCUDU_METAL_STATS (ENABLE_METAL_STATS=ON)";
 #endif
-  phy_pipeline_mode_registry::set(phy_pipeline_mode::gpu);
-
   const phy_pipeline_check* ce_check = nullptr;
   for (const phy_pipeline_check& check : phy_pipeline_checks()) {
     if (std::strcmp(check.name, "ce device estimates") == 0) {
@@ -1031,19 +1023,26 @@ TEST_F(pusch_demodulator_deferred_chain_test, the_device_estimate_contract_arms)
     return {verdict, text};
   };
 
-  // ARM: no device view exists, so `device` stays untouched while `host` counts the symbol - the claim
-  // broken, which the check has to report. Skipped, with the reason, in a process that already has device
-  // estimates on the clock: then the verdict could not move no matter what this run does.
+  // CPU_gpu can select the host estimator: the same run satisfies the host expectation.
+  phy_pipeline_mode_registry::set(phy_pipeline_mode::cpu_gpu);
+  phy_pipeline_ce_expectation::set(phy_pipeline_ce_expectation::backend::host);
   run(/*device_estimates=*/false);
-  auto [arm, arm_evidence] = evaluate();
-  ASSERT_TRUE(arm.has_value()) << "the check answered 'not applicable' with host estimates on the clock";
-  if (arm_evidence.find("0 device") == std::string::npos) {
-    GTEST_SKIP() << "an earlier case in this binary already produced device estimates (" << arm_evidence
+  auto [host_case, host_evidence] = evaluate();
+  ASSERT_TRUE(host_case.has_value()) << "the check answered 'not applicable' with host estimates on the clock";
+  if (host_evidence.find("0 device") == std::string::npos) {
+    GTEST_SKIP() << "an earlier case in this binary already produced device estimates (" << host_evidence
                  << "): run this case through its own ctest entry for the arm to mean anything";
   }
-  EXPECT_FALSE(*arm) << "a run with NO device channel estimate must break the gpu-mode claim: " << arm_evidence;
+  EXPECT_TRUE(*host_case) << "host estimates must satisfy the host expectation selected in cpu_gpu: " << host_evidence;
 
-  // CONTROL: the same demodulation with the device view available must satisfy the claim it is judged by.
+  // ARM: the same counters under the device expectation, with no device view, must break the claim.
+  phy_pipeline_mode_registry::set(phy_pipeline_mode::gpu);
+  phy_pipeline_ce_expectation::set(phy_pipeline_ce_expectation::backend::device);
+  auto [arm, arm_evidence] = evaluate();
+  ASSERT_TRUE(arm.has_value()) << "the check answered 'not applicable' with host estimates on the clock";
+  EXPECT_FALSE(*arm) << "a run with NO device channel estimate must break the device expectation: " << arm_evidence;
+
+  // CONTROL: the same demodulation with the device view available must satisfy the device expectation.
   run(/*device_estimates=*/true);
   auto [control, control_evidence] = evaluate();
   ASSERT_TRUE(control.has_value()) << control_evidence;

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ocudu/phy/phy_pipeline_mode.h"
+#include <atomic>
 #include <cstdio>
 #include <optional>
 #include <vector>
@@ -89,6 +90,43 @@ inline void report_phy_pipeline_contract()
                  to_string(mode));
   }
 }
+
+/// Expected execution location of the PUSCH channel estimator.
+///
+/// The pipeline mode does not determine this location in cpu_gpu: the estimator follows its own backend
+/// knob. The application publishes the resolved location so the contract check can require the path the
+/// effective configuration selected instead of guessing it from the mode.
+class phy_pipeline_ce_expectation
+{
+public:
+  enum class backend { host, device };
+
+  /// Publishes the expected estimator backend.
+  static void set(backend expected)
+  {
+    instance().store(expected, std::memory_order_relaxed);
+    published().store(true, std::memory_order_relaxed);
+  }
+
+  /// Whether the application published an estimator expectation.
+  static bool is_published() { return published().load(std::memory_order_relaxed); }
+
+  /// Gets the published estimator backend.
+  static backend get() { return instance().load(std::memory_order_relaxed); }
+
+private:
+  static std::atomic<backend>& instance()
+  {
+    static std::atomic<backend> expected{backend::host};
+    return expected;
+  }
+
+  static std::atomic<bool>& published()
+  {
+    static std::atomic<bool> flag{false};
+    return flag;
+  }
+};
 
 /// \brief Registers a requirement, and - the first time - the at-exit reporter that evaluates them.
 inline void register_phy_pipeline_check(const phy_pipeline_check& check)

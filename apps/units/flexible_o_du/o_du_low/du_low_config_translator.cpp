@@ -9,6 +9,7 @@
 #include "du_low_phy_pipeline.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/phy/phy_pipeline_contract.h"
 #include "ocudu/phy/upper/channel_coding/ldpc/ldpc.h"
 #include "ocudu/phy/upper/upper_phy_factories.h"
 #include "ocudu/ran/duplex_mode.h"
@@ -49,8 +50,11 @@ static std::string describe_backend(const std::string& requested, const std::str
 static void log_phy_pipeline_config(const du_low_unit_expert_upper_phy_config& config,
                                     const phy_pipeline_effective&              effective)
 {
-  // Publish the effective mode for the instrumentation probes (see phy_pipeline_mode_registry).
+  // Publish the effective mode and estimator location for the instrumentation probes (see
+  // phy_pipeline_mode_registry and phy_pipeline_ce_expectation).
   phy_pipeline_mode_registry::set(effective.mode);
+  phy_pipeline_ce_expectation::set(is_cpu_phy_backend(effective.ch_est) ? phy_pipeline_ce_expectation::backend::host
+                                                                        : phy_pipeline_ce_expectation::backend::device);
 
   ocudulog::basic_logger& logger = ocudulog::fetch_basic_logger("PHY");
   logger.info("[phy_pipeline] mode={} fused={} device_grid={}{} lane=IQ->LLR (expert_phy --phy_pipeline {})",
