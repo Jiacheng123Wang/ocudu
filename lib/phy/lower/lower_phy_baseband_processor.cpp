@@ -9,9 +9,16 @@
 #include "ocudu/gateways/baseband/buffer/baseband_gateway_buffer_writer_view.h"
 #include "ocudu/instrumentation/traces/ru_traces.h"
 #include "ocudu/ocudulog/ocudulog.h"
+#include "ocudu/phy/phy_pipeline_contract.h"
+#include "ocudu/phy/phy_pipeline_report.h"
 #include "ocudu/ran/slot_point_extended.h"
 #include "ocudu/support/executors/ul_pipeline_probe.h"
+#include "ocudu/support/executors/ul_stall_watchdog.h"
 #include "ocudu/support/macos_compat.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
 #include <stdlib.h>
 
 using namespace ocudu;
@@ -31,6 +38,248 @@ int64_t read_ul_rx_load1_x100()
   return -1;
 #endif
 }
+
+/// \brief Receive-stream counters and timing, reported at shutdown and on the P0 dump path.
+///
+/// These are the statistics of the radio-facing receive path, not of the OFDM pipeline: call duration, loop
+/// time, host/radio slip, the radio's own rx_error verdict, and timestamp continuity between consecutive
+/// blocks. The continuity check is also registered as a pipeline contract criterion.
+struct ul_rx_stats {
+  std::atomic<uint64_t>     blocks{0};
+  std::atomic<uint64_t>     samples{0};
+  std::atomic<uint64_t>     gaps{0};
+  std::atomic<uint64_t>     gap_samples{0};
+  std::atomic<uint64_t>     ts0_blocks{0};
+  std::atomic<uint64_t>     rx_overflows{0};
+  std::atomic<uint64_t>     rx_lates{0};
+  std::atomic<uint64_t>     rx_other{0};
+  std::atomic<uint64_t>     rx_no_data{0};
+  static constexpr unsigned max_gaps = 16;
+  std::atomic<uint64_t>     gap_us[max_gaps]{};
+  std::atomic<unsigned>     gap_us_n{0};
+  std::atomic<uint64_t>     calls{0};
+  std::atomic<uint64_t>     recv_over_1ms{0};
+  std::atomic<uint64_t>     recv_over_5ms{0};
+  std::atomic<int64_t>      recv_max_us{0};
+  std::atomic<uint64_t>     loop_over_1ms{0};
+  std::atomic<uint64_t>     loop_over_5ms{0};
+  std::atomic<int64_t>      loop_max_us{0};
+  std::atomic<uint64_t>     slip_over_1ms{0};
+  std::atomic<int64_t>      slip_max_us{0};
+  std::atomic<int64_t>      last_return_ns{0};
+  static constexpr unsigned max_ovf_ctx = 8;
+  std::atomic<uint64_t>     ovf_recv_us[max_ovf_ctx]{};
+  std::atomic<uint64_t>     ovf_loop_us[max_ovf_ctx]{};
+  std::atomic<uint64_t>     ovf_load1_x100[max_ovf_ctx]{};
+  std::atomic<uint64_t>     load1_at_tail_max_x100{0};
+  std::atomic<unsigned>     ovf_ctx_n{0};
+};
+
+ul_rx_stats& ul_rx_counters()
+{
+  static ul_rx_stats s;
+  return s;
+}
+
+/// Records one receiver.receive() call: call duration, loop time since the previous return, host/radio slip,
+/// and the radio's error verdict. Returns true for the first call of the stream, whose wait spans the radio
+/// start-up.
+bool ul_rx_note_call(int64_t begin_ns, int64_t return_ns, int64_t air_us, baseband_gateway_receiver::rx_error error)
+{
+  ul_rx_stats& c = ul_rx_counters();
+  c.calls.fetch_add(1, std::memory_order_relaxed);
+
+  const int64_t recv_us = (return_ns - begin_ns) / 1000;
+  if (recv_us > 1000) {
+    c.recv_over_1ms.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (recv_us > 5000) {
+    c.recv_over_5ms.fetch_add(1, std::memory_order_relaxed);
+  }
+  int64_t prev = c.recv_max_us.load(std::memory_order_relaxed);
+  while ((recv_us > prev) && !c.recv_max_us.compare_exchange_weak(prev, recv_us, std::memory_order_relaxed)) {
+  }
+
+  const int64_t last_return_ns = c.last_return_ns.exchange(return_ns, std::memory_order_relaxed);
+  if (last_return_ns != 0) {
+    const int64_t loop_us = (begin_ns - last_return_ns) / 1000;
+    if (loop_us > 1000) {
+      c.loop_over_1ms.fetch_add(1, std::memory_order_relaxed);
+      ul_stall_watchdog::get().notify_series_stall(loop_us, "rx_loop", last_return_ns, begin_ns);
+    }
+    if (loop_us > 5000) {
+      c.loop_over_5ms.fetch_add(1, std::memory_order_relaxed);
+    }
+    prev = c.loop_max_us.load(std::memory_order_relaxed);
+    while ((loop_us > prev) && !c.loop_max_us.compare_exchange_weak(prev, loop_us, std::memory_order_relaxed)) {
+    }
+    const int64_t slip_us = loop_us + recv_us - air_us;
+    if (slip_us > 1000) {
+      c.slip_over_1ms.fetch_add(1, std::memory_order_relaxed);
+      ul_stall_watchdog::get().notify_series_stall(slip_us, "rx_slip", last_return_ns, return_ns);
+    }
+    prev = c.slip_max_us.load(std::memory_order_relaxed);
+    while ((slip_us > prev) && !c.slip_max_us.compare_exchange_weak(prev, slip_us, std::memory_order_relaxed)) {
+    }
+  }
+
+  switch (error) {
+    case baseband_gateway_receiver::rx_error::none:
+      break;
+    case baseband_gateway_receiver::rx_error::late:
+      c.rx_lates.fetch_add(1, std::memory_order_relaxed);
+      break;
+    case baseband_gateway_receiver::rx_error::overflow: {
+      c.rx_overflows.fetch_add(1, std::memory_order_relaxed);
+      const unsigned idx = c.ovf_ctx_n.fetch_add(1, std::memory_order_relaxed);
+      if (idx < ul_rx_stats::max_ovf_ctx) {
+        c.ovf_recv_us[idx].store(static_cast<uint64_t>(recv_us), std::memory_order_relaxed);
+        c.ovf_loop_us[idx].store(static_cast<uint64_t>((last_return_ns != 0) ? (begin_ns - last_return_ns) / 1000 : 0),
+                                 std::memory_order_relaxed);
+        c.ovf_load1_x100[idx].store(static_cast<uint64_t>(read_ul_rx_load1_x100()), std::memory_order_relaxed);
+      }
+      break;
+    }
+    case baseband_gateway_receiver::rx_error::other:
+      c.rx_other.fetch_add(1, std::memory_order_relaxed);
+      break;
+    case baseband_gateway_receiver::rx_error::no_data:
+      c.rx_no_data.fetch_add(1, std::memory_order_relaxed);
+      break;
+  }
+
+  if ((recv_us > 1000) || (error != baseband_gateway_receiver::rx_error::none) ||
+      (c.loop_over_1ms.load(std::memory_order_relaxed) != 0)) {
+    const uint64_t load_x100 = static_cast<uint64_t>(read_ul_rx_load1_x100());
+    uint64_t       load_prev = c.load1_at_tail_max_x100.load(std::memory_order_relaxed);
+    while ((load_x100 > load_prev) &&
+           !c.load1_at_tail_max_x100.compare_exchange_weak(load_prev, load_x100, std::memory_order_relaxed)) {
+    }
+  }
+
+  return last_return_ns == 0;
+}
+
+void ul_rx_note_gap(int64_t gap_us)
+{
+  ul_rx_stats&   c   = ul_rx_counters();
+  const unsigned idx = c.gap_us_n.fetch_add(1, std::memory_order_relaxed);
+  if (idx < ul_rx_stats::max_gaps) {
+    c.gap_us[idx].store(static_cast<uint64_t>(gap_us), std::memory_order_relaxed);
+  }
+}
+
+/// Records one block's timestamp against the previously expected next sample. Blocks with timestamp 0 are the
+/// radio stop/error path and are counted separately; they must not move the continuity expectation.
+void ul_rx_note_block(baseband_gateway_timestamp ts,
+                      baseband_gateway_timestamp expected,
+                      unsigned                   nof_samples,
+                      int64_t                    srate_khz)
+{
+  ul_rx_stats& c = ul_rx_counters();
+  if (ts == 0) {
+    c.ts0_blocks.fetch_add(1, std::memory_order_relaxed);
+  } else if ((c.blocks.load(std::memory_order_relaxed) != 0) && (ts != expected)) {
+    const baseband_gateway_timestamp gap = (ts > expected) ? (ts - expected) : (expected - ts);
+    c.gaps.fetch_add(1, std::memory_order_relaxed);
+    c.gap_samples.fetch_add(gap, std::memory_order_relaxed);
+    ul_rx_note_gap(static_cast<int64_t>(gap) * 1000 / srate_khz);
+    static std::atomic<bool> gap_logged{false};
+    bool                     expected_log = false;
+    if (gap_logged.compare_exchange_strong(expected_log, true, std::memory_order_relaxed)) {
+      ocudulog::fetch_basic_logger("PHY").warning(
+          "Receive stream discontinuity: block at timestamp {} where {} was expected ({} samples)", ts, expected, gap);
+    }
+  }
+  c.blocks.fetch_add(1, std::memory_order_relaxed);
+  if (ts != 0) {
+    c.samples.fetch_add(nof_samples, std::memory_order_relaxed);
+  }
+}
+
+void ul_rx_stats_report()
+{
+  const ul_rx_stats& c = ul_rx_counters();
+  if (c.blocks.load(std::memory_order_relaxed) == 0) {
+    return;
+  }
+  std::fprintf(stderr,
+               "[ul_rx] blocks=%llu samples=%llu gaps=%llu gap_samples=%llu ts0_blocks=%llu "
+               "rx_overflows=%llu rx_lates=%llu rx_other=%llu rx_no_data=%llu\n",
+               static_cast<unsigned long long>(c.blocks.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.samples.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.gaps.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.gap_samples.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.ts0_blocks.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.rx_overflows.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.rx_lates.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.rx_other.load(std::memory_order_relaxed)),
+               static_cast<unsigned long long>(c.rx_no_data.load(std::memory_order_relaxed)));
+  const unsigned n_gaps = c.gap_us_n.load(std::memory_order_relaxed);
+  if (n_gaps != 0) {
+    std::fprintf(stderr, "[ul_rx] gap_us=[");
+    for (unsigned i = 0; (i != n_gaps) && (i != ul_rx_stats::max_gaps); ++i) {
+      std::fprintf(stderr,
+                   "%s%llu",
+                   (i == 0) ? "" : ",",
+                   static_cast<unsigned long long>(c.gap_us[i].load(std::memory_order_relaxed)));
+    }
+    std::fprintf(stderr, "] (in order%s)\n", (n_gaps > ul_rx_stats::max_gaps) ? ", first 16" : "");
+  }
+  if (c.calls.load(std::memory_order_relaxed) != 0) {
+    std::fprintf(stderr,
+                 "[ul_rx_timing] calls=%llu recv(max=%lldus over 1ms=%llu over 5ms=%llu) "
+                 "loop(max=%lldus over 1ms=%llu over 5ms=%llu) slip(max=%lldus over 1ms=%llu) "
+                 "load1(max at a tail event=%lld.%02lld)\n",
+                 static_cast<unsigned long long>(c.calls.load(std::memory_order_relaxed)),
+                 static_cast<long long>(c.recv_max_us.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(c.recv_over_1ms.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(c.recv_over_5ms.load(std::memory_order_relaxed)),
+                 static_cast<long long>(c.loop_max_us.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(c.loop_over_1ms.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(c.loop_over_5ms.load(std::memory_order_relaxed)),
+                 static_cast<long long>(c.slip_max_us.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(c.slip_over_1ms.load(std::memory_order_relaxed)),
+                 static_cast<long long>(c.load1_at_tail_max_x100.load(std::memory_order_relaxed) / 100),
+                 static_cast<long long>(c.load1_at_tail_max_x100.load(std::memory_order_relaxed) % 100));
+    const unsigned n_ctx = c.ovf_ctx_n.load(std::memory_order_relaxed);
+    if (n_ctx != 0) {
+      std::fprintf(stderr, "[ul_rx_timing] overflow_ctx=[");
+      for (unsigned i = 0; (i != n_ctx) && (i != ul_rx_stats::max_ovf_ctx); ++i) {
+        std::fprintf(stderr,
+                     "%srecv_us=%llu,loop_us=%llu,load1=%lld.%02lld",
+                     (i == 0) ? "" : " ",
+                     static_cast<unsigned long long>(c.ovf_recv_us[i].load(std::memory_order_relaxed)),
+                     static_cast<unsigned long long>(c.ovf_loop_us[i].load(std::memory_order_relaxed)),
+                     static_cast<long long>(c.ovf_load1_x100[i].load(std::memory_order_relaxed) / 100),
+                     static_cast<long long>(c.ovf_load1_x100[i].load(std::memory_order_relaxed) % 100));
+      }
+      std::fprintf(stderr, "] (the call that ended in each radio overflow, in order)\n");
+    }
+  }
+}
+
+const bool ul_rx_stats_registered = []() {
+  std::atexit(ul_rx_stats_report);
+  register_p0_report(ul_rx_stats_report);
+  register_phy_pipeline_check({"radio sample continuity", []() -> std::optional<bool> {
+                                 const ul_rx_stats& c = ul_rx_counters();
+                                 std::fprintf(
+                                     stderr,
+                                     "%llu gaps over %llu blocks (%llu samples missing or repeated), "
+                                     "%llu timestamp-0 blocks, %llu radio receive overflow(s)",
+                                     static_cast<unsigned long long>(c.gaps.load(std::memory_order_relaxed)),
+                                     static_cast<unsigned long long>(c.blocks.load(std::memory_order_relaxed)),
+                                     static_cast<unsigned long long>(c.gap_samples.load(std::memory_order_relaxed)),
+                                     static_cast<unsigned long long>(c.ts0_blocks.load(std::memory_order_relaxed)),
+                                     static_cast<unsigned long long>(c.rx_overflows.load(std::memory_order_relaxed)));
+                                 if (c.blocks.load(std::memory_order_relaxed) < 2) {
+                                   return std::nullopt;
+                                 }
+                                 return c.gaps.load(std::memory_order_relaxed) == 0;
+                               }});
+  return true;
+}();
 
 /// \brief Uplink baseband task state.
 ///
@@ -87,7 +336,6 @@ void lower_phy_baseband_processor::start(baseband_gateway_timestamp init_time, b
   last_rx_timestamp   = init_time;
   rx_slot_aligned     = false;
   nof_phase_blocks    = 0;
-  first_rx_call       = true;
   last_completed_slot = 0;
 
   rx_state.start();
@@ -196,11 +444,24 @@ void lower_phy_baseband_processor::ul_process()
                    rx_buffers.capacity());
 
     // Receive baseband.
-    baseband_gateway_receiver::metadata rx_metadata = receiver.receive(discard_buffer.get_writer());
+    const baseband_gateway_timestamp    expected_ts   = last_rx_timestamp.load(std::memory_order_acquire);
+    const auto                          rx_call_begin = std::chrono::steady_clock::now();
+    baseband_gateway_receiver::metadata rx_metadata   = receiver.receive(discard_buffer.get_writer());
+    const auto                          rx_call_end   = std::chrono::steady_clock::now();
+    const int64_t                       rx_begin_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_begin.time_since_epoch()).count();
+    const int64_t rx_end_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_end.time_since_epoch()).count();
+    const unsigned discard_samples = discard_buffer.get_nof_samples();
+    const int64_t  air_us          = (discard_samples != 0)
+                                         ? (static_cast<int64_t>(discard_samples) * 1000 / static_cast<int64_t>(srate.to_kHz()))
+                                         : 0;
+    (void)ul_rx_note_call(rx_begin_ns, rx_end_ns, air_us, rx_metadata.error);
+    ul_rx_note_block(rx_metadata.ts, expected_ts, discard_samples, static_cast<int64_t>(srate.to_kHz()));
 
     // Update the receive timestamp only for blocks that carry a radio timestamp (see the normal path below).
     if (rx_metadata.ts != 0) {
-      last_rx_timestamp.store(rx_metadata.ts + discard_buffer.get_nof_samples(), std::memory_order_release);
+      last_rx_timestamp.store(rx_metadata.ts + discard_samples, std::memory_order_release);
     }
 
     // Enqueue next iteration if it is running.
@@ -256,13 +517,13 @@ void lower_phy_baseband_processor::ul_process()
   const int64_t rx_end_ns =
       std::chrono::duration_cast<std::chrono::nanoseconds>(rx_call_end.time_since_epoch()).count();
   const int64_t rx_wait_ns         = rx_end_ns - rx_begin_ns;
-  const bool    spans_stream_start = first_rx_call;
-  first_rx_call                    = false;
   const int64_t air_us             = (requested_samples != 0)
                                          ? (static_cast<int64_t>(requested_samples) * 1000 / static_cast<int64_t>(srate.to_kHz()))
                                          : 0;
-  const bool    wants_rx_event     = ul_pipeline_probe::timing_event_wanted_rx(rx_wait_ns);
-  const int64_t load1_x100         = wants_rx_event ? read_ul_rx_load1_x100() : -1;
+  const bool    spans_stream_start = ul_rx_note_call(rx_begin_ns, rx_end_ns, air_us, rx_metadata.error);
+  ul_rx_note_block(rx_metadata.ts, rx_start_timestamp, requested_samples, static_cast<int64_t>(srate.to_kHz()));
+  const bool    wants_rx_event = ul_pipeline_probe::timing_event_wanted_rx(rx_wait_ns);
+  const int64_t load1_x100     = wants_rx_event ? read_ul_rx_load1_x100() : -1;
   ul_pipeline_probe::get().record_rx_wait(rx_wait_ns, spans_stream_start, rx_begin_ns, rx_end_ns, air_us, load1_x100);
 
   // Update the receive timestamp only for blocks that carry a radio timestamp. A block with timestamp 0 is

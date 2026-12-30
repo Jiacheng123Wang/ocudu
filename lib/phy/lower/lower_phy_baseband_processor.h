@@ -215,9 +215,6 @@ private:
   std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_tx_time;
   unsigned                                                          last_tx_buffer_size = 0;
 
-  /// Whether the next receive call is the first one of the current stream. Used to keep the radio start-up
-  /// wait out of the [ul_rx_wait] distribution.
-  bool first_rx_call = true;
   /// Last slot whose receive completion has already been reported to the slot trace. The initial block after
   /// start-up can complete the same slot more than once while the receive stream is being phase aligned.
   uint64_t last_completed_slot = 0;
