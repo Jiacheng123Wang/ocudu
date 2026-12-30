@@ -33,7 +33,7 @@ commit。`origin/apple-silicon` 仍未改动。
 - WP4 默认配置构建、CLI 冒烟、离线 Metal/DFT/OFDM 基准、Metal lower PHY loopback 冒烟；
 - 13 轮真实商用 UE 功能测试：CPU（含显式 CPU/vDSP-off）、`cpu_gpu` 各单模块/全模块、fused GPU
   两个 arm、depth-3 `npu`、第 12 轮 host sample assembly 修复复验和第 13 轮接收侧 probe 回归，
-  均有 UE 接入、PUSCH `crc=OK` 记录；第 13 轮未附 ping 统计。逐轮结果及问题清单见
+  均有 UE 接入、ping 和 PUSCH `crc=OK` 记录。逐轮结果及问题清单见
   [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)，问题索引在
   该文件 §7。`host sample assembly` 修复（`a3a82b86df`）已由第 12 轮真实验证：4,516,568/4,516,568
   symbols 原地读取、0 copied，contract MET；第 13 轮接收侧 probe 回归 4/7 checks applicable，

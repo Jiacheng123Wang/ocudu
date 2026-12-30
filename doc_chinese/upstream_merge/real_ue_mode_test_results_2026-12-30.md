@@ -19,8 +19,8 @@
   CE MMSE Metal offload、EQ/demapper Metal offload、LDPC Metal offload、全模块 Metal + grid on、
   fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）、显式 CPU + vDSP-off（generic）、
   含 host sample assembly 修复的 CPU 复验、接收侧 probe 回归复验。
-- 十三轮均完成 UE 接入并产生 PUSCH `crc=OK`；ping 有流量（第 13 轮未提供 ping 统计，全模块轮的
-  丢包/时延异常见 §2.7）。
+- 十三轮均完成 UE 接入并产生 PUSCH `crc=OK`，ping 均有流量（第 13 轮补报丢包 0.0294%、平均
+  64.5 ms；全模块轮的丢包/时延异常见 §2.7）。
 - 第 1–11 轮均存在 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   第 12 轮经 `a3a82b86df` 修复后通过：4,516,568/4,516,568 symbols 原地读取、0 复制，contract MET。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；第 2、3、5、6 轮因 CE 仍为 CPU 而出现
@@ -52,12 +52,11 @@
 | 10 | depth-3 AI（`--phy_pipeline npu`） | 全 PHY CPU/DSP；AI receiver ANE | `0x4601` | 0.1426% | 68.639 / 306.448 | 7,312 | 7,114 / 198 | 11 | 1/2 FAILED |
 | 11 | 显式 CPU + `OCUDU_DFT_BACKEND=generic` | 全 CPU；CPU DFT 实际为 fftw（vDSP 关闭） | `0x4601` | 0.1812% | 63.803 / 203.510 | 7,326 | 7,221 / 105 | 11 | 1/3 FAILED |
 | 12 | 显式 CPU + host assembly 修复复验 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 0.0291% | 64.724 / 207.683 | 7,235 | 7,062 / 173 | 14 | MET（3/6 applicable） |
-| 13 | 显式 CPU + 接收侧 probe/continuity 回归 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 未提供 | 未提供 | 7,665 | 7,374 / 291 | 32 | MET（4/7 applicable） |
+| 13 | 显式 CPU + 接收侧 probe/continuity 回归 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 0.0294% | 64.522 / 203.280 | 7,665 | 7,374 / 291 | 32 | MET（4/7 applicable） |
 
 说明：
 
-- 各轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较；
-  第 13 轮用户报告已跑 ping 流量但未提供统计，表中留空。
+- 各轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
 - RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
 - 第 1–12 轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
@@ -441,9 +440,12 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 ```
 
 构建版本：`a95fafd42d`。日志时间 2026-12-30 14:05:09–14:08:02（约 173 s）；`mode=cpu`，
-CPU DFT 为 vdsp。用户报告已完成真实手机接入并运行 ping 流量，但本条消息没有附 ping 统计。
+CPU DFT 为 vdsp。
 
 - UE：RNTI `0x4601`。
+- ping（目标地址未在补充消息中注明）：10,209 transmitted，10,206 received，+12 duplicates，
+  0.0293858% loss，time 102488 ms；RTT min/avg/max/mdev = 13.907/64.522/203.280/51.045 ms，
+  pipe 21。
 - PUSCH：7,665 hops；7,374 `crc=OK`、291 `crc=KO`（96.2% OK）；32 条 `Real-time failure in RF:
   underflow`，45 条 `late`。
 - Contract（mode=cpu，`MET (4 of 7 checks applicable)`）：
@@ -480,8 +482,7 @@ CPU DFT 为 vdsp。用户报告已完成真实手机接入并运行 ping 流量�
 
 功能方面：
 
-- 十三轮均完成手机接入；前 12 轮记录到 ping 回包，第 13 轮只报告跑过 ping 流量、未附统计；
-  PUSCH 均持续出现 `crc=OK`。
+- 十三轮均完成手机接入和 ping 流量；PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
 - DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
   zero-copy 契约也通过；LDPC Metal 轮有 LDPC GPU 统计；全模块轮的 DFT/CE/zero-copy/lane host
@@ -516,7 +517,7 @@ CPU DFT 为 vdsp。用户报告已完成真实手机接入并运行 ping 流量�
 - depth-3 npu：ping 丢包 0.1426%、平均 RTT 68.6 ms；PUSCH `t` 均值约 1.21 ms；AI arm 绑定
   4 个调制，PUSCH CRC-OK 7,114/7,312；AI 相关 contract 没有独立通过/失败项。
 - 十三轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14、32；各轮 ping
-  RTT 平均约 64–189 ms（第 13 轮未提供统计），最大值和时延尾分布有差异，暂不做模式性能结论。
+  RTT 平均约 64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
 - probe 采样：第 1–12 轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK
   正常。补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`）以及
   `ul_rx_stats`/continuity 检查（`a95fafd42d`）后，第 13 轮真实 UE 已输出 `[ul_pipeline] samples=7374`
