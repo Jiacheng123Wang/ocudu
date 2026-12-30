@@ -114,5 +114,5 @@ OCUDU_CLANG_FORMAT=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDe
   但不应把它们当作 OCUDU 作品。
 - 3 个 OAIUE 配置的 `LicenseRef-CSSL-1.0` license 文本、Markdown 中的 2 个非法 SPDX 表达式和
   其余 REUSE lint 基线项，需要单独处理。
-- 真实 UE/radio 的 CRC-OK 功能腿已于 2026-12-30 的 11 轮测试完成（见真实 UE 测试记录）；性能验收、
-  `host sample assembly` contract 和 WP1b 归属仍待处理。
+- 真实 UE/radio 的 CRC-OK 功能腿已于 2026-12-30 完成；第 12 轮 host assembly 修复复验通过；
+  性能验收、CE host-scalar crossing、CE 契约复验和 WP1b 归属仍待处理。

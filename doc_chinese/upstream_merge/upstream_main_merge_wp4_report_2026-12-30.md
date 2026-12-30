@@ -104,11 +104,12 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 
 2026-12-30 已用真实商用 UE 完成 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、
 EQ/demapper Metal、LDPC Metal、全模块 Metal + device grid、fused GPU、fused GPU + DFT/LDPC Metal、
-depth-3 AI `npu`、显式 CPU + vDSP-off（`OCUDU_DFT_BACKEND=generic`）十一轮功能测试（UE 附着、
-ping、PUSCH CRC-OK 均有结果；逐轮结果见
-[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)）。CPU 轮发现
-`host sample assembly` contract 失败（详见运行手册 §8，待修）；四个目标模式及 `cpu_gpu` 各
-单模块/全模块 arm、fused GPU 各变体均已有真实 UE 功能记录。
+depth-3 AI `npu`、显式 CPU + vDSP-off（`OCUDU_DFT_BACKEND=generic`）十一轮功能测试及第 12 轮
+host assembly 修复复验（UE 附着、ping、PUSCH CRC-OK 均有结果；逐轮结果见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)）。CPU 轮曾发现
+`host sample assembly` contract 失败；第 12 轮修复复验为 4,516,568/4,516,568 symbols 原地读取、
+0 copied、contract MET（`a3a82b86df`）。四个目标模式及 `cpu_gpu` 各单模块/全模块 arm、fused GPU
+各变体均已有真实 UE 功能记录。
 
 
 ## 3. 全量测试基线
@@ -227,18 +228,19 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 限制：该 test mode 是 PHY/MAC 合成负载，不是完整 E2E 基准。因为 loopback 没有真实 UE，PUSCH
 日志全部 `crc=KO`（LDPC 迭代 6 次），所以 `[ul_pipeline]` 没有 CRC-OK 样本，不能作为带 UE 的吞吐/
 时延验收。它证明了 lower PHY/DFT/CE 在 PUSCH grant 下正常工作，但不能替代完整的真实 UE/radio
-性能腿。后续 11 轮真实 UE 功能测试见
+性能腿。后续 11 轮真实 UE 功能测试及第 12 轮 host assembly 修复复验见
 [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)；功能腿已覆盖，
-`host sample assembly` contract 和性能异常仍未关闭。
+host sample assembly 已通过，性能异常仍未关闭。
 
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
 端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。维护者已要求
-在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果。2026-12-30 的 11 轮真实 UE 测试已覆盖
-CPU、`cpu_gpu`、fused GPU、depth-3 `npu` 功能腿（含显式 CPU/vDSP-off 和各模块 arm）；结果及
-`host sample assembly` contract、性能异常见
-[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿不再是
-Gate A 未决项，但 contract 和性能验收仍未关闭。
+在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果。2026-12-30 的 11 轮真实 UE 测试及第 12 轮
+host assembly 复验已覆盖 CPU、`cpu_gpu`、fused GPU、depth-3 `npu` 功能腿（含显式 CPU/vDSP-off 和
+各模块 arm）；结果及性能异常见
+[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿和
+host sample assembly 不再是 Gate A 未决项，但 CE host-scalar crossing、CE 契约复验、性能验收和
+最终全量测试仍未关闭。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -286,8 +288,9 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
   loopback gNB 冒烟已完成；DU test-mode 合成 PUSCH 流量腿已验证 lower PHY/DFT/CE 在真实 grant
-  下工作（CRC 全为 KO，属于合成流量历史结果）。2026-12-30 的 11 轮真实 UE 功能测试已完成四个
-  目标模式和模块 arm，功能腿不再是 pending；`host sample assembly` contract 与性能异常仍未关闭。
+  下工作（CRC 全为 KO，属于合成流量历史结果）。2026-12-30 的 11 轮真实 UE 功能测试及第 12 轮
+  host assembly 修复复验已完成；功能腿和 host sample assembly 不再是 pending，性能异常、CE
+  host-scalar crossing 和最终全量测试仍未关闭。
 - CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
@@ -303,8 +306,9 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
 - 未完成/待确认：
-  - CPU、CPU_gpu 单模块/全模块 arm、fused GPU 变体和 depth-3 `npu` 均已测（见测试记录），但
-    `host sample assembly` contract 仍失败（运行手册 §8）；
-  - 性能异常分析及当前代码 tip 的全量 macOS/Ubuntu 构建测试；
+  - CPU、CPU_gpu 单模块/全模块 arm、fused GPU 变体、depth-3 `npu` 均已测，host sample assembly
+    已在第 12 轮复验通过（见测试记录）；
+  - CE 契约复验、CE host-scalar crossing 决策、性能异常分析及当前代码 tip 的全量 macOS/Ubuntu
+    构建测试；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。

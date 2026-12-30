@@ -175,7 +175,8 @@ CPU 模式下，DFT、channel estimator、equalizer/demapper、LDPC 必须都是
   - 0.0563663% packet loss；
   - RTT min/avg/max/mdev = 11.518/66.481/341.026/53.564 ms，pipe 34。
 - 关闭时 `[phy_pipeline]` contract：`NOT MET: 1 of 3 applicable checks failed`，失败项是
-  `host sample assembly`：12,651,412 of 13,624,590 symbols 原地读取，973,179 个被复制
+  `host sample assembly`：修复前为 12,651,412 of 13,624,590 symbols 原地读取，973,179 个被复制；
+  该问题已由 `a3a82b86df` 修复，第 12 轮真实 UE 复验为 0 copied
   （约 7.14%，约等于每 slot 1/14 个符号），`cfo commands=0`。详见 §8。
 - `[ul_pipeline]` 等若干 probe 打印了 `no samples recorded`；但 PUSCH 日志有 21,983 条
   `crc=OK`，两者不要混为“没有 CRC-OK”。这是性能探针的采样/挂点问题，数据面仍然工作。
@@ -286,8 +287,8 @@ sudo env OCUDU_DFT_BACKEND=<tag> ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.
 
 `dft/channel_estimator/equalizer/demapper/ldpc_decoder` 的实际值以该行为准；`demapper` 应与
 `equalizer` 的 CPU/GPU 选择一致。验收仍看 UE 接入、PUSCH `crc=OK`、ping/iperf 回包。
-本次 CPU 模式发现的 `host sample assembly` 属于 lower PHY，和 `cpu_gpu` 的模块选择不是同一个开关；
-在 `cpu_gpu` 中也要留意它的 contract 结果（见 §8）。
+`host sample assembly` 属于 lower PHY，和 `cpu_gpu` 的模块选择不是同一个开关；该问题已由
+`a3a82b86df` 修复，并在第 12 轮真实 UE 上以 0 copied 通过（见 §8）。
 
 ## 5. fused GPU 模式
 
@@ -433,16 +434,16 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 
 - **CPU 模式功能已由真实商用 UE 验证**：UE attach、ping（31,934/31,916，0.056% loss、avg
   66.5 ms）和 PUSCH CRC-OK（21,983 次 CRC-OK、278 次 CRC-KO）均有结果。
-- **CPU 模式的 `host sample assembly` 契约失败（未修复，需跟进）**：
-  - `12,651,412 of 13,624,590` symbols 原地读取，`973,179`（约 7.14%，约每 slot 1/14）
-    被复制；`cfo commands=0`，因此不是 CFO compensation。
-  - 该检查位于 lower PHY，当前合并后的 receive loop 没有备份分支里的 whole-symbol / slot-boundary
-    接收策略，接收 block 会切到 OFDM 符号中；初步判断这是复制来源，仍需修复和回归。
-  - 该检查在 `gpu`/`npu` 中也会被判定；在未修复前，CPU/CPU_gpu/GPU/NPU 的模式功能仍可测，但
-    **不要把有这份 FAILED 的 contract 当作干净的性能验收结果**。修复后需要重新跑各模式。
+- **`host sample assembly` 契约已修复并经真实 UE 验证（`a3a82b86df`）**：
+  - 修复前 11 轮均约 7.14%（每 slot 1/14）符号被复制；`cfo commands=0`，不是 CFO compensation。
+  - 根因是 radio 流起点不在 slot 边界时，接收 block 边界切到 OFDM 符号；lower PHY 接收侧现在先
+    建立 slot 相位（最多丢弃两个初始相位块），之后每块是完整 slot。
+  - 第 12 轮真实 UE 复验：`4,516,568 of 4,516,568` symbols 原地读取、`0 copied`、contract MET；
+    运行日志未出现相位对齐失败警告。`lower_phy_test` 672/672 通过。
 - **GPU 模式 CE host scalar**：`host device data crossings` 的默认 CE scalar 失败是已知现状（见 §5.2）。
-- **depth-3 AI**：真实商用 UE 尚未在本手册日期完成；目前只有 test-mode 合成流量预检显示
-  AI arm 绑定、无真实 UE 参考幅度导致 PURE 拒绝。启动 `AI ARM ACTIVE` 不等于已产出有效 AI 解码。
+- **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）；
+  此前 test-mode 预检因没有真实上行参考幅度而产生 PURE 拒绝。当前保存的日志缺少 AI 逐 reception
+  的接受/拒绝计数。
 - **探针采样**：CPU 模式本次 `[ul_pipeline]` 等性能 probe 打印 `no samples recorded`；PUSCH
   `crc=OK` 已有大量数据。需要内部时延分解时，要单独确认 probe 是否恢复/启用。
 - **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
@@ -459,7 +460,7 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
 | 启动报 `--pusch_receiver_model` 不存在 | 传编译后的 `.mlmodelc` 目录绝对路径；`.mlpackage` 先编译 |
 | depth-3 没有 `AI ARM ACTIVE` | 看 stderr 的模型绑定错误/`AI ARM INACTIVE`；确认模型路径和格式 |
 | `npu` 中出现 `reference amplitude is not usable` | 检查 UE 上行是否有有效 DMRS；合成 test-mode 没有真实上行，不能据此判定真实 UE |
-| `host sample assembly ... FAILED` | 这是本手册 §8 的 lower PHY 接收分块问题，不是 CLI 模式选错 |
+| `host sample assembly ... FAILED` | 先确认二进制包含 `a3a82b86df`；修复后应在第 12 轮基线为 0 copied，仍失败则查 lower PHY 接收相位 |
 | `host device data crossings ... FAILED`（GPU） | 当前默认 CE host scalar 已知现象，见 §5.2 |
 | UE 不接入 | 先查手机频段/PLMN、RF、NG Setup/AMF 和天线，不要先改 pipeline 模式 |
 | `no samples recorded` | 性能 probe 没采到样本；看 PUSCH 日志是否有大量 `crc=OK`，不要误判没有业务 |
