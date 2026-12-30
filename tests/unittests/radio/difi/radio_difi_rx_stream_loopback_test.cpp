@@ -230,6 +230,7 @@ TEST_F(RxStreamLoopback, ReceiveWrongStreamIdDiscarded)
   ASSERT_TRUE(tx_sock.open_tx("127.0.0.1", TEST_PORT));
   ASSERT_TRUE(tx_sock.send(raw));
   tx_sock.close();
+  wait_for_loopback_delivery();
 
   // The packet is filtered out, so the buffer is zero-filled instead of carrying its payload.
   simple_buffer_writer out(1);
@@ -259,6 +260,7 @@ TEST_F(RxStreamLoopback, ContextPacketIsSkipped)
   ASSERT_TRUE(tx_sock.open_tx("127.0.0.1", TEST_PORT));
   ASSERT_TRUE(tx_sock.send(ctx_buf));
   tx_sock.close();
+  wait_for_loopback_delivery();
 
   // receive() sees the context packet, discards it on the type check, then finds no data and
   // zero-fills. The reported timestamp is still the buffer start, and the timeline advances by
@@ -538,6 +540,8 @@ protected:
     ASSERT_TRUE(sock.open_tx("127.0.0.1", test_port));
     ASSERT_TRUE(sock.send(raw));
     sock.close();
+    // Raw sends bypass tx->transmit(), so mirror its test-only settle before the caller calls receive().
+    wait_for_loopback_delivery();
   }
 
   static ci16_t ramp_sample(unsigned k)
