@@ -5,6 +5,10 @@
 - 试合并检查点：`sync/main-20261229`，当前指向 `5cf9488e01`
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `apple-silicon`：仍在 `d3ae697288`；`origin/apple-silicon` 未改动
+- 最近更新：2026-12-30
+- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；下一步 WP4 功能验收**。
+- WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
+- WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - 本次移入本文档所在目录的文档：
   - [`upstream_main_merge_plan_2026-12-24.md`](upstream_main_merge_plan_2026-12-24.md)
   - [`upstream_main_merge_result_2026-12-29.md`](upstream_main_merge_result_2026-12-29.md)
@@ -15,9 +19,9 @@
 
 “直接推送集成分支并 fast-forward apple-silicon”只能把已经验证过的 merge checkpoint 放到
 `apple-silicon` 上，**不会消除 `upstream_main_merge_result_2026-12-29.md` 第 5 节的 8 个后续项**。
-其中 lower PHY 的自定义 fused lane、page-aligned buffer、probe 和 device-grid 顶层接通还没有移植，
-UHD 的 `no_data` 语义也确实存在缺口。现在 fast-forward 会让 `apple-silicon` 暂时处于“文本合并完成、
-Apple lower PHY 特性不完整”的中间状态。
+计划制定时，lower PHY 的自定义 fused lane、page-aligned buffer、probe 和 device-grid 顶层接通还没有移植，
+UHD 的 `no_data` 语义也确实存在缺口。截至 2026-12-30，WP1/WP2 已经关闭这些功能缺口；现在仍不
+fast-forward，是因为 WP4 功能验收（默认配置、CLI、性能）和 WP3 清理尚未完成。
 
 推荐的做法是：
 
@@ -60,7 +64,16 @@ git push origin apple-silicon
 
 ## 2. 8 个后续项与工作包
 
-8 项来自结果文档第 5 节，按依赖关系合并为四个工作包：
+8 项来自结果文档第 5 节，按依赖关系合并为四个工作包。
+
+### 执行进度（2026-12-30）
+
+| 工作包 | 状态 | 记录 |
+|---|---|---|
+| WP1 | 核心完成；有 WP1b 非阻塞遗留 | 提交 `88c5f9823e`、`eb5a1def19`；[WP1 报告](upstream_main_merge_wp1_report_2026-12-29.md) |
+| WP2 | 完成 | 提交 `5e32e421e5`、测试修复 `f87edc3b35`；[WP2 报告](upstream_main_merge_wp2_report_2026-12-29.md) |
+| WP4 | **下一步** | 默认配置、CLI、性能与最终检查 |
+| WP3 | 待做 | 许可证头/格式；CFO probe 已决定保留 |
 
 ### WP1：lower PHY 自定义运行时移植（第 1、3、5、7 项）
 
@@ -87,7 +100,47 @@ git push origin apple-silicon
 - **验收**：macOS/Ubuntu 全量构建通过；lower PHY 相关测试通过；默认配置与 Apple 配置都能构建；
   lower PHY/DFT/OFDM 路径做性能对比，确认没有不可接受的回退。
 
+#### WP1 实现状态与 WP1b 非阻塞遗留（2026-12-30）
+
+**核心已完成：**
+
+- 标准 `baseband_gateway_buffer_dynamic` 改为页对齐存储，保留上游 `baseband_gateway_buffer_ptr` /
+  pool 所有权接口。
+- PUxCH fused-lane pipeline：Metal OFDM demodulator 走 `submit_symbol()` / `finish_symbol()`；
+  CPU 路径保留上游按端口异步任务。
+- 完整位于 receive buffer 内的符号保持 in-place，不再为 page alignment 强制每符号复制；只有跨块或
+  CFO 需要时才在页对齐临时缓冲区装配。
+- `device_resource_grid` 已贯通 `lower_phy_configuration -> uplink_processor_configuration ->
+  puxch_processor_configuration -> ofdm_demodulator_configuration`。
+- 恢复 RX Metal / TX CPU 的 DFT 拆分；CPU RX 使用 `ofdm_demodulator_pool`，Metal RX 共用一个基础
+  OFDM demodulator。
+- 恢复 host sample statistics、pipeline-contract checks 和 PUxCH `record_t2f_end()` probe；新增
+  页对齐 buffer、PUxCH pipeline、in-place symbol 和 lower PHY 测试用例。
+
+**与最初 WP1 描述的差异：**
+
+- Metal fused lane 在 slot 最后一个符号后 drain 当前 pipeline；上游按端口的异步并发只在 CPU 路径保留。
+  因此 Metal 路径不提供跨 slot 的 pipeline 重叠。
+- 一个 PUxCH processor 共用一个 OFDM demodulator（与 Apple 原 lower PHY 的资源意图一致），不为
+  4 个并发 slot 对象各分配一套 Metal pipeline。
+- 没有重新引入 Apple 的 `acquire_symbol_buffer` 接口：上游 view 所有权 + uplink processor 的
+  页对齐临时缓冲池承担符号装配。
+
+**WP1b 非阻塞遗留（已记录，不阻塞 WP4 功能验收）：**
+
+- Apple 自定义 lower PHY receive loop 的 `ul_pipeline_probe` 接收侧/timing 系列
+  （`record_start`、`record_rx_wait`、`record_slot_*` 等）和 `compat::lane_grid` 接收侧报告尚未
+  移植；它们依赖已被上游 lower PHY 替换的自定义接收策略。
+- `td_capture`（`OCUDU_UL_DUMP_TD`）调试捕获未移植。
+- Apple 原 lower PHY 测试按当前 view buffer 语义改写为等价测试，未原样恢复备份分支的测试文件；
+  `metrics_enabled`/baseband metrics 探针在当前 lower PHY 配置中已不存在，未恢复。
+- 这些遗留项需要在最终 fast-forward 前确认是否作为 WP1b 处理；如果需要，应单独提交并重新跑
+  macOS/Ubuntu 测试。
+
 ### WP2：radio `no_data` 语义对齐（第 2 项）
+
+> **状态（2026-12-30）：已完成。** 实现记录见
+> [`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)。
 
 - **问题**：Apple 的 UHD/radio stream 会通过 `baseband_gateway_receiver::metadata.error` 报告
   `no_data`，上游新 lower PHY 的接收路径没有消费这个字段。ZMQ 在本次合并中已恢复无界等待，但 UHD 路径
@@ -97,6 +150,9 @@ git push origin apple-silicon
 - **验收**：UHD/radio 相关测试和 lower PHY 测试覆盖 `no_data` 行为；不把丢失块传给处理链。
 
 ### WP3：清理项（第 4、6 项）
+
+> **状态（2026-12-30）：待做。** WP1 恢复的 host stats 已经消费
+> `get_cfo_hz()` / `get_nof_scheduled_commands()`，第 4 项倾向保留；许可证头/格式清理仍待处理。
 
 - **baseband CFO 探针（第 4 项）**：决定保留还是收起 `get_cfo_hz()`、
   `get_nof_scheduled_commands()`、`applies_compensation()`/`has_cfo()` 这套 Apple 探针。若 WP1 恢复了
@@ -108,14 +164,17 @@ git push origin apple-silicon
 
 ### WP4：最终验收（第 8 项）
 
+> **状态（2026-12-30）：下一步。** 先完成默认配置、CLI、性能与最终检查，再处理 WP3 清理。
+
 - **macOS 默认配置**：按上游默认选项（Apple Metal/Probe 等特性关闭）新建一个构建目录并构建，
   确认 Apple 宏没有掩盖问题；再保留现有 Apple 配置做一轮构建。
 - **CLI 冒烟**：`./build/apps/gnb/gnb --help` 检查 `--dft_factory`、`--pusch_dft_type`、
   `--phy_pipeline`、`--device_resource_grid` 同时存在，非法组合被拒绝，描述符合 main 风格。
-- **全量测试**：macOS 与 Ubuntu 都重跑完整构建和 CTest。当前基线是：
-  - macOS：13744 tests，0 failed（32 skipped，16 disabled）；
-  - Ubuntu：13707 tests，0 failed。
-  恢复 lower PHY 测试后数量会变化，需要记录新的基线和预期跳过项。
+- **全量测试**：macOS 与 Ubuntu 都重跑完整构建和 CTest。截至 WP2 的基线是：
+  - macOS：13745 tests，0 failed；
+  - Ubuntu：13708 tests，0 failed。
+  WP1/WP2 新增的部分 gtest 用例运行在既有测试二进制内；页对齐 buffer 测试增加了一个新的 CTest 项。
+  WP4 需要记录新的基线和预期跳过项。
 - **性能回归**：对比合并前 apple-silicon 的 lower PHY/DFT/OFDM 路径，重点看 lower PHY 并发模型、
   fused lane、DFT 后端和 Metal/CPU 分配是否变化；用 `doc_chinese/phy_latency`、
   `llr_ai_detection` 等现有基准/门限。
@@ -125,19 +184,22 @@ git push origin apple-silicon
 
 ## 3. 执行顺序与 gate
 
-建议顺序：
+建议顺序与当前状态：
 
-1. **WP1**：先做 lower PHY 运行时移植、device-grid 顶层接通、DFT TX/RX 决定和 lower PHY 测试恢复；
-2. **WP2**：UHD/radio `no_data` 对齐（与 WP1 的接收路径紧耦合，可合并在同一阶段）；
-3. **WP4 的功能项**：默认配置构建、CLI 冒烟、全量测试、性能对比；
-4. **WP3 清理**：CFO 探针清理、许可证头/格式；
+1. **WP1**：核心完成（`88c5f9823e`、`eb5a1def19`）；WP1b 接收侧 probe/`td_capture` 遗留不阻塞功能验收；
+2. **WP2**：完成（`5e32e421e5`、测试修复 `f87edc3b35`）；
+3. **WP4 的功能项**：**下一步**——默认配置构建、CLI 冒烟、全量测试、性能对比；
+4. **WP3 清理**：待做——CFO 探针已决定保留，许可证头/格式仍待处理；
 5. **Gate 判定后**：fast-forward `apple-silicon` 并切回该分支。
 
 Gate 建议：
 
 - **Gate A（必须通过才能更新 `apple-silicon`）**：WP1 + WP2 + WP4 中的默认配置/CLI/全量测试/
   性能对比。原因是这些项目决定合并后的 `apple-silicon` 是否还是一个功能完整、性能可接受的分支。
-- **Gate B（清理，建议在 fast-forward 前完成）**：WP3 的 CFO 探针和许可证/格式清理。
+  WP1b 的接收侧 probe/`td_capture` 是已记录的非阻塞遗留，不阻塞 Gate A；最终 fast-forward 前需要
+  明确它是作为 WP1b 继续处理，还是作为后续项保留。
+- **Gate B（清理，建议在 fast-forward 前完成）**：WP3 的许可证头/格式清理（CFO 探针已因 host
+  stats 使用而决定保留）。
   如果希望更早回到 `apple-silicon` 做日常开发，Gate B 也可以在 fast-forward 之后作为
   `apple-silicon` 上的独立清理提交继续；不建议把 WP3 和 WP1 的功能改动混在一个提交里。
 
