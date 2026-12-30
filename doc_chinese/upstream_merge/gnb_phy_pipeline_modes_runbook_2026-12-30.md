@@ -108,6 +108,18 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 - `--phy_pipeline auto` 会根据模块 backend 推导；手工测试建议总是显式写目标模式，避免把
   `auto` 解析成 CPU 后误认为是别的模式。
 
+### 2.1 默认解析规则（2026-12-30 实测确认）
+
+- **不写 `--phy_pipeline`、也不给任何 GPU 模块参数**：`auto` 解析为 CPU（日志 `mode=cpu`）。
+- **写 `--phy_pipeline cpu_gpu` 但不给模块参数**：模式名是 `cpu_gpu`，但所有模块仍解析为
+  CPU（`dft=cpu/channel_estimator=cpu/equalizer=cpu/demapper=cpu/ldpc_decoder=auto`）。这是
+  CPU 等价控制臂，不是 GPU offload 结果。
+- **只有显式把某个模块设为 GPU/metal，该模块才走 GPU**；未指定的模块保持 CPU/auto。
+  `--pusch_channel_equalizer_backend metal` 会同时让 demapper 走 GPU。
+- **只写 `--phy_pipeline gpu`** 时，GPU lane 接管 CE/EQ/demapper；DFT 默认仍是 CPU，除非另加
+  `--pusch_dft_type metal`；LDPC 也是独立选择。
+- **depth-3 AI 不适用上述默认推导**：必须使用 `--phy_pipeline npu`，`npu` 隐含 AI receiver。
+
 ## 3. CPU 模式
 
 ### 3.1 启动
