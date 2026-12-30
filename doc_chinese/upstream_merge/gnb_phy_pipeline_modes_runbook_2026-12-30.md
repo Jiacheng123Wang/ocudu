@@ -30,11 +30,14 @@
 | fused GPU | `--expert_phy.phy_pipeline gpu` | GPU lane 接管 CE/EQ/demapper；DFT 默认 CPU，LDPC 独立 |
 | depth-3 网络 | `--expert_phy.phy_pipeline npu` | 全 PHY CPU/DSP，只有 learned depth-3 receiver 在 ANE；隐含 AI receiver |
 
-两个最容易踩的点：
+三个最容易踩的点：
 
 1. **depth-3 网络入口是 `npu`，不是 `gpu + ai`。** `gpu + ai` 自 2026-11-05 退役，会直接配置报错。
 2. **`cpu_gpu` 没有独立的 demodulator 开关。** soft demapper 跟随 equalizer；切换
    `--expert_phy.pusch_channel_equalizer_backend` 会同时切换 EQ 和 demapper。
+3. **`cpu_gpu` 模式名不会自动把模块搬到 GPU。** 只写 `--expert_phy.phy_pipeline cpu_gpu`、
+   不给任何模块参数时，所有 backend 都以 `auto` 解析到 CPU，是一个 CPU 等价控制臂；必须显式给出
+   对应模块的 GPU 参数才是真正的 offload。
 
 ## 1. 通用启动模板与日志
 
@@ -182,6 +185,17 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 
 这是“全模块打开”的 arm。`--device_resource_grid on` 是可选的设备网格开关；不需要时可以去掉。
 配置里的 `expert_phy.pusch_ldpc_decoder_type: auto` 会被命令行显式参数覆盖。
+
+**只写 `--expert_phy.phy_pipeline cpu_gpu` 而不带模块参数，不是 GPU offload arm。** 实机日志会显示：
+
+```text
+[phy_pipeline] mode=cpu_gpu fused=no device_grid=no ...
+[phy_pipeline]   dft=cpu (auto) channel_estimator=cpu (auto) equalizer=cpu (auto) demapper=cpu ldpc_decoder=auto
+```
+
+这等价于 CPU 控制臂。要验证模块 offload，必须加上对应的 `--pusch_dft_type metal`、
+`--pusch_channel_estimator_algo metal_mmse`、`--pusch_channel_equalizer_backend metal` 或
+`--pusch_ldpc_decoder_type metal`；EQ 的 `metal` 会同时切换 demapper。
 
 逐模块切换时，每次只保留对应模块的 GPU 参数，其余保持 auto（CPU）：
 
