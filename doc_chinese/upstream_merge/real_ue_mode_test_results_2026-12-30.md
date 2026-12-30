@@ -670,6 +670,15 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - **CTest 计数口径**：macOS 的 `ctest -N` 注册总数是 13,762；`100% tests passed out of 13746`
   是 CTest 汇总行，不含 16 个 `DISABLED`（8 个 OFH integration、7 个 RLC stress、1 个
   du_high_benchmark）。当前 Ubuntu 构建注册/执行均为 13,708。
+- **DIFI RX loopback 测试稳定性（test-only，`6e7f8d5133`）**：一次后续完整 macOS 测试中，
+  `radio_difi_rx_stream_loopback_test` 的 `RxReassembly.StraddlingPacketTailIsCarriedOver` 失败；
+  根因是 raw UDP fragment 发送后未等待 loopback 投递，`receive()` 在数据报到达前读到全零。
+  CPU 负载下可复现（修复前第 27 次重复失败）。修复后三个 raw-send 点都使用已有的
+  `wait_for_loopback_delivery()`；500 次失败用例、1000 次 raw-send 测试在负载下通过，DIFI binary
+  27/27；完整 macOS CTest `100% tests passed out of 13746`（注册 13,762，16 DISABLED，0 failed，
+  545.86 s）。Ubuntu 受影响 target 编译并 27/27 通过；上一次完整 Ubuntu 结果（47e5 的
+  13,708/13,708）不因这个 test-only 改动而失效。证据在
+  `doc_chinese/work_tmp/full_tests_20261230_difi_loopback_fix/`。
 
 ## 5. 追加模板
 

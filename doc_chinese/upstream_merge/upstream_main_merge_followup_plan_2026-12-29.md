@@ -46,6 +46,11 @@
   [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md) §2.14；
   日志目录分别为 `doc_chinese/work_tmp/real_ue_20261230_gpu_post_ff/` 和
   `doc_chinese/work_tmp/real_ue_20261230_gpu_ce_fixed/`。
+- **DIFI loopback test 稳定性（post-FF, test-only）**：后续完整 macOS 测试中
+  `radio_difi_rx_stream_loopback_test` 的 `RxReassembly.StraddlingPacketTailIsCarriedOver` 因 raw UDP
+  fragment 缺少 loopback 投递等待而在 CPU 负载下失败；测试修复 `6e7f8d5133` 之后，macOS 完整 CTest
+  13,746/13,746 通过（545.86 s），Ubuntu 同一 target 27/27 通过。证据在
+  `doc_chinese/work_tmp/full_tests_20261230_difi_loopback_fix/`；不影响产品代码。
 
 **当前 post-FF 工作项（用户 2026-12-30 决定）**：
 
