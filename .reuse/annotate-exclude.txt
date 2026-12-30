@@ -7,3 +7,5 @@ REUSE\.toml$
 ^docs/doxygen/
 ^external/
 ^plugins/
+^doc_chinese/depth4_lpdc_ai/ref_paper/
+^doc_chinese/macos_thread_priority/wip/burn$
