@@ -24,6 +24,7 @@
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；因为没有 CE offload，当前契约会把
   `ce device estimates` 判为 FAILED。`ce device estimates` 只在 CE 实际走 device 时通过。
 - 后续每个模式的测试结果追加到本文件的 §2 / §3。
+- 真实 UE 测试中发现的功能/契约/性能问题汇总见 §7（待处理）。
 
 ## 1. 汇总
 
@@ -389,6 +390,8 @@ vDSP-off 对照。
 
 ## 3. 跨轮观察与待分析项
 
+> 详细问题清单见 §7；本节保留跨轮观察。
+
 功能方面：
 
 - 十一轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
@@ -510,3 +513,161 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 
 其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
 数值和终端输出为准。
+
+
+## 7. 真实 UE 测试发现的问题汇总（待处理）
+
+> 本节归集 2026-12-30 第 1–11 轮真实商用 UE 接入/流量测试中观察到的功能、契约、性能和观测问题；
+> 这里只记录，不在此处修复。性能条目的原因按要求留待后续分析，当前不做结论。逐轮数据见 §2，
+> 覆盖检查见 §4，原始日志见 §6。表中的“轮次”指 §1 的轮次编号。
+
+### 7.1 问题索引
+
+| ID | 类别 | 摘要 | 出现轮次 | 状态 |
+|---|---|---|---|---|
+| ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 未修复；所有模式共有 |
+| ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 待处理 |
+| ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 待确认口径 |
+| ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 待同条件 A/B |
+| ISS-05 | 性能 / 测量 | CE `metal_mmse` 轮 SINR/EPRE 异常，PUSCH `t` 约 1.1 ms | 4 | 待定位 |
+| ISS-06 | 性能 | EQ/demapper Metal、fused GPU 的 GPU lane/PUSCH 延迟明显升高 | 5、8 | 待分析 |
+| ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 待分析 |
+| ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 待定位 |
+| ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–11 | 待补采集 |
+
+### ISS-01 lower PHY `host sample assembly` 失败
+
+- **现象**：第 1–11 轮每一轮的 contract 都因 `host sample assembly` 失败，复制比例约 7.14%
+  （约 1/14 个符号）。CPU 模式同样失败，因此不是某个 GPU offload 引入的问题。
+- **数据**：各轮检测到的复制数/总符号数在 §2 各小节；最终日志口径例如第 11 轮为
+  531,258/7,437,696，第 7 轮为 279,222/3,906,798（第一份 contract 输出为
+  279,219/3,906,658）。
+- **影响**：所有模式 contract 不干净；目前 ping 和 PUSCH CRC-OK 仍正常，未观察到直接的数据面
+  丢失，但无法排除它影响上层统计/性能。若 contract 作为验收门，这是当前唯一的共性阻断项。
+- **初步方向（未证实）**：lower PHY 接收分块/符号边界对齐；当前简化 receive 循环没有完整保留
+  历史的自定义 symbol-grid 接收策略。此处只作为待查方向记录，尚未修复或做 A/B 验证。
+- **状态**：未修复，待处理。
+
+### ISS-02 fused GPU 的 CE host-scalar crossings
+
+- **现象**：fused GPU 的 `host device data crossings` 失败，CE 每 hop 仍有 3 次 host scalar
+  读取（cfo、pilots power、sigma2），而 fused lane 的 contract 允许 0 次 host read/write。
+- **数据**：第 8 轮 7,614 hops，22,842 reads（3.00 reads/hop）；第 9 轮 7,040 hops，
+  21,120 reads（3.00 reads/hop）。在 `cpu_gpu`、`npu` 下该检查为 not applicable，但 CPU_gpu
+  的 CE 轮同样能看到 3 次/hop 的读取（如第 7 轮 15,894 reads/5,298 device hops）。
+- **影响**：fused lane 的 host-device 零 crossing 目标未达到；这是功能和契约问题，也可能贡献
+  延迟。当前 ping/PUSCH 仍正常。
+- **状态**：已知默认行为，待处理；需要决定是把 CE 标量读移到 device/共享路径，还是调整
+  contract 范围。
+
+### ISS-03 `ce device estimates` 的 mode-level 判定
+
+- **现象**：`cpu_gpu` 模式下，如果该 arm 没有把 CE offload（CE 仍为 CPU），
+  `ce device estimates` 仍会 FAILED；第 2、3、5、6 轮均如此。
+- **对照**：CPU 模式（第 1、11 轮）的 host CE 为 OK；CE 确为 GPU 的轮次（第 4、7、8、9 轮）
+  也 OK；`npu` 轮该检查不适用。
+- **影响**：这是契约口径造成的“非 offload arm 失败”，会让 contract 通过数把有意保留 CPU CE
+  的设计选择计为失败；不是 PUSCH 数据面失败。需要确认该检查是按 mode 还是按实际 CE backend
+  判定；如果按 mode，文档/验收预期必须明确标为 expected。
+- **状态**：口径待确认，待处理。
+
+### ISS-04 DFT Metal 的 CRC-KO 率异常
+
+- **现象**：第 3 轮 DFT Metal 的 CRC-KO 率高于 CPU 和 `cpu_gpu` 控制臂，但 SINR 并不更低。
+- **数据**：DFT Metal 7,579 OK / 195 KO = 2.51%（7,774 hops）；CPU 21,983 / 278 = 1.25%；
+  `cpu_gpu` 控制臂 18,321 / 280 = 1.50%。DFT Metal 轮 SINR 中位数 19.5 dB（CPU 19.2 dB），
+  `tcr` 均值 0.6645（CPU 0.7044、控制 0.6048），RF underflow 6 条；DFT `radio inputs` contract
+  本身通过（531,209 transforms）。
+- **影响**：可能是射频/链路条件差异，也可能是 DFT 输出/时序或测量问题；不能仅凭这几轮判定。
+- **后续**：需要同一 UE/位置/链路条件下的 CPU 与 DFT Metal A/B，以及 DFT 输出/时延的单独核对。
+- **状态**：待同条件 A/B。
+
+### ISS-05 CE `metal_mmse` 的测量与延迟异常
+
+- **现象**：第 4 轮 CE Metal 后，SINR/EPRE 和调制选择明显恶化，PUSCH 处理时间显著升高。
+- **数据**：SINR 中位数 5.7 dB（此前 CPU/DFT/控制约 18–19 dB）；`epre=-infdB`；QPSK 7,213/9,249，
+  64QAM 仅 80/9,249；PUSCH `t` 均值 1,113.1 us；CE `[mmse_time_sum]` 平均 total 597.9 us
+  （gpu_path 596.7 us、gpu_wait 294.6 us）；CRC 9,041 OK / 208 KO；RF underflow 14 条。
+  当轮 ping 仍正常（平均 RTT 65.6 ms），CE device contract 也 OK。
+- **影响**：CE offload 的功能路径可用，但测量/SINR 和 PUSCH 延迟存在大幅差异；会直接影响调度
+  和吞吐。尚不能区分是 RF 条件变化还是 CE Metal 的测量/性能问题。
+- **后续**：先确认手机/RF 条件，再在同条件做 CPU CE 与 CE Metal A/B，并核对 CE 的 SINR/EPRE
+  标量输出。
+- **状态**：待定位。
+
+### ISS-06 EQ/demapper Metal 与 fused GPU 的延迟
+
+- **现象**：EQ/demapper Metal 及 fused GPU 的 PUSCH/lane 延迟明显高于 CPU 轮。
+- **数据**：第 5 轮 EQ/demapper Metal：PUSCH `t` 均值 523.6 us；EQ/demap lane commit->completion
+  mean 329.8 us，queue wait mean 303.6 us，device busy mean 26.2 us；当轮 ping 正常。第 8 轮
+  fused GPU：PUSCH `t` 约 1,299.3 us，lane host stage->lane commit mean 1,057.9 us，
+  `[mmse_time_sum]` mean total 552.0 us；`host device data crossings` 另见 ISS-02。
+- **影响**：GPU 路径的功能和 CRC 检查通过，但高延迟可能影响实时性和吞吐；原因可能包含 GPU
+  queue/Synchronization 或调度批量策略。
+- **后续**：按模式做同条件 CPU 对照和更细的 GPU queue/device-time 分解。
+- **状态**：待分析（性能后处理）。
+
+### ISS-07 LDPC Metal 的延迟与 CRC
+
+- **现象**：LDPC Metal 轮的 LDPC wall time、PUSCH 时间明显升高，CRC-KO 率也较 CPU 基线偏高。
+- **数据**：第 6 轮 `ldpc_time_sum` mean wall 4,608.3 us（gpu 3,300.0 us），PUSCH `t` 均值
+  3,969.6 us；PUSCH 7,215 OK / 357 KO（95.29%）。第 7 轮 LDPC mean wall 3,724.3 us；
+  第 9 轮 fused GPU + DFT/LDPC Metal mean wall 3,496.3 us，PUSCH `t` 4,564 us，6,795 OK /
+  245 KO（96.52%）。CPU 基线第 1 轮 PUSCH `t` 约 60 us、OK 率 98.75%。
+- **影响**：LDPC GPU 路径明显更慢，并且这些轮次的 CRC-KO 更高；但第 7/9 轮还叠加了其他
+  offload，且 RF 条件没有控制，不能直接归因。
+- **后续**：比较同一链路上的 CPU LDPC 与 Metal LDPC；分解 LDPC GPU kernel 时间、并发度和
+  CRC-KO 原因。
+- **状态**：待分析。
+
+### ISS-08 全模块 `cpu_gpu` 轮的丢包与 hop/CRC 计数差异
+
+- **现象**：第 7 轮全模块 Metal + grid 的 ping 丢包和 RTT 明显恶化；contract 的 PUSCH hop 数
+  与 CRC 日志数不一致。
+- **数据**：ping 10,561 transmitted / 10,200 received，3.41824% loss，RTT 平均 188.944 ms、
+  最大 886.431 ms（其余多轮丢包 < 0.2%）。contract 的 `ul slots by PUSCH hops` 为 5,456 hops；
+  ocudu 日志中带 CRC 的 PUSCH 为 5,298 条（4,924 OK / 374 KO），另有 2 条 PUSCH 行无 CRC 字段，
+  合计相差 158 条。`ul_gpu_lane` 有高 queue/wait 尾部（period p99 约 237.9 ms），LDPC wall
+  mean 3,724.3 us；RF underflow 1 条。
+- **影响**：可能是 offload/排队导致的 PUSCH 丢弃或处理超时，也可能是日志/计数口径差异；需要
+  用 FAPI/MAC 计数与 PUSCH 分配记录交叉核对。
+- **后续**：核对 PUSCH hop 计数来源、检查丢包与超时；在同条件下比较网格 on/off 和模块组合。
+- **状态**：待定位。
+
+### ISS-09 depth-3 `npu` 的 PUSCH 延迟
+
+- **现象**：第 10 轮 depth-3 AI 功能正常，但 PUSCH 处理时间仍明显高于 CPU 基线。
+- **数据**：`--phy_pipeline npu`，AI arm 启动为 `AI ARM ACTIVE over 4 model(s)`，覆盖
+  Qm={2,4,6,8}，PURE/no fallback；PUSCH 7,114 OK / 198 KO（97.29%），PUSCH `t` 均值
+  1,206.3 us（median 929.5 us、p95 3,583.5 us），ping 平均 RTT 68.6 ms；contract 唯一失败为
+  ISS-01。没有看到 `AI ARM INACTIVE`；本轮未出现独立的 GPU LDPC 路径。
+- **影响**：AI 功能路径可用，但实时性开销需要性能验收；此外，现有日志未保留 AI 逐 reception
+  的覆盖/拒绝统计，无法从这批日志量化 AI 实际接管比例。
+- **后续**：保存 AI arm 的 stdout/stderr 和逐 reception counters，做 CPU/classic 对 NPU 的同条件
+  延迟比较。
+- **状态**：待性能分析；覆盖率证据待补。
+
+### ISS-10 性能 probe 与日志留档缺口
+
+- **现象**：性能 probe 没有按预期采样；启动/停止时的一些 stdout/stderr 信息未保存到持久日志。
+- **数据**：11 轮的 `[ul_pipeline]` 都打印 `no CRC-OK samples recorded`；`[ul_time_frequency]`、
+  `[ul_channel_estimation]`、`[ul_equalization_demod]`、`[ul_rx_wait]`、`[ul_rx_wait_hop]` 等
+  在多数轮为 `no samples`。部分 Metal DFT 轮（如第 7 轮）的 `[ul_dft_wait]` 有样本，说明并非
+  所有 probe 都完全关闭，但采样覆盖不稳定。保存的 `gnb.log` 不含启动 stdout/stderr 中的
+  contract/AI 文本；AI 逐 reception 的接受/拒绝计数也没有落盘。
+- **影响**：不影响 ping/PUSCH CRC 的功能结论，但使 PUSCH 时延、GPU lane、DFT/CE/LDPC/AI 的
+  性能归因和 AI 覆盖率核对不充分；后续性能处理前需要先补采集。
+- **后续**：保存完整 stdout/stderr；打开/校验流探针；增加 AI reception 统计的持久化。
+- **状态**：待补采集。
+
+### 7.2 非本轮问题 / 备注
+
+- `--phy_pipeline cpu_gpu` 空模块参数解析为全 CPU 是设计行为，不计为 bug。
+- CPU FFT vDSP / vDSP-off 的 A/B 已完成（第 1–10 轮默认 vDSP，第 11 轮
+  `OCUDU_DFT_BACKEND=generic` 实际为 FFTW），功能正常，不列入问题；性能比较仍受 RF/链路条件
+  影响，留待后续。
+- 第 4 轮 contract 1/4 的唯一失败是 host assembly（CE 检查通过，见 §2.4），即 ISS-01；
+  第 11 轮的 1/3 失败同样只是 ISS-01，CE 检查通过。
+- 尚未覆盖的可选算法/参数变体（CE `metal_nn_mmse`/`helena`、LDPC 其它变体、depth-3
+  model/reporting/grace 等）见 §4.2，属于测试覆盖缺口，不是已观察到的故障。
