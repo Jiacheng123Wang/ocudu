@@ -1,7 +1,7 @@
 # WP4 验收记录：默认配置、CLI、性能与最终检查
 
 - 日期：2026-12-30
-- 分支：`sync/main-20261229-followups`
+- 分支：原在 `sync/main-20261229-followups`；2026-12-30 fast-forward 后当前在 `apple-silicon`
 - 当前代码验证基线：`418df343a2`（WP4 初测：WP1/WP2 + SCTP 测试修复 + MMSE RSRP 修复）；WP3
   的许可证/格式变更在 `976703ba00`，其全量测试与新增的 DU test-mode 流量腿也在该 tip 上执行。
   `e8fd0a0289` 仅修正 `expert_phy` 的帮助/冲突消息文本；该提交上 `du_low_phy_pipeline_test` 31/31
@@ -14,6 +14,9 @@
   测试，当前代码全量构建/CTest 已再次通过：macOS 13,746 tests（0 failed，642.71 s）、Ubuntu
   13,708 tests（0 failed，674.78 s）；证据在
   `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
+- fast-forward 后：第 14/15 轮真实 UE gpu 验证完成；`47e5ff0b42` 修复 CE host-scalar，第 15 轮
+  确认 `host device data crossings` 0、contract MET；该提交后 macOS/Ubuntu 全量测试通过
+  （macOS 实际执行 13,746/13,762 注册项，Ubuntu 13,708/13,708）。详见测试记录 §2.14。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -254,8 +257,8 @@ host assembly 复验及第 13 轮接收侧 probe 回归已覆盖 CPU、`cpu_gpu`
 功能腿（含显式 CPU/vDSP-off 和各模块 arm）；结果及性能异常见
 [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿、
 host sample assembly、接收侧 probe/continuity、CE 契约口径和当前代码全量测试均已通过；
-CE host-scalar 快速修复调研为不可行（非遗漏），按用户决定列为 fast-forward 后第一项；CRC-KO 与
-延迟观测按用户决定仅记录、fast-forward 后继续关注。
+CE host-scalar 已在 `47e5ff0b42` 修复，并由 fast-forward 后第 15 轮真实 UE 验证为 0 reads/0 writes、
+contract MET；CRC-KO 与延迟观测按用户决定仅记录、post-FF 继续关注。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -299,6 +302,10 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 - `git diff --stat main..HEAD`：1606 个文件，预期为 Apple 分支相对上游的差异（lower/upper PHY、Metal、
   probe、macOS 兼容层、测试和文档等）。
 
+- **全量测试（CE host-scalar 修复后）**：`47e5ff0b42` 后 macOS CTest 注册 13,762 项（16 项
+  DISABLED，实际执行 13,746 项全部通过，609.74 s）；Ubuntu 13,708/13,708（676.57 s）。
+  证据：`doc_chinese/work_tmp/full_tests_20261230_ce_host_scalar_fix/`。
+
 ## 6. 结论与未完成项
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
@@ -322,13 +329,15 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 - WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`），93 个位于 `lib/` 的已定型
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
-- 未完成/待确认：
+- 后续状态（2026-12-30 晚）：
   - CPU、CPU_gpu 单模块/全模块 arm、fused GPU 变体、depth-3 `npu` 均已测，host sample assembly
     已在第 12 轮复验通过（见测试记录）；
-  - CE host-scalar crossings：非遗漏；快速修复调研不可行，按用户决定作为 fast-forward 后第一项；
-  - CRC-KO 率/延迟观测：按用户决定记录，fast-forward 后继续关注；
+  - CE host-scalar crossings：非遗漏；`47e5ff0b42` 已修复，并经无射频 test-mode + 第 15 轮真实 UE
+    验证（`host device data crossings` 0、contract MET）；
+  - CRC-KO 率/延迟观测：按用户决定记录，post-FF 继续关注；
   - WP1b 的接收侧 probe/lane_grid/`td_capture`/rx stats/continuity 已补（`75710a50bd`、
     `a95fafd42d`）并有 test-mode 和第 13 轮真实 UE 验证（`[ul_pipeline] samples=7374`、
-    continuity 0 gaps、contract 4/7）；`15482136f9` 已修 `[ul_rx_wait_hop]` map 并有回归测试；
-    严格来说尚缺该提交后的真实 UE 计数复核；`metrics_enabled` 为 upstream 移除配置，非遗漏。
-- 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
+    continuity 0 gaps、contract 4/7）；`15482136f9` 修复 `[ul_rx_wait_hop]` map，第 14/15 轮
+    真实 UE 验证计数闭合；`metrics_enabled` 为 upstream 移除配置，非遗漏。
+- `apple-silicon` 已完成 fast-forward 并切回 `apple-silicon`；post-FF 功能修复与验证记录见计划
+  §0 和测试记录 §2.14。

@@ -1,13 +1,14 @@
 # WP1 实现记录：Apple lower PHY 移植
 
 - 日期：2026-12-29
-- 分支：`sync/main-20261229-followups`
+- 分支：原在 `sync/main-20261229-followups`；2026-12-30 fast-forward 后当前在 `apple-silicon`
 - WP1 代码提交：
   - `88c5f9823e` phy: port the Apple lower PHY fused lane and device-grid wiring
   - `eb5a1def19` phy: share one OFDM demodulator across the PUxCH slot objects
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - 试合并检查点：`sync/main-20261229`（`5cf9488e01`）
-- `apple-silicon` 仍在 `d3ae697288`，尚未改动。
+- `apple-silicon` 已包含本 WP 并完成 fast-forward；post-FF 的 CE host-scalar 修复（`47e5ff0b42`）
+  也在 `apple-silicon` 上。
 
 ## 1. 本 WP 做了什么
 
@@ -155,6 +156,8 @@ lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回并经
   重传跳过 LDPC 解码（codeblock CRC 已 OK）的预期差异。证据：
   `doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/`。
 
-仍待确认：`metrics_enabled`/baseband metrics 探针属于 upstream main 已移除并迁移到 radio metric
-decorator 的配置，按 WP1 计划采用 main 设计，不是遗漏；备份分支 lower PHY 测试文件已由等价测试
-覆盖。`[ul_rx_wait_hop]` 的 map 修复需再有一次真实 UE 计数确认。
+`metrics_enabled`/baseband metrics 探针属于 upstream main 已移除并迁移到 radio metric decorator
+的配置，按 WP1 计划采用 main 设计，不是遗漏；备份分支 lower PHY 测试文件已由等价测试覆盖。
+`[ul_rx_wait_hop]` 的 map 修复已由 fast-forward 后第 14/15 轮真实 UE 验证：`[ul_rx_wait_hop]`
+分别为 9,073（= 9,072 + 1 stale）和 8,497（= 8,494 + 3 stale），与 lane/解码起点闭合；WP1b
+残余计数问题已关闭。

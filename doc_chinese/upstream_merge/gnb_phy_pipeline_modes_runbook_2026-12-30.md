@@ -468,7 +468,10 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
   证据：`doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。随后 `15482136f9` 修复了
   `[ul_rx_wait_hop]` 的跨 SFN 回绕淘汰错误并增加回归测试；修复后的全量测试也已通过：
   macOS **13746/13746**（642.71 s）、Ubuntu **13708/13708**（674.78 s），0 failed，证据在
-  `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
+  `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。`47e5ff0b42` 修复 CE host-scalar 后，
+  全量测试再次通过：macOS CTest 注册 13,762 项（16 DISABLED，实际执行 13,746 项，0 failed，
+  609.74 s）、Ubuntu 13,708/13,708（0 failed，676.57 s）；证据在
+  `doc_chinese/work_tmp/full_tests_20261230_ce_host_scalar_fix/`。
 - **CE 契约口径**：`cpu_gpu` 中 CE 保持 CPU 时，`ce device estimates` 已按有效 CE backend 期望
   host estimates；无射频 `cpu_gpu`+host-CE test-mode 结果为 `0 device, 77352 host -> OK`、
   `contract MET (4 of 7 applicable)`。证据：`doc_chinese/work_tmp/ce_contract_cpu_gpu_20261230/`。

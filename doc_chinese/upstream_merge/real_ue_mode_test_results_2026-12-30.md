@@ -1,26 +1,36 @@
 # 真实商用 UE 空中接入 / 流量测试记录
 
 - 日期：2026-12-30
-- 分支：`sync/main-20261229-followups`
-- 二进制：`build/apps/gnb/gnb`，启动日志显示 commit `d80ac105be`
+- 分支：第 1–13 轮在 `sync/main-20261229-followups`；fast-forward 后的第 14/15 轮在 `apple-silicon`
+- 二进制：`build/apps/gnb/gnb`；第 1–13 轮起始为 commit `d80ac105be`，第 14 轮为 `69461a8881`，
+  第 15 轮为 `47e5ff0b42`
 - 配置：`configs/pinned_mcs27.yml`（B210、n78、20 MHz、ARFCN 627264、PLMN 00101、TAC 7；
   AMF `192.168.0.106`，gNB bind `192.168.0.231`）
 - 操作方式：操作员手动让商用手机完成空中接入；Ubuntu 核心侧发起
   `ping -p 5a3cdfd -i 0.005 -s 381 10.45.0.2`（UE IP 以当轮实际分配为准）；gNB 侧运行
   `sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml` 及对应模式参数，按 Ctrl-C 停止并取
   shutdown contract。
-- 当前阶段：**功能性测试**。性能异常先记录，暂不做原因结论。
+- 当前阶段：**功能性测试**。性能异常先记录，暂不做原因结论；fast-forward 后追加第 14/15 轮
+  对 WP1b probe 和 CE host-scalar 修复的验证。
 - 命令行/合法组合说明见 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)。
 - 原始 ocudu 日志已保存在 `doc_chinese/work_tmp/` 下（不提交到 Git），见 §6。
 
 ## 0. 当前结论
 
-- 已完成 13 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+- WP4 阶段已完成 13 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
   CE MMSE Metal offload、EQ/demapper Metal offload、LDPC Metal offload、全模块 Metal + grid on、
   fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）、显式 CPU + vDSP-off（generic）、
-  含 host sample assembly 修复的 CPU 复验、接收侧 probe 回归复验。
-- 十三轮均完成 UE 接入并产生 PUSCH `crc=OK`，ping 均有流量（第 13 轮补报丢包 0.0294%、平均
-  64.5 ms；全模块轮的丢包/时延异常见 §2.7）。
+  含 host sample assembly 修复的 CPU 复验、接收侧 probe 回归复验；fast-forward 后追加第 14/15 轮
+  gpu 验证（§2.14）。
+- 第 14 轮（`69461a8881`，gpu，CE host-scalar 修复前）验证了 WP1b 的 wait-hop map 修复：
+  9,073 个 `[ul_rx_wait_hop]` = `[ul_gpu_pipeline]` 9,072 + 1 个 stale，pipeline 8,727 + 1 个
+  stale = 8,728 CRC-OK；contract 唯一失败仍是 CE host-scalar 3.00 reads/hop。
+- 第 15 轮（`47e5ff0b42`，gpu，CE host-scalar 修复后）真实 UE 确认 `host device data crossings:
+  0 host read(s), 0 host write(s)`，`contract MET (7 of 8 checks applicable)`，8,604 hop、ping
+  0.0274% loss（平均 RTT 57.150 ms）；WP1b 计数同样闭合（`[ul_rx_wait_hop]` 8,497 =
+  `[ul_gpu_pipeline]` 8,494 + 3 stale；`[ul_pipeline]` 8,280 + 3 stale = 8,283 CRC-OK）。
+- WP4 的十三轮均完成 UE 接入并产生 PUSCH `crc=OK`，ping 均有流量（第 13 轮补报丢包 0.0294%、
+  平均 64.5 ms；全模块轮的丢包/时延异常见 §2.7）；fast-forward 后第 14/15 轮见 §2.14。
 - 第 1–11 轮均存在 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   第 12 轮经 `a3a82b86df` 修复后通过：4,516,568/4,516,568 symbols 原地读取、0 复制，contract MET。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；第 2、3、5、6 轮因 CE 仍为 CPU 而出现
@@ -54,6 +64,8 @@
 | 11 | 显式 CPU + `OCUDU_DFT_BACKEND=generic` | 全 CPU；CPU DFT 实际为 fftw（vDSP 关闭） | `0x4601` | 0.1812% | 63.803 / 203.510 | 7,326 | 7,221 / 105 | 11 | 1/3 FAILED |
 | 12 | 显式 CPU + host assembly 修复复验 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 0.0291% | 64.724 / 207.683 | 7,235 | 7,062 / 173 | 14 | MET（3/6 applicable） |
 | 13 | 显式 CPU + 接收侧 probe/continuity 回归 | 全 CPU；CPU DFT 为 vdsp | `0x4601` | 0.0294% | 64.522 / 203.280 | 7,665 | 7,374 / 291 | 32 | MET（4/7 applicable） |
+| 14 | post-FF fused GPU（CE host-scalar 修复前） | CE/EQ/demapper Metal；DFT CPU；LDPC auto | `0x4601` | 0.0447% | 52.275 / 320.989 | 9,105 | 8,728 / 377 | 5 | NOT MET（1/7 applicable failed） |
+| 15 | post-FF fused GPU（CE host-scalar 修复后） | CE/EQ/demapper Metal；DFT CPU；LDPC auto | `0x4601` | 0.0274% | 57.150 / 451.529 | 8,604 | 8,283 / 321 | 8 | MET（7/8 applicable） |
 
 说明：
 
@@ -65,6 +77,9 @@
 - 第 1–12 轮使用恢复前的 6-check contract 输出；`a95fafd42d` 恢复了 `radio sample continuity`
   检查后，新运行的 contract 总数为 7（CPU/真实 UE 预期 4 个 applicable：ce、cfo、host sample
   assembly、radio continuity）。第 13 轮实测为 `4/7`；历史轮次的 contract 计数不能与新轮次直接比较。
+
+- 第 14/15 轮是 fast-forward 后在 `apple-silicon` 上追加的 gpu 验证，不属于 WP4 的 13 个模式
+  arm；其中第 15 轮是 CE host-scalar 修复后的正式空口复验。
 
 ## 2. 分轮详情
 
@@ -477,13 +492,75 @@ CPU DFT 为 vdsp。
 - 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/gnb.log`；
   用户提供的 shutdown stdout/stderr 摘要在同目录 `probe_shutdown_1408.txt`。
 
+### 2.14 fast-forward 后 fused GPU 复验（第 14/15 轮）
+
+两轮都在 `apple-silicon` 上运行同一命令，用于关闭剩余 pending：
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline gpu
+```
+
+#### 第 14 轮：`69461a8881`（CE host-scalar 修复前，WP1b 复验）
+
+- 日志时间 2026-12-30 15:18:59–15:21:42（约 163 s），`mode=gpu fused=yes device_grid=yes`
+  （host DFT），receiver=classic。
+- UE RNTI `0x4601`。ping 目标 `10.45.0.6`：11,176 transmitted，11,171 received，+14 duplicates，
+  0.0447387% loss，time 111,758 ms；RTT min/avg/max/mdev = 15.324/52.275/320.989/36.912 ms，
+  pipe 33。
+- PUSCH：9,105 hops；8,728 `crc=OK`、377 `crc=KO`；RF underflow 5 条、late 5 条。
+- Contract：`mode=gpu`，7 个 applicable 检查中 6 个 OK，仅 `host device data crossings` 失败：
+  27,315 host reads / 9,105 hops = 3.00 reads/hop（ce cfo、pilots power、sigma2 各 9,105 次），
+  0 host writes。其余检查均通过。
+- WP1b 计数（本轮的关键验证）：
+  - `[ul_rx_wait_hop] samples=9073`；
+  - `[ul_gpu_pipeline] samples=9072`、`stale=1`，合计 9,073；
+  - `[ul_gpu_lane] lanes=9105`，`dropped=0`；
+  - `[ul_pipeline] samples=8727`、`stale=1`，合计 8,728 = CRC-OK hops；
+  - 9,105 hops 中 32 个跳过 LDPC 解码，故 `[ul_gpu_pipeline]`/wait-hop 的 9,073 与实际解码
+    起点一致；`[ul_ldpc_decode] samples=8696`（8,728 CRC-OK 中 32 个跳过）也吻合。
+  - 结论：`15482136f9` 的 wait-hop registry 修复在真实 UE 上验证通过。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_gpu_post_ff/gnb.log`。
+
+#### 第 15 轮：`47e5ff0b42`（CE host-scalar 修复后，正式空口复验）
+
+- 日志时间 2026-12-30 19:01:13–19:03:59（约 166 s），`mode=gpu fused=yes device_grid=yes`
+  （host DFT），receiver=classic；构建包含 `47e5ff0b42`（CE host-scalar 策略）。
+- UE RNTI `0x4601`。ping 目标 `10.45.0.7`：10,947 transmitted，10,944 received，+14 duplicates，
+  0.0274048% loss，time 109,758 ms；RTT min/avg/max/mdev = 14.061/57.150/451.529/54.672 ms，
+  pipe 46。
+- PUSCH：8,604 hops；8,283 `crc=OK`、321 `crc=KO`；RF underflow 8 条、late 25 条。
+- Contract：`mode=gpu`，`contract MET (7 of 8 checks applicable)`，全部 applicable 检查 OK：
+  - `radio sample continuity: 0 gaps over 325605 blocks ...`；
+  - `ce device estimates: 103238 device, 0 host`；
+  - `zero-copy wraps: 88685 hits, 10312 creates, 0 failures`；
+  - `lane host participation: tail measured for 8604 of 8604 lanes`；
+  - `host device data crossings: 0 host read(s) (0 bytes) and 0 host write(s) (0 bytes) of device data
+    over 8604 device hop(s) = 0.00 read(s) + 0.00 write(s) per hop ... -> OK`；
+  - `cfo compensation`、`host sample assembly` 均 OK。
+- 探针：
+  - `[ul_pipeline] samples=8280`、`stale=3`，合计 8,283 = CRC-OK hops；
+  - `[ul_gpu_pipeline] samples=8494`、`stale=3`，合计 8,497；
+  - `[ul_rx_wait_hop] samples=8497`；`[ul_gpu_lane] lanes=8604`、`dropped=0`；
+  - `[ul_ldpc_decode] samples=8212`（8,283 CRC-OK 中 71 个跳过 LDPC 解码）；
+  - `[ul_rx] blocks=325605 gaps=0`，`radio sample continuity` 通过；
+  - `[ul_pipeline] median=1331.0us p99=1609.0us`（第 14 轮分别为 1741.0/2542.0 us）；
+  - `mmse_time_sum mean total=29.8us, gpu_wait=0.0us, defer_wait=750.8us`。
+- `[ce_sigma2] samples=8604 first=0 min=0 max=0`：fused lane 的 host scalar 已按设计关闭；真实 UE
+  的 CRC-OK 与 ping 仍正常。`cpu_gpu` + CE Metal + CPU equalizer 的 test-mode 仍保留 3 reads/hop，
+  证明策略按消费路径生效。
+- 结论：CE host-scalar crossing 已关闭；`host device data crossings` 从第 14 轮的 3.00 reads/hop
+  变为 0.00，contract 通过。WP1b wait-hop 计数同样闭合。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_gpu_ce_fixed/gnb.log`。
+
 ## 3. 跨轮观察与待分析项
 
-> 详细问题清单见 §7；本节保留跨轮观察。
+> 详细问题清单见 §7；本节保留跨轮观察。以下性能/契约观察以 WP4 的第 1–13 轮为对象；fast-forward
+> 后第 14/15 轮的结果见 §2.14，CE host-scalar 与 WP1b wait-hop 计数已由第 15 轮关闭。
 
 功能方面：
 
-- 十三轮均完成手机接入和 ping 流量；PUSCH 均持续出现 `crc=OK`。
+- WP4 的十三轮均完成手机接入和 ping 流量；PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
 - DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
   zero-copy 契约也通过；LDPC Metal 轮有 LDPC GPU 统计；全模块轮的 DFT/CE/zero-copy/lane host
@@ -517,12 +594,13 @@ CPU DFT 为 vdsp。
   仍失败，DFT/CE/zero-copy/lane participation/cfo 全部通过。
 - depth-3 npu：ping 丢包 0.1426%、平均 RTT 68.6 ms；PUSCH `t` 均值约 1.21 ms；AI arm 绑定
   4 个调制，PUSCH CRC-OK 7,114/7,312；AI 相关 contract 没有独立通过/失败项。
-- 十三轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14、32；各轮 ping
-  RTT 平均约 64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
+- WP4 十三轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11、14、32；fast-forward
+  后第 14/15 轮分别为 5 和 8。各轮 ping RTT 平均约 52–189 ms，最大值和时延尾分布有差异，暂不做
+  模式性能结论。第 15 轮 `[ul_pipeline]` median 1331.0us、p99 1609.0us，继续作为性能观察记录。
 - probe 采样：第 1–12 轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK
   正常。补回接收侧 probe/timing、lane-grid 与 `td_capture`（`75710a50bd`）以及
   `ul_rx_stats`/continuity 检查（`a95fafd42d`）后，第 13 轮真实 UE 已输出 `[ul_pipeline] samples=7374`
-  等全套数据；残余计数差异见 §2.13 和 ISS-10。
+  等全套数据；fast-forward 后第 14/15 轮进一步验证 wait-hop 计数闭合，见 §2.14 和 ISS-10。
 
 ## 4. 测试覆盖检查与后续项
 
@@ -568,8 +646,13 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   depth-3 参数。
 - lower PHY `host sample assembly` 已修复并经第 12 轮真实 UE 复验；WP1b 接收侧 probe/timing、
   lane-grid、`td_capture` 和 `ul_rx_stats`/continuity 已补回（`75710a50bd`、`a95fafd42d`），并在
-  第 13 轮真实 UE 上验证出数；性能异常分析、CE host-scalar crossing、`metrics_enabled` probe 和
-  原 lower PHY 测试文件的恢复决策仍是后续项。
+  第 13 轮真实 UE 上验证出数；第 14/15 轮进一步确认 wait-hop 计数闭合（`[ul_rx_wait_hop]` =
+  `[ul_gpu_pipeline]` 含 stale、lane 与解码起点一致）。该 pending 已关闭。
+- CE host-scalar crossings 已在 `47e5ff0b42` 修复，并由第 15 轮真实 UE 验证：`host device data
+  crossings` 为 0 reads/0 writes、contract MET；`cpu_gpu` CE-Metal/CPU-equalizer test-mode 仍保留
+  3 reads/hop，`OCUDU_CE_HOST_SCALARS=1` A/B 开关仍有效。
+- 仍需后续关注：CRC-KO 率/延迟观测、`metrics_enabled` probe 与备份 lower PHY 测试文件恢复的
+  历史决策（按现有结论为 upstream 设计/等价覆盖）、AI reception 统计，以及 WP3 Gate B 清理。
 - 全量测试（代码 `a95fafd42d`，源码快照 `2f73a9d3b0`）已通过：macOS **13,745 tests, 0 failed**
   （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。CE 契约口径已在无射频 `cpu_gpu`
   test-mode 中验证（见上），证据和日志在 `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`
@@ -577,6 +660,13 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - **`15482136f9`（`[ul_rx_wait_hop]` map fix）后全量测试已通过**：macOS **13,746 tests, 0 failed**
   （642.71 s，含新增回归测试）；Ubuntu **13,708 tests, 0 failed**（674.78 s）。证据在
   `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
+- **`47e5ff0b42`（CE host-scalar gpu fix）后全量测试已通过**：macOS CTest 注册 **13,762** 项，
+  其中 16 项 `DISABLED`，实际执行 **13,746** 项全部通过（0 failed，609.74 s）；Ubuntu
+  **13,708/13,708** 通过（0 failed，676.57 s）。证据在
+  `doc_chinese/work_tmp/full_tests_20261230_ce_host_scalar_fix/`。
+- **CTest 计数口径**：macOS 的 `ctest -N` 注册总数是 13,762；`100% tests passed out of 13746`
+  是 CTest 汇总行，不含 16 个 `DISABLED`（8 个 OFH integration、7 个 RLC stress、1 个
+  du_high_benchmark）。当前 Ubuntu 构建注册/执行均为 13,708。
 
 ## 5. 追加模板
 
@@ -613,6 +703,8 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - `real_ue_20261230_npu/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_cpu_generic/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_cpu_host_assembly_fix/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_gpu_post_ff/gnb.log`、`summary.txt`（第 14 轮）
+- `real_ue_20261230_gpu_ce_fixed/gnb.log`、`summary.txt`（第 15 轮）
 
 其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
 数值和终端输出为准。
@@ -620,7 +712,8 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 
 ## 7. 真实 UE 测试发现的问题汇总（含处理状态）
 
-> 本节归集 2026-12-30 第 1–13 轮真实商用 UE 接入/流量测试中观察到的功能、契约、性能和观测问题；
+> 本节归集 2026-12-30 第 1–13 轮真实商用 UE 接入/流量测试（以及 fast-forward 后第 14/15 轮
+> 对剩余 pending 的复验）中观察到的功能、契约、性能和观测问题；
 > 每个问题的处理状态写在该项中；性能条目的原因按要求留待后续分析，当前不做结论。逐轮数据见
 > §2，覆盖检查见 §4，原始日志见 §6。表中的“轮次”指 §1 的轮次编号。
 >
@@ -636,7 +729,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ID | 类别 | 摘要 | 出现轮次 | 状态 |
 |---|---|---|---|---|
 | ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 已修复并经第 12 轮真实 UE 验证 |
-| ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 备份 d3ae 已有、非遗漏；快速修复不可行，fast-forward 后第一工作项 |
+| ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9、14 | 已修复（`47e5ff0b42`）；第 15 轮真实 UE 验证 0 reads、contract MET |
 | ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 已修复并经 cpu_gpu host-CE test-mode 验证 |
 | ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 非阻断；fast-forward 后继续关注/A-B |
 | ISS-05 | 性能 / 测量 | CE `metal_mmse` 轮 SINR/EPRE 异常，PUSCH `t` 约 1.1 ms | 4 | 待定位 |
@@ -644,7 +737,7 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 非阻断；延迟 WIP，CRC-KO 后继续关注 |
 | ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 非阻断；fast-forward 后继续定位 |
 | ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
-| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–13 | 接收侧 probe/lane-grid/td_capture/continuity 已补并经第 13 轮验证；残余计数差异与 AI 统计待后续 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–15 | 接收侧 probe/lane-grid/td_capture/continuity 与 wait-hop 计数已补、并经第 14/15 轮验证；AI 统计待后续 |
 
 ### ISS-01 lower PHY `host sample assembly` 失败
 
@@ -684,8 +777,17 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   `6ed82cab3f` 为了修复 AI/CPU 消费路径得到零噪声方差（会导致部分 reception CRC 失败）而做的；
   之前把三处读取降为 0 的 S5 实验曾因 LLR 改变被门否决并回退。安全做法需要按 GPU-resident/无
   host consumer 模式条件化，并重新做 CE 三张离线网、contract 和测量/统计验证，不能只翻默认值。
-  按用户指示（只有快速修复才在 fast-forward 前做），列为 **fast-forward 后第一个工作项**。
-- **状态**：非移植遗漏；已知 Apple 侧行为；快速修复评估完成，延后为 fast-forward 后第一工作项。
+  按用户指示（只有快速修复才在 fast-forward 前做），当时列为 fast-forward 后第一个工作项。
+- **修复（`47e5ff0b42`，2026-12-30 fast-forward 后）**：给 CE factory 增加 host-consumer 需求开关；
+  translator 对 fused lane 传 false（AI arm 与 CPU-equalizer 路径保持 true）；环境变量
+  `OCUDU_CE_HOST_SCALARS` 保留显式 0/1 覆盖。无射频 `gpu` test-mode：`host device data crossings`
+  0 reads / 0 writes，`contract MET`；`cpu_gpu` + CE Metal + CPU equalizer 仍为 3.00 reads/hop；
+  设置 `OCUDU_CE_HOST_SCALARS=1` 也能恢复 3.00 reads/hop 的 A/B 参考臂。
+- **真实 UE 复验（第 15 轮，`47e5ff0b42`）**：`host device data crossings: 0 host read(s) (0 bytes)
+  and 0 host write(s) (0 bytes) over 8604 device hop(s)`，`contract MET (7 of 8 checks applicable)`，
+  其余 applicable 检查全部 OK；`ce device estimates: 103238 device, 0 host`。第 14 轮（修复前）为
+  3.00 reads/hop 且 contract 失败。ping 0.0274% loss、PUSCH 8,283/8,604 CRC-OK。
+- **状态**：已关闭；真实 UE 与无射频 test-mode 均验证通过。
 
 ### ISS-03 `ce device estimates` 的 mode-level 判定
 
@@ -828,17 +930,25 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   预期。`[ul_rx_wait_hop]` 4,777 vs 7,374 个 CRC-OK 的差异已定位：probe 的 slot wait registry
   满 512 时按 slot key（模 SFN 周期）删除最小 key，跨 SFN 回绕时会丢掉新 wait 而保留上一周期的
   idle wait。`15482136f9` 已改为按插入序号淘汰并新增
-  `slot_waits_evict_by_insertion_order_across_slot_wrap` 回归测试；还需一次真实 UE 复验其计数。
+  `slot_waits_evict_by_insertion_order_across_slot_wrap` 回归测试。
   `[ul_ldpc_decode]`/phase 7,326 少 48 条则是 HARQ 重传中 codeblock CRC 已 OK、跳过 LDPC 解码
   （`record_ldpc_start` 不调用）的预期差异；`[ul_pipeline]` 仍覆盖全部 CRC-OK。
+- **第 14 轮真实 UE 复验（`69461a8881`）**：`[ul_rx_wait_hop] samples=9073` 与
+  `[ul_gpu_pipeline] samples=9072 + stale=1` 相等，`[ul_gpu_lane] lanes=9105`；9,105 hops 中
+  32 个跳过 LDPC 解码，正好解释 9,073 个解码起点；`[ul_pipeline] samples=8727 + stale=1` =
+  8,728 CRC-OK。计数闭合。
+- **第 15 轮真实 UE 复验（`47e5ff0b42`）**：`[ul_rx_wait_hop] samples=8497` 与
+  `[ul_gpu_pipeline] samples=8494 + stale=3` 相等，`[ul_gpu_lane] lanes=8604`；
+  `[ul_pipeline] samples=8280 + stale=3 = 8283` CRC-OK；`[ul_ldpc_decode] samples=8212`
+  的差额与跳过解码数吻合。wait-hop 残余计数已关闭。
 - **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复；
   新 contract 检查改变了历史 6-check 计数口径。
-- **后续**：用真实 UE 复验 `15482136f9` 后的 `[ul_rx_wait_hop]` 计数；`metrics_enabled`/
-  baseband metrics 属于 upstream main 移除并迁移到 radio metric decorator 的配置，不是本次遗漏
-  （按 WP1 计划采用 main 的设计）；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
-- **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证；`[ul_rx_wait_hop]` 的 map bug 已修并有
-  回归测试，`15482136f9` 后全量测试通过；严格来说还缺一次该提交后的真实 UE 计数复核。
-  AI/reception 统计等非核心项留作后续。
+- **后续**：`metrics_enabled`/baseband metrics 属于 upstream main 移除并迁移到 radio metric
+  decorator 的配置，不是本次遗漏（按 WP1 计划采用 main 的设计）；保存完整 stdout/stderr；增加 AI
+  reception 统计的持久化。
+- **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证，`[ul_rx_wait_hop]` 的 map bug 已修并有
+  回归测试；第 14/15 轮真实 UE 验证计数闭合。WP1b 残余计数问题已关闭；AI/reception 统计等非核心
+  项留作后续。
 
 ### 7.2 非本轮问题 / 备注
 
