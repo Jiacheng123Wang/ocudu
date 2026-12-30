@@ -46,6 +46,8 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 
 ### 2.1 `expert_phy` 模式帮助与合法组合（2026-12-30）
 
+手动运行手册：[`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)。
+
 检查编译产物的 `gnb --help` / `gnb expert_phy --help` 时发现帮助文本滞后于 resolver：
 `--phy_pipeline` 的描述只列到 `gpu`，漏掉了 `npu`；`--pusch_receiver_backend` 仍把已退役的
 `gpu + ai` 列为合法组合。`e8fd0a0289` 修正了这些说明和 `npu` 的冲突消息（运行行为不变）。
@@ -99,7 +101,9 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 - `[pusch_receiver] backend=ai: AI ARM ACTIVE ...`（depth-3）；
 - 真实 UE 的 RACH/attach 和 PUSCH `crc=OK`。
 
-真实商用 UE/radio 下四种模式的 CRC-OK 结果仍需手动验收后补入本报告。
+2026-12-30 已用真实商用 UE 跑通 CPU 模式（UE 附着、ping/回包、PUSCH CRC-OK）；该次 CPU 运行发现
+`host sample assembly` contract 失败（详见运行手册 §8，待修）。`cpu_gpu`、fused GPU 和 depth-3
+`npu` 三种模式的真实 UE 结果仍待补入本报告。
 
 
 ## 3. 全量测试基线
@@ -223,7 +227,8 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
 端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。维护者已要求
-在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果；该结果尚未取得，仍是 Gate A 的未决项。
+在本机用真实 UE/radio 确认四种模式的 CRC-OK 端到端结果；CPU 模式于 2026-12-30 已完成功能验证
+（结果和 `host sample assembly` contract 问题见运行手册），其余三种模式仍是 Gate A 的未决项。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -240,8 +245,10 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 - 启动模式行确认 `mode=npu fused=no device_grid=no`、`receiver=ai`；
 - AI arm 绑定成功：`AI ARM ACTIVE over 4 model(s)`，默认模型为
   `lib/phy/upper/ai_signal_processors/depth3/ai_assets/depth3_ceb36_e120d_1128/CeB36_e120d.mlmodelc`，
-  覆盖 QPSK/16QAM/64QAM/256QAM，geometry 612 subcarriers；窄带 bucket 已绑定
-  108/180/252/324/396/468/540 subcarrier（启动日志另记 1 path 未加载）；
+  覆盖 QPSK/16QAM/64QAM/256QAM，geometry 612 subcarriers；七个窄带 bucket 已绑定
+  108/180/252/324/396/468/540 subcarrier；启动日志的 `1 path(s) did not load` 是
+  `buckets/base_w612.mlmodelc` 未提供，而 root 的 `CeB36_e120d.mlmodelc` 本身就是 612-subcarrier
+  满带模型，不是缺失资产；
 - 40 秒内 `TEST_MODE: All 1 UE(s) established`，共 17,275 个 PUSCH hop、806,960 symbols，
   PUSCH 全部 `crc=KO`（0 个 `crc=OK`）；
 - AI 路径对每次 reception 都报
@@ -253,7 +260,7 @@ no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE
 结论边界：该预检证明 `npu` 模式会把 AI receiver 真正绑定并在 PUSCH 路径上执行（不是只解析 CLI），
 但 test-mode 的合成 PUSCH 没有真实 UE 上行，AI 输入平面无法建立参考幅度，不能验证 AI 解码或
 CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说明和真实 UE/radio 验收。
-启动日志中的 `1 path(s) did not load` 仍需在真实 UE 腿中留意，尤其是 UE 使用更窄/更宽分配时。
+`buckets/base_w612.mlmodelc` 的缺失是满带 root 模型与窄带 bucket 的分工，不是模型包缺失。
 
 
 ## 5. 祖先关系和差异检查
@@ -283,6 +290,7 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
   生成资产补了 sidecar（`47c8d6b9c2`）；25 个第三方参考 PDF 和 1 个 doc_chinese WIP `burn`
   按维护者决定不补 OCUDU 许可证并从 annotate 排除（见 WP3 报告）。
 - 未完成/待确认：
-  - 真实 UE/上行流量的端到端性能/CRC-OK 腿（需要 radio/UE 环境）；
+  - `cpu_gpu`、fused GPU、depth-3 `npu` 的真实 UE/radio CRC-OK 腿；CPU 模式已跑通但
+    `host sample assembly` contract 失败待查（运行手册 §8）；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。

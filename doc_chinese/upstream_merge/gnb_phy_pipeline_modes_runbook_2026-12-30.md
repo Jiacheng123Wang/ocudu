@@ -1,0 +1,404 @@
+# gNB 上行 PHY 模式手动测试手册（CPU / cpu_gpu / fused GPU / depth-3 AI）
+
+- 日期：2026-12-30
+- 分支：`sync/main-20261229-followups`
+- 适用目标：在真实商用 UE 上手动完成空中接入、ping/iperf、PUSCH CRC-OK 和四种 PHY 模式的验收
+- 相关记录：
+  - [`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
+  - [`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
+
+> 本文只说明 **gNB 的 CLI 模式控制**。射频、小区、AMF/UPF、UE 接入和业务流量由现场配置和手机决定。
+> 示例配置使用 `configs/pinned_mcs27.yml`：B210、n78 20 MHz、AMF `192.168.0.106`、gNB bind
+> `192.168.0.231`、日志默认 `/tmp/gnb.log`。换配置时只替换 `-c` 后的路径，模式参数不变。
+>
+> 模式帮助必须看**当前编译产物**：
+>
+> ```bash
+> ./build/apps/gnb/gnb --help
+> ./build/apps/gnb/gnb expert_phy --help 2>/dev/null
+> ```
+>
+> 2026-12-30 编译产物的启动日志显示 commit `d80ac105be`（含帮助修正 `e8fd0a0289`）。旧帮助曾漏列
+> `npu`，并把已退役的 `gpu + ai` 写成合法组合；现在以 `--help` 和配置校验输出为准。
+
+## 0. 速查
+
+| 目标 | 模式开关 | 关键说明 |
+|---|---|---|
+| CPU | `--expert_phy.phy_pipeline cpu` | 全 PHY CPU；禁止任何 GPU offload 和 AI |
+| 逐模块 CPU/GPU | `--expert_phy.phy_pipeline cpu_gpu` | DFT、CE、EQ/demapper、LDPC、grid 独立选择 |
+| fused GPU | `--expert_phy.phy_pipeline gpu` | GPU lane 接管 CE/EQ/demapper；DFT 默认 CPU，LDPC 独立 |
+| depth-3 网络 | `--expert_phy.phy_pipeline npu` | 全 PHY CPU/DSP，只有 learned depth-3 receiver 在 ANE；隐含 AI receiver |
+
+两个最容易踩的点：
+
+1. **depth-3 网络入口是 `npu`，不是 `gpu + ai`。** `gpu + ai` 自 2026-11-05 退役，会直接配置报错。
+2. **`cpu_gpu` 没有独立的 demodulator 开关。** soft demapper 跟随 equalizer；切换
+   `--expert_phy.pusch_channel_equalizer_backend` 会同时切换 EQ 和 demapper。
+
+## 1. 通用启动模板与日志
+
+### 1.1 启动、日志和停止
+
+模式测试建议每次使用独立日志，避免覆盖上一轮证据：
+
+```bash
+# 示例：CPU 模式。把 <tag> 换成 cpu / cpu_gpu / gpu / npu。
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline <mode> \
+  <模式相关参数...> \
+  --log.filename /tmp/gnb_<tag>.log \
+  > /tmp/gnb_<tag>.stdout 2> /tmp/gnb_<tag>.stderr
+```
+
+- 停止必须用终端 **Ctrl-C（SIGINT）**，不要用 SIGTERM；shutdown 的 contract 报告在停止时打印。
+- ocudulog 文件（`--log.filename`）里有启动模式行、PUSCH/UE 日志；stdout/stderr 里有部分 probe、
+  AI arm 启动信息和 shutdown contract 报告。不要把两者混为一谈。
+- 查看当前模式行：
+  ```bash
+  grep -a '\[phy_pipeline\] mode=' /tmp/gnb_<tag>.log
+  grep -a 'receiver=' /tmp/gnb_<tag>.log
+  ```
+- 查看 CRC 统计：
+  ```bash
+  grep -a -c 'PUSCH:.*crc=OK' /tmp/gnb_<tag>.log
+  grep -a -c 'PUSCH:.*crc=KO' /tmp/gnb_<tag>.log
+  ```
+
+### 1.2 先验校验（不开射频）
+
+模式参数可以先验证，不打开 B210：
+
+```bash
+./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml --dryrun \
+  --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_dft_type metal
+```
+
+`--dryrun` 退出码 0 表示配置校验通过；非法组合会在这里退出 1 并打印具体冲突。
+
+### 1.3 gNB 必须以正确权限运行
+
+本机真实 UE 的 CPU 测试使用 `sudo` 启动。此前无 sudo 的试启出现过 NG Setup 到 AMF 超时，因此
+真实空口测试请按现有成功流程用 `sudo`。若用仓库的 `run_leg.sh`，它本身要求 root，并会用
+`sudo -E`；直接运行 gNB 时注意环境变量可能被 sudo 清掉（见 §6 的 depth-3 环境变量）。
+
+`doc_chinese/phy_pipeline_gpu/wip/run_leg.sh` 当前只接受 `cpu`、`cpu_gpu`、`gpu`，没有 `npu`
+分支。**depth-3 测试需要直接运行 gNB**，或先扩展该脚本。
+
+## 2. 模式与合法组合总表
+
+| 模式 | `--phy_pipeline` | 实际运行位置 | `--pusch_receiver_backend` | 备注 |
+|---|---|---|---|---|
+| CPU | `cpu` | 全 PHY CPU | `auto` / `classic` | AI 拒绝；任何 GPU 模块参数都是冲突 |
+| 逐模块 | `cpu_gpu` | 每个模块独立选择 | `auto` / `classic` | AI 拒绝；demapper 跟随 EQ；grid 可选 |
+| fused GPU | `gpu` | CE/EQ/demapper 在 GPU lane | `auto` / `classic` | DFT 默认 CPU，可 `--pusch_dft_type metal`；LDPC 独立；AI 已退役 |
+| depth-3 AI | `npu` | 全 PHY CPU/DSP，learned receiver 在 ANE | `auto` / `ai` | `npu` 隐含 AI；禁止任何模块 offload；`classic` 拒绝 |
+
+合法性要点：
+
+- `cpu`、`cpu_gpu`、`gpu` 只能配 `auto` 或 `classic`。`cpu + ai`、`cpu_gpu + ai` 均报错。
+- `gpu + ai` 已退役，报错信息会要求改用 `--phy_pipeline npu`。
+- `npu` 配 `auto` 或 `ai`；`npu + classic` 报错；`npu` 下任何模块 offload 都报错。
+- `npu` 下 `--device_resource_grid on` 也报错（该模式不写设备 grid）。
+- AI receiver 的模型路径规则见 §6；不存在的模型路径在启动时直接拒绝，不会静默回退。
+- `--phy_pipeline auto` 会根据模块 backend 推导；手工测试建议总是显式写目标模式，避免把
+  `auto` 解析成 CPU 后误认为是别的模式。
+
+## 3. CPU 模式
+
+### 3.1 启动
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu \
+  --log.filename /tmp/gnb_cpu.log \
+  > /tmp/gnb_cpu.stdout 2> /tmp/gnb_cpu.stderr
+```
+
+CPU 模式下，DFT、channel estimator、equalizer/demapper、LDPC 必须都是 CPU/auto：
+
+```text
+--expert_phy.pusch_dft_type auto|cpu
+--expert_phy.pusch_channel_estimator_algo auto|cpu
+--expert_phy.pusch_channel_equalizer_backend auto|cpu
+--expert_phy.pusch_ldpc_decoder_type auto|generic|neon|avx2|avx512
+```
+
+传任何 `metal*` 或 `helena` 都会被判为与 `cpu` 冲突。不要传 `--pusch_receiver_backend ai`。
+
+### 3.2 启动日志应显示
+
+实际 CPU 运行（`--phy_pipeline auto`，在纯 CPU 默认设置下解析为 CPU）的日志示例：
+
+```text
+[phy_pipeline] mode=cpu fused=no device_grid=no (written by the HOST DFT) lane=IQ->LLR
+[phy_pipeline]   dft=cpu (auto) channel_estimator=cpu (auto) equalizer=cpu (auto) demapper=cpu ldpc_decoder=auto
+[phy_pipeline]   receiver=classic (expert_phy --pusch_receiver_backend auto)
+```
+
+显式写 `--phy_pipeline cpu` 时，上面的括号说明会显示该显式模式；关键看 `mode=cpu`、
+`dft/channel_estimator/equalizer/demapper=cpu`、`receiver=classic`。
+
+### 3.3 功能判定
+
+- gNB 日志出现 UE 的 RACH/RRC 过程并成功完成；AMF 日志出现 N2 和 UE 注册。
+- PUSCH 日志持续出现 `crc=OK`，并带有合理的 `sinr`、`iter` 和 MCS/调制信息。
+- UE 侧/核心侧 ping、iperf 有正常回包和吞吐。ping 的例子见 §7。
+- CPU 模式不需要 `--pusch_receiver_model`，也不需要任何 GPU 参数。
+
+### 3.4 2026-12-30 的真实 CPU 参考运行
+
+本次用 `sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml`（`auto` 解析为 CPU）运行约 5 分钟：
+
+- UE 已附着：RNTI `0x4602`，AMF 侧 IMSI `001010123456789`，RRC Reconfiguration 成功。
+- PUSCH：21,983 次 `crc=OK`、278 次 `crc=KO`（约 98.75%）；日志中另有 46 条
+  `Real-time failure in RF: underflow` 警告。
+- ping（Ubuntu 到 UE `10.45.0.2`，320.638 s）：
+  - 31,934 packets transmitted，31,916 received，+38 duplicates；
+  - 0.0563663% packet loss；
+  - RTT min/avg/max/mdev = 11.518/66.481/341.026/53.564 ms，pipe 34。
+- 关闭时 `[phy_pipeline]` contract：`NOT MET: 1 of 3 applicable checks failed`，失败项是
+  `host sample assembly`：12,651,412 of 13,624,590 symbols 原地读取，973,179 个被复制
+  （约 7.14%，约等于每 slot 1/14 个符号），`cfo commands=0`。详见 §8。
+- `[ul_pipeline]` 等若干 probe 打印了 `no samples recorded`；但 PUSCH 日志有 21,983 条
+  `crc=OK`，两者不要混为“没有 CRC-OK”。这是性能探针的采样/挂点问题，数据面仍然工作。
+
+## 4. cpu_gpu（逐模块 offload）模式
+
+### 4.1 输入与输出
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_dft_type metal \
+  --expert_phy.pusch_channel_estimator_algo metal_mmse \
+  --expert_phy.pusch_channel_equalizer_backend metal \
+  --expert_phy.pusch_ldpc_decoder_type metal \
+  --expert_phy.device_resource_grid on \
+  --log.filename /tmp/gnb_cpu_gpu.log \
+  > /tmp/gnb_cpu_gpu.stdout 2> /tmp/gnb_cpu_gpu.stderr
+```
+
+这是“全模块打开”的 arm。`--device_resource_grid on` 是可选的设备网格开关；不需要时可以去掉。
+配置里的 `expert_phy.pusch_ldpc_decoder_type: auto` 会被命令行显式参数覆盖。
+
+逐模块切换时，每次只保留对应模块的 GPU 参数，其余保持 auto（CPU）：
+
+```bash
+# 仅 FFT/DFT 走 GPU
+--expert_phy.phy_pipeline cpu_gpu --expert_phy.pusch_dft_type metal
+
+# 仅 CE 走 GPU
+--expert_phy.phy_pipeline cpu_gpu --expert_phy.pusch_channel_estimator_algo metal_mmse
+
+# 仅 EQ 走 GPU（demapper 一起跟随到 GPU）
+--expert_phy.phy_pipeline cpu_gpu --expert_phy.pusch_channel_equalizer_backend metal
+
+# 仅 LDPC 走 GPU
+--expert_phy.phy_pipeline cpu_gpu --expert_phy.pusch_ldpc_decoder_type metal
+```
+
+### 4.2 逐模块参数
+
+| 目标模块 | CLI 参数 | CPU 取值 | GPU 取值 | 说明 |
+|---|---|---|---|---|
+| FFT / DFT | `--expert_phy.pusch_dft_type` | `auto` / `cpu` | `metal`（别名 `gpu`） | 只影响上行接收 DFT；下行发射路径不受影响 |
+| 信道估计 CE | `--expert_phy.pusch_channel_estimator_algo` | `auto` / `cpu` | `metal_mmse` / `metal_nn_mmse` | `helena` 是独立 AI CE，不是 depth-3 网络 receiver；本次模块切换优先用 `metal_mmse`/`metal_nn_mmse` |
+| 均衡器 EQ | `--expert_phy.pusch_channel_equalizer_backend` | `auto` / `cpu` | `metal` | 同时决定 soft demapper；**没有独立 demodulator backend 参数** |
+| LDPC | `--expert_phy.pusch_ldpc_decoder_type` | `auto` / `generic` / `neon` / `avx2` / `avx512` | `metal` / `metal_flooding` / `metal_persistent` / `metal_async` / `metal_lls` | 与 CE/EQ 独立；Apple 常用 CPU `auto`/`generic`、GPU `metal` |
+| 资源网格（可选） | `--expert_phy.device_resource_grid` | `auto` / `off` | `on` | 只在 `cpu_gpu` 下有独立意义；它不是一个 PHY 模块的“backend” |
+
+`cpu_gpu` 的 receiver backend 只能是 `auto` 或 `classic`；传 `ai` 会报错（逐模块 offload 无法表达
+depth 3 三个模块一次替换）。需要 AI receiver 时用 §6 的 `npu`。
+
+### 4.3 启动日志与验收
+
+预期启动日志包含：
+
+```text
+[phy_pipeline] mode=cpu_gpu fused=no ...
+[phy_pipeline]   dft=... channel_estimator=... equalizer=... demapper=... ldpc_decoder=...
+[phy_pipeline]   receiver=classic ...
+```
+
+`dft/channel_estimator/equalizer/demapper/ldpc_decoder` 的实际值以该行为准；`demapper` 应与
+`equalizer` 的 CPU/GPU 选择一致。验收仍看 UE 接入、PUSCH `crc=OK`、ping/iperf 回包。
+本次 CPU 模式发现的 `host sample assembly` 属于 lower PHY，和 `cpu_gpu` 的模块选择不是同一个开关；
+在 `cpu_gpu` 中也要留意它的 contract 结果（见 §8）。
+
+## 5. fused GPU 模式
+
+### 5.1 启动
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline gpu \
+  --log.filename /tmp/gnb_gpu.log \
+  > /tmp/gnb_gpu.stdout 2> /tmp/gnb_gpu.stderr
+```
+
+`gpu` 是 GPU lane 的 fused 模式：CE、EQ、demapper 由 lane 接管，只需要保持默认；不要把这三个模块
+手工设成 CPU 或其他冲突值。
+
+可选参数：
+
+- **DFT 也在 GPU 上**：加 `--expert_phy.pusch_dft_type metal`。不加时 `gpu` 模式的 DFT 默认是
+  CPU，lane 仍然把 grid 放在设备可见存储中。
+- **LDPC 用 GPU**：LDPC 不在 fused lane 内，继续用独立参数，例如
+  `--expert_phy.pusch_ldpc_decoder_type metal`；不加时保持 CPU 默认。
+- **receiver**：`auto` 或 `classic`；`gpu + ai` 已退役，需要 AI 时用 `npu`。
+- **device grid**：`gpu` 模式自己确定，通常为 `device_grid=yes`；不要用 CPU_gpu 的 grid 开关去改它。
+
+典型日志（本次 test-mode 的 GPU 结果）如下；DFT 用 CPU 时启动行会带
+`(written by the HOST DFT)`，用 `--pusch_dft_type metal` 时没有该括号：
+
+```text
+[phy_pipeline] mode=gpu fused=yes device_grid=yes lane=IQ->LLR
+[phy_pipeline]   dft=metal channel_estimator=metal_mmse (auto) equalizer=metal (auto) demapper=metal ldpc_decoder=auto
+[phy_pipeline]   receiver=classic ...
+```
+
+### 5.2 验收与已知 contract
+
+- 看 `mode=gpu fused=yes device_grid=yes lane=IQ->LLR`、`channel_estimator=metal_mmse`、
+  `equalizer=metal`、`demapper=metal`、`receiver=classic`。
+- 看 UE attach、PUSCH `crc=OK`、ping/iperf。
+- **已知默认行为**：GPU lane 下 CE 的 `cfo/pilots power/sigma2` host scalar 读取会在
+  `host device data crossings` 一项上报失败（当前默认 `host_reads_device_scalars` 开启）。这是当前
+  设计/默认配置的已知契约现象，不要仅凭这一项判断 `gpu` 模式没有运行。
+
+## 6. depth-3 AI（`npu`）模式
+
+### 6.1 启动
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline npu \
+  --expert_phy.pusch_receiver_backend ai \
+  --log.filename /tmp/gnb_npu.log \
+  > /tmp/gnb_npu.stdout 2> /tmp/gnb_npu.stderr
+```
+
+- `npu` 已经隐含 AI receiver；显式写 `--pusch_receiver_backend ai` 更清楚，但不是必须的。
+- **不要**传 `--pusch_receiver_backend classic`；`npu + classic` 是配置错误。
+- **不要**在 `npu` 下传 GPU 模块参数（DFT/CE/EQ/LDPC）或 `--device_resource_grid on`；
+  该模式的 DFT/CE/EQ/LDPC 都在 CPU/DSP，只有 learned depth-3 receiver 走 ANE。
+- 不要在 `npu` 下使用 `gpu + ai` 的旧组合；旧组合已被移除。
+
+### 6.2 模型与覆盖
+
+- `--expert_phy.pusch_receiver_model <path>`：编译后的 Core ML 模型目录（`.mlmodelc`）。
+  - 只接受 `.mlmodelc` 目录；源 `.mlpackage` 需要先用 `xcrun coremlcompiler compile` 编译。
+  - 路径不存在会在启动时被拒绝。
+  - 不传时使用当前构建的默认模型；启动日志会打印实际绑定路径。
+- 按调制指定：
+
+  ```text
+  --expert_phy.pusch_receiver_model_qpsk
+  --expert_phy.pusch_receiver_model_16qam
+  --expert_phy.pusch_receiver_model_64qam
+  --expert_phy.pusch_receiver_model_256qam
+  ```
+
+  slot 优先于 fallback；未声明的调制会退化到 classical chain，并在日志中计数、打印。
+- 当前构建的默认模型在本机 test-mode 预检中显示为
+  `CeB36_e120d.mlmodelc`，覆盖 QPSK/16QAM/64QAM/256QAM，geometry 612 subcarriers；实际路径和
+  覆盖以你的启动日志为准。
+- 启动日志必须看到 `receiver=ai` 和 `AI ARM ACTIVE over N model(s)`；随后会有每个 Qm 的
+  `computes Qm=...` 行。如果看到 `AI ARM INACTIVE` 或回退到 classical，该轮不能算 depth-3 网络结果。
+
+### 6.3 报告、attach grace 和调试环境变量
+
+可选 startup/报告参数：
+
+- `--pusch_reporting_source classic|net`：默认 `classic`。`net` 只在 AI receiver 处于活动状态时
+  有意义；如果绑定的模型没有报告头，日志会说明测量来自共享测量层，不要把它当成模型报告头的结果。
+- `--depth3_startup_grace_s N`（0–3600 秒，默认 0）：启动后 N 秒内 AI arm 不计算，reception 退化到
+  classical 并计数；模型仍加载并保持热。若深度模型导致 attach 不稳，可先用例如 20–30 秒的 grace
+  稳定接入，再评估 AI；grace 期间的 reception 不是 AI 结果。
+
+启动日志中看到的默认行为（仅调试时需要改）：
+
+- `OCUDU_DEPTH3_COMPUTE_UNITS`：默认被设为 `cpu_ne`（CPU+ANE，排除 GPU）；设为 `all` 可让
+  Core ML 自行选择。
+- `OCUDU_DEPTH3_FALLBACK`：`npu` 默认设为 `none`（PURE，network 失败时不回退 classical）。
+  设置非 `none` 仅用于调试 classical fallback，不能作为 depth-3 纯网络验收结果。
+- `OCUDU_DEPTH3_DOMAIN_GATE`：默认关闭；旧 gate 可用 `estimator`（或 `net`）重新打开。
+
+sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_DEPTH3_...=... ./build/apps/gnb/gnb ...`。
+正常 depth-3 测试不需要改这些环境变量。
+
+### 6.4 验收
+
+- `mode=npu`、`receiver=ai`、`AI ARM ACTIVE`；
+- 所有 PHY 模块在 CPU/DSP：启动日志应显示 `dft=cpu ... channel_estimator=cpu equalizer=cpu
+  demapper=cpu`；
+- UE attach、PUSCH `crc=OK` 和 ping/iperf 正常；
+- 检查日志中是否有 `AI depth-3: reception FAILED`、`no fallback` 或大量退化计数。`npu` 默认是
+  PURE；失败 reception 会被擦除、不回退 classical，必须作为真实问题记录。
+- 当前 test-mode 合成流量的预检里，AI arm 绑定成功、17,275 个 PUSCH hop 被尝试，但合成 PUSCH
+  没有可用的参考幅度，所有 reception 都被拒绝（0 个 CRC-OK）。这只能证明 AI arm 的绑定/执行，不是
+  真实 UE 结果；真实手机测试必须单独看。启动日志中的 `1 path(s) did not load` 对应
+  `buckets/base_w612.mlmodelc` 未提供，root 的满带模型覆盖 612 subcarriers，七个窄带 bucket 均
+  已绑定，不是缺模型。
+
+## 7. 手动空中接入 / 流量测试流程
+
+1. **准备**：确认核心网（AMF/UPF）运行、手机有可用 SIM、B210 未被其他进程占用。使用
+   `configs/pinned_mcs27.yml` 或现场工作配置。
+2. **选模式和日志名**：用 §1 的命令启动，例如 CPU、`cpu_gpu`、`gpu` 或 `npu`；每个模式用独立的
+   `--log.filename`。
+3. **确认模式**：`grep -a '\[phy_pipeline\] mode='` 和 `receiver=`；`npu` 还要看
+   `AI ARM ACTIVE`。确认启动日志出现 N2/AMF 连接，小区已激活。
+4. **手动接入商用手机**：在 gNB 日志等 UE 的 RACH/attach/RRC 完成；AMF 侧看 N2 和 UE 注册。
+   如果手机不接入，先排查手机频段/PLMN、RF、核心网，而不是先改模式参数。
+5. **启动流量**：在核心侧启动 ping 或 iperf。本机 CPU 验证用的示例（从 Ubuntu 到 UE IP）：
+
+   ```bash
+   ping -p 5a3cdfd -i 0.005 -s 381 10.45.0.2
+   ```
+
+   说明：`-i 0.005`（5 ms 间隔）可能需要 root 权限，UE IP 按现场 PDN 分配修改；这里的
+   `10.45.0.2` 是本次运行的 UE IP。iperf3 按现场 UE/服务器应用启动。
+6. **看 CRC**：gNB 日志应持续有 `PUSCH: ... crc=OK`；记录 `crc=OK`/`crc=KO` 数和
+   RF underflow 等警告。ping 回包统计保存在核心侧终端；如需保留 gNB 侧证据，保存
+   `/tmp/gnb_<tag>.log`、`.stdout`、`.stderr`。
+7. **停止**：Ctrl-C 等待日志打印 `Stopping...` 和 shutdown contract；核对该模式的 start 行和
+   contract 结果。需要切下一个模式前先保存当前日志；`/tmp/gnb.log` 是默认共享路径，会被下一次覆盖。
+
+## 8. 当前已知问题和验证状态（2026-12-30）
+
+- **CPU 模式功能已由真实商用 UE 验证**：UE attach、ping（31,934/31,916，0.056% loss、avg
+  66.5 ms）和 PUSCH CRC-OK（21,983 次 CRC-OK、278 次 CRC-KO）均有结果。
+- **CPU 模式的 `host sample assembly` 契约失败（未修复，需跟进）**：
+  - `12,651,412 of 13,624,590` symbols 原地读取，`973,179`（约 7.14%，约每 slot 1/14）
+    被复制；`cfo commands=0`，因此不是 CFO compensation。
+  - 该检查位于 lower PHY，当前合并后的 receive loop 没有备份分支里的 whole-symbol / slot-boundary
+    接收策略，接收 block 会切到 OFDM 符号中；初步判断这是复制来源，仍需修复和回归。
+  - 该检查在 `gpu`/`npu` 中也会被判定；在未修复前，CPU/CPU_gpu/GPU/NPU 的模式功能仍可测，但
+    **不要把有这份 FAILED 的 contract 当作干净的性能验收结果**。修复后需要重新跑各模式。
+- **GPU 模式 CE host scalar**：`host device data crossings` 的默认 CE scalar 失败是已知现状（见 §5.2）。
+- **depth-3 AI**：真实商用 UE 尚未在本手册日期完成；目前只有 test-mode 合成流量预检显示
+  AI arm 绑定、无真实 UE 参考幅度导致 PURE 拒绝。启动 `AI ARM ACTIVE` 不等于已产出有效 AI 解码。
+- **探针采样**：CPU 模式本次 `[ul_pipeline]` 等性能 probe 打印 `no samples recorded`；PUSCH
+  `crc=OK` 已有大量数据。需要内部时延分解时，要单独确认 probe 是否恢复/启用。
+- **模型覆盖**：`gpu`/`npu` 的 GPGPU/ANE 性能与覆盖最终以模型声明和启动日志 coverage 为准；
+  `pusch_receiver_model_qpsk/16qam/64qam/256qam` 可逐调制指定，未覆盖的调制会退化到 classical。
+- **帮助和模式名**：已修正在 `e8fd0a0289`；旧帮助中的 `gpu + ai` 组合已退役，depth-3 用 `npu`。
+- **全量测试**：最近一次完整绿跑是 `976703ba00`（macOS 13745/13745、Ubuntu 13708/13708）；
+  当前代码 tip 此前启动的全量测试被暂停指令中止，尚未重跑，应在模式验证和任何修复之后完成。
+
+## 9. 常见故障速查
+
+| 现象 | 检查 |
+|---|---|
+| 启动报 `--phy_pipeline ... conflicts` | 按 §2 的合法组合检查；不要把 `gpu + ai` 或 `npu + classic` 传给 resolver |
+| 启动报 `--pusch_receiver_model` 不存在 | 传编译后的 `.mlmodelc` 目录绝对路径；`.mlpackage` 先编译 |
+| depth-3 没有 `AI ARM ACTIVE` | 看 stderr 的模型绑定错误/`AI ARM INACTIVE`；确认模型路径和格式 |
+| `npu` 中出现 `reference amplitude is not usable` | 检查 UE 上行是否有有效 DMRS；合成 test-mode 没有真实上行，不能据此判定真实 UE |
+| `host sample assembly ... FAILED` | 这是本手册 §8 的 lower PHY 接收分块问题，不是 CLI 模式选错 |
+| `host device data crossings ... FAILED`（GPU） | 当前默认 CE host scalar 已知现象，见 §5.2 |
+| UE 不接入 | 先查手机频段/PLMN、RF、NG Setup/AMF 和天线，不要先改 pipeline 模式 |
+| `no samples recorded` | 性能 probe 没采到样本；看 PUSCH 日志是否有大量 `crc=OK`，不要误判没有业务 |
+| 用 `run_leg.sh` 起 `npu` | 当前脚本未接受 `npu`；用直接 gNB 命令，或先扩展脚本 |
