@@ -6,7 +6,7 @@
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `apple-silicon`：仍在 `d3ae697288`；`origin/apple-silicon` 未改动
 - 最近更新：2026-12-30
-- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（93 个 lib 生成资产已补 sidecar；26 个 doc_chinese 第三方/WIP 资产按决定不补并从 annotate 排除）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助与合法组合已修正（`e8fd0a0289`）；真实 UE 的 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、EQ/demapper Metal、LDPC Metal 六轮功能测试已完成，见测试记录；`host sample assembly` contract 失败待查；完整 cpu_gpu/fused GPU/depth3 真实 UE 腿待测）**。
+- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（93 个 lib 生成资产已补 sidecar；26 个 doc_chinese 第三方/WIP 资产按决定不补并从 annotate 排除）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助与合法组合已修正（`e8fd0a0289`）；真实 UE 的 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、EQ/demapper Metal、LDPC Metal、全模块 Metal + grid 七轮功能测试已完成，见测试记录；`host sample assembly` contract 失败待查；fused GPU/depth3 真实 UE 腿待测）**。
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
@@ -78,7 +78,7 @@ git push origin apple-silicon
 |---|---|---|
 | WP1 | 核心完成；有 WP1b 非阻塞遗留 | 提交 `88c5f9823e`、`eb5a1def19`；[WP1 报告](upstream_main_merge_wp1_report_2026-12-29.md) |
 | WP2 | 完成 | 提交 `5e32e421e5`、测试修复 `f87edc3b35`；[WP2 报告](upstream_main_merge_wp2_report_2026-12-29.md) |
-| WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；MMSE RSRP 已修复；DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助/合法组合修正（`e8fd0a0289`）；真实 UE 已完成 CPU、cpu_gpu 控制臂、DFT Metal、CE MMSE Metal、EQ/demapper Metal、LDPC Metal 六轮功能测试（见测试记录）；`host sample assembly` contract 失败待查；完整 cpu_gpu/fused GPU/depth3 真实 UE 腿待测 |
+| WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；MMSE RSRP 已修复；DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助/合法组合修正（`e8fd0a0289`）；真实 UE 已完成 CPU、cpu_gpu 控制臂及 DFT/CE/EQ/demapper/LDPC 单模块 arm 和全模块 arm 共七轮功能测试（见测试记录）；`host sample assembly` contract 失败待查；fused GPU/depth3 真实 UE 腿待测 |
 | WP3 | 完成（按维护者决定） | 文本许可证 `7a30376f1a`、格式 `976703ba00`；93 个 lib 生成资产 sidecar `47c8d6b9c2`；26 个 doc_chinese 第三方/WIP 资产按决定不补且从 annotate 排除；macOS/Ubuntu 全量测试通过；CFO probe 保留；[WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md) |
 
 ### WP1：lower PHY 自定义运行时移植（第 1、3、5、7 项）
@@ -205,7 +205,7 @@ git push origin apple-silicon
 
 1. **WP1**：核心完成（`88c5f9823e`、`eb5a1def19`）；WP1b 接收侧 probe/`td_capture` 遗留不阻塞功能验收；
 2. **WP2**：完成（`5e32e421e5`、测试修复 `f87edc3b35`）；
-3. **WP4 的功能项**：**进行中**——默认配置构建、CLI 冒烟、全量测试、离线性能对比、Metal loopback 冒烟和 DU test-mode 合成 PUSCH 流量腿已完成；MMSE RSRP 已修复；CPU 模式真实 UE 已跑通（`host sample assembly` contract 失败待查）；cpu_gpu/fused GPU/depth3 真实 UE 腿待处理；
+3. **WP4 的功能项**：**进行中**——默认配置构建、CLI 冒烟、全量测试、离线性能对比、Metal loopback 冒烟和 DU test-mode 合成 PUSCH 流量腿已完成；MMSE RSRP 已修复；CPU 及 CPU_gpu 单模块/全模块 arm 已用真实 UE 跑通（`host sample assembly` contract 失败待查）；fused GPU/depth3 真实 UE 腿待处理；
 4. **WP3 清理**：主体完成（`7a30376f1a`、`976703ba00`）；CFO 探针保留，文本许可证/格式通过；二进制/参考资产 sidecar 与第三方配置为残项；
 5. **Gate 判定后**：fast-forward `apple-silicon` 并切回该分支。
 
@@ -215,9 +215,9 @@ Gate 建议：
   性能对比。原因是这些项目决定合并后的 `apple-silicon` 是否还是一个功能完整、性能可接受的分支。
   WP1b 的接收侧 probe/`td_capture` 是已记录的非阻塞遗留，不阻塞 Gate A；最终 fast-forward 前需要
   明确它是作为 WP1b 继续处理，还是作为后续项保留。WP4 的 DU test-mode 合成 PUSCH 腿提供了 lower
-  PHY/DFT/CE 的负载证据，但 CRC 全为 KO；CPU、`cpu_gpu` 控制臂和 DFT/CE/EQ/LDPC 单模块 arm 已用真实 UE
-  跑通，但 `host sample assembly` contract 失败待查，完整的 `cpu_gpu`/fused GPU/depth3 模式及该
-  contract 仍是 Gate A 的未决项。
+  PHY/DFT/CE 的负载证据，但 CRC 全为 KO；CPU、`cpu_gpu` 控制臂以及 DFT/CE/EQ/demapper/LDPC
+  单模块和全模块 arm 已用真实 UE 跑通，但 `host sample assembly` contract 失败待查，fused GPU/
+  depth3 模式及该 contract 仍是 Gate A 的未决项。
 - **Gate B（清理，建议在 fast-forward 前完成）**：WP3 的许可证头/格式清理（CFO 探针已因 host
   stats 使用而决定保留）。文本许可证/格式和 93 个 lib 生成资产 sidecar 已完成（`7a30376f1a`、
   `976703ba00`、`47c8d6b9c2`）；26 个 doc_chinese 第三方/WIP 资产按维护者决定不补 OCUDU 许可证，
