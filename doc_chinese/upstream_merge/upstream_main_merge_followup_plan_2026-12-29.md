@@ -10,6 +10,7 @@
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
+- 合并总结 Summary（memo）：[`upstream_main_merge_summary_2026-12-30.md`](upstream_main_merge_summary_2026-12-30.md)
 - 手动运行手册：[`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md)
 - 真实 UE 测试结果记录：[`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)
 - WP3 清理记录：[`upstream_main_merge_wp3_report_2026-12-30.md`](upstream_main_merge_wp3_report_2026-12-30.md)
