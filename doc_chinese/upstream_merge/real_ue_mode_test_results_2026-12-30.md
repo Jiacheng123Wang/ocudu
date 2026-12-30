@@ -697,9 +697,15 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   在多数轮为 `no samples`。部分 Metal DFT 轮（如第 7 轮）的 `[ul_dft_wait]` 有样本，说明并非
   所有 probe 都完全关闭，但采样覆盖不稳定。保存的 `gnb.log` 不含启动 stdout/stderr 中的
   contract/AI 文本；AI 逐 reception 的接受/拒绝计数也没有落盘。
+- **`[ul_pipeline]` 的直接原因**：该序列需要 lower PHY 接收路径在 slot 样本到达时调用
+  `record_start()` 作为起点，再由 `record_end_crc_ok()` 作为终点配对；当前合并后的
+  `lower_phy_baseband_processor.cpp` 没有调用 `record_start()`（接收侧 probe/timing 系列未移植，
+  WP1b），所以即使完成端收到了 7,062 个 `crc=OK`，也没有可配对的起点样本，报告打印
+  `no CRC-OK samples recorded`。这行不是 PHY/MAC 的解码统计，也不表示没有 CRC-OK TB。
 - **影响**：不影响 ping/PUSCH CRC 的功能结论，但使 PUSCH 时延、GPU lane、DFT/CE/LDPC/AI 的
   性能归因和 AI 覆盖率核对不充分；后续性能处理前需要先补采集。
-- **后续**：保存完整 stdout/stderr；打开/校验流探针；增加 AI reception 统计的持久化。
+- **后续**：补 WP1b 的接收侧 probe/timing 钩子（至少 `record_start`，以及 `record_rx_wait`、
+  `record_slot_*`、lane_grid）；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
 - **状态**：待补采集。
 
 ### 7.2 非本轮问题 / 备注
