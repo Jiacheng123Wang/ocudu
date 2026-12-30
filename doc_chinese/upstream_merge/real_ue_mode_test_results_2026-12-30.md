@@ -15,10 +15,10 @@
 
 ## 0. 当前结论
 
-- 已完成 4 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
-  CE MMSE Metal offload。
-- 四轮均成功完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 均有正常回包。
-- 四轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
+- 已完成 5 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+  CE MMSE Metal offload、EQ/demapper Metal offload。
+- 五轮均成功完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 均有正常回包。
+- 五轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   这是跨模式共有的待修问题，不是某一轮模式切换失败。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；因为没有 CE offload，当前契约会把
   `ce device estimates` 判为 FAILED。`ce device estimates` 只在 CE 实际走 device 时通过。
@@ -32,13 +32,14 @@
 | 2 | `cpu_gpu`（无模块参数） | 全 CPU（控制臂） | `0x4601` | 0.0150% | 67.598 / 358.811 | 18,601 | 18,321 / 280 | 114 | 2/3 FAILED |
 | 3 | `cpu_gpu` + DFT Metal | DFT Metal；CE/EQ CPU | `0x4601` | 0.0271% | 67.549 / 316.353 | 7,774 | 7,579 / 195 | 6 | 2/4 FAILED |
 | 4 | `cpu_gpu` + CE `metal_mmse` | CE Metal；DFT/EQ CPU | `0x4656` | 0.0293% | 65.612 / 208.824 | 9,249 | 9,041 / 208 | 14 | 1/4 FAILED |
+| 5 | `cpu_gpu` + EQ/demapper Metal | EQ/demapper Metal；DFT/CE CPU | `0x4601` | 0.0461% | 67.842 / 320.171 | 7,404 | 7,272 / 132 | 32 | 2/4 FAILED |
 
 说明：
 
-- 四轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
+- 五轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
 - RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
-- 四轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
+- 五轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
   `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
 
 ## 2. 分轮详情
@@ -143,30 +144,62 @@ LDPC `auto`，receiver classic。
   暂不结论；需要确认手机/RF 条件是否变化。
 - 原始日志：`doc_chinese/work_tmp/real_ue_20261230_ce_metal/gnb.log`。
 
+### 2.5 EQ / demapper Metal offload（第 5 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu_gpu \
+  --expert_phy.pusch_channel_equalizer_backend metal
+```
+
+说明：用户消息中这一参数显示为 `meta`，但启动日志和实际运行显示为 `equalizer=metal`；若命令行
+直接传 `meta`，会被参数校验拒绝。此处记录实际生效的命令。
+
+实际解析：`mode=cpu_gpu`；`dft=cpu`；`channel_estimator=cpu`；`equalizer=metal`；
+`demapper=metal`；LDPC `auto`，receiver classic。
+
+- UE：RNTI `0x4601`。
+- ping：10,835 transmitted，10,830 received，+12 duplicates，0.0461467% loss，time 108762 ms；
+  RTT min/avg/max/mdev = 14.098/67.842/320.171/53.733 ms，pipe 32。
+- PUSCH：7,404 hops；7,272 `crc=OK`、132 `crc=KO`（98.22% OK）；32 条 RF underflow。
+- Contract（mode=cpu_gpu，2/4 FAILED）：
+  - `ce device estimates: 0 device, 88844 host -> FAILED`（CE 未 offload，当前契约规则）；
+  - `zero-copy wraps: 30267 hits, 14934 creates, 0 failures, 0 misaligned -> OK`；
+  - `host sample assembly: 6503250 of 7003500 ... 500251 copied -> FAILED`（最终日志口径
+    6503387/7003640、500254 copied，约 7.14%）；
+  - `cfo compensation -> OK`；`dft radio inputs` 不适用；
+  - lane 统计确有 EQ/demapper GPU 路径：`lanes=7404`、`equalizer ch_re device=88844 host=0`、
+    `demapper=2727` 次 batch dispatch、`zero-copy wraps` 正常。
+- 备注（性能细节先记录，后续分析）：PUSCH `t` 均值约 523.6 us（此前 CPU/控制/DFT 约 60 us）；
+  `ul_gpu_lane` 的 EQ/demap lane 7404 个，commit->completion mean 329.8 us、queue wait mean
+  303.6 us、device busy mean 26.2 us；SINR 中位数约 22.6 dB；256QAM 占 2,727/7,404。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_eq_metal/gnb.log`。
+
 ## 3. 跨轮观察与待分析项
 
 功能方面：
 
-- 四轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
+- 五轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
-- DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过；两个 arm 都没有
-  CPU fallback。
-- 四轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
+- DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
+  zero-copy 契约也通过；三个 arm 都没有 CPU fallback。
+- 五轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
 
 性能/测量记录（当前先不做结论）：
 
 - DFT Metal：CRC-KO 率 2.51%，高于 CPU 的 1.25% 和控制的 1.50%；SINR/其他条件需要对齐后再判断。
 - CE Metal：PUSCH `t` 从约 60 us 升到约 1.1 ms，且 SINR/EPRE 显著异常；需要确认 RF 条件并进一步
   分析 CE MMSE 的测量与延迟。
-- 四轮的 RF underflow 数分别为 46、114、6、14；ping RTT 平均约 65–68 ms，最大值和时延尾分布
+- EQ/demapper Metal：PUSCH `t` 约 524 us，EQ/demap lane 的 commit->completion mean 约 330 us、
+  queue wait 约 304 us；MCS/256QAM 比例和 SINR 也不同于 CPU 轮，暂不做性能结论。
+- 五轮的 RF underflow 数分别为 46、114、6、14、32；ping RTT 平均约 65–68 ms，最大值和时延尾分布
   有差异，暂不做模式性能结论。
-- probe 采样：四轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
+- probe 采样：五轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
 
 ## 4. 后续待测模式
 
 按 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md) 继续：
 
-- `cpu_gpu` + EQ/demapper Metal：`--expert_phy.pusch_channel_equalizer_backend metal`；
 - `cpu_gpu` + LDPC Metal：`--expert_phy.pusch_ldpc_decoder_type metal`；
 - `cpu_gpu` 多模块组合 / 全模块组合；
 - fused GPU：`--expert_phy.phy_pipeline gpu`（可选 `--expert_phy.pusch_dft_type metal`）；
@@ -201,6 +234,7 @@ LDPC `auto`，receiver classic。
 - `real_ue_20261230_cpu_gpu_control/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_dft_metal/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_ce_metal/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_eq_metal/gnb.log`、`ping_stats.txt`
 
 其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
 数值和终端输出为准。
