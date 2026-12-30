@@ -52,9 +52,12 @@
   作为 fast-forward 前置，当前无确定性 CRC 解码缺陷结论。第 15 轮 gpu 基线为 `[ul_pipeline]`
   median 1331 us / p99 1609 us、`[ul_rx_wait]` mean 493 us、`mmse_time_sum defer_wait` 750.8 us，
   作为后续 A/B 的起点。
-- **AI reception 统计持久化**：当前 depth-3 计数只在内存并仅采样打印（首个及每 1000 次事件），
-  尚无退出时汇总/文件；需要增加每次运行的 AI-computed、degraded-by-reason、failed 等可留档统计。
-  具体形式待确认（聚合摘要 vs 逐 reception JSONL）。
+- **AI reception 统计（已按用户口径关闭）**：`npu` 默认 PURE（`OCUDU_DEPTH3_FALLBACK=none`），策略性
+  拒收也默认关闭（`OCUDU_DEPTH3_DOMAIN_GATE=none`、`OCUDU_DEPTH3_MIN_PRB=1`、
+  `depth3_startup_grace_s=0`）。正常 reception 一律由 AI 计算；剩余只有缺模型、输入平面无法组装、
+  Core ML forward 失败等物理失败，PURE 下这些会直接体现为 CRC-KO。性能验收使用最终 CRC-KO
+  （及 ping/延迟），不要求 AI 覆盖率/拒绝率统计；现有内存 counters 仅作为可选诊断，不再作为
+  pending。
 - **Gate B**：可清理项已关闭（`b384b2dac8`）；REUSE lint 只剩 25 个第三方参考 PDF + 1 个 WIP
   `burn` 仍按决定不补许可证。若要 REUSE 完全绿，需要另行决定移除这些资产、逐个确认第三方许可
   或补充许可元数据；无需再往 `sync/main-20261229-followups` 回溯。
@@ -264,8 +267,8 @@ git push origin apple-silicon
    决定不补许可证的 doc_chinese 参考资产（25 PDF + WIP `burn`）。
 5. **fast-forward**：已执行；当前工作区在 `apple-silicon`。
 
-**post-FF 继续关注**：CRC-KO 率与 GPU/CE/PUSCH 延迟按性能项持续优化；AI reception 逐次统计
-持久化（形式待确认）；完整 stdout/stderr 留存。Gate B 可清理项已完成（`b384b2dac8`）；只剩 26 个
+**post-FF 继续关注**：CRC-KO 率与 GPU/CE/PUSCH 延迟按性能项持续优化；完整 stdout/stderr 留存。
+AI reception 覆盖率统计不作为性能项，性能比较以最终 CRC-KO 为准。Gate B 可清理项已完成（`b384b2dac8`）；只剩 26 个
 按既定决定不补许可证的 doc_chinese 参考资产，需另行决策才能让 REUSE lint 完全绿。用户已明确：
 CRC-OK/延迟不作为 fast-forward 前置条件，CE host-scalar 与 WP1b 两个功能 pending 已关闭。
 

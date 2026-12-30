@@ -652,9 +652,10 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   crossings` 为 0 reads/0 writes、contract MET；`cpu_gpu` CE-Metal/CPU-equalizer test-mode 仍保留
   3 reads/hop，`OCUDU_CE_HOST_SCALARS=1` A/B 开关仍有效。
 - 仍需后续关注：CRC-KO 率与延迟作为性能项持续优化；`metrics_enabled` probe 与备份 lower PHY
-  测试文件恢复的历史决策（按现有结论为 upstream 设计/等价覆盖）；AI reception 统计持久化。
-  Gate B 的可清理项已由 `b384b2dac8` 完成；REUSE lint 只剩 26 个按决定不补许可证的 doc_chinese
-  参考资产（25 个第三方 PDF + 1 个 WIP `burn`）。
+  测试文件恢复的历史决策（按现有结论为 upstream 设计/等价覆盖）。
+  AI 性能验收以最终 CRC-KO（及 ping/延迟）为准，不要求 reception 覆盖率/拒绝率统计；当前 counters
+  仅作可选诊断。Gate B 的可清理项已由 `b384b2dac8` 完成；REUSE lint 只剩 26 个按决定不补许可证的
+  doc_chinese 参考资产（25 个第三方 PDF + 1 个 WIP `burn`）。
 - 全量测试（代码 `a95fafd42d`，源码快照 `2f73a9d3b0`）已通过：macOS **13,745 tests, 0 failed**
   （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。CE 契约口径已在无射频 `cpu_gpu`
   test-mode 中验证（见上），证据和日志在 `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`
@@ -738,8 +739,8 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 | ISS-06 | 性能 | EQ/demapper Metal、fused GPU 的 GPU lane/PUSCH 延迟明显升高 | 5、8 | 待分析 |
 | ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 非阻断；延迟 WIP，CRC-KO 后继续关注 |
 | ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 非阻断；fast-forward 后继续定位 |
-| ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
-| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–15 | 接收侧 probe/lane-grid/td_capture/continuity 与 wait-hop 计数已补、并经第 14/15 轮验证；AI 统计待后续 |
+| ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析；AI 性能以最终 CRC-KO 衡量 |
+| ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–15 | 接收侧 probe/lane-grid/td_capture/continuity 与 wait-hop 计数已补、并经第 14/15 轮验证；AI 覆盖率计数不作为性能门槛（按用户决定） |
 
 ### ISS-01 lower PHY `host sample assembly` 失败
 
@@ -879,11 +880,12 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   Qm={2,4,6,8}，PURE/no fallback；PUSCH 7,114 OK / 198 KO（97.29%），PUSCH `t` 均值
   1,206.3 us（median 929.5 us、p95 3,583.5 us），ping 平均 RTT 68.6 ms；contract 唯一失败为
   ISS-01。没有看到 `AI ARM INACTIVE`；本轮未出现独立的 GPU LDPC 路径。
-- **影响**：AI 功能路径可用，但实时性开销需要性能验收；此外，现有日志未保留 AI 逐 reception
-  的覆盖/拒绝统计，无法从这批日志量化 AI 实际接管比例。
-- **后续**：保存 AI arm 的 stdout/stderr 和逐 reception counters，做 CPU/classic 对 NPU 的同条件
-  延迟比较。
-- **状态**：待性能分析；覆盖率证据待补。
+- **影响**：AI 功能路径可用，但实时性开销需要性能验收。当前 `npu` 为 PURE（无 fallback），
+  策略性拒收默认关闭，正常 reception 一律计算；剩下的物理失败在 PURE 下直接体现为 CRC-KO，
+  因此性能以最终 CRC-KO 及 ping/延迟衡量，不需要单独的 AI 覆盖率/拒绝率统计。
+- **后续**：做 CPU/classic 对 NPU 的同条件延迟与 CRC-KO 对比；AI arm degradation counters 仅作为
+  可选诊断。
+- **状态**：待性能分析；性能入口为最终 CRC-KO；AI 覆盖率统计非必需。
 
 ### ISS-10 性能 probe 与日志留档缺口
 
@@ -892,7 +894,9 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   `[ul_channel_estimation]`、`[ul_equalization_demod]`、`[ul_rx_wait]`、`[ul_rx_wait_hop]` 等
   在多数轮为 `no samples`。部分 Metal DFT 轮（如第 7 轮）的 `[ul_dft_wait]` 有样本，说明并非
   所有 probe 都完全关闭，但采样覆盖不稳定。保存的 `gnb.log` 不含启动 stdout/stderr 中的
-  contract/AI 文本；AI 逐 reception 的接受/拒绝计数也没有落盘。
+  contract/AI 文本；第 10 轮日志也没有保存 AI 逐 reception 的接受/拒绝计数。按用户 2026-12-30
+  口径，`npu` 的策略性拒收默认关闭（PURE + domain gate off + startup grace 0），性能以最终 CRC-KO
+  衡量，因此该覆盖率统计不再是性能 pending。
 - **`[ul_pipeline]` 的直接原因（已修复）**：该序列需要 lower PHY 接收路径在 slot 样本到达时调用
   `record_start()` 作为起点，再由 `record_end_crc_ok()` 作为终点配对；当时合并后的
   `lower_phy_baseband_processor.cpp` 没有调用 `record_start()`（接收侧 probe/timing 系列未移植，
@@ -946,11 +950,11 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 - **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复；
   新 contract 检查改变了历史 6-check 计数口径。
 - **后续**：`metrics_enabled`/baseband metrics 属于 upstream main 移除并迁移到 radio metric
-  decorator 的配置，不是本次遗漏（按 WP1 计划采用 main 的设计）；保存完整 stdout/stderr；增加 AI
-  reception 统计的持久化。
+  decorator 的配置，不是本次遗漏（按 WP1 计划采用 main 的设计）；保存完整 stdout/stderr。
+  AI reception coverage 统计按用户 2026-12-30 口径不再作为性能 pending；`npu` PURE 的性能由最终
+  CRC-KO 衡量。
 - **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证，`[ul_rx_wait_hop]` 的 map bug 已修并有
-  回归测试；第 14/15 轮真实 UE 验证计数闭合。WP1b 残余计数问题已关闭；AI/reception 统计等非核心
-  项留作后续。
+  回归测试；第 14/15 轮真实 UE 验证计数闭合。WP1b 残余计数问题已关闭；AI 覆盖率统计为非必需。
 
 ### 7.2 非本轮问题 / 备注
 

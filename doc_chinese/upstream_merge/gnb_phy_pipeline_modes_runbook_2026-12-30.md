@@ -446,10 +446,12 @@ sudo 可能清掉环境变量；通过环境变量控制时用 `sudo env OCUDU_D
     建立 slot 相位（最多丢弃两个初始相位块），之后每块是完整 slot。
   - 第 12 轮真实 UE 复验：`4,516,568 of 4,516,568` symbols 原地读取、`0 copied`、contract MET；
     运行日志未出现相位对齐失败警告。`lower_phy_test` 672/672 通过。
-- **GPU 模式 CE host scalar**：`host device data crossings` 的默认 CE scalar 失败是已知现状（见 §5.2）。
-- **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）；
-  此前 test-mode 预检因没有真实上行参考幅度而产生 PURE 拒绝。当前保存的日志缺少 AI 逐 reception
-  的接受/拒绝计数。
+- **GPU 模式 CE host scalar**：已由 `47e5ff0b42` 修复；fused lane 的 CE host-scalar reads 为 0，
+  第 15 轮真实 UE contract MET。AI arm / CPU-equalizer 路径仍保留 host scalar，见 §5.2。
+- **depth-3 AI**：第 10 轮真实 UE `npu` 已完成（AI arm 绑定 4 个调制，PUSCH CRC-OK 7,114/7,312）。
+  `npu` 默认 PURE，策略性拒收默认关闭；test-mode 预检当时因合成信号无有效参考幅度、输入平面
+  物理上无法组装而全部 KO，不是策略性拒收。AI 性能验收采用最终 CRC-KO（及 ping/延迟），不要求
+  逐 reception 覆盖率计数。
 - **探针采样与接收统计（已补回并经第 13 轮真实 UE 验证）**：原来 CPU 模式的 `[ul_pipeline]`
   等 probe 打印 `no samples recorded`；根因是接收侧 probe hook 在合并时未移植（已补），以及
   `pusch_decoder::configuration.slot` 未赋值。`75710a50bd` 已恢复 `record_start`、接收等待、
