@@ -2,7 +2,8 @@
 
 - 日期：2026-12-30
 - 分支：`sync/main-20261229-followups`
-- 当前代码验证基线：`418df343a2`（WP1/WP2 代码 + SCTP 测试修复 + MMSE RSRP 修复）；之后为文档提交。
+- 当前代码验证基线：`418df343a2`（WP4 初测：WP1/WP2 + SCTP 测试修复 + MMSE RSRP 修复）；WP3
+  的许可证/格式变更在 `976703ba00`，其全量测试与新增的 DU test-mode 流量腿也在该 tip 上执行。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -44,10 +45,12 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 ## 3. 全量测试基线
 
 - macOS：在 WP2 代码 `f87edc3b35` 上 `13745 tests, 0 failed`（597.66 s）；MMSE RSRP 修复
-  `418df343a2` 后再次全量构建/测试：`13745 tests, 0 failed`（560.61 s）。
+  `418df343a2` 后再次全量构建/测试：`13745 tests, 0 failed`（560.61 s）；WP3 代码 tip
+  `976703ba00` 上再次全量：`13745 tests, 0 failed`（870.26 s，见 WP3 报告）。
 - Ubuntu：在 WP2 代码 `5e32e421e5` 上 `13708 tests, 0 failed`（675.93 s）；`f87edc3b35` 的 SCTP
   测试修复后重跑 `sctp_network_gateway_test`，57/57 通过。最终代码 `418df343a2` 上再次全量构建/测试：
-  `13708 tests, 0 failed`（664.11 s）。
+  `13708 tests, 0 failed`（664.11 s）；WP3 代码 tip `976703ba00` 上再次全量：`13708 tests, 0 failed`
+  （683.45 s，见 WP3 报告）。
 
 ## 4. 性能对比
 
@@ -118,11 +121,49 @@ contract 显示 1 次 failures。定位到 `port_channel_estimator_metal_mmse_im
 该问题在修复前存在于合并前 backup 分支（该文件当时与当前逐字节相同），不是 WP1/WP2 lower PHY 改动
 引入的；现在作为 WP4 发现的上层 PHY 问题一并修复。
 
+### 4.3 DU test-mode 合成 PUSCH 流量腿
+
+为验证 lower PHY/DFT/通道估计在真实 PUSCH grant 下是否工作，给 loopback 配置追加了 O-DU high 的
+内置 `test_mode`（1 个 test UE，`pusch_active: true`、`pdsch_active: true`），在 WP3 代码 tip
+`976703ba00` 上运行 45 秒：
+
+```yaml
+test_mode:
+  test_ue:
+    rnti: 0x44
+    ri: 1
+    cqi: 15
+    nof_ues: 1
+    pusch_active: true
+    pdsch_active: true
+```
+
+运行参数为 `--expert_phy.phy_pipeline gpu --expert_phy.pusch_dft_type metal`。test mode 自动启用
+no-core，并成功注入 F1 Setup/RRC Setup；日志确认 `TEST_MODE: All 1 UE(s) established`。
+
+结果：
+
+- `[ul_host] symbols=1220422 in_place=1220422 ... assembled=0`；
+- `metal_stats dft`: `commits=52297 transforms=52297 radio_inputs=365988 wrap_copies=0
+  radio_zero_copy=365988`，即 lower PHY Metal DFT 在 PUSCH 流量下实际运行；
+- `PUSCH hops=26140`；`ce device estimates=313680, host=0`；
+- `[phy_pipeline] dft radio inputs`：418285 个 transform 全部通过两个 submit 路由，host copy=0；
+- `zero-copy wraps`：0 failures；`host sample assembly` 100% in-place；`cfo compensation` OK；
+- contract 6/7 适用检查通过，**`host device data crossings` FAILED**：78420 次 host read
+  （313680 bytes），全部是 CE 的 `cfo scalar` / `pilots power scalar` / `sigma2 scalar`，
+  每 hop 3 次。当前代码的 `host_reads_device_scalars()` 默认就是开启（为 AI/CPU 路径的噪声方差
+  正确性，2026-11-01 修正），设计文档/历史 session handoff 也把默认配置下的这条记为 7/8 的
+  预期失败；它不是 WP1 lower PHY 改动引入的。
+
+限制：该 test mode 是 PHY/MAC 合成负载，不是完整 E2E 基准。因为 loopback 没有真实 UE，PUSCH
+日志全部 `crc=KO`（LDPC 迭代 6 次），所以 `[ul_pipeline]` 没有 CRC-OK 样本，不能作为带 UE 的吞吐/
+时延验收。它证明了 lower PHY/DFT/CE 在 PUSCH grant 下正常工作，但不能替代完整的真实 UE/radio
+性能腿。
+
 **范围说明**：上述基准覆盖 Metal/CPU 的 DFT 和 OFDM demodulator 路径；完整的 gNB 空口 lower PHY
-端到端时延还需要 UHD/loopback 长腿和实际上行流量。当前 loopback 使用的是本地地址副本（当前 Mac
-地址 192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络），且重上行
-空口腿需要 radio 和 UE 流量；因此下表中的数字是离线基准和启动/接收链路冒烟，不是带 UE 流量的空口
-回归结论。最终 fast-forward 前还需要确认是否要跑完整空口/loopback leg。
+端到端时延还需要 real UE/radio 长腿。当前 loopback 使用的是本地地址副本（当前 Mac 地址
+192.168.0.231，核心地址 192.168.0.106；原配置的 `192.168.100.x` 地址已不在当前网络）。最终
+fast-forward 前还需要决定是否把真实 UE/radio 性能腿作为 Gate A 的必需条件。
 
 ## 5. 祖先关系和差异检查
 
@@ -135,11 +176,15 @@ contract 显示 1 次 failures。定位到 `port_channel_estimator_metal_mmse_im
 ## 6. 结论与未完成项
 
 - CPU-only 默认配置构建、CLI 冒烟、祖先关系、离线 Metal/DFT/OFDM 基准和 Metal lower PHY 的
-  loopback gNB 冒烟已完成；Metal lower PHY 路径在启动/接收链路中通过了 pipeline contract 检查。
+  loopback gNB 冒烟已完成；DU test-mode 合成 PUSCH 流量腿已验证 lower PHY/DFT/CE 在真实 grant
+  下工作，但 CRC 全为 KO，不能替代真实 UE/radio E2E 性能腿。
 - CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
   loopback 与 MMSE 单测均通过。
+- 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
+  FAILED（当前代码默认 host scalar 开启），不是 WP1 lower PHY 回归。
+- WP3 的许可证头/格式清理已完成（`7a30376f1a`、`976703ba00`，见 WP3 报告）。
 - 未完成/待确认：
-  - 完整 UE/上行流量的空口或 loopback 端到端时延腿（当前冒烟没有 PUSCH 流量）；
-  - WP3 的许可证头/格式清理；
+  - 真实 UE/上行流量的端到端性能/CRC-OK 腿（需要 radio/UE 环境）；
+  - WP3 的 119 个二进制/参考资产 sidecar 政策（见 WP3 报告）；
   - WP1b 的接收侧 Apple probe/lane-grid hook 和 `td_capture`（已记录为非阻塞遗留）。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
