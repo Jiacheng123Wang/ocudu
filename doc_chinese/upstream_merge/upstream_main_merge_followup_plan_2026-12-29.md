@@ -6,7 +6,7 @@
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `apple-silicon`：仍在 `d3ae697288`；`origin/apple-silicon` 未改动
 - 最近更新：2026-12-30
-- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（93 个 lib 生成资产已补 sidecar；26 个 doc_chinese 第三方/WIP 资产按决定不补并从 annotate 排除）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助与合法组合已修正（`e8fd0a0289`）；真实 UE 的 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、EQ/demapper Metal、LDPC Metal、全模块 Metal + grid、fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI `npu` 十轮功能测试已完成，见测试记录；`host sample assembly` contract/性能异常/最终全量测试待处理）**。
+- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP3 文本许可证/格式完成（93 个 lib 生成资产已补 sidecar；26 个 doc_chinese 第三方/WIP 资产按决定不补并从 annotate 排除）；WP4 功能验收进行中（DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助与合法组合已修正（`e8fd0a0289`）；真实 UE 的 CPU（含显式 CPU + vDSP-off/generic）、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、EQ/demapper Metal、LDPC Metal、全模块 Metal + grid、fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI `npu` 十一轮功能测试已完成，见测试记录；`host sample assembly` contract/性能异常/最终全量测试待处理）**。
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
 - WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
@@ -78,7 +78,7 @@ git push origin apple-silicon
 |---|---|---|
 | WP1 | 核心完成；有 WP1b 非阻塞遗留 | 提交 `88c5f9823e`、`eb5a1def19`；[WP1 报告](upstream_main_merge_wp1_report_2026-12-29.md) |
 | WP2 | 完成 | 提交 `5e32e421e5`、测试修复 `f87edc3b35`；[WP2 报告](upstream_main_merge_wp2_report_2026-12-29.md) |
-| WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；MMSE RSRP 已修复；DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助/合法组合修正（`e8fd0a0289`）；真实 UE 已完成 CPU、cpu_gpu 控制臂及 DFT/CE/EQ/demapper/LDPC 单模块 arm、全模块 arm、fused GPU 两个 arm 和 depth-3 AI `npu` 共十轮功能测试（见测试记录）；`host sample assembly` contract/性能异常/最终全量测试待处理 |
+| WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；MMSE RSRP 已修复；DU test-mode 合成 PUSCH 流量腿已跑；`expert_phy` 模式帮助/合法组合修正（`e8fd0a0289`）；真实 UE 已完成 CPU、cpu_gpu 控制臂及 DFT/CE/EQ/demapper/LDPC 单模块 arm、全模块 arm、fused GPU 两个 arm、depth-3 AI `npu` 和显式 CPU/vDSP-off 共十一轮功能测试（见测试记录）；`host sample assembly` contract/性能异常/最终全量测试待处理 |
 | WP3 | 完成（按维护者决定） | 文本许可证 `7a30376f1a`、格式 `976703ba00`；93 个 lib 生成资产 sidecar `47c8d6b9c2`；26 个 doc_chinese 第三方/WIP 资产按决定不补且从 annotate 排除；macOS/Ubuntu 全量测试通过；CFO probe 保留；[WP3 报告](upstream_main_merge_wp3_report_2026-12-30.md) |
 
 ### WP1：lower PHY 自定义运行时移植（第 1、3、5、7 项）

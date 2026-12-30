@@ -104,7 +104,8 @@ cmake --build build_default --target gnb -j"$(sysctl -n hw.ncpu)"
 
 2026-12-30 已用真实商用 UE 完成 CPU、`cpu_gpu` 空模块控制臂、DFT Metal、CE MMSE Metal、
 EQ/demapper Metal、LDPC Metal、全模块 Metal + device grid、fused GPU、fused GPU + DFT/LDPC Metal、
-depth-3 AI `npu` 十轮功能测试（UE 附着、ping、PUSCH CRC-OK 均有结果；逐轮结果见
+depth-3 AI `npu`、显式 CPU + vDSP-off（`OCUDU_DFT_BACKEND=generic`）十一轮功能测试（UE 附着、
+ping、PUSCH CRC-OK 均有结果；逐轮结果见
 [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)）。CPU 轮发现
 `host sample assembly` contract 失败（详见运行手册 §8，待修）；四个目标模式及 `cpu_gpu` 各
 单模块/全模块 arm、fused GPU 各变体均已有真实 UE 功能记录。

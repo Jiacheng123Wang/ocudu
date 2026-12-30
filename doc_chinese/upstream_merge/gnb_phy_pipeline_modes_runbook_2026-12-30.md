@@ -269,9 +269,10 @@ sudo env OCUDU_DFT_BACKEND=<tag> ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.
   默认 CPU 实现，且启动行的 `CPU implementation` 读取的是全局默认后端名。要做一个完整的 CPU
   FFT A/B，优先用 `OCUDU_DFT_BACKEND`。`--dft_factory vdsp` 目前会被 CLI 拒绝，不要把它写进
   测试命令。
-- 2026-12-30 的 10 轮真实 UE 运行中，所有 CPU DFT 侧都记录了 `CPU implementation: vdsp`
-  （DFT Metal 轮 RX 为 metal，TX 仍为 CPU/vdsp）。也就是说 vDSP 已经实际覆盖；尚未运行的是
-  `OCUDU_DFT_BACKEND=generic` 的对照臂，见测试记录 §4。
+- 2026-12-30 的 11 轮真实 UE 运行中，第 1–10 轮 CPU DFT 侧默认记录 `CPU implementation: vdsp`
+  （DFT Metal 轮 RX 为 metal，TX 仍为 CPU/vdsp）；第 11 轮使用 `OCUDU_DFT_BACKEND=generic` 并显式
+  `--phy_pipeline cpu`，启动行显示 `CPU implementation: fftw`。vDSP 与 vDSP-off 两条 CPU FFT 链
+  都有真实 UE 记录，见测试记录 §2.11/§4。
 
 ### 4.3 启动日志与验收
 

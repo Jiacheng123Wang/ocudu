@@ -15,11 +15,11 @@
 
 ## 0. 当前结论
 
-- 已完成 10 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+- 已完成 11 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
   CE MMSE Metal offload、EQ/demapper Metal offload、LDPC Metal offload、全模块 Metal + grid on、
-  fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）。
-- 十轮均完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 有回包（全模块轮的丢包/时延异常见 §2.7）。
-- 十轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
+  fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）、显式 CPU + vDSP-off（generic）。
+- 十一轮均完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 有回包（全模块轮的丢包/时延异常见 §2.7）。
+- 十一轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   这是跨模式共有的待修问题，不是某一轮模式切换失败。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；因为没有 CE offload，当前契约会把
   `ce device estimates` 判为 FAILED。`ce device estimates` 只在 CE 实际走 device 时通过。
@@ -39,13 +39,14 @@
 | 8 | fused GPU（`--phy_pipeline gpu`） | CE/EQ/demapper Metal；DFT CPU；LDPC auto | `0x4601` | 0.0272% | 67.816 / 335.237 | 7,614 | 7,493 / 121 | 0 | 2/6 FAILED |
 | 9 | fused GPU + DFT Metal + LDPC Metal | DFT/CE/EQ/LDPC Metal | `0x4601` | 0.0273% | 81.251 / 314.418 | 7,040 | 6,795 / 245 | 2 | 2/7 FAILED |
 | 10 | depth-3 AI（`--phy_pipeline npu`） | 全 PHY CPU/DSP；AI receiver ANE | `0x4601` | 0.1426% | 68.639 / 306.448 | 7,312 | 7,114 / 198 | 11 | 1/2 FAILED |
+| 11 | 显式 CPU + `OCUDU_DFT_BACKEND=generic` | 全 CPU；CPU DFT 实际为 fftw（vDSP 关闭） | `0x4601` | 0.1812% | 63.803 / 203.510 | 7,326 | 7,221 / 105 | 11 | 1/3 FAILED |
 
 说明：
 
-- 十轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
+- 十一轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
 - RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
-- 十轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
+- 十一轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
   `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
 
 ## 2. 分轮详情
@@ -356,11 +357,41 @@ AI arm 启动信息：
   中位 SINR 22.5 dB；本轮未出现 GPU LDPC 路径（LDPC 仍是 CPU/auto）。
 - 原始日志：`doc_chinese/work_tmp/real_ue_20261230_npu/gnb.log`。
 
+### 2.11 显式 CPU + vDSP-off（`OCUDU_DFT_BACKEND=generic`，第 11 轮）
+
+```bash
+sudo env OCUDU_DFT_BACKEND=generic ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline cpu
+```
+
+实际解析：`mode=cpu fused=no device_grid=no`（`expert_phy --phy_pipeline cpu`）；`dft=cpu (auto)`；
+`channel_estimator=cpu (auto)`；`equalizer=cpu (auto)`；`demapper=cpu`；`ldpc_decoder=auto`；
+receiver classic。启动日志：
+
+```text
+[lower_phy] DFT backend: rx=cpu tx=cpu (expert_phy --pusch_dft_type auto; CPU implementation: fftw)
+```
+
+`OCUDU_DFT_BACKEND=generic` 关闭 vDSP；本构建实际落到 FFTW，所以这轮不是 vDSP，而是明确的
+vDSP-off 对照。
+
+- UE：RNTI `0x4601`。
+- ping（目标 `10.45.0.3`）：10,483 transmitted，10,464 received，+12 duplicates，0.181246% loss，
+  time 105204 ms；RTT min/avg/max/mdev = 11.976/63.803/203.510/51.483 ms，pipe 21。
+- PUSCH：7,326 hops；7,221 `crc=OK`、105 `crc=KO`（98.57% OK）；11 条 RF underflow。
+- Contract（mode=cpu，1/3 FAILED）：
+  - `ce device estimates: 0 device, 87904 host -> OK`；
+  - `host sample assembly: 6906302 of 7437556 ... 531255 copied -> FAILED`（最终日志口径
+    6906439/7437696、531258 copied，约 7.14%）；
+  - `cfo compensation -> OK`；`dft radio inputs`、zero-copy、lane host participation 不适用。
+- 性能观察（后续分析）：PUSCH `t` 均值约 51.9 us；中位 SINR 22.5 dB；256QAM 4,238/7,326。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_cpu_generic/gnb.log`。
+
 ## 3. 跨轮观察与待分析项
 
 功能方面：
 
-- 十轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
+- 十一轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
 - DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
   zero-copy 契约也通过；LDPC Metal 轮有 LDPC GPU 统计；全模块轮的 DFT/CE/zero-copy/lane host
@@ -369,10 +400,12 @@ AI arm 启动信息：
   DFT/CE/zero-copy/lane participation/cfo 全部通过，CE host-scalar crossings 仍失败；
   depth-3 npu 的 AI arm 绑定/覆盖正常，host device data crossings 不适用，但 depth3 读取了
   116,997 次输入网格。
-- 十轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
+- 十一轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
 
 性能/测量记录（当前先不做结论）：
 
+- CPU vDSP-off（generic→fftw）：ping 丢包 0.181%、平均 RTT 63.8 ms；PUSCH `t` 均值约 51.9 us；
+  本轮是 CPU FFT 实现对照，不改变四个目标模式的结论。
 - DFT Metal：CRC-KO 率 2.51%，高于 CPU 的 1.25% 和控制的 1.50%；SINR/其他条件需要对齐后再判断。
 - CE Metal：PUSCH `t` 从约 60 us 升到约 1.1 ms，且 SINR/EPRE 显著异常；需要确认 RF 条件并进一步
   分析 CE MMSE 的测量与延迟。
@@ -391,9 +424,9 @@ AI arm 启动信息：
   仍失败，DFT/CE/zero-copy/lane participation/cfo 全部通过。
 - depth-3 npu：ping 丢包 0.1426%、平均 RTT 68.6 ms；PUSCH `t` 均值约 1.21 ms；AI arm 绑定
   4 个调制，PUSCH CRC-OK 7,114/7,312；AI 相关 contract 没有独立通过/失败项。
-- 十轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11；ping RTT 平均约
-  65–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
-- probe 采样：十轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
+- 十一轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11、11；ping RTT 平均约
+  64–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
+- probe 采样：十一轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
 
 ## 4. 测试覆盖检查与后续项
 
@@ -401,34 +434,23 @@ AI arm 启动信息：
 
 | 维度 | 已覆盖的真实 UE arm |
 |---|---|
-| 模式 | CPU（`auto`→CPU；显式 `--phy_pipeline cpu` 目前只有配置/dry-run 校验）；`cpu_gpu`；fused `gpu`；depth-3 `npu` |
+| 模式 | CPU（`auto`→CPU 及显式 `--phy_pipeline cpu`）；`cpu_gpu`；fused `gpu`；depth-3 `npu` |
 | `cpu_gpu` 模块 | 空模块控制臂；DFT Metal；CE `metal_mmse`；EQ/demapper Metal；LDPC Metal；全模块 Metal + grid on |
 | fused GPU | 默认（DFT CPU、LDPC auto）；DFT Metal + LDPC Metal |
 | depth-3 | 默认 `CeB36_e120d` 模型，Qm={2,4,6,8} 全覆盖；PURE/no fallback |
 | contract | 各轮分别验证了 DSP/CE/EQ/demapper/LDPC 路径、zero-copy、lane host participation、DFT handover、CE host-scalar crossings 等项 |
-| CPU FFT | 所有 10 轮的 CPU DFT 侧都记录 `CPU implementation: vdsp`；DFT Metal 轮的 TX CPU 侧也为 vdsp |
+| CPU FFT | 第 1–10 轮 CPU DFT 侧默认记录 `CPU implementation: vdsp`；第 11 轮 `OCUDU_DFT_BACKEND=generic` 后实际为 `fftw`。vDSP 与 vDSP-off 两条链都有真实 UE 记录。 |
 
-说明：模式层面的四个目标入口都有真实 UE 记录；CPU 空模块参数、`cpu_gpu` 控制臂、各单模块和
-全模块 arm、fused GPU 的组合及 depth-3 均有至少一轮功能运行。vDSP 不是遗漏项，而是目前
-CPU DFT 的默认实现。
+说明：模式层面的四个目标入口都有真实 UE 记录；CPU 空模块参数、显式 CPU、`cpu_gpu` 控制臂、
+各单模块和全模块 arm、fused GPU 的组合及 depth-3 均有至少一轮功能运行。vDSP 与 vDSP-off
+（本构建为 fftw）的两条 CPU FFT 链均已覆盖。
 
-### 4.2 遗漏 / 可选 test cases
+### 4.2 尚未覆盖的可选变体
 
-**优先补：CPU FFT 的 generic 对照臂**
-
-vDSP 已是默认且已覆盖，真正没有做的是关闭 vDSP 的 A/B 对照，尤其是 CPU 模式的完整 UE 运行：
-
-```bash
-sudo env OCUDU_DFT_BACKEND=generic ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
-  --expert_phy.phy_pipeline cpu
-```
-
-- 另可用 `OCUDU_DFT_BACKEND=vdsp` 显式复验 vDSP；它在 Apple 上与不设置等价，因此优先级低于
-  generic。
-- 若要让 CPU FFT 选择出现在命令行参数上，需要另外把 `vdsp` 加入 `--dft_factory` 的合法值；
-  当前 CLI 不支持 `--dft_factory vdsp`，dry-run 会报 `Invalid FFT type`。
-- `--dft_factory generic` 只影响 RX/上层 DFT；TX IFFT 仍走平台默认，且启动行的 CPU
-  implementation 字段是全局实现名。做完整 A/B 时优先用 `OCUDU_DFT_BACKEND`。
+CPU FFT A/B 已完成：第 1–10 轮默认 vDSP，第 11 轮 `OCUDU_DFT_BACKEND=generic` 关闭 vDSP，
+启动日志实际 `CPU implementation: fftw`；`--phy_pipeline cpu` 也已在第 11 轮用真实 UE 跑通。
+当前 `--dft_factory vdsp` 仍不是合法 CLI 值；如果要在命令行直接选 vdsp，需要另外加一个
+CLI 取值，这不属于“未覆盖 backend”的问题。
 
 **其他可选算法/参数变体（不影响四个模式的覆盖）**
 
@@ -439,16 +461,15 @@ sudo env OCUDU_DFT_BACKEND=generic ./build/apps/gnb/gnb -c ./configs/pinned_mcs2
 - depth-3：显式 `--pusch_receiver_backend ai`（npu 已隐含）、显式 `--pusch_receiver_model`/
   按 Qm 的 model slots、`--pusch_reporting_source net`、非零
   `--depth3_startup_grace_s` 尚未做专门的 UE 运行；默认模型和默认选项已覆盖。
-- 其他组合：显式 `--phy_pipeline cpu` 的独立 UE 运行（解析结果与 auto→CPU 相同）；不写
-  `--phy_pipeline` 但给 GPU 模块参数（会解析为 `cpu_gpu`）；fused GPU 只开 DFT Metal 或只开
-  LDPC Metal 的中间组合；`cpu_gpu` 仅部分模块时打开 `device_resource_grid`。
+- 其他组合：不写 `--phy_pipeline` 但给 GPU 模块参数（会解析为 `cpu_gpu`）；fused GPU 只开
+  DFT Metal 或只开 LDPC Metal 的中间组合；`cpu_gpu` 仅部分模块时打开 `device_resource_grid`。
 - 非法组合（`gpu+ai`、`cpu+ai`、`cpu_gpu+ai`、`npu+classic`、`npu` + 模块 offload 等）已在
   配置校验/`du_low_phy_pipeline_test` 层面覆盖，不能作为真实 UE 运行。
 
 ### 4.3 当前后续项
 
-- 先补 CPU FFT generic A/B；它是最直接、且用户提到的 vDSP 相关缺口。
-- 其余按功能验收需要选择是否补 CE 算法、LDPC 变体和 depth-3 参数。
+- CPU FFT A/B 已完成（vDSP 默认 + vDSP-off/generic→fftw）；后续可选补 CE 算法、LDPC 变体和
+  depth-3 参数。
 - lower PHY `host sample assembly` contract 修复、性能异常分析、以及当前代码 tip 的
   macOS/Ubuntu 全量构建测试仍是 Gate A 的未决项。
 
@@ -485,6 +506,7 @@ sudo env OCUDU_DFT_BACKEND=generic ./build/apps/gnb/gnb -c ./configs/pinned_mcs2
 - `real_ue_20261230_fused_gpu/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_fused_gpu_metal_dft_ldpc/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_npu/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_cpu_generic/gnb.log`、`ping_stats.txt`
 
 其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
 数值和终端输出为准。
