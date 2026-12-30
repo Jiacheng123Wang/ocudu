@@ -6,9 +6,10 @@
 - 合并前备份：`backup/apple-silicon-pre-main-20261229`（`d3ae697288`）
 - `apple-silicon`：仍在 `d3ae697288`；`origin/apple-silicon` 未改动
 - 最近更新：2026-12-30
-- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；下一步 WP4 功能验收**。
+- 当前进度：**WP1 核心完成（有 WP1b 非阻塞遗留）；WP2 完成；WP4 功能验收进行中**。
 - WP1 实现记录：[`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
 - WP2 实现记录：[`upstream_main_merge_wp2_report_2026-12-29.md`](upstream_main_merge_wp2_report_2026-12-29.md)
+- WP4 验收记录：[`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)
 - 本次移入本文档所在目录的文档：
   - [`upstream_main_merge_plan_2026-12-24.md`](upstream_main_merge_plan_2026-12-24.md)
   - [`upstream_main_merge_result_2026-12-29.md`](upstream_main_merge_result_2026-12-29.md)
@@ -72,7 +73,7 @@ git push origin apple-silicon
 |---|---|---|
 | WP1 | 核心完成；有 WP1b 非阻塞遗留 | 提交 `88c5f9823e`、`eb5a1def19`；[WP1 报告](upstream_main_merge_wp1_report_2026-12-29.md) |
 | WP2 | 完成 | 提交 `5e32e421e5`、测试修复 `f87edc3b35`；[WP2 报告](upstream_main_merge_wp2_report_2026-12-29.md) |
-| WP4 | **下一步** | 默认配置、CLI、性能与最终检查 |
+| WP4 | **进行中** | 默认配置/CLI/离线基准/Metal loopback 冒烟完成；剩余 UE 流量性能腿与 MMSE 已知项 |
 | WP3 | 待做 | 许可证头/格式；CFO probe 已决定保留 |
 
 ### WP1：lower PHY 自定义运行时移植（第 1、3、5、7 项）
@@ -164,7 +165,10 @@ git push origin apple-silicon
 
 ### WP4：最终验收（第 8 项）
 
-> **状态（2026-12-30）：下一步。** 先完成默认配置、CLI、性能与最终检查，再处理 WP3 清理。
+> **状态（2026-12-30）：进行中。** 默认 CPU-only 配置构建、CLI 冒烟、祖先/差异检查、离线
+> Metal/DFT/OFDM 基准和 Metal lower PHY 的 loopback gNB 冒烟已完成；剩余完整 UE/上行流量端到端
+> 性能腿、CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝 wrap 已知项。记录见
+> [`upstream_main_merge_wp4_report_2026-12-30.md`](upstream_main_merge_wp4_report_2026-12-30.md)。
 
 - **macOS 默认配置**：按上游默认选项（Apple Metal/Probe 等特性关闭）新建一个构建目录并构建，
   确认 Apple 宏没有掩盖问题；再保留现有 Apple 配置做一轮构建。
@@ -188,7 +192,7 @@ git push origin apple-silicon
 
 1. **WP1**：核心完成（`88c5f9823e`、`eb5a1def19`）；WP1b 接收侧 probe/`td_capture` 遗留不阻塞功能验收；
 2. **WP2**：完成（`5e32e421e5`、测试修复 `f87edc3b35`）；
-3. **WP4 的功能项**：**下一步**——默认配置构建、CLI 冒烟、全量测试、性能对比；
+3. **WP4 的功能项**：**进行中**——默认配置构建、CLI 冒烟、全量测试、性能对比已完成离线/冒烟部分；完整 UE 流量性能腿和 MMSE 已知项待处理；
 4. **WP3 清理**：待做——CFO 探针已决定保留，许可证头/格式仍待处理；
 5. **Gate 判定后**：fast-forward `apple-silicon` 并切回该分支。
 
