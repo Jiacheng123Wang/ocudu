@@ -15,11 +15,11 @@
 
 ## 0. 当前结论
 
-- 已完成 9 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
+- 已完成 10 轮手机接入/流量测试：CPU、`cpu_gpu` 空模块参数控制臂、DFT/FFT Metal offload、
   CE MMSE Metal offload、EQ/demapper Metal offload、LDPC Metal offload、全模块 Metal + grid on、
-  fused GPU、fused GPU + DFT/LDPC Metal。
-- 九轮均完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 有回包（全模块轮的丢包/时延异常见 §2.7）。
-- 九轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
+  fused GPU、fused GPU + DFT/LDPC Metal、depth-3 AI（npu）。
+- 十轮均完成 UE 接入并持续产生 PUSCH `crc=OK`，ping 有回包（全模块轮的丢包/时延异常见 §2.7）。
+- 十轮均存在同一个 lower PHY `host sample assembly` contract 失败（约 7.14% 符号被复制）；
   这是跨模式共有的待修问题，不是某一轮模式切换失败。
 - `cpu_gpu` 空模块参数是 CPU 等价控制臂；因为没有 CE offload，当前契约会把
   `ce device estimates` 判为 FAILED。`ce device estimates` 只在 CE 实际走 device 时通过。
@@ -38,13 +38,14 @@
 | 7 | `cpu_gpu` + DFT/CE/EQ/LDPC Metal + grid on | 全模块 Metal + device grid | `0x4601` | 3.4182% | 188.944 / 886.431 | 5,456（CRC 日志 5,298） | 4,924 / 374 | 1 | 1/6 FAILED |
 | 8 | fused GPU（`--phy_pipeline gpu`） | CE/EQ/demapper Metal；DFT CPU；LDPC auto | `0x4601` | 0.0272% | 67.816 / 335.237 | 7,614 | 7,493 / 121 | 0 | 2/6 FAILED |
 | 9 | fused GPU + DFT Metal + LDPC Metal | DFT/CE/EQ/LDPC Metal | `0x4601` | 0.0273% | 81.251 / 314.418 | 7,040 | 6,795 / 245 | 2 | 2/7 FAILED |
+| 10 | depth-3 AI（`--phy_pipeline npu`） | 全 PHY CPU/DSP；AI receiver ANE | `0x4601` | 0.1426% | 68.639 / 306.448 | 7,312 | 7,114 / 198 | 11 | 1/2 FAILED |
 
 说明：
 
-- 九轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
+- 十轮的 ping 持续时间和手机/RF 条件不完全相同，CRC/时延是功能记录，不是控制变量后的性能比较。
 - RTT 完整统计（min/avg/max/mdev、pipe、packets、duplicates）在各轮详情中。
 - RF underflow 数由完整 ocudu 日志统计；第 4 轮最终为 14（此前核验时看到 6，最终日志为 14）。
-- 九轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
+- 十轮的 `[ul_pipeline]`（以及若干其他性能 probe）都打印过 `no samples recorded`，但 PUSCH
   `crc=OK` 日志大量存在；这是探针采样问题，不是没有解码成功。
 
 ## 2. 分轮详情
@@ -318,18 +319,57 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
   ping 平均 RTT 81.251 ms。`ul_gpu_lane` 7040 lanes，period p99 165.1 ms。
 - 原始日志：`doc_chinese/work_tmp/real_ue_20261230_fused_gpu_metal_dft_ldpc/gnb.log`。
 
+### 2.10 depth-3 AI / npu 模式（第 10 轮）
+
+```bash
+sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
+  --expert_phy.phy_pipeline npu
+```
+
+实际解析：`mode=npu fused=no device_grid=no`；`dft=cpu`；`channel_estimator=cpu`；
+`equalizer=cpu`；`demapper=cpu`；`ldpc_decoder=auto`；`receiver=ai`；`receiver_backend auto`
+在 npu 下解析为 AI。
+
+AI arm 启动信息：
+
+- 模型绑定：`AI ARM ACTIVE over 4 model(s)`，默认
+  `CeB36_e120d.mlmodelc`，覆盖 Qm={2,4,6,8}（QPSK/16QAM/64QAM/256QAM），geometry 612
+  subcarrier(s)，PURE 模式（`OCUDU_DEPTH3_FALLBACK=none`），compute units `cpu_ne`；
+- 启动日志没有 `AI ARM INACTIVE`；`narrow-band buckets` 报告 `1 path(s) did not load`，对应
+  缺少的 612 满带 bucket（root 模型本身覆盖 612），不是 AI 绑定失败；
+- 启动时 `startup grace = 0 s`，`--pusch_reporting_source` 为 classic（默认）。
+
+- UE：RNTI `0x4601`。
+- ping：10,521 transmitted，10,506 received，+14 duplicates，0.142572% loss，time 105602 ms；
+  RTT min/avg/max/mdev = 15.675/68.639/306.448/54.031 ms，pipe 30。
+- PUSCH：7,312 hops；7,114 `crc=OK`、198 `crc=KO`（97.29% OK）；11 条 RF underflow。
+- Contract（mode=npu，1/2 FAILED）：
+  - `host device data crossings` 在 npu 下不适用；但计数显示
+    `depth3: host grid read for the input plane 116997 read(s), 572817312 bytes`，证明 depth-3
+    receiver 正在读取输入资源网格；
+  - `cfo compensation -> OK`；
+  - `host sample assembly: 5033652 of 5420856 ... 387205 copied -> FAILED`（最终日志口径
+    5033788/5420996、387209 copied，约 7.14%）；
+  - `dft radio inputs`、`ce device estimates`、`zero-copy wraps`、`lane host participation` 不适用；
+  - 日志最后那个 `-> FAILED` 仍是 lower PHY 的 host sample assembly，不是 AI receiver。
+- 性能观察（后续分析）：PUSCH `t` 均值约 1,206 us（median 929.5 us，p95 3,583.5 us）；
+  中位 SINR 22.5 dB；本轮未出现 GPU LDPC 路径（LDPC 仍是 CPU/auto）。
+- 原始日志：`doc_chinese/work_tmp/real_ue_20261230_npu/gnb.log`。
+
 ## 3. 跨轮观察与待分析项
 
 功能方面：
 
-- 九轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
+- 十轮的商用手机接入和 ping 都成功；PUSCH 均持续出现 `crc=OK`。
 - CPU 模式和 CPU 等价控制臂的数据面相同；`cpu_gpu` 的 mode 名本身不产生 offload。
 - DFT Metal 轮的 DFT 契约通过，CE Metal 轮的 CE 与 zero-copy 契约通过，EQ/demapper Metal 轮的
   zero-copy 契约也通过；LDPC Metal 轮有 LDPC GPU 统计；全模块轮的 DFT/CE/zero-copy/lane host
   participation 契约全部通过；fused GPU 的 CE/zero-copy/lane participation/cfo 通过，但
   CE host-scalar crossings 失败，各 arm 都没有 CPU fallback；fused GPU + DFT/LDPC Metal 的
-  DFT/CE/zero-copy/lane participation/cfo 全部通过，CE host-scalar crossings 仍失败。
-- 九轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
+  DFT/CE/zero-copy/lane participation/cfo 全部通过，CE host-scalar crossings 仍失败；
+  depth-3 npu 的 AI arm 绑定/覆盖正常，host device data crossings 不适用，但 depth3 读取了
+  116,997 次输入网格。
+- 十轮共有的 `host sample assembly` 失败（约 7.14% 复制）是 lower PHY 接收分块问题，待修。
 
 性能/测量记录（当前先不做结论）：
 
@@ -349,18 +389,21 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 - fused GPU + DFT/LDPC Metal：ping 丢包 0.027%、平均 RTT 81.3 ms；PUSCH `t` 均值约 4.56 ms；
   `ldpc_time_sum` mean wall 约 3.50 ms；`host device data crossings` 和 `host sample assembly`
   仍失败，DFT/CE/zero-copy/lane participation/cfo 全部通过。
-- 九轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2；ping RTT 平均约 65–189 ms，
-  最大值和时延尾分布有差异，暂不做模式性能结论。
-- probe 采样：九轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
+- depth-3 npu：ping 丢包 0.1426%、平均 RTT 68.6 ms；PUSCH `t` 均值约 1.21 ms；AI arm 绑定
+  4 个调制，PUSCH CRC-OK 7,114/7,312；AI 相关 contract 没有独立通过/失败项。
+- 十轮的 RF underflow 数分别为 46、114、6、14、32、1、1、0、2、11；ping RTT 平均约
+  65–189 ms，最大值和时延尾分布有差异，暂不做模式性能结论。
+- probe 采样：十轮 `[ul_pipeline]` 等 probe 都出现 `no samples recorded`，但 PUSCH CRC-OK 正常。
 
-## 4. 后续待测模式
+## 4. 后续待处理项
 
 按 [`gnb_phy_pipeline_modes_runbook_2026-12-30.md`](gnb_phy_pipeline_modes_runbook_2026-12-30.md) 继续：
 
 - `cpu_gpu` 其他多模块组合（各单模块和全模块 arm 已有至少一次运行）；
-- depth-3 AI：`--expert_phy.phy_pipeline npu`，检查 `AI ARM ACTIVE`、模型覆盖和
-  `reference amplitude` 等日志；
-- 最后根据结果决定 `host sample assembly` 修复及其他性能异常的处理顺序。
+- depth-3 AI：`--expert_phy.phy_pipeline npu` 已完成（第 10 轮）；AI arm 启动为
+  `AI ARM ACTIVE over 4 model(s)`；
+- 四个目标模式（CPU / cpu_gpu / fused GPU / depth3 npu）均已有真实 UE 功能记录，后续主要是
+  `host sample assembly` 等 contract 修复、性能异常分析、以及最终全量构建/测试。
 
 ## 5. 追加模板
 
@@ -394,6 +437,7 @@ sudo ./build/apps/gnb/gnb -c ./configs/pinned_mcs27.yml \
 - `real_ue_20261230_all_gpu/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_fused_gpu/gnb.log`、`ping_stats.txt`
 - `real_ue_20261230_fused_gpu_metal_dft_ldpc/gnb.log`、`ping_stats.txt`
+- `real_ue_20261230_npu/gnb.log`、`ping_stats.txt`
 
 其中的 `gnb.log` 是从当轮 `/tmp/gnb.log` 复制；终止时的 contract stdout/stderr 以本文件记录的
 数值和终端输出为准。
