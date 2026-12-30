@@ -574,6 +574,9 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。CE 契约口径已在无射频 `cpu_gpu`
   test-mode 中验证（见上），证据和日志在 `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`
   和 `doc_chinese/work_tmp/ce_contract_cpu_gpu_20261230/`。
+- **`15482136f9`（`[ul_rx_wait_hop]` map fix）后全量测试已通过**：macOS **13,746 tests, 0 failed**
+  （642.71 s，含新增回归测试）；Ubuntu **13,708 tests, 0 failed**（674.78 s）。证据在
+  `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
 
 ## 5. 追加模板
 
@@ -620,19 +623,26 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
 > 本节归集 2026-12-30 第 1–13 轮真实商用 UE 接入/流量测试中观察到的功能、契约、性能和观测问题；
 > 每个问题的处理状态写在该项中；性能条目的原因按要求留待后续分析，当前不做结论。逐轮数据见
 > §2，覆盖检查见 §4，原始日志见 §6。表中的“轮次”指 §1 的轮次编号。
+>
+> **2026-12-30 范围澄清与用户决定**：性能项主要是时间延迟异常（fused/分模块 GPU、depth-3 网络
+> 仍为 WIP），可以延后到 fast-forward 后继续。CRC-OK 目前不能确定是异常，用户明确不把它作为
+> fast-forward 前必须项，但要求记录并在 fast-forward 后继续关注。已确认并修复的 CRC-OK 计数异常
+> 是 `[ul_pipeline]` 等探针无样本；第 13 轮 `[ul_pipeline] samples=7374` 与 CRC-OK 完全相等。
+> 第 3/6/7/9 轮的 CRC-KO 率差异处于不同 SINR/调制/RF 条件下（CPU 各轮自身也有 1.25%–3.80% 的
+> KO 波动），尚无证据指向确定性 CRC 解码 bug；后续以同条件 A/B 继续核查。
 
 ### 7.1 问题索引
 
 | ID | 类别 | 摘要 | 出现轮次 | 状态 |
 |---|---|---|---|---|
 | ISS-01 | 功能 / 契约 | lower PHY `host sample assembly` 失败，约 7.14% 符号被复制 | 1–11 | 已修复并经第 12 轮真实 UE 验证 |
-| ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 待处理 |
+| ISS-02 | 契约 / 性能 | fused GPU 下 CE 每 hop 3 次 host scalar 读取，`host device data crossings` 失败 | 8、9 | 备份 d3ae 已有、非遗漏；快速修复不可行，fast-forward 后第一工作项 |
 | ISS-03 | 契约口径 | `cpu_gpu` 中 CE 仍为 CPU 的 arm，`ce device estimates` 判 FAILED | 2、3、5、6 | 已修复并经 cpu_gpu host-CE test-mode 验证 |
-| ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 待同条件 A/B |
+| ISS-04 | 功能 / 质量 | DFT Metal 轮 CRC-KO 率高于 CPU/控制臂 | 3 | 非阻断；fast-forward 后继续关注/A-B |
 | ISS-05 | 性能 / 测量 | CE `metal_mmse` 轮 SINR/EPRE 异常，PUSCH `t` 约 1.1 ms | 4 | 待定位 |
 | ISS-06 | 性能 | EQ/demapper Metal、fused GPU 的 GPU lane/PUSCH 延迟明显升高 | 5、8 | 待分析 |
-| ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 待分析 |
-| ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 待定位 |
+| ISS-07 | 性能 / 质量 | LDPC Metal 的 wall/PUSCH 延迟明显升高，CRC-KO 偏高 | 6、7、9 | 非阻断；延迟 WIP，CRC-KO 后继续关注 |
+| ISS-08 | 功能 / 计数 / 性能 | 全模块 `cpu_gpu` 轮 ping 丢包 3.42%、RTT 高；PUSCH hop 与 CRC 日志差 158 | 7 | 非阻断；fast-forward 后继续定位 |
 | ISS-09 | 性能 | depth-3 `npu` 轮 PUSCH `t` 约 1.2 ms | 10 | 待性能分析 |
 | ISS-10 | 可观测性 | 多个性能 probe 无样本；AI 逐 reception 统计未留档；部分 stdout/stderr 未保存 | 1–13 | 接收侧 probe/lane-grid/td_capture/continuity 已补并经第 13 轮验证；残余计数差异与 AI 统计待后续 |
 
@@ -662,8 +672,20 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
   的 CE 轮同样能看到 3 次/hop 的读取（如第 7 轮 15,894 reads/5,298 device hops）。
 - **影响**：fused lane 的 host-device 零 crossing 目标未达到；这是功能和契约问题，也可能贡献
   延迟。当前 ping/PUSCH 仍正常。
-- **状态**：已知默认行为，待处理；需要决定是把 CE 标量读移到 device/共享路径，还是调整
-  contract 范围。
+- **backup 对照（2026-12-30）**：备份分支 `d3ae697288` 的
+  `port_channel_estimator_metal_mmse_impl.cpp` 已有相同的 `host_reads_device_scalars()`（环境变量
+  未设置时返回 `true`）和同样的三处 host scalar 记录（`ce: cfo scalar (host read)`、
+  `ce: pilots power scalar (host read)`、`ce: sigma2 scalar (host read)`）；`host device data
+  crossings` 检查也在 backup 的 `phy_pipeline_crossings.h` 中。因此第 8/9 轮的 3 reads/hop
+  不是本次 merge 的遗漏，而是 Apple 侧已有行为。
+- **注释与默认值的不一致**：当前和 backup 的注释都写 `Zero (THE DEFAULT)`，但两处实现都是
+  `(env == nullptr) || ...`，即未设置时开启。这是 merge 前就存在的不一致，不是本次引入。
+- **快速修复调研（2026-12-30）**：不是一行开关。`host_reads_device_scalars` 默认开启是提交
+  `6ed82cab3f` 为了修复 AI/CPU 消费路径得到零噪声方差（会导致部分 reception CRC 失败）而做的；
+  之前把三处读取降为 0 的 S5 实验曾因 LLR 改变被门否决并回退。安全做法需要按 GPU-resident/无
+  host consumer 模式条件化，并重新做 CE 三张离线网、contract 和测量/统计验证，不能只翻默认值。
+  按用户指示（只有快速修复才在 fast-forward 前做），列为 **fast-forward 后第一个工作项**。
+- **状态**：非移植遗漏；已知 Apple 侧行为；快速修复评估完成，延后为 fast-forward 后第一工作项。
 
 ### ISS-03 `ce device estimates` 的 mode-level 判定
 
@@ -803,14 +825,20 @@ CLI 取值，这不属于“未覆盖 backend”的问题。
     `doc_chinese/work_tmp/wp1b_receive_probe_restore_20261230/`。
 - **第 13 轮残余观测**：CPU 模式下 `[ul_dft_wait]` 无样本、`[ul_by_size] iq2llr_*` 为 `nan`、
   `[ul_gpu_lane]` 无 lane（paired/phase 的 `MISMATCH` 是 CPU 无 GPU lane 时的观测），均属模式
-  预期；`[ul_rx_wait_hop]` 4,777 vs 7,374 个 CRC-OK 与 `[ul_ldpc_decode]`/phase 7,326（少 48）
-  是仍需后续核对的探针计数差异，不影响数据面和 contract。
+  预期。`[ul_rx_wait_hop]` 4,777 vs 7,374 个 CRC-OK 的差异已定位：probe 的 slot wait registry
+  满 512 时按 slot key（模 SFN 周期）删除最小 key，跨 SFN 回绕时会丢掉新 wait 而保留上一周期的
+  idle wait。`15482136f9` 已改为按插入序号淘汰并新增
+  `slot_waits_evict_by_insertion_order_across_slot_wrap` 回归测试；还需一次真实 UE 复验其计数。
+  `[ul_ldpc_decode]`/phase 7,326 少 48 条则是 HARQ 重传中 codeblock CRC 已 OK、跳过 LDPC 解码
+  （`record_ldpc_start` 不调用）的预期差异；`[ul_pipeline]` 仍覆盖全部 CRC-OK。
 - **影响**：不影响 ping/PUSCH CRC 的功能结论；接收等待/连续性、lane-grid 和调试捕获已恢复；
   新 contract 检查改变了历史 6-check 计数口径。
-- **后续**：核对上述 probe 计数差异（尤其 `[ul_rx_wait_hop]` 的 bounded map 计数）；确认
-  `metrics_enabled`/baseband metrics probe 及原 lower PHY 测试文件的恢复归属；保存完整
-  stdout/stderr；增加 AI reception 统计的持久化。
-- **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证；残余 probe 计数差异和 AI 统计留作后续。
+- **后续**：用真实 UE 复验 `15482136f9` 后的 `[ul_rx_wait_hop]` 计数；`metrics_enabled`/
+  baseband metrics 属于 upstream main 移除并迁移到 radio metric decorator 的配置，不是本次遗漏
+  （按 WP1 计划采用 main 的设计）；保存完整 stdout/stderr；增加 AI reception 统计的持久化。
+- **状态**：核心接收侧 series 已由第 13 轮真实 UE 验证；`[ul_rx_wait_hop]` 的 map bug 已修并有
+  回归测试，`15482136f9` 后全量测试通过；严格来说还缺一次该提交后的真实 UE 计数复核。
+  AI/reception 统计等非核心项留作后续。
 
 ### 7.2 非本轮问题 / 备注
 

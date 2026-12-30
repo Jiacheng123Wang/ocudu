@@ -149,8 +149,12 @@ lane_grid/`td_capture`、`ul_rx_stats`/continuity 已在 2026-12-30 补回并经
   samples=7326`、phase 三段各 7,326、`[ul_rx_wait] samples=340160`、`[ul_rx_wait_hop]
   samples=4777`、`radio sample continuity` 0 gaps/340,183 blocks、`contract MET (4 of 7
   applicable)`。CPU 模式下 `[ul_dft_wait]`、`[ul_by_size] iq2llr` 和 `[ul_gpu_lane]` 的
-  无样本/MISMATCH 属模式预期；`[ul_rx_wait_hop]` 计数低于 pipeline（7,374）和 LDPC/phase 少
-  48 条的差异留作后续 probe/性能分析核对。证据：`doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/`。
+  无样本/MISMATCH 属模式预期。`[ul_rx_wait_hop]` 4,777 条低于 pipeline 7,374 条的原因已定位：
+  probe 的 slot wait registry 满 512 时按 slot key 删除最小 key，跨 SFN 回绕会丢新 wait；
+  `15482136f9` 改为按插入序号淘汰并新增回归测试。`[ul_ldpc_decode]`/phase 少 48 条是 HARQ
+  重传跳过 LDPC 解码（codeblock CRC 已 OK）的预期差异。证据：
+  `doc_chinese/work_tmp/real_ue_20261230_cpu_probe_restore/`。
 
-仍待确认：`metrics_enabled`/baseband metrics 探针、残余 probe 计数差异及备份分支 lower PHY
-测试文件是否恢复；它们不影响本次接收侧 probe/continuity 的补回。
+仍待确认：`metrics_enabled`/baseband metrics 探针属于 upstream main 已移除并迁移到 radio metric
+decorator 的配置，按 WP1 计划采用 main 设计，不是遗漏；备份分支 lower PHY 测试文件已由等价测试
+覆盖。`[ul_rx_wait_hop]` 的 map 修复需再有一次真实 UE 计数确认。

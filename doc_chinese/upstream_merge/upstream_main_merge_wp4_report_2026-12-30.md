@@ -6,11 +6,14 @@
   的许可证/格式变更在 `976703ba00`，其全量测试与新增的 DU test-mode 流量腿也在该 tip 上执行。
   `e8fd0a0289` 仅修正 `expert_phy` 的帮助/冲突消息文本；该提交上 `du_low_phy_pipeline_test` 31/31
   和四种模式的 `--dryrun` 矩阵通过（macOS 与 Ubuntu）。
-- 2026-12-30 当前代码 `a95fafd42d`（源码快照 `2f73a9d3b0`）已完成 macOS 与 Ubuntu 全量构建/CTest：
+- 2026-12-30 代码 `a95fafd42d`（源码快照 `2f73a9d3b0`）已完成 macOS 与 Ubuntu 全量构建/CTest：
   macOS **13,745 tests, 0 failed**（719.08 s），Ubuntu **13,708 tests, 0 failed**（669.66 s）。
   证据：`doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。CE 契约口径另用
   `cpu_gpu`+host-CE 无射频 test-mode 验证：`ce device estimates: 0 device, 77352 host -> OK`、
-  `contract MET (4 of 7 applicable)`。
+  `contract MET (4 of 7 applicable)`。随后 `15482136f9` 修复 `[ul_rx_wait_hop]` map 并增加回归
+  测试，当前代码全量构建/CTest 已再次通过：macOS 13,746 tests（0 failed，642.71 s）、Ubuntu
+  13,708 tests（0 failed，674.78 s）；证据在
+  `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
 - 计划文档：[`upstream_main_merge_followup_plan_2026-12-29.md`](upstream_main_merge_followup_plan_2026-12-29.md)
 - WP1/WP2 记录：
   - [`upstream_main_merge_wp1_report_2026-12-29.md`](upstream_main_merge_wp1_report_2026-12-29.md)
@@ -126,10 +129,12 @@ host assembly 修复复验（UE 附着、ping、PUSCH CRC-OK 均有结果；逐�
   测试修复后重跑 `sctp_network_gateway_test`，57/57 通过。最终代码 `418df343a2` 上再次全量构建/测试：
   `13708 tests, 0 failed`（664.11 s）；WP3 代码 tip `976703ba00` 上再次全量：`13708 tests, 0 failed`
   （683.45 s，见 WP3 报告）。
-- **当前代码（`a95fafd42d`，源码快照 `2f73a9d3b0`）**：macOS **13,745 tests, 0 failed**
+- **代码 `a95fafd42d`（源码快照 `2f73a9d3b0`）**：macOS **13,745 tests, 0 failed**
   （719.08 s）；Ubuntu **13,708 tests, 0 failed**（669.66 s）。测试包含 host sample assembly、
   接收侧 probe/continuity、CE 契约和 PUSCH 相关新增单测；日志在
-  `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。
+  `doc_chinese/work_tmp/full_tests_20261230_receive_probe/`。`15482136f9` 后的全量构建/CTest
+  已通过（macOS 13,746 / Ubuntu 13,708，0 failed），证据见
+  `doc_chinese/work_tmp/full_tests_20261230_slot_wait_fix/`。
 
 ## 4. 性能对比
 
@@ -249,7 +254,8 @@ host assembly 复验及第 13 轮接收侧 probe 回归已覆盖 CPU、`cpu_gpu`
 功能腿（含显式 CPU/vDSP-off 和各模块 arm）；结果及性能异常见
 [`real_ue_mode_test_results_2026-12-30.md`](real_ue_mode_test_results_2026-12-30.md)。功能腿、
 host sample assembly、接收侧 probe/continuity、CE 契约口径和当前代码全量测试均已通过；
-CE host-scalar crossing、残余 probe 决策和性能验收仍未关闭。
+CE host-scalar 快速修复调研为不可行（非遗漏），按用户决定列为 fast-forward 后第一项；CRC-KO 与
+延迟观测按用户决定仅记录、fast-forward 后继续关注。
 
 ### 4.4 `npu` 模式的 runtime 预检（DU test-mode，合成流量）
 
@@ -303,7 +309,9 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 - CPU-lower + GPU-upper lane 的 MMSE RSRP 零拷贝问题已在 `418df343a2` 修复并验证；修复后的
   loopback 与 MMSE 单测均通过。
 - 已知默认行为：GPU mode 下 CE 的 host scalar 回读使 `host device data crossings` 为 7/8 的预期
-  FAILED（当前代码默认 host scalar 开启），不是 WP1 lower PHY 回归。
+  FAILED（当前代码默认 host scalar 开启）。已对照备份 `d3ae697288`：同样的
+  `host_reads_device_scalars` 和三处 host scalar 读取点、以及该 contract 检查都已存在，因此
+  不是 WP1/merge 回归。
 - `expert_phy` 的 CLI 帮助已在 `e8fd0a0289` 修正：四种模式（`cpu`/`cpu_gpu`/`gpu`/`npu`）与
   `--pusch_receiver_backend` 的合法组合现与 resolver 一致，depth-3 网络使用 `npu`；`cpu_gpu`
   下 demapper 无独立开关、跟随 equalizer 的限制已记录。`--dryrun` 模式矩阵和 pipeline 单测通过。
@@ -317,9 +325,10 @@ CRC-OK。它是真实 UE 腿前的 runtime 预检，不替代 §4.3 的限制说
 - 未完成/待确认：
   - CPU、CPU_gpu 单模块/全模块 arm、fused GPU 变体、depth-3 `npu` 均已测，host sample assembly
     已在第 12 轮复验通过（见测试记录）；
-  - CE host-scalar crossing 决策和性能异常分析；
+  - CE host-scalar crossings：非遗漏；快速修复调研不可行，按用户决定作为 fast-forward 后第一项；
+  - CRC-KO 率/延迟观测：按用户决定记录，fast-forward 后继续关注；
   - WP1b 的接收侧 probe/lane_grid/`td_capture`/rx stats/continuity 已补（`75710a50bd`、
     `a95fafd42d`）并有 test-mode 和第 13 轮真实 UE 验证（`[ul_pipeline] samples=7374`、
-    continuity 0 gaps、contract 4/7）；残余 probe 计数差异与 `metrics_enabled`/baseband metrics
-    probe 的恢复归属仍待确认。
+    continuity 0 gaps、contract 4/7）；`15482136f9` 已修 `[ul_rx_wait_hop]` map 并有回归测试；
+    严格来说尚缺该提交后的真实 UE 计数复核；`metrics_enabled` 为 upstream 移除配置，非遗漏。
 - 在这些项确认之前，不把 `apple-silicon` fast-forward 到 follow-up 分支。
