@@ -66,6 +66,15 @@
 - 后续待办：模型容量/LLR 蒸馏与同条件最终 CRC-KO/质量验收、UCI overload 真实压力、以及模型默认选择。
 - 当前默认模型仍为 `v7v7a_c64b18_e120`；`v5_c24b12_e120` 只作容量对照，未通过最终质量验收，不替换默认。
 
+### 代码与验证
+
+- 代码提交：`595dba177a`（默认 shared engine ON、默认/opt-out 单测、最终交付文档和 env inventory）；
+  相关历史提交：`4fcdfb7840`（WP1/WP2/WP3A 代码）、`2231072c5a`（Ubuntu 验证记录）。
+- 默认 ON 变更后：macOS 全量构建通过，CTest **13,747/13,747** 通过；
+  Ubuntu CPU-only 全量构建通过，CTest **13,741/13,741** 通过、3 个既有 skipped、0 failed。
+- 新增 `PuschProcessorFactoryTest.SharedEngineDefaultsOnAndCanBeDisabled` 验证未设置/空值为 ON，
+  `=0`/false 为 OFF。
+
 ---
 
 ## 0. 摘要
@@ -1105,21 +1114,21 @@ B1 的目标压力指纹（`/tmp/gnb_b1_shared_on_20270101.log/.out`）：
 ### 11.28 Ubuntu CPU-only 全量验证（2027-01-01）
 
 - 主机：`jwang@192.168.31.211`，`~/work/ocudu`；16 核，测试前有 25Gi 可用内存。
-- 代码：分支 `apple-silicon` 更新到 `40916d7f2b` 后应用当前工作树改动（含 WP1/WP2/WP3A；不改
-  `configs/pinned_mcs27.yml`，不传模型/训练资产）；这些改动已提交为 `4fcdfb7840` 并 push 到
-  `origin/apple-silicon`，Ubuntu 随后通过 git fast-forward 同步，工作树 clean。
+- 代码：分支 `apple-silicon` 的 WP1/WP2/WP3A 提交 `4fcdfb7840`，随后默认 shared engine ON 和最终交付
+  更新的提交 `595dba177a`；Ubuntu 均通过 git fast-forward 同步，工作树 clean。未改
+  `configs/pinned_mcs27.yml`，不传模型/训练资产。
 - 配置：`ENABLE_DEPTH3_AI=OFF`、`ENABLE_METAL_CHEST=OFF`，Release；这是 Ubuntu 的 CPU-only 配置，
   不注册 Metal/NPU 专有测试。
 - 全量构建：`cmake --build build -j16` 通过，退出码 0；`gnb`、`odu`、`odu_low` 以及所有测试目标
   均构建成功。
 - 全量 CTest：`ctest --test-dir build --output-on-failure -j16`，13,741/13,741 注册测试通过，
-  0 failed，3 个既有测试 skipped，总耗时 121.27s。
-  - 代表性目标：`pusch_processor_unittest`（含新增 `UciFactorySharesReceiverDependencies`）
-    与 `du_low_phy_pipeline_test`（含 WP3A 新配置测试）均通过。
+  0 failed，3 个既有测试 skipped，总耗时 123.60s（默认 ON 变更后的复跑）。
+  - 代表性目标：`pusch_processor_unittest`（含新增 `UciFactorySharesReceiverDependencies` 与
+    `SharedEngineDefaultsOnAndCanBeDisabled`）与 `du_low_phy_pipeline_test`（含 WP3A 新配置测试）均通过。
   - skipped：`prach_format/...long_preamble_symbol_zero_is_written_to_first_symbol/1` 与两个
     `ul_stall_watchdog_test` 条目；均不是新增测试，也不是失败。
   - CPU-only 测试数比 macOS 少 6 个（macOS 配置启用 Metal/NPU 目标）；不是测试失败或遗漏 CPU 覆盖。
-- 日志：远端 `/tmp/ocudu_build_cpu.log`、`/tmp/ocudu_ctest_cpu.log`；本地副本
-  `/tmp/ubuntu_ocudu_build_cpu.log`、`/tmp/ubuntu_ocudu_ctest_cpu.log`。
+- 日志：远端 `/tmp/ocudu_build_shared_default.log`、`/tmp/ocudu_ctest_shared_default.log`；默认 ON
+  变更前的记录保留在 `/tmp/ocudu_build_cpu.log`、`/tmp/ocudu_ctest_cpu.log`。
 - 结论：在当前 CPU-only 配置下，WP1/WP2/WP3A 及配置字段没有引入构建或 CPU 功能回归；Ubuntu 侧
   无 NPU/GPU/Metal 测试可执行，但 CPU 模式全量测试覆盖已通过。
