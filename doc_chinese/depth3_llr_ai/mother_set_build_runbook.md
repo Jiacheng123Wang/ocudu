@@ -340,7 +340,7 @@ watch -n 30 'ls -lh /Volumes/Eaget_HD/datasets_full_s2_amc/*.npz | tail -5; echo
 ### 4.6 ★★ 观察级质量闸（2026-12-07 起，默认开）
 
 建库时对**每个 real 样本**做一次保守检查，把"明显异常"的样本挡在母集之外；细标定仍由**抽取闸**
-（`quality_gates.py` v2，见 `s2w2v1_dataset_extraction_memo.md` §21/§22）负责，两层互补：
+（`quality_gates.py` v2，见 `s2w2_dataset_extraction_memo.md` §21/§22）负责，两层互补：
 
 | 规则 | 值 | 作用 |
 |---|---|---|

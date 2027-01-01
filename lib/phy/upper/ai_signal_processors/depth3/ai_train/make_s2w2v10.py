@@ -4,29 +4,37 @@
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 # Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
-"""s2w2v10: the v8 per-bin quotas (352-bin base plus the directed supplement, 180k) filled HARD FIRST.
+"""s2w2v10: the v8 quota plan over the expanded mother set, filled HARD FIRST, short bins filled
+from adjacent bins.
 
 THE DIFFERENCE FROM v8 IS THE ORDER INSIDE A BIN. v8 drew inside fixed class shares (14% harq,
-hard-harq <= 50% of that share, hard-self <= 30% of the self part) with a random pick. v10 keeps the
-same per-bin quotas -- read from datasets_s2w2v8/plan.csv, the 21,250 directed supplement included --
-and fills each bin in this order until the quota is reached (or the bin's whole pool is exhausted):
-
-  1. every sample of the recovered hard set (datasets_w2s2_hard: invocations that needed 21-200 LDPC
-     iterations; both gate_ok=1 and gate_ok=0 enter, the flag stays in the selection);
-  2. the harq population of w2 / s2_amc / s2_mcs / the cap200 s2_amc mother set, by iterations_max
-     descending, then iterations descending;
-  3. the self population of the same sources, by the same key.
-
-The rows already selected by v5/v6/v7/v7a/v8 are kept out of the new pool and are only reused, by the
-same order, when the bin's new rows are exhausted (origin=reused); w2s2_hard rows are origin=hard.
-The quality gate is v2 (quality_gates.py), calibrated over the four mother sets; the hard set is not
-re-gated. Everything else -- the bins, the SNR bands, the memmap layout, the small arrays and the
-selection manifest -- is the v7/v8 layout.
+hard-harq <= 50% of that share, hard-self <= 30% of the self part) with a random pick and could only
+give a quota to the 313 of the 352 bins the mother set had rows for. v10:
+  * computes the quotas with the v8 rule on the current mother set -- floor 300 as a TARGET for
+    every one of the 352 bins, the rest of the 180,000 budget (after the five directed-supplement
+    cells of 21,250) in proportion to spare x cell weight, then the five add cells on top;
+  * fills each bin in this order until the quota is reached (or the whole pool is exhausted):
+      1. every sample of the recovered hard set (datasets_w2s2_hard: invocations that needed 21-200
+         LDPC iterations; both gate_ok=1 and gate_ok=0 enter, the flag stays in the selection);
+      2. the harq population of w2 / s2_amc / s2_mcs / the cap200 s2_amc mother set, by
+         iterations_max descending, then iterations descending;
+      3. the self population of the same sources, by the same key;
+  * reports the bins whose pool is smaller than their quota (short), and fills those gaps from the
+    adjacent bins of the same modulation -- SNR-neighbours before PRB-neighbours within each
+    Manhattan distance, taking the donor's spare (its sorted pool beyond its own quota) in the same
+    hard -> harq -> self order; the supplement rows carry origin=supplement and the bin they fill in
+    the supplement_for column;
+  * keeps the rows already selected by v5/v6/v7/v7a/v8 out of the new pool and only reuses them, by
+    the same order, when a bin's new rows are exhausted (origin=reused); w2s2_hard rows are
+    origin=hard;
+  * gates with v2 (quality_gates.py), calibrated over the four mother sets; the hard set is not
+    re-gated. Everything else -- the bins, the SNR bands, the memmap layout, the small arrays and the
+    selection manifest -- is the v7/v8 layout.
 
 Usage:
-  make_s2w2v10.py --dry-run [--save-selection FILE]   # scan + select, report, optionally save
+  make_s2w2v10.py --dry-run [--save-selection FILE]   # scan + select + supplement, report, optionally save
   make_s2w2v10.py --write-from FILE [--workers N]     # write the dataset from a saved selection
-  make_s2w2v10.py [--workers N]                       # scan + select + write in one go
+  make_s2w2v10.py [--workers N]                       # scan + select + supplement + write in one go
 """
 import argparse
 import collections
@@ -306,7 +314,7 @@ def summarise(files, selected, used_bins):
     source_counts = collections.Counter()
     hard_gate = collections.Counter()
     run_counts = collections.Counter()
-    for fi, row, cls, excl, kind, origin, it, imax, gate in selected:
+    for fi, row, cls, excl, kind, origin, it, imax, gate, supp in selected:
         label, path = files[fi]
         kind_counts[kind] += 1
         origin_counts[origin] += 1
@@ -364,7 +372,7 @@ def select(files, pools, avail, quotas, limit_bins=0):
             elif cls == 2:
                 n_self += 1
             itmax_vals.append(imax)
-            selected.append((fi, row, cls, excl, kind, origin, it, imax, gate))
+            selected.append((fi, row, cls, excl, kind, origin, it, imax, gate, ""))
         itmax_vals.sort()
         imin = itmax_vals[0] if itmax_vals else 0
         imed = itmax_vals[len(itmax_vals) // 2] if itmax_vals else 0
@@ -373,7 +381,7 @@ def select(files, pools, avail, quotas, limit_bins=0):
                          hard=n_hard, harq=n_harq, self=n_self, new=n_new, reused=n_reused,
                          hard_lowSnr=n_lowsnr, itmax_min=imin, itmax_med=imed, itmax_max=imax,
                          avail_hard=a[0], avail_harq_new=a[1], avail_self_new=a[2],
-                         avail_harq_reused=a[3], avail_self_reused=a[4]))
+                         avail_harq_reused=a[3], avail_self_reused=a[4], supplement=0, donated=0))
     print("selected %d short_total %d short_rows %d" % (len(selected), short_total, short_rows), flush=True)
     return selected, plan
 
@@ -413,6 +421,62 @@ FILES = []
 PARTS_DIR = ""
 
 
+def supplement_bins(pools, quotas, files, plan):
+    """Fill every short bin from the spare of its adjacent bins (same modulation).
+
+    Adjacency is the bin grid: within one Manhattan distance (|d SNR index| + |d bucket index|) the
+    SNR neighbours go before the bucket (PRB) neighbours; then the next distance, and so on until
+    the gap is closed. The donor's spare is its sorted pool after its own quota, so the same
+    hard -> harq -> self order continues into the supplement. Each supplement row remembers the bin
+    whose gap it fills (selection column supplement_for); the plan marks supplement (filled) and
+    donated (given away).
+    """
+    by_key = {(r["mod"], int(r["bucket"]), r["snr_band"]): r for r in plan}
+    shorts = [k for k in sorted(by_key) if by_key[k]["short"] > 0]
+    out = []
+    for key in shorts:
+        mod, b, s = key
+        gap = by_key[key]["short"]
+        bi = BUCKETS.index(b)
+        si = SNR_NAMES.index(s)
+        target = "%s|%s|%s" % key
+        for d in range(1, len(BUCKETS) + len(SNR_NAMES) + 1):
+            if gap <= 0:
+                break
+            cand = []
+            for db in range(-d, d + 1):
+                ds = d - abs(db)
+                for sg in ((0,) if ds == 0 else (-1, 1)):
+                    b2 = bi + db
+                    s2 = si + sg * ds
+                    if 0 <= b2 < len(BUCKETS) and 0 <= s2 < len(SNR_NAMES):
+                        cand.append((abs(db), abs(ds), db, sg, b2, s2))
+            cand.sort()
+            for _, _, db, sg, b2, s2 in cand:
+                if gap <= 0:
+                    break
+                nk = (mod, BUCKETS[b2], SNR_NAMES[s2])
+                nrow = by_key[nk]
+                codes = pools.get(nk, [])
+                if len(codes) <= quotas[nk]:
+                    continue
+                spare = codes[quotas[nk]:]
+                take = min(gap, len(spare))
+                for code in spare[:take]:
+                    row, fi, rand, it, imax, cls, excl = decode_code(code)
+                    path = files[fi][1]
+                    gate = 0 if (cls == 0 and "lowSnr" in os.path.basename(path)) else 1
+                    out.append((fi, row, cls, excl, kind_of(path), "supplement", it, imax, gate,
+                                target))
+                nrow["donated"] += take
+                by_key[key]["supplement"] += take
+                gap -= take
+        if gap > 0:
+            print("  WARN", key, "still short", gap, flush=True)
+        by_key[key]["short"] = gap
+    return out
+
+
 def write_part(job):
     fi, items = job
     d = "%s/%05d" % (PARTS_DIR, fi)
@@ -433,7 +497,7 @@ def write_part(job):
     zu = z["unit"]
     z.close()
     rows_out = []
-    for ii, (row, kind, origin) in enumerate(items):
+    for ii, (row, kind, origin, supp) in enumerate(items):
         for k in SMALL:
             small[k][ii] = zs[k][row]
         units[ii] = zu[row]
@@ -441,8 +505,8 @@ def write_part(job):
         g = int(gate[row]) if gate is not None else 1
         rows_out.append((src, base, row, int(zs["qm"][row]), int(zs["alloc_nof_prb"][row]),
                          sbin_scalar(float(zs["snr_nominal"][row])), kind, origin,
-                         int(zs["iterations"][row]), int(zs["iterations_max"][row]), g))
-    tgt = sorted([(row, ii) for ii, (row, kind, origin) in enumerate(items)])
+                         int(zs["iterations"][row]), int(zs["iterations_max"][row]), g, supp))
+    tgt = sorted([(row, ii) for ii, (row, kind, origin, supp) in enumerate(items)])
     stream_member(path, "X.npy", tgt, lambda jj, a: X.__setitem__(jj, a))
     stream_member(path, "H.npy", tgt, lambda jj, a: H.__setitem__(jj, a))
 
@@ -468,7 +532,7 @@ def write_part(job):
     with open(d + "/selection.csv", "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["source", "file", "row", "qm", "prb", "snr_band", "kind", "origin",
-                    "iterations", "iterations_max", "gate_ok"])
+                    "iterations", "iterations_max", "gate_ok", "supplement_for"])
         w.writerows(rows_out)
     return fi, n
 
@@ -478,8 +542,8 @@ def write_dataset(files, selected, plan, manifest, out, workers):
         raise SystemExit("nothing selected")
     os.makedirs(out, exist_ok=True)
     groups = collections.defaultdict(list)
-    for fi, row, cls, excl, kind, origin, it, imax, gate in selected:
-        groups[fi].append((row, kind, origin))
+    for fi, row, cls, excl, kind, origin, it, imax, gate, supp in selected:
+        groups[fi].append((row, kind, origin, supp))
     parts = out + "/_parts"
     os.makedirs(parts, exist_ok=True)
     global FILES, PARTS_DIR
@@ -572,6 +636,13 @@ def main():
     for k in sorted(short_bins, key=lambda k: -(quotas[k] - avail_total.get(k, 0)))[:20]:
         print("   short", k, "quota", quotas[k], "avail", avail_total.get(k, 0), flush=True)
     selected, plan = select(files, pools, avail, quotas, args.limit_bins)
+    first_pass_rows = sum(1 for r in plan if r["short"] > 0)
+    first_pass_total = sum(r["short"] for r in plan)
+    supp = supplement_bins(pools, quotas, files, plan)
+    print("supplement: %d rows from adjacent bins; still short %d rows / %d rows" % (
+        len(supp), sum(1 for r in plan if r["short"] > 0),
+        sum(r["short"] for r in plan)), flush=True)
+    selected = selected + supp
     manifest = dict(dataset="s2w2v10", seed=SEED, order="hard -> harq (iterations_max desc) -> self "
                     "(iterations_max desc); new before reused",
                     quota_source="v8 plan rule on the expanded mother set: floor 300 target over all "
@@ -581,12 +652,16 @@ def main():
                     excluded_sets=[os.path.basename(d) for d in OLD_SETS],
                     excluded_keys=len(have))
     manifest.update(summarise(files, selected, quotas))
+    manifest["first_pass_short_rows"] = first_pass_rows
+    manifest["first_pass_short_total"] = first_pass_total
+    manifest["supplement_total"] = len(supp)
+    manifest["supplement_bins"] = sum(1 for r in plan if r["supplement"] > 0)
     manifest["short_rows"] = sum(1 for r in plan if r["short"] > 0)
     manifest["short_total"] = sum(r["short"] for r in plan)
     print({k: v for k, v in manifest.items() if k not in ("excluded_sets",)})
     # class composition of the selection
     comp = collections.Counter()
-    for fi, row, cls, excl, kind, origin, it, imax, gate in selected:
+    for fi, row, cls, excl, kind, origin, it, imax, gate, supp in selected:
         comp["class%d_%s" % (cls, "reused" if excl else "new")] += 1
     print("composition:", dict(comp))
     # iterations distribution of the selection

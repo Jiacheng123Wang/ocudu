@@ -7,7 +7,7 @@
 """Census a mother set into the extraction memo's 176 bins: modulation x width x SNR band x population.
 
 WHY IT LIVES HERE. It started as a throwaway in /tmp while the s2_mcs numbers were being put into
-`s2w2v1_dataset_extraction_memo.md` section 9.3, and /tmp is wiped on reboot. The memo is the artefact
+`s2w2_dataset_extraction_memo.md` section 9.3, and /tmp is wiped on reboot. The memo is the artefact
 the collection and draw decisions are read from, so the tool behind its table has to be in the tree.
 
 THE BANDS ARE THE MEMO'S, NOT census_bins.py's. census_bins.py (and census_mother_set.py, which

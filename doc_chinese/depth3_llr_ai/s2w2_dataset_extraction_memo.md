@@ -1,4 +1,7 @@
-# s2w2v1 训练集抽取策略（2026-12-04，**3× w2v3c**）
+# s2w2 训练集抽取策略（v1–v10；2026-12-05 起，起点 **3× w2v3c**）
+
+> **文档更名（2027-01-01）**：原题《s2w2v1 训练集抽取策略》，随 v2–v10 的加入改名为
+> `s2w2_dataset_extraction_memo.md`。最新一节是 **§29（v10：困难样本优先 + 相邻箱补 short）**。
 
 > **一句话**：s2w2v1 = **w2 + s2_amc 两个 Cap20 全库母集合并**（8,603,970 行；不同采集批次、无重复），
 > 训练集按 **3× w2v3c（550,872 行）**抽取：**全带基座（~486K）+ 悬崖带（20K，4–5 PRB×24–26×256，`iterations 7–20` 优先）+
@@ -2055,3 +2058,136 @@ v5 是部署匹配、v6 是 1/4 子集、v7 是均匀＋定向、v7a 是点补�
 | ★ **v8** | 4.6% | 22.2% | 13.1% | 10.6% | 10.2% | 7.7% | 7.2% | 24.4% |
 
 > 这一对（v7 720k / v8 180k）现在可以做**同配方、同分箱、只差 4× 规模**的干净对照。
+
+
+---
+
+## 29. ★★★★★ 2027-01-01 s2w2v10：困难样本优先（w2s2_hard → harq → self）＋相邻箱补 short
+
+**目标**：在扩展后的全库母集上（新增 `datasets_w2s2_hard` 和 `data_s2amc_cap200/datasets_full_s2_amc`），
+按 **v8 的 plan 规则**（180k、floor 300、5 格 21,250 定向补充）给 **全部 352 箱**配额，箱内按困难样本优先
+**w2s2_hard → harq → self**（`iterations_max` 高→低）抽取；稀有箱配额不足的部分从**相邻箱**补。
+工具：`lib/phy/upper/ai_signal_processors/depth3/ai_train/make_s2w2v10.py`（211 的 `~/work/ai_phy_train/` 同名副本，
+commit `a1e7b16010` 之后的一节）；构建机 211；输出 `~/work/ai_phy_train/data/datasets_s2w2v10`。
+
+### 29.1 母集（/mnt/corpus，U 盘；2027-01-01 构建时挂为 rw）
+
+| 源（selection 里的 source）| npz | 行数 |
+|---|---|---|
+| `datasets_full_w2` | 240 | 3,110,334 |
+| `datasets_full_s2_amc` | 968 | 5,493,634 |
+| `datasets_full_s2_mcs` | 1,637 | 16,551,567 |
+| `datasets_full_s2_amc_cap200` ← `data_s2amc_cap200/datasets_full_s2_amc`（s2_amc 的 1213x 新腿 60 条）| 426 | 2,645,605 |
+| `datasets_w2s2_hard`（另有 `_manifest.csv` 1,345 行元数据）| 4 | 1,345 |
+| **合计** | **3,275** | **27,802,485** |
+
+- `w2s2_hard`：`hard_samples_{harq,self}[_lowSnr].npz`，self 132 / harq 1,213；gate_ok=1 1,127 / **gate_ok=0 218**；
+  `iterations_max` 21–199（中位 31）；与普通母集**无重复**（普通母集只含 cap20 可解的 CRC-OK 样本）。
+- cap200 是 s2_amc 的**新腿**（1213a–…，60 条），与 s2_amc 的 1102/1103 腿**不重复**；其中也有少量
+  `iterations_max>20` 的行。
+
+### 29.2 配额（v8 规则，352 箱）
+
+= **每箱目标 floor 300**（352×300 = 105,600；v8 当时有 39 箱因母集为空没有配额，现在都有）
++ 剩余预算按 `spare × cell weight` 比例（实际分掉 53,134）
++ 5 个定向补充格（+7,500 / +5,000 / +5,000 / +2,500 / +1,250 = 21,250）
+→ **目标合计 179,984**（预算 180,000，剩 16 未分）。
+
+> 因为比例步现在在 352 箱上跑、可用量也变了，**每箱配额不再与 v8 的数字逐个相同**
+> （例：`256QAM|180|24-26` v8 10,494 → v10 10,192；`64QAM|180|>=30` v8 2,084 → v10 1,528）；
+> 这是"同一套规则在扩展母集上的结果"，不是 v8 配额的拷贝。
+
+### 29.3 箱内顺序（v10 的核心差异）
+
+按 352 箱（mod × 桶宽 × SNR 带）逐箱填，直到该箱配额抽满或池子抽空：
+
+1. **`datasets_w2s2_hard` 全部**：1,345 个（含 218 个 gate_ok=0）先入箱；`iterations_max` 降序；
+2. **harq**：w2 / s2_amc / s2_mcs / cap200 s2_amc 的 harq 池，按 **`iterations_max` 降序**（同值再按 `iterations` 降序）；
+3. **self**：同四源的 self 池，按同一 key。
+
+- 同迭代数用 20 bit 随机 tie-break（`SEED=20270101`）；排序 key =（是否复用、类、imax、it、随机、文件、行）。
+- **互斥复用**：v5/v6/v7/v7a/v8 的 1,779,934 个 (source,file,row) 排除在"新池"之外，**只有该箱新池不够时**才用
+  （`origin=reused`）；w2s2_hard 行记 `origin=hard`。
+- 质量闸 v2（`quality_gates.py`）按 w2/s2_amc/s2_mcs/cap200 **四源标定**；**w2s2_hard 不再过闸**（gate_ok 随行记录）。
+- **与 v8 的差别**：v8 的 14% harq 份额、hard-harq ≤50%、hard-self ≤30% **全部取消**——按用户确认，
+  harq 在 self 之前，池子够就整箱由 harq 填（所以 v10 的 harq 比例远高于 v8，见 29.5）。
+
+### 29.4 第一轮：25 箱 short、缺口 4,926 → 相邻箱补
+
+干跑（27,341,205 个过闸候选；calib 170 s + 扫描 127 s）：**352 箱中 348 箱有样本**，4 箱完全为空
+（`QPSK/16QAM/64QAM/256QAM × 612 × ≥30`）；**25 箱的池子不够 300**（共缺 **4,926**），第一轮选 175,058。
+
+相邻补充规则（用户确认）：同调制；按箱格 **曼哈顿距离**（`|ΔSNR 序| + |Δ桶序|`）由近到远，
+同一距离内**先 SNR 邻（±1 带）后 PRB 邻（±1 桶）**；从 donor 箱的 **spare**（它自己配额之后的那条有序池，
+仍是 hard → harq → self）取，直到缺口闭合。selection 里 `origin=supplement` 并加列 `supplement_for`；
+plan 里记 `supplement`（该箱被补）与 `donated`（该箱给出）。**补后 short = 0，总数 = 179,984。**
+
+25 个 short 箱（缺口 / 首选 donor 及其 spare）：
+
+| 箱 | 缺口 | 首选 donor（spare）|
+|---|---:|---|
+| QPSK·612·≥30 | 300 | QPSK·612·26-30（102,500）|
+| 16QAM·612·≥30 | 300 | 16QAM·612·26-30（5,599）|
+| 64QAM·612·≥30 | 300 | 64QAM·612·26-30（52,668）|
+| 256QAM·612·≥30 | 300 | 256QAM·612·26-30（162,075）|
+| QPSK·540·≥30 | 299 | QPSK·540·26-30（8,205）|
+| 16QAM·540·≥30 | 299 | 16QAM·540·26-30（7,243）|
+| 256QAM·108·<0 | 299 | 256QAM·180·<0（53）→ 256QAM·180·0-6（1,082）|
+| 256QAM·540·≥30 | 298 | 256QAM·540·26-30（13,340）|
+| 256QAM·108·0-6 | 295 | 256QAM·180·0-6（1,082）|
+| 256QAM·108·6-10 | 277 | 256QAM·180·6-10（16,818）|
+| QPSK·108·<0 | 265 | QPSK·180·<0（710）|
+| QPSK·108·0-6 | 192 | QPSK·180·0-6（2,611）|
+| 256QAM·252·<0 | 240 | 256QAM·252·0-6（205）→ 256QAM·180·<0（53）|
+| 256QAM·324·<0 | 238 | 256QAM·324·0-6（770）|
+| 64QAM·540·≥30 | 226 | 64QAM·540·26-30（14,929）|
+| 64QAM·108·<0 | 213 | 64QAM·180·<0（527）|
+| QPSK·108·6-10 | 53 | QPSK·108·10-14（222）|
+| 256QAM·540·<0 | 152 | 256QAM·540·0-6（1,327）|
+| 64QAM·108·0-6 | 58 | 64QAM·180·0-6（2,488）|
+| 256QAM·108·10-14 | 143 | 256QAM·108·14-18（914）|
+| 16QAM·108·0-6 | 46 | 16QAM·108·6-10（24）→ 16QAM·180·0-6（1,214）|
+| 16QAM·108·<0 | 7 | 16QAM·180·<0（769）|
+| 16QAM·468·≥30 | 48 | 16QAM·468·26-30（5,381）|
+| 256QAM·468·<0 | 41 | 256QAM·468·0-6（3,403）|
+| 64QAM·108·6-10 | 37 | 64QAM·108·10-14（227）|
+
+### 29.5 最终构成（179,984）
+
+| 项 | v8 | ★ v10 |
+|---|---|---|
+| 行数 | 179,896 | **179,984** |
+| harq / self | 23,775（13.2%）/ 156,121（86.8%）| **171,412（95.2%）/ 8,572（4.8%）** |
+| hard（iterations 7–20）| 18,677（10.4%）| **23,267（12.9%）** |
+| iterations_max >20 | —（旧 hard 判据用 mean）| 1,616（0.9%；含 w2s2_hard 全 1,345）|
+| 来源 | w2 19,900 / s2_amc 33,608 / s2_mcs 126,388 | w2 125,940 / s2_mcs 38,722 / s2_amc 7,942 / **cap200 6,035** / **w2s2_hard 1,345** |
+
+- origin：new 163,706 / reused 10,007 / hard 1,345 / supplement 4,926。
+- `iterations_max`：≤6 82.8%，7–20 16.3%，>20 0.9%（中位 2）；`iterations` 均值：≤6 86.7%，7–20 12.9%，>20 0.4%。
+
+### 29.6 复现 / 产物
+
+```bash
+cd ~/work/ai_phy_train
+python3 make_s2w2v10.py --dry-run --save-selection /tmp/v10_sel3.pkl   # 扫描+选+相邻补，~5 min
+python3 make_s2w2v10.py --write-from /tmp/v10_sel3.pkl --workers 6     # 写盘（nice 10）
+```
+
+- 输出：`data/datasets_s2w2v10`（X/H/bits/tb_bits + 小数组 + `is_harq`/`units` + `selection.csv`/`plan.csv`/`manifest.json`）；
+  选择状态另存 `data/s2w2v10_selection_state.pkl`（含 `avail_total` / `quotas` / `plan`，便于复算）。
+- selection.csv 列：`source,file,row,qm,prb,snr_band,kind,origin,iterations,iterations_max,gate_ok,supplement_for`
+  （`origin ∈ hard/new/reused/supplement`）。
+- plan.csv 列：`mod,bucket,snr_band,quota,drawn,short,hard,harq,self,new,reused,hard_lowSnr,itmax_min,itmax_med,
+  itmax_max,avail_hard,avail_harq_new,avail_self_new,avail_harq_reused,avail_self_reused,supplement,donated`。
+- 写盘耗时 / 大小 / 审计结果：**（写盘完成后补）**。
+
+### 29.7 注意
+
+- **v10 不是"v8 的更硬版本"的简单替代**：v10 的 harq 占 95.2%（v8 13.2%），这是"harq 先填满"的直接结果；
+  `iterations_max` 中位 2，说明多数箱是被 easy-harq 填满的。做"难"的对比应看 hard 类
+  （iterations 7–20：12.9% vs v8 10.4%；iterations_max>20：0.9%）。
+- **reused 10,007（5.6%）** 远高于 v8（0）：352 箱的 floor 目标把很多稀有箱的配额抬到 300，这些箱的新池不够，
+  只能用 v5–v8 已选样本补（仍按 hard→harq→self 排序）——这是 v10 与旧集重叠的主要来源。
+- **4 个全空箱**（612×≥30 的 4 种调制）的 300 行全部来自相邻的 26–30 dB 格。
+- **w2s2_hard 的 218 个 gate_ok=0**（负 SNR 尾巴）全部入箱（用户确认）；可用 source + gate_ok 识别。
+- 2027-01-01 构建时 `/mnt/corpus` 为 rw；抽完应 remount ro（`umount` 后 `mount -o ro ...`，见手动说明书）。

@@ -6,7 +6,7 @@
 
 """Fine census of a mother set: PRB x SNR x modulation x iterations x population.
 
-WHY IT LIVES HERE. The extraction memo (s2w2v1_dataset_extraction_memo.md) has always named
+WHY IT LIVES HERE. The extraction memo (s2w2_dataset_extraction_memo.md) has always named
 `scan_w2.py` / `scan_s2_amc.py` as the tool that measures per-bin availability before a draw, and those
 were /tmp throwaways: they are gone, and the only surviving copy of the logic is the `scan_meta()` /
 `scan()` function embedded in make_s2w2v1.py / make_s2w2v4.py, which cannot be run on its own. The
