@@ -434,6 +434,7 @@ def supplement_bins(pools, quotas, files, plan):
     by_key = {(r["mod"], int(r["bucket"]), r["snr_band"]): r for r in plan}
     shorts = [k for k in sorted(by_key) if by_key[k]["short"] > 0]
     out = []
+    used = collections.defaultdict(int)   # how much of a donor's spare is already given away
     for key in shorts:
         mod, b, s = key
         gap = by_key[key]["short"]
@@ -458,9 +459,10 @@ def supplement_bins(pools, quotas, files, plan):
                 nk = (mod, BUCKETS[b2], SNR_NAMES[s2])
                 nrow = by_key[nk]
                 codes = pools.get(nk, [])
-                if len(codes) <= quotas[nk]:
+                start = quotas[nk] + used[nk]
+                if len(codes) <= start:
                     continue
-                spare = codes[quotas[nk]:]
+                spare = codes[start:]
                 take = min(gap, len(spare))
                 for code in spare[:take]:
                     row, fi, rand, it, imax, cls, excl = decode_code(code)
@@ -468,6 +470,7 @@ def supplement_bins(pools, quotas, files, plan):
                     gate = 0 if (cls == 0 and "lowSnr" in os.path.basename(path)) else 1
                     out.append((fi, row, cls, excl, kind_of(path), "supplement", it, imax, gate,
                                 target))
+                used[nk] += take
                 nrow["donated"] += take
                 by_key[key]["supplement"] += take
                 gap -= take
@@ -537,7 +540,37 @@ def write_part(job):
     return fi, n
 
 
-def write_dataset(files, selected, plan, manifest, out, workers):
+def _part_ok(parts, fi, items):
+    """True when a part directory holds exactly this item list (for --resume)."""
+    d = "%s/%05d" % (parts, fi)
+    selp = d + "/selection.csv"
+    if not os.path.exists(selp):
+        return False
+    try:
+        rows = list(csv.DictReader(open(selp)))
+    except Exception:
+        return False
+    if len(rows) != len(items):
+        return False
+    for r, (row, kind, origin, supp) in zip(rows, items):
+        if (int(r["row"]), r["kind"], r["origin"], r["supplement_for"]) != (row, kind, origin, supp):
+            return False
+    for name in ["X", "H", "bits", "tb_bits"]:
+        p = d + "/" + name + ".npy"
+        if not os.path.exists(p):
+            return False
+        try:
+            if np.load(p, mmap_mode="r").shape[0] != len(items):
+                return False
+        except Exception:
+            return False
+    for name in SMALL:
+        if not os.path.exists(d + "/" + name + ".npy"):
+            return False
+    return True
+
+
+def write_dataset(files, selected, plan, manifest, out, workers, resume=False):
     if not selected:
         raise SystemExit("nothing selected")
     os.makedirs(out, exist_ok=True)
@@ -550,9 +583,15 @@ def write_dataset(files, selected, plan, manifest, out, workers):
     FILES = files
     PARTS_DIR = parts
     tasks = list(groups.items())
+    kept = {}
+    if resume:
+        kept = {fi: len(items) for fi, items in tasks if _part_ok(parts, fi, items)}
+        tasks = [(fi, items) for fi, items in tasks if fi not in kept]
+        print("resume: %d parts kept, %d to write" % (len(kept), len(tasks)), flush=True)
     t0 = time.time()
     with Pool(workers) as pool:
-        results = dict(pool.map(write_part, tasks))
+        results = dict(pool.map(write_part, tasks)) if tasks else {}
+    results.update(kept)
     print("parts done in %d s (%d files with rows)" % (round(time.time() - t0), len(tasks)), flush=True)
     total = sum(results.values())
     X = np.lib.format.open_memmap(out + "/X.npy", mode="w+", dtype=np.float16, shape=(total, 612, 64))
@@ -610,6 +649,7 @@ def main():
     ap.add_argument("--save-selection", default="")
     ap.add_argument("--write-from", default="")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--resume", action="store_true")
     ap.add_argument("--limit-files", type=int, default=0)
     ap.add_argument("--limit-bins", type=int, default=0)
     ap.add_argument("--out", default=OUT)
@@ -618,7 +658,7 @@ def main():
     if args.write_from:
         state = pickle.load(open(args.write_from, "rb"))
         write_dataset(state["files"], state["selected"], state["plan"], state["manifest"],
-                      args.out, args.workers)
+                      args.out, args.workers, args.resume)
         return
 
     have = load_excluded()
@@ -682,7 +722,7 @@ def main():
     if args.dry_run:
         print("DRY RUN, not writing", flush=True)
         return
-    write_dataset(files, selected, plan, manifest, args.out, args.workers)
+    write_dataset(files, selected, plan, manifest, args.out, args.workers, args.resume)
 
 
 if __name__ == "__main__":
