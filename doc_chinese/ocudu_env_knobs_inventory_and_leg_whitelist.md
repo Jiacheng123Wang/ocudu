@@ -4,7 +4,7 @@
 > 2026-10-01 从 `phy_latency/knob_inventory.md` 上移到本目录并改名（旧路径只作历史）。
 
 > 生成方式：`python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`
-> 本次生成：commit `40916d7f2b`。**不要手改正文**——改生成器或改人工判读小节。
+> 本次生成：commit `2231072c5a`。**不要手改正文**——改生成器或改人工判读小节。
 > ⚠ 这条重定向命令只输出 §1–§3；§4–§8 是人工判读节，重新生成后必须从旧文件接回，切勿让重定向直接覆盖。
 > （生成器把**生成那一刻的 HEAD**写进这一行；要把这一行也追平 HEAD，就重跑生成器再提交一次——那一次是纯文档差异。）
 >
@@ -16,7 +16,7 @@
 > **飞过的腿数**来自所有工作流日志根（`doc_chinese/*/wip/logs`，含最初的 `phy_pipeline_gpu/wip/logs` 与 `macos_thread_priority/wip/logs`）里 `*.log.stderr` 顶部的 `knob : NAME=VALUE` 登记行 —— 这是**唯一能区分「新仪器」与「已退役」的一列**，源码里两者长得一样；只扫一个根会把另一条工作线飞过的旋钮报成「从没飞过」✗。**什么叫一条 leg**（本表这一列的计量单位）：**一次空口运行 + 一份配置** = 一个 arm、一对日志、一份 `.protocol.txt`，是本工作流的**证据原子**（要么可引用、要么作废重飞）；词源是飞行试验里的一个航段 —— 定义见 `run_leg.sh` 头部与计划文档 11.102 ✓。
 > ⚠ **本次生成时所有 leg 日志根里都没有 `*.log.stderr`**（扫描 `doc_chinese/*/wip/logs`）：下面「飞过的腿」全为 0，§3.1 的「没有腿登记行」只说明没有可核对的日志，**不能据此判定退役**；历史腿计数见早先提交，恢复日志后重跑生成器即可恢复该列。
 
-合计 **214** 个旋钮：**25** 个默认 `ON`（`OCUDU_DFT_RELEASE_TOKENS_EARLY` 于 2026-09-28 由 OFF 改为 ON：**理由 = 输入保持**，见开发文档 6.157；6.156 当初写的"吃掉接收尾巴 60-70×"**已被 6.157 撤回**）（= 交付形态的一部分）；**0** 个有腿登记行、**190** 个只在记录里出现过、**24** 个两处都没有；其中 **34** 个的首个读取点在 `test/`（离线臂）。（本次可扫描 leg 日志 0 个。）
+合计 **214** 个旋钮：**26** 个默认 `ON`（`OCUDU_DFT_RELEASE_TOKENS_EARLY` 于 2026-09-28 由 OFF 改为 ON：**理由 = 输入保持**，见开发文档 6.157；6.156 当初写的"吃掉接收尾巴 60-70×"**已被 6.157 撤回**）（= 交付形态的一部分）；**0** 个有腿登记行、**190** 个只在记录里出现过、**24** 个两处都没有；其中 **34** 个的首个读取点在 `test/`（离线臂）。（本次可扫描 leg 日志 0 个。）
 
 ## 1. 交付形态的一部分（默认 `ON`）——**验收腿上不许出现「改成 OFF」的值**
 
@@ -39,6 +39,7 @@
 | `OCUDU_CE_TAIL_DEV` | ON | `lib/phy/upper/signal_processors/channel_estimator/metal/port_channel_estimator_metal_mmse_impl.cpp:624` | 0 | CE：edge/tail 相关矩阵在设备端构造 |
 | `OCUDU_CE_Y_DIRECT` | ON | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_metal_mmse_engine.mm:4233` | 0 | 信道估计直接读 y（省一次 gather） |
 | `OCUDU_DEMOD_DEFER_ENCODE` | ON | `lib/phy/upper/channel_modulation/metal/demodulation_mapper_metal.cpp:200` | 0 | 解映射延迟编码（融合车道的分组形状） |
+| `OCUDU_DEPTH3_SHARED_ENGINE` | ON | `lib/phy/upper/channel_processors/pusch/pusch_depth3_engine_cache.cpp:20` | 0 | WP1：默认共享 regular/UCI 的 depth-3 engine stock（8 个 model engine）；`=0`/false/off/no 回退 per-arm（16 个）。以结构收益和无负收益证据设为默认 ON。 |
 | `OCUDU_DFT_OPEN_BLOCK` | ON | `lib/phy/generic_functions/metal/ocudu_dft_metal_engine.mm:1201` | 0 | 前端一个时隙的变换合成一条派发（P2-B′，V1 −38.7% 的那一刀） |
 | `OCUDU_DFT_RELEASE_BLOCK` | ON | `include/ocudu/phy/phy_pipeline_grid_ready.h:295` | 0 | D1 交棒：前端块**不提交**就交给车道（融合车道的定义之一，5.9.49 起默认开） |
 | `OCUDU_DFT_RELEASE_TOKENS_EARLY` | ON | `lib/phy/generic_functions/metal/ocudu_dft_metal_engine.mm:1278` | 0 | P2-E：输入令牌在"最后一个读输入的派发"之后释放（默认开的理由 = 去掉输入保持；**不是接收尾巴的修复** —— 见开发文档 6.157） |
@@ -190,10 +191,10 @@
 | `OCUDU_DEPTH3_NARROW_MODEL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:400` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/1 | — |
 | `OCUDU_DEPTH3_PREPARE_FULL_PLANE` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:369` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/2 | — |
 | `OCUDU_DEPTH3_PREPARE_ON_SYMBOL` | OFF | lib | `lib/phy/upper/uplink_processor_impl.cpp:98` | 1 | `lib/phy/upper/uplink_processor_impl.cpp` | 0 | 4/2 | — |
-| `OCUDU_DEPTH3_SHARED_ENGINE` | OFF | lib | `lib/phy/upper/channel_processors/pusch/processor_factories.cpp:201` | 2 | `lib/phy/upper/channel_processors` | 0 | 1/1 | — |
+| `OCUDU_DEPTH3_SHARED_ENGINE` | ON | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_engine_cache.cpp:20` | 2 | `lib/phy/upper/channel_processors` | 0 | 8/1 | — |
 | `OCUDU_DEPTH3_SHARED_SINR_CAL` | AUTO | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:350` | 1 | `lib/phy/upper/channel_processors` | 0 | 2/2 | — |
 | `OCUDU_DEPTH3_SINR` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1863` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/2 | — |
-| `OCUDU_DEPTH3_TIMING` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1698` | 1 | `lib/phy/upper/channel_processors` | 0 | 19/12 | — |
+| `OCUDU_DEPTH3_TIMING` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1698` | 1 | `lib/phy/upper/channel_processors` | 0 | 22/12 | — |
 | `OCUDU_DEPTH4_COMPUTE_UNITS` | = "all" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth4_decoder.cpp:128` | 2 | `lib/phy/upper/channel_processors` | 0 | 14/5 | — |
 | `OCUDU_DEPTH4_DEBUG` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_codeblock_decoder.cpp:54` | 3 | `lib/phy/upper/channel_processors` | 0 | 13/3 | — |
 | `OCUDU_DEPTH4_DUMP_DIR` | = "/tmp/depth4_dump" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth4_decoder.cpp:238` | 2 | `lib/phy/upper/channel_processors` | 0 | 7/2 | — |
@@ -395,7 +396,7 @@ OCUDU_UL_PACED_COMMIT_WAIT_US
 | `OCUDU_DEPTH3_PREPARE_ON_SYMBOL` | OFF | 打开后，接收机在 DM-RS 最后一个符号到达时就得到 early measurement；当前是 A/B/时延实验开关。 |
 | `OCUDU_DEPTH3_PREPARE_FULL_PLANE` | OFF | early measurement 组装 whole plane 而不是只组装 DM-RS 的 A/B 开关。 |
 | `OCUDU_DEPTH3_IGNORE_REPORTING_HEADS` | OFF | 非 0 时即使模型带 reporting heads 也从 shared measurement layer 发布。 |
-| `OCUDU_DEPTH3_SHARED_ENGINE` | OFF | 打开后，upper PHY factory 建一个模型 engine cache，供同一 upper PHY 的 regular 与 UCI PUSCH factory 共享；主模型与 bucket engine 只加载一次，多个 arm 共享 engine 时由 engine 调用锁串行化。默认 per-arm 加载，先用于 WP1 实链 A/B；不作为验收策略门。 |
+| `OCUDU_DEPTH3_SHARED_ENGINE` | ON | 默认共享 upper PHY 的 regular/UCI depth-3 engine stock：主模型与 bucket engine 只加载一次（当前 WP2 后 2 arm、8 个 model engine）；`=0`/false/off/no 回退 per-arm（16 个）。WP1 以结构性收益且未观察到负收益设为默认 ON；多个 arm 共享 engine 时由 engine 调用锁串行化。 |
 | `OCUDU_DEPTH3_SHARED_SINR_CAL` | `AUTO`（当前代码内置的 per-Qm 标定） | 可用 `qm:slope,offset;qm:slope,offset` 覆盖；不设置不再等于恒等标定。 |
 | `OCUDU_DEPTH3_GATE_REPORT` | OFF | 打开后每个 gate 样本都打印 `[depth3-gate]` 细节（调试口，不是交付默认）。 |
 | `OCUDU_DEPTH3_SINR` | OFF | 不设置时不打印 SINR 百分位；打开后恢复每 1000 个 reception 的百分位行。 |
@@ -560,7 +561,7 @@ OCUDU_UL_PACED_COMMIT_WAIT_US
 
 - 这个清单的自动部分从当前 HEAD 的直接 `getenv("OCUDU_*")` 和 helper 传名的读取生成；人工部分（§4–§8）在生成器之外维护。重新生成时仍使用：
   `python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`，随后把本人工节重新接到自动输出后面。本版自动表共 **214** 个旋钮（含前版补录的 25 个此前漏掉的 helper 读取旋钮）。
-- 与上一版自动表相比：**213 → 214** 个旋钮（新增 `OCUDU_DEPTH3_SHARED_ENGINE`；前一轮 143 → 213 的变化与 25 个 helper 读取旋钮见此前记录）；本版新增项默认 OFF，没有改变交付默认 ON 集合。旧的腿计数在本次生成时不可恢复（见上），因此不拿来与新版比较。
+- 与上一版自动表相比：**213 → 214** 个旋钮（新增 `OCUDU_DEPTH3_SHARED_ENGINE`；前一轮 143 → 213 的变化与 25 个 helper 读取旋钮见此前记录）；本版新增项 `OCUDU_DEPTH3_SHARED_ENGINE` 已从 OFF 改为默认 ON（WP1 最终交付），交付默认 ON 集合相应 +1。旧的腿计数在本次生成时不可恢复（见上），因此不拿来与新版比较。
 - 本次生成时 `doc_chinese/*/wip/logs` 中没有任何 `*.log.stderr`，所以“飞过的腿”整列为 0、§3.1 的“没有腿登记行”不能
   用来判定退役。历史腿计数在旧提交中；恢复日志后重跑生成器可恢复该列。源码中已移除的旋钮在 §7 单列，自动表不显示它们。
 - 两条旧验收闸门（`milestone_audit.sh` 的 `kNOB_ANY`/`kNOB_EQ`、`leg_gate.sh` 的 `KNOB_ANY`/`KNOB_EQ`）仍然是 §2 中

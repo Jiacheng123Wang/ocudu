@@ -1005,8 +1005,7 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   pusch_config.depth3_startup_grace_s = config.depth3_startup_grace_s;
   // One engine stock for the regular and UCI-only PUSCH factories of this upper PHY. The ANE is one resource;
   // without the shared pointer each factory loads its own primary and bucket models.
-  if (const char* shared_env = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
-      shared_env != nullptr && shared_env[0] != '\0' && shared_env[0] != '0') {
+  if (depth3_shared_engine_enabled()) {
     pusch_config.depth3_engine_cache = std::make_shared<pusch_depth3_engine_cache>();
   }
 

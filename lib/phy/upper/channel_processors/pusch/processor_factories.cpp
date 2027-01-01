@@ -206,15 +206,13 @@ public:
       return;
     }
 
-    // OCUDU_DEPTH3_SHARED_ENGINE shares each primary/bucket engine across the concurrent dependencies of this
-    // factory. The upper PHY factory supplies one cache to the regular and UCI factories; direct factory users
-    // fall back to this opt-in. Unset keeps per-arm engines.
+    // Shared engines are the default: one engine stock serves all arms of the upper PHY. The upper PHY factory
+    // supplies one cache to the regular and UCI factories; direct factory users fall back to this default.
+    // OCUDU_DEPTH3_SHARED_ENGINE=0 opts out and restores one stock per arm.
     depth3_engine_cache = config.depth3_engine_cache;
-    if (depth3_kind == pusch_depth3_kind::ai_network && depth3_engine_cache == nullptr) {
-      const char* shared_env = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
-      if (shared_env != nullptr && shared_env[0] != '\0' && shared_env[0] != '0') {
-        depth3_engine_cache = std::make_shared<pusch_depth3_engine_cache>();
-      }
+    if (depth3_kind == pusch_depth3_kind::ai_network && depth3_engine_cache == nullptr &&
+        depth3_shared_engine_enabled()) {
+      depth3_engine_cache = std::make_shared<pusch_depth3_engine_cache>();
     }
 
     // Create common dependencies.

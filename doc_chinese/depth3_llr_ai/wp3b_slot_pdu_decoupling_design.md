@@ -3,7 +3,7 @@
 > **状态**：更新（2027-01-01，加入 CPU 对照）。**WP3B FSM 解耦决定不做（关闭）**：CPU 模式 depth=6 已完成目标压力
 > （0 FAPI/CB、stale=0），4 arm 单次延迟翻倍、总吞吐不增，证明瓶颈在单 ANE 的 AI 模型服务吞吐而非
 > FSM/context。`v5_c24b12` 只是容量对照、存在容量损失，当前默认仍为 `v7v7a_c64b18`。本文保留代码
-> 事实、风险和证据，供未来若出现非模型容量问题再评估。配套计划见 `npu_arm_and_tail_optimization_plan.md`。
+> 事实、风险和证据，供未来若出现非模型容量问题再评估。配套计划见 `npu_arm_and_tail_optimization_plan_implementation.md`。
 
 ## 1. 现象与证据
 

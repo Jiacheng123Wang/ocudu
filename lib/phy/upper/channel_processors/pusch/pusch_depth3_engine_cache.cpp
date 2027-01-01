@@ -4,12 +4,27 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "pusch_depth3_engine_cache.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <string>
 
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
 #include "ocudu_coreml_nn_engine.h"
 #endif
 
 namespace ocudu {
+
+bool depth3_shared_engine_enabled()
+{
+  const char* env = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
+  if (env == nullptr || env[0] == '\0') {
+    return true;
+  }
+  std::string value(env);
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+  return !((value == "0") || (value == "false") || (value == "off") || (value == "no"));
+}
 
 std::shared_ptr<metal::coreml_nn_engine> pusch_depth3_engine_cache::get(const std::string& path)
 {

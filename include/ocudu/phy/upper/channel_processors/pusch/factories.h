@@ -139,7 +139,7 @@ struct pusch_processor_factory_sw_configuration {
   std::string pusch_reporting_source = "classic";
   /// Seconds after bind during which the depth-3 arm does not compute (see du_low_config.h). 0 disables it.
   unsigned depth3_startup_grace_s = 0;
-  /// One engine cache shared by the regular and UCI PUSCH factories when OCUDU_DEPTH3_SHARED_ENGINE is enabled.
+  /// One engine cache shared by the regular and UCI PUSCH factories when the shared engine is enabled (default; OCUDU_DEPTH3_SHARED_ENGINE=0 opts out).
   /// Empty selects per-arm engines.
   std::shared_ptr<pusch_depth3_engine_cache> depth3_engine_cache;
 };

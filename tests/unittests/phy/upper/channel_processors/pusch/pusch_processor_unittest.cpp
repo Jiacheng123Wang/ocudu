@@ -10,6 +10,7 @@
 #include "compare_sequences.h"
 #include "pusch_decoder_test_doubles.h"
 #include "pusch_demodulator_test_doubles.h"
+#include "pusch_depth3_engine_cache.h"
 #include "pusch_processor_result_test_doubles.h"
 #include "ulsch_demultiplex_test_doubles.h"
 #include "ocudu/adt/format.h"
@@ -20,7 +21,10 @@
 #include "ocudu/ran/sch/sch_dmrs_power.h"
 #include "fmt/ostream.h"
 #include <gtest/gtest.h>
+#include <cstdlib>
+#include <optional>
 #include <random>
+#include <string>
 
 using namespace ocudu;
 
@@ -619,6 +623,32 @@ TEST_P(PuschProcessorFixture, HealthTestFormatterDebug)
 
   // Clear decoder spy entries - It makes sure the soft buffer is unlocked before destroying the pool.
   decoder_spy_debug->clear();
+}
+
+TEST(PuschProcessorFactoryTest, SharedEngineDefaultsOnAndCanBeDisabled)
+{
+  const char* saved = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
+  std::optional<std::string> saved_value;
+  if (saved != nullptr) {
+    saved_value = saved;
+  }
+
+  ::unsetenv("OCUDU_DEPTH3_SHARED_ENGINE");
+  EXPECT_TRUE(depth3_shared_engine_enabled());
+  ::setenv("OCUDU_DEPTH3_SHARED_ENGINE", "", 1);
+  EXPECT_TRUE(depth3_shared_engine_enabled());
+  ::setenv("OCUDU_DEPTH3_SHARED_ENGINE", "0", 1);
+  EXPECT_FALSE(depth3_shared_engine_enabled());
+  ::setenv("OCUDU_DEPTH3_SHARED_ENGINE", "false", 1);
+  EXPECT_FALSE(depth3_shared_engine_enabled());
+  ::setenv("OCUDU_DEPTH3_SHARED_ENGINE", "1", 1);
+  EXPECT_TRUE(depth3_shared_engine_enabled());
+
+  if (saved_value.has_value()) {
+    ::setenv("OCUDU_DEPTH3_SHARED_ENGINE", saved_value->c_str(), 1);
+  } else {
+    ::unsetenv("OCUDU_DEPTH3_SHARED_ENGINE");
+  }
 }
 
 TEST(PuschProcessorFactoryTest, UciFactorySharesReceiverDependencies)

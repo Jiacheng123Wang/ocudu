@@ -1,8 +1,8 @@
-# NPU arm 开销与尾部/调度优化实施方案（2027-01-01）
+# NPU arm 开销与尾部/调度优化实施方案与实施记录（2027-01-01）
 
-> **状态**：实施中（2027-01-01）：当前工作/默认模型仍为 `v7v7a_c64b18_e120`；`v5_c24b12_e120` 仅作容量对照，存在容量/质量损失，不替换默认。WP0/WP1/WP2 代码与实链验证完成；WP3A 的 6/12/16 帧目标压力均出现 FAPI/CB/HARQ 与约 89–91% stale，增加 depth 未消除；CPU classic depth=6 对照 0 FAPI/CB、stale=0，4 arm 单次延迟翻倍、总吞吐不增，证明瓶颈是单 ANE 上 AI 模型服务吞吐，不是 UL FSM/线程调度/arm 数。WP3B（FSM 解耦）决定不做；WP4/WP5 本阶段关闭（理由见 §11.27：它们不能解决 c64 的模型容量瓶颈）。Ubuntu CPU-only 全量构建/CTest 已通过（13,741/13,741、3 skipped）；当前待办：模型容量/LLR 蒸馏与同条件 CRC-KO/质量验收、UCI fallback 真实压力、最终默认决策。
+> **状态**：实施记录（2027-01-01）：当前默认模型仍为 `v7v7a_c64b18_e120`；`v5_c24b12_e120` 仅作容量对照，存在容量/质量损失，不替换默认。最终交付默认：WP1 `OCUDU_DEPTH3_SHARED_ENGINE`=ON（`=0`/false/off/no 回退 per-arm）、WP2 UCI/regular 共享 receiver dependencies（4→2 arm）、WP3A `expert_phy.ul_pipeline_depth_frames`=6。WP3A 6/12/16 帧均未消除 c64 的 FAPI/CB/HARQ/stale；CPU depth=6 与 4 arm 对照证明瓶颈是单 ANE 的 AI 服务吞吐。WP3B 不做，WP4/WP5 关闭；Ubuntu CPU-only 全量构建/CTest 已通过（13,741/13,741、3 skipped）。当前待办：模型容量/LLR 蒸馏与同条件 CRC-KO/质量验收、UCI fallback 真实压力。
 > **决策者**：用户。
-> **决策记录（2027-01-01）**：模型对照的 `v5_c24b12` 不改变默认模型；当前仍固定 `v7v7a_c64b18`，小模型存在容量损失。WP3B 决定不做；WP4/WP5 本阶段关闭（不做）。理由见 §11.27：CPU/4-arm 实测已把主因定位在 AI 服务吞吐，WP4 的线程调度和 WP5 的 <0.2ms 微优化既不能补足 c64 的 3 倍服务缺口，也不能替代模型容量/质量工作。
+> **决策记录（2027-01-01）**：模型对照的 `v5_c24b12` 不改变默认模型；当前仍固定 `v7v7a_c64b18`，小模型存在容量损失。WP1 `OCUDU_DEPTH3_SHARED_ENGINE` 最终默认设为 ON：结构性减少 engine/worker 实例，现有实链未观察到负收益，真实商用手机下无法做严格同条件 A/B；以 `=0` 可回退。WP3B 决定不做；WP4/WP5 本阶段关闭。理由见 §11.27：CPU/4-arm 实测已把主因定位在 AI 服务吞吐，WP4 的线程调度和 WP5 的 <0.2ms 微优化既不能补足 c64 的 3 倍服务缺口，也不能替代模型容量/质量工作。
 
 > **范围**：只做上一轮分析中的 **第 4 项（arm 自身开销）** 与 **第 5 项（尾部/调度）**；模型大小、模型宽度、SE/训练和模型资产变更延后。
 > **硬约束**：本期不改变模型权重、模型结构、输入平面契约、LLR 计算逻辑或精度目标；不改变 UHD/收包策略；不改用户工作区中的 `configs/pinned_mcs27.yml`。
@@ -13,6 +13,58 @@
 > - `depth3_llr_ai_design_and_implementation.md`（设计与探针）
 > - `gate_measurement_runbook.md`（飞行与测量口径）
 > - `doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`（新增/修改旋钮的登记规则）
+
+---
+
+## 0.0 最终交付摘要（2027-01-01）
+
+> 本节是最终交付口径；§11 的历史飞行记录中出现的“默认 OFF/待匹配后再决定”都是当时状态，以本节为准。
+> 这些历史记录保留原貌，便于追溯为什么默认值最终改为 ON。
+
+### WP1：深度-3 共享 engine
+
+- **最终默认**：`OCUDU_DEPTH3_SHARED_ENGINE` 默认 **ON**；未设置或空值启用；显式 `=0`、`false`、`off`、`no`
+  回退 per-arm；具体解析见 `depth3_shared_engine_enabled()`。
+- **结构收益**：当前 WP2 后为 2 个 receiver arm；默认 ON 加载 8 个 model engine（shared cache），显式关闭
+  则加载 16 个。旧版 4 arm 时为 32 个。模型 engine、worker 和 keepalive 实例随之减少。
+- **证据边界**：B2/B3 的 ON 方向尾部读数有利，但分配混合与 RF 条件不一致；B4/B5 没有清晰的 ON 优势；B1
+  因负载跃迁（QPSK/51PRB）不能作为性能 A/B。真实商用手机无法严格控制同模型、同 RF/衰减、同 UE 流量、
+  同调度负载和同 host load，因此最终决定以“结构性收益 + 未观察到负收益”为依据，**不宣称 p99/吞吐/CRC
+  指标已获严格收益证明**。
+- **风险与回退**：共享 engine 的调用锁会串行化同一 engine 的预测；如出现性能回归，设置
+  `OCUDU_DEPTH3_SHARED_ENGINE=0` 回退到 per-arm。CPU 模式不加载该 engine。
+- 相关实现和测试见 `lib/phy/upper/channel_processors/pusch/pusch_depth3_engine_cache.*`、
+  `ocudu_coreml_nn_engine.mm` 和 `PuschProcessorFactoryTest.SharedEngineDefaultsOnAndCanBeDisabled`。
+
+### WP2：UCI/regular receiver dependency 收敛
+
+- **最终交付**：UCI-only PUSCH factory 无条件共享 regular factory 的 receiver dependency pool；regular 与
+  UCI 的 factory 对象仍为 2 个，但 receiver arm 从 4 降到 2。UCI factory 仍使用 empty PUSCH decoder，
+  不再创建第二套 estimator/demodulator/demux/UCI decoder/depth3 receiver。
+- **默认数值**：WP2 + WP1 默认 ON 时为 2 arm、8 engine；`OCUDU_DEPTH3_SHARED_ENGINE=0` 时为 2 arm、16 engine。
+  旧版 4 arm 为 32 engine（shared OFF）。
+- **影响范围**：该共享路径**不只在 AI 模式启用**，CPU-only 模式也会共享依赖池；因此 WP2 改变了旧默认的
+  CPU 依赖池数量（4→2）。UCI fallback 不再拥有额外的第 3/4 个 receiver arm，拥塞时会与 regular 共享
+  同一池。
+- **验证状态**：macOS 与 Ubuntu CPU-only 全量构建/CTest 均通过；真实 UCI overload/fallback 场景尚未触发，
+  仍是残余风险。启动日志会打印 `UCI-only factory shares 2 dependency arm(s) with the regular PUSCH factory`。
+- **默认保持**：不提供额外开关；若需旧双池实现，必须显式回退代码或增加新的配置项，不能只靠现有环境变量。
+
+### WP3A：UL processor depth 可配置
+
+- **最终交付**：`expert_phy.ul_pipeline_depth_frames`，默认 **6 帧**，范围 1..32；CLI、YAML writer、
+  validator、translator 和启动 `[ul_pipeline_cfg]` 日志均已接入。有效
+  `nof_ul_rg = frames × nof_slots_per_frame`；默认值与旧版 `6 × nof_slots_per_frame` 完全一致。
+- **测试结论**：目标压力下 6/12/16 帧均出现 FAPI/CB/HARQ 与约 88.6–90.8% stale；增加 depth 未消除问题，
+  因此该字段保留为显式实验配置，**默认继续为 6，不作为性能调优默认**，也不作为 durable fix。
+- **默认行为差异**：除新增配置/启动日志外，默认 `nof_ul_rg` 不变；无需设置该参数即可保持旧版行为。
+
+### 本轮关闭项与后续
+
+- WP3B（slot/PDU completion 解耦）：**不做**；CPU depth=6 与 4 arm 对照已把瓶颈定位到单 ANE 的 AI 服务吞吐。
+- WP4（线程优先级）与 WP5（<0.2ms micro-opt）：**本阶段关闭**；不能解决 c64 目标压力下的模型容量缺口。
+- 后续待办：模型容量/LLR 蒸馏与同条件最终 CRC-KO/质量验收、UCI overload 真实压力、以及模型默认选择。
+- 当前默认模型仍为 `v7v7a_c64b18_e120`；`v5_c24b12_e120` 只作容量对照，未通过最终质量验收，不替换默认。
 
 ---
 
@@ -565,7 +617,7 @@ per-arm state: input_plane, LS scratch, output buffers, prepare state
   会在每 2 秒 keepalive 时越界读。
 - 新增 `depth3_engine_concurrency_check`：校验 cache 命中同一 engine，并在多线程调用后与串行基线逐字节比较
   depth-3 输出；已加入 CTest（默认 shipped bundle 存在时）。
-- 环境开关默认 OFF；不改变模型权重、结构、宽度、输入平面、LLR 计算或 UHD/收包策略；`configs/pinned_mcs27.yml`
+- 最终默认 ON（`=0`/false/off/no 回退）；不改变模型权重、结构、宽度、输入平面、LLR 计算或 UHD/收包策略；`configs/pinned_mcs27.yml`
   未改动。
 - 若只绑定主图及 7 个 bucket，共享后每个 upper PHY 的模型 engine 数应从约 32（2 factory × 2 arm × 8）降到
   8；arm 数仍是 4。实际值以启动日志和用户 A/B 为准。
@@ -583,8 +635,8 @@ per-arm state: input_plane, LS scratch, output buffers, prepare state
 
 ### 11.4 待用户执行/下一步
 
-1. WP1 shared-engine A/B 已由 B2（ON）/B3（OFF）给出无回归且 ON 方向有利的结果；仍需在相同分配混合、相同 RF
-   状态下做最终配对，且默认 `OCUDU_DEPTH3_SHARED_ENGINE` 保持 OFF。
+1. WP1 最终默认已设为 ON（见 §0.0）：以结构性收益和未观察到负收益为依据；B2/B3 不是严格同条件配对，不能
+   宣称性能已获证明；若出现回归，显式 `OCUDU_DEPTH3_SHARED_ENGINE=0` 回退 per-arm。
 2. WP2 的 shared OFF（B4）和 shared ON（B5）均已确认 2 arm；shared ON 为 8 engine、`base_w612` 1 次，OFF 为
    16 engine、`base_w612` 2 次。两轮均无依赖失败/FAPI/CB/HARQ。唯一残余是 UCI overload/fallback 场景尚未触发。
 3. 使用 sudo、warning、`OCUDU_DEPTH3_TIMING=1`、2 分钟 warmup、5 分钟腿、无训练/编译并行；保存完整
@@ -625,8 +677,9 @@ per-arm state: input_plane, LS scratch, output buffers, prepare state
 - B1 的 612-heavy 窗口出现明显的 `forward − predict` 差（如 forward p50≈9.6ms、predict p50≈4.9ms），
   提示共享 engine 的调用锁会出现跨 arm 的排队等待；但 B0 中第二个稀疏 arm 的 per-width 均值本来就偏高，
   且当前轨迹无同条件 shared OFF 对照，不能判定这是共享 engine 引入的净回归。
-- 结论：G1（engine 数）通过；G2/G3 未验证；本轮不是有效 A/B。**维持 `OCUDU_DEPTH3_SHARED_ENGINE` 默认 OFF**，
-  需要在同一 612-heavy/QPSK、同 UE 数、同主机负载下补一条 shared OFF 对照，并完整捕获关闭汇总后再判定。
+- 结论：G1（engine 数）通过；G2/G3 未验证；本轮不是有效 A/B。**当时决定维持 `OCUDU_DEPTH3_SHARED_ENGINE` 默认 OFF**，
+  需要在同一 612-heavy/QPSK、同 UE 数、同主机负载下补一条 shared OFF 对照，并完整捕获关闭汇总后再判定；
+  最终交付已按 §0.0 改为默认 ON。
 
 ### 11.7 B2 shared ON 干净腿（2027-01-01，256QAM/252-heavy；A/B 对照）
 
@@ -656,7 +709,7 @@ per-arm state: input_plane, LS scratch, output buffers, prepare state
   在 256QAM 干净腿下可以稳定运行。
 - 结论：G1 通过；G2/G3 在 256QAM/252-heavy 下无回归且读数有利，但 B0/B2 的流量混合与 RF warning 速率仍不完全
   匹配。再补一条相同窗口混合、相同 RF 状态的 OFF/ON 配对腿，并拿到最终 CRC-KO/link 指标后，才决定是否改变
-  `OCUDU_DEPTH3_SHARED_ENGINE` 的默认值（当前仍默认 OFF）。
+  `OCUDU_DEPTH3_SHARED_ENGINE` 的默认值（当时仍默认 OFF；最终见 §0.0）。
 
 ### 11.8 B3 shared OFF 匹配腿（2027-01-01，256QAM/252-heavy；A/B 对照）
 
@@ -681,8 +734,8 @@ per-arm state: input_plane, LS scratch, output buffers, prepare state
   p99/CE 的 B2 优势全部归因于 shared engine。B2 的多数 per-width predict 均值略低，但两腿互有变化。
 - 结论：这轮排除了“B2 的干净读数只是因为 shared engine 减少 RF warning”这一简单解释；共享 engine 在
   当前 256QAM/252-heavy 条件下没有显示回归，结构 G1 通过，A/B 方向有利，但仍不是同一分配混合的严格配对。
-  建议保持 `OCUDU_DEPTH3_SHARED_ENGINE` 默认 OFF；若要把默认切 ON，再用同一 UE/同一 PRB 分配做一次
-  OFF/ON 交替配对并核对最终 CRC-KO/link 指标。
+  当时建议保持 `OCUDU_DEPTH3_SHARED_ENGINE` 默认 OFF；最终交付按 §0.0 改为 ON（结构性收益、未观察到
+  负收益；真实手机条件下无法严格配对），并以 `=0` 保留回退。
 
 ### 11.9 WP2：UCI/regular factory 共享 receiver dependencies（2027-01-01）
 
