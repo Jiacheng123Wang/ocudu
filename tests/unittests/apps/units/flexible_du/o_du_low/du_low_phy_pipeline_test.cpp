@@ -340,6 +340,15 @@ TEST(phy_pipeline_cli_test, pipeline_mode_values)
   EXPECT_THROW(parse_expert_phy({"expert_phy", "--phy_pipeline", "gpu_lane"}), CLI::ParseError);
 }
 
+TEST(phy_pipeline_cli_test, ul_pipeline_depth_frames_default_and_override)
+{
+  EXPECT_EQ(parse_expert_phy({"expert_phy"}).ul_pipeline_depth_frames, 6U);
+  EXPECT_EQ(parse_expert_phy({"expert_phy", "--ul_pipeline_depth_frames", "12"}).ul_pipeline_depth_frames, 12U);
+  EXPECT_EQ(parse_expert_phy({"expert_phy", "--ul_pipeline_depth_frames", "16"}).ul_pipeline_depth_frames, 16U);
+  EXPECT_THROW(parse_expert_phy({"expert_phy", "--ul_pipeline_depth_frames", "0"}), CLI::ParseError);
+  EXPECT_THROW(parse_expert_phy({"expert_phy", "--ul_pipeline_depth_frames", "33"}), CLI::ParseError);
+}
+
 TEST(phy_pipeline_cli_test, module_backends_accept_auto)
 {
   const du_low_unit_expert_upper_phy_config defaults = parse_expert_phy({"expert_phy"});

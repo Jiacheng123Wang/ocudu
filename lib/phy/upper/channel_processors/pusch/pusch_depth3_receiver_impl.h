@@ -16,6 +16,7 @@
 /// pass arrives it replaces the body of \c pusch_depth3_receiver_ai_identity alone, and nothing else moves.
 #pragma once
 
+#include "pusch_depth3_engine_cache.h"
 #include "pusch_depth3_model_map.h"
 #include "pusch_depth3_receiver.h"
 #include <array>
@@ -158,11 +159,14 @@ struct pusch_depth3_model_paths {
 ///                        request/response exchange over SRB1 competes with the arm's occupancy of the lane
 ///                        (measured 2026-10-18), and the bundle stays loaded and warm during the grace, so the
 ///                        arm takes over without a cold start when it ends.
-std::unique_ptr<pusch_depth3_receiver> create_pusch_depth3_receiver(pusch_depth3_kind               kind,
-                                                                    dmrs_pusch_estimator&           estimator,
-                                                                    pusch_demodulator&              demodulator,
-                                                                    const pusch_depth3_model_paths& models = {},
-                                                                    const std::string& reporting_source    = "classic",
-                                                                    unsigned           startup_grace_s     = 0);
+/// \param[in] engine_cache Optional shared stock of loaded models. When empty, each AI arm owns its engines.
+std::unique_ptr<pusch_depth3_receiver>
+create_pusch_depth3_receiver(pusch_depth3_kind                          kind,
+                             dmrs_pusch_estimator&                      estimator,
+                             pusch_demodulator&                         demodulator,
+                             const pusch_depth3_model_paths&            models           = {},
+                             const std::string&                         reporting_source = "classic",
+                             unsigned                                   startup_grace_s  = 0,
+                             std::shared_ptr<pusch_depth3_engine_cache> engine_cache     = {});
 
 } // namespace ocudu

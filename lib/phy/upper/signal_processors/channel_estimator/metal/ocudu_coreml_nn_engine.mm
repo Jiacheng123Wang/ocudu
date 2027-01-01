@@ -125,6 +125,9 @@ struct coreml_nn_engine_impl {
   // the UL executor threads never touch that cost.
   std::thread             worker;
   std::mutex              mtx;
+  /// Serialises public prediction calls. A shared engine can be reached by several PUSCH arms; the worker has
+  /// only one job slot, so concurrent callers must not overwrite its pointers before it has finished the job.
+  std::mutex              call_mtx;
   std::condition_variable cv;
   bool                    has_job  = false;
   bool                    shutdown = false;
@@ -809,7 +812,7 @@ bool coreml_nn_engine::init_depth3(const char* modelc_path)
   }
 
   e->keepalive_in3.resize(
-      static_cast<size_t>(e->model3_nof_subc) * NOF_SYMBOLS_PER_SLOT * DEPTH3_IN_CHANNELS, 0);
+      static_cast<size_t>(e->model3_nof_subc) * NOF_SYMBOLS_PER_SLOT * e->model3_in_channels, 0);
   // Product of the DECLARED shape, so a head whose spatial axes differ from the expected ones makes
   // the keep-alive write out of bounds rather than silently predicting into a short buffer.
   auto elements_of = [](NSArray<NSNumber*>* shape) {
@@ -1001,6 +1004,7 @@ bool coreml_nn_engine::predict_depth3(const depth3_input& in, const depth3_outpu
                  e == nullptr ? "null" : "ok", (e != nullptr && e->model3 != nil) ? "ok" : "nil");
     return false;
   }
+  std::lock_guard<std::mutex> call_lock(e->call_mtx);
   const bool reporting_required = is_reporting_heads_required(e);
   if (in.plane == nullptr || out.llr == nullptr || out.post_eq_noise == nullptr ||
       (reporting_required && (out.ch_est == nullptr || out.dmrs_noise == nullptr))) {
@@ -1067,6 +1071,7 @@ bool coreml_nn_engine::predict_depth4(const depth4_input& in, const depth4_outpu
     std::fprintf(stderr, "AI depth-4: predict_depth4 called on an engine with no model bound\n");
     return false;
   }
+  std::lock_guard<std::mutex> call_lock(e->call_mtx);
   if (in.soft == nullptr || out.soft == nullptr || out.bits == nullptr) {
     std::fprintf(stderr, "AI depth-4: a required pointer is null (soft %s, out_soft %s, bits %s)\n",
                  in.soft != nullptr ? "ok" : "null", out.soft != nullptr ? "ok" : "null",
@@ -1124,6 +1129,7 @@ bool coreml_nn_engine::predict(const float* in, float* out, unsigned nof_subc)
   if (e == nullptr || e->model == nil) {
     return false;
   }
+  std::lock_guard<std::mutex> call_lock(e->call_mtx);
 
   {
     std::unique_lock<std::mutex> lock(e->mtx);

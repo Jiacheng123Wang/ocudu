@@ -397,7 +397,14 @@ static odu::du_low_config generate_du_low_config(const du_low_unit_config&      
     // the hand-over still commits one block per received slot. The DURABLE fix is not this number - it is to
     // stop serializing a processor's slots behind the previous slot's tasks (design document 5.9.28), and
     // this notch is what keeps the deadline off the table until that lands.
-    unsigned ul_pipeline_depth = 6 * nof_slots_per_frame;
+    const unsigned ul_pipeline_depth_frames = du_low.expert_phy_cfg.ul_pipeline_depth_frames;
+    unsigned       ul_pipeline_depth        = ul_pipeline_depth_frames * nof_slots_per_frame;
+    fmt::print(stderr,
+               "[ul_pipeline_cfg] cell {}: depth {} slots ({} frame(s) x {} slots/frame)\n",
+               i,
+               ul_pipeline_depth,
+               ul_pipeline_depth_frames,
+               nof_slots_per_frame);
 
     const prach_configuration prach_cfg =
         prach_configuration_get(cell.freq_range, cell.duplex, cell.prach_config_index);

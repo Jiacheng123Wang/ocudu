@@ -30,6 +30,7 @@ add_library(ocudu_pusch_processor STATIC
         pusch_decoder_empty_impl.cpp
         pusch_decoder_hw_impl.cpp
         pusch_decoder_impl.cpp
+        pusch_depth3_engine_cache.cpp
         pusch_depth3_receiver_impl.cpp
         pusch_ul_slow_measurements.cpp
         pusch_processor_impl.cpp

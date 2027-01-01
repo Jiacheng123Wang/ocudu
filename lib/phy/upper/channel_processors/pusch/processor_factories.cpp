@@ -8,6 +8,7 @@
 #include "pusch_decoder_empty_impl.h"
 #include "pusch_decoder_hw_impl.h"
 #include "pusch_decoder_impl.h"
+#include "pusch_depth3_engine_cache.h"
 #include "pusch_depth3_model_map.h"
 #if defined(OCUDU_HAVE_DEPTH3_ENGINE)
 // Apple-only: the plane header carries __fp16. Without the depth-3 core the arm is never a network arm, so
@@ -21,6 +22,8 @@
 #include "ulsch_demultiplex_impl.h"
 #include "ocudu/adt/format.h"
 #include "ocudu/phy/upper/channel_processors/pusch/factories.h"
+#include <cstdlib>
+#include <memory>
 
 using namespace ocudu;
 
@@ -151,7 +154,9 @@ static bool has_any_slot(const std::array<std::string, 4>& slots)
 class pusch_processor_factory_generic : public pusch_processor_factory
 {
 public:
-  explicit pusch_processor_factory_generic(pusch_processor_factory_sw_configuration& config) :
+  explicit pusch_processor_factory_generic(
+      pusch_processor_factory_sw_configuration&                                config,
+      std::shared_ptr<pusch_processor_impl::concurrent_dependencies_pool_type> shared_dependencies = nullptr) :
     estimator_factory(config.estimator_factory),
     demodulator_factory(config.demodulator_factory),
     demux_factory(config.demux_factory),
@@ -190,6 +195,28 @@ public:
     ocudu_assert(decoder_factory, "Invalid decoder factory.");
     ocudu_assert(uci_dec_factory, "Invalid UCI decoder factory.");
 
+    if (shared_dependencies != nullptr) {
+      dependencies_pool = std::move(shared_dependencies);
+      if (depth3_kind == pusch_depth3_kind::ai_network) {
+        fmt::print(stderr,
+                   "[pusch_receiver] AI depth-3: UCI-only factory shares {} dependency arm(s) with the regular "
+                   "PUSCH factory; no additional AI receivers loaded\n",
+                   config.max_nof_concurrent_threads);
+      }
+      return;
+    }
+
+    // OCUDU_DEPTH3_SHARED_ENGINE shares each primary/bucket engine across the concurrent dependencies of this
+    // factory. The upper PHY factory supplies one cache to the regular and UCI factories; direct factory users
+    // fall back to this opt-in. Unset keeps per-arm engines.
+    depth3_engine_cache = config.depth3_engine_cache;
+    if (depth3_kind == pusch_depth3_kind::ai_network && depth3_engine_cache == nullptr) {
+      const char* shared_env = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
+      if (shared_env != nullptr && shared_env[0] != '\0' && shared_env[0] != '0') {
+        depth3_engine_cache = std::make_shared<pusch_depth3_engine_cache>();
+      }
+    }
+
     // Create common dependencies.
     std::vector<std::unique_ptr<pusch_processor_impl::concurrent_dependencies>> dependencies(
         config.max_nof_concurrent_threads);
@@ -213,9 +240,19 @@ public:
                                                     unit->get_demodulator(),
                                                     depth3_models,
                                                     reporting_source,
-                                                    startup_grace_s));
+                                                    startup_grace_s,
+                                                    depth3_engine_cache));
       return unit;
     });
+
+    if (depth3_kind == pusch_depth3_kind::ai_network) {
+      fmt::print(stderr,
+                 "[pusch_receiver] AI depth-3: {} dependency arm(s) built; shared engine cache {} ({} engine "
+                 "model(s) loaded)\n",
+                 dependencies.size(),
+                 (depth3_engine_cache != nullptr) ? "ON" : "OFF",
+                 (depth3_engine_cache != nullptr) ? depth3_engine_cache->loaded_count() : 0U);
+    }
 
     // The binding's OUTCOME, reported once for the whole pool. The arm decides, the estimator refines, and this
     // line is what tells an operator which of the two actually happened: "ai" on the command line is a request,
@@ -357,6 +394,12 @@ public:
     return std::make_unique<pusch_processor_validator_impl>(ch_estimate_dimensions);
   }
 
+  /// Returns the dependency pool shared by all processors created by this factory.
+  std::shared_ptr<pusch_processor_impl::concurrent_dependencies_pool_type> get_dependencies_pool() const
+  {
+    return dependencies_pool;
+  }
+
 private:
   std::shared_ptr<pusch_processor_impl::concurrent_dependencies_pool_type> dependencies_pool;
   std::shared_ptr<dmrs_pusch_estimator_factory>                            estimator_factory;
@@ -380,6 +423,8 @@ private:
   /// this seam is silent in every other way (measured 2026-10-18).
   unsigned                             startup_grace_s = 0;
   channel_state_information::sinr_type csi_sinr_calc_method;
+  /// Optional engine stock shared by the concurrent dependency arms of this factory.
+  std::shared_ptr<pusch_depth3_engine_cache> depth3_engine_cache;
 };
 
 class pusch_processor_pool_factory : public pusch_processor_factory
@@ -478,6 +523,20 @@ std::shared_ptr<pusch_processor_factory>
 ocudu::create_pusch_processor_factory_sw(pusch_processor_factory_sw_configuration& config)
 {
   return std::make_shared<pusch_processor_factory_generic>(config);
+}
+
+std::pair<std::shared_ptr<pusch_processor_factory>, std::shared_ptr<pusch_processor_factory>>
+ocudu::create_pusch_processor_factories_sw(pusch_processor_factory_sw_configuration& config,
+                                           std::shared_ptr<pusch_decoder_factory>    uci_decoder_factory)
+{
+  auto regular_factory = std::make_shared<pusch_processor_factory_generic>(config);
+  auto dependencies    = regular_factory->get_dependencies_pool();
+
+  pusch_processor_factory_sw_configuration uci_config = config;
+  uci_config.decoder_factory                          = std::move(uci_decoder_factory);
+  auto uci_factory = std::make_shared<pusch_processor_factory_generic>(uci_config, std::move(dependencies));
+
+  return {std::move(regular_factory), std::move(uci_factory)};
 }
 
 std::shared_ptr<pusch_processor_factory> ocudu::create_pusch_processor_pool(pusch_processor_pool_factory_config& config)

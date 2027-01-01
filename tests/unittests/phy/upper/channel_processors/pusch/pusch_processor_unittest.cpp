@@ -621,6 +621,40 @@ TEST_P(PuschProcessorFixture, HealthTestFormatterDebug)
   decoder_spy_debug->clear();
 }
 
+TEST(PuschProcessorFactoryTest, UciFactorySharesReceiverDependencies)
+{
+  auto estimator_factory   = std::make_shared<dmrs_pusch_estimator_factory_spy>();
+  auto demodulator_factory = std::make_shared<pusch_demodulator_factory_spy>();
+  auto demux_factory       = std::make_shared<ulsch_demultiplex_factory_spy>();
+  auto decoder_factory     = std::make_shared<pusch_decoder_factory_spy>();
+  auto uci_decoder_factory = std::make_shared<uci_decoder_factory_spy>();
+
+  pusch_processor_factory_sw_configuration config;
+  config.estimator_factory                    = estimator_factory;
+  config.demodulator_factory                  = demodulator_factory;
+  config.demux_factory                        = demux_factory;
+  config.decoder_factory                      = decoder_factory;
+  config.uci_dec_factory                      = uci_decoder_factory;
+  config.ch_estimate_dimensions.nof_prb       = MAX_NOF_PRBS;
+  config.ch_estimate_dimensions.nof_symbols   = MAX_NSYMB_PER_SLOT;
+  config.ch_estimate_dimensions.nof_rx_ports  = MAX_PORTS;
+  config.ch_estimate_dimensions.nof_tx_layers = 1;
+  config.max_nof_concurrent_threads           = 3;
+
+  auto factories = create_pusch_processor_factories_sw(config, create_pusch_decoder_empty_factory(MAX_NOF_PRBS, 1));
+  ASSERT_TRUE(factories.first);
+  ASSERT_TRUE(factories.second);
+
+  EXPECT_EQ(estimator_factory->get_entries().size(), 3U);
+  EXPECT_EQ(demodulator_factory->get_entries().size(), 3U);
+  EXPECT_EQ(demux_factory->get_entries().size(), 3U);
+  EXPECT_EQ(uci_decoder_factory->get_entries().size(), 3U);
+
+  // Both factories must still be able to build processors: the UCI one uses an empty decoder over the shared arms.
+  EXPECT_NE(factories.first->create(), nullptr);
+  EXPECT_NE(factories.second->create(), nullptr);
+}
+
 // Creates test suite that combines all possible parameters.
 INSTANTIATE_TEST_SUITE_P(
     PuschProcessor,

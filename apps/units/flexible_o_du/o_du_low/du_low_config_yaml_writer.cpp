@@ -78,6 +78,7 @@ static void fill_du_low_expert_section(YAML::Node node, const du_low_unit_expert
   node["device_resource_grid"]                          = config.device_resource_grid;
   node["pusch_receiver_backend"]                        = config.pusch_receiver_backend;
   node["max_proc_delay"]                                = config.max_processing_delay_slots;
+  node["ul_pipeline_depth_frames"]                      = config.ul_pipeline_depth_frames;
   node["prach_th_correction_factor"]                    = config.prach_th_correction_factor;
   node["pusch_dec_max_iterations"]                      = config.pusch_decoder_max_iterations;
   node["pusch_dec_enable_early_stop"]                   = config.pusch_decoder_early_stop;

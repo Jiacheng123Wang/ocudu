@@ -276,13 +276,14 @@ public:
 class pusch_depth3_receiver_ai_network_impl : public pusch_depth3_receiver
 {
 public:
-  pusch_depth3_receiver_ai_network_impl(dmrs_pusch_estimator&             estimator_,
-                                        pusch_demodulator&                demodulator_,
-                                        const std::string&                fallback_path_,
-                                        const std::array<std::string, 4>& slot_paths_,
-                                        bool                              fallback_is_build_default_,
-                                        const std::string&                reporting_source_,
-                                        unsigned                          startup_grace_s_) :
+  pusch_depth3_receiver_ai_network_impl(dmrs_pusch_estimator&                      estimator_,
+                                        pusch_demodulator&                         demodulator_,
+                                        const std::string&                         fallback_path_,
+                                        const std::array<std::string, 4>&          slot_paths_,
+                                        bool                                       fallback_is_build_default_,
+                                        const std::string&                         reporting_source_,
+                                        unsigned                                   startup_grace_s_,
+                                        std::shared_ptr<pusch_depth3_engine_cache> engine_cache_) :
     estimator(estimator_),
     demodulator(demodulator_),
     fallback_path(fallback_path_),
@@ -297,6 +298,8 @@ public:
     noise_head(pusch_depth3_input_plane::NOF_SUBCARRIERS * pusch_depth3_input_plane::NOF_SYMBOLS),
     channel_head(pusch_depth3_input_plane::NOF_SUBCARRIERS * 2 * pusch_depth3_input_plane::NOF_SYMBOLS)
   {
+    engine_cache = engine_cache_;
+
     // The gate switch is read ONCE, like the reporting source: a run either gates on the estimator throughout, on the
     // plane's own residual throughout, or not at all, and which one it was is visible in the first degradation line.
     // "none" and "net" both start with `n`, so they are told apart by length rather than by the first character -- the
@@ -477,9 +480,22 @@ public:
     // SELECTED but cannot compute must never be reported as an AI result, and with more than one model the
     // question becomes per-modulation -- "which modulations does this run actually compute" is answered below
     // and by the coverage line the factory prints, not inferred from the command line.
-    auto bind = [this](const std::string& path, unsigned slot_qm, bool fallback) {
-      auto           engine      = std::make_unique<metal::coreml_nn_engine>();
-      const bool     loaded      = engine->init_depth3(path.c_str());
+    //
+    // The optional cache shares immutable CoreML engines across receiver arms and leaves per-arm input/output
+    // scratch private. Without a cache each arm loads its own engines.
+    auto acquire_engine = [this](const std::string& model_path) -> std::shared_ptr<metal::coreml_nn_engine> {
+      if (engine_cache != nullptr) {
+        return engine_cache->get(model_path);
+      }
+      auto engine = std::make_shared<metal::coreml_nn_engine>();
+      if (!engine->init_depth3(model_path.c_str())) {
+        return nullptr;
+      }
+      return engine;
+    };
+    auto bind = [this, &acquire_engine](const std::string& path, unsigned slot_qm, bool fallback) {
+      auto           engine      = acquire_engine(path);
+      const bool     loaded      = engine != nullptr;
       const unsigned declared_qm = loaded ? engine->depth3_bits_per_symbol() : 0;
 
       // THE GEOMETRY. This arm assembles a FIXED-WIDTH plane, so a bundle exported for another cell's bandwidth
@@ -629,11 +645,11 @@ public:
             }
           }
 
-          std::vector<std::pair<unsigned, std::unique_ptr<metal::coreml_nn_engine>>> bucket_set;
+          std::vector<std::pair<unsigned, std::shared_ptr<metal::coreml_nn_engine>>> bucket_set;
           unsigned                                                                   missing = 0;
           for (const std::string& bucket_path : paths) {
-            auto bucket = std::make_unique<metal::coreml_nn_engine>();
-            if (bucket->init_depth3(bucket_path.c_str()) && (bucket->depth3_nsc() != 0) &&
+            auto bucket = acquire_engine(bucket_path);
+            if (bucket != nullptr && (bucket->depth3_nsc() != 0) &&
                 (bucket->depth3_nsc() <= pusch_depth3_input_plane::NOF_SUBCARRIERS)) {
               bucket_set.emplace_back(bucket->depth3_nsc(), std::move(bucket));
             } else {
@@ -763,8 +779,8 @@ public:
                                     "modulation-conditioned, so the two graphs would need different input planes",
                                     fast_model_path));
       } else {
-        auto fast = std::make_unique<metal::coreml_nn_engine>();
-        if (!fast->init_depth3(fast_model_path.c_str())) {
+        auto fast = acquire_engine(fast_model_path);
+        if (fast == nullptr) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: the engine refused it", fast_model_path));
         } else if (!fast->depth3_is_modulation_conditioned()) {
           notes.push_back(fmt::format("early-exit Fast graph '{}' NOT bound: it is not a modulation-conditioned "
@@ -805,8 +821,8 @@ public:
         notes.push_back(fmt::format("narrow expert '{}' NOT bound: the primary model is not modulation-conditioned",
                                     narrow_model_path));
       } else {
-        auto narrow = std::make_unique<metal::coreml_nn_engine>();
-        if (!narrow->init_depth3(narrow_model_path.c_str())) {
+        auto narrow = acquire_engine(narrow_model_path);
+        if (narrow == nullptr) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: the engine refused it", narrow_model_path));
         } else if (!narrow->depth3_is_modulation_conditioned()) {
           notes.push_back(fmt::format("narrow expert '{}' NOT bound: it is not a modulation-conditioned bundle",
@@ -2365,17 +2381,19 @@ private:
   std::string fallback_path;
   bool        fallback_is_build_default = false;
 
+  /// Shared model stock from the PUSCH factory; null means this arm owns its engines.
+  std::shared_ptr<pusch_depth3_engine_cache> engine_cache;
   /// Which bound model serves which modulation, and the engine and calibration of each. Indexed by the
   /// modulation's bits per symbol (2, 4, 6, 8), so a reception picks its model with one lookup.
   depth3_model_map                                        models;
-  std::array<std::unique_ptr<metal::coreml_nn_engine>, 9> engine_by_qm;
+  std::array<std::shared_ptr<metal::coreml_nn_engine>, 9> engine_by_qm;
   /// \brief The narrow-band bucket set, ascending (model_network_design section 49.9), and its engines.
   ///
   /// A reception uses the SMALLEST bucket that fits its allocation plus four PRB of context, so "it does not fit" is
   /// impossible while the 612-wide bucket is in the set -- that one is the whole plane. The set is bound once, from the
   /// OCUDU_DEPTH3_BUCKETS environment variable, and every bucket holds the same weights.
   std::vector<unsigned>                                 narrow_buckets;
-  std::vector<std::unique_ptr<metal::coreml_nn_engine>> narrow_engines;
+  std::vector<std::shared_ptr<metal::coreml_nn_engine>> narrow_engines;
   std::array<depth3_scales, 9>                          scales_by_qm;
   /// The narrow expert's own S_llr (read from its sidecar), used only when that expert serves the reception.
   std::array<depth3_scales, 9> narrow_scales_by_qm;
@@ -2629,7 +2647,7 @@ private:
   /// constant fitted, BEFORE a bundle without heads can be trusted. Without this switch the comparison would need the
   /// trained artifact first, which would make the acceptance test depend on the thing it is testing.
   bool                                     ignore_reporting_heads = false;
-  std::unique_ptr<metal::coreml_nn_engine> shared_engine;
+  std::shared_ptr<metal::coreml_nn_engine> shared_engine;
 
   /// \brief Layer 3: the Fast graph of the dual-depth early exit, and what the cascade did.
   ///
@@ -2637,7 +2655,7 @@ private:
   /// weight; the per-reception counters below are what makes the deployed fraction measurable from the arm's own log
   /// instead of from a separate harness.
   std::string                              fast_model_path;
-  std::unique_ptr<metal::coreml_nn_engine> fast_engine;
+  std::shared_ptr<metal::coreml_nn_engine> fast_engine;
   bool                                     fast_bound          = false;
   float                                    fast_llr_threshold  = 6.0F;
   unsigned                                 fast_forwards       = 0;
@@ -2648,7 +2666,7 @@ private:
   /// Bound only when the primary is modulation-conditioned and the geometry matches; the choice is `alloc_nof_prb`,
   /// the number the scheduler already knows, so it costs one comparison per reception.
   std::string                              narrow_model_path;
-  std::unique_ptr<metal::coreml_nn_engine> narrow_engine;
+  std::shared_ptr<metal::coreml_nn_engine> narrow_engine;
   bool                                     narrow_bound    = false;
   unsigned                                 narrow_max_prb  = 8;
   unsigned                                 narrow_forwards = 0;
@@ -2758,12 +2776,14 @@ unsigned                  pusch_depth3_receiver_ai_network_impl::prepare_cost_co
 
 #endif // OCUDU_HAVE_DEPTH3_ENGINE
 
-std::unique_ptr<pusch_depth3_receiver> ocudu::create_pusch_depth3_receiver(pusch_depth3_kind               kind,
-                                                                           dmrs_pusch_estimator&           estimator,
-                                                                           pusch_demodulator&              demodulator,
-                                                                           const pusch_depth3_model_paths& models,
-                                                                           const std::string& reporting_source,
-                                                                           unsigned           startup_grace_s)
+std::unique_ptr<pusch_depth3_receiver>
+ocudu::create_pusch_depth3_receiver(pusch_depth3_kind                          kind,
+                                    dmrs_pusch_estimator&                      estimator,
+                                    pusch_demodulator&                         demodulator,
+                                    const pusch_depth3_model_paths&            models,
+                                    const std::string&                         reporting_source,
+                                    unsigned                                   startup_grace_s,
+                                    std::shared_ptr<pusch_depth3_engine_cache> engine_cache)
 {
   switch (kind) {
     case pusch_depth3_kind::classic:
@@ -2780,7 +2800,8 @@ std::unique_ptr<pusch_depth3_receiver> ocudu::create_pusch_depth3_receiver(pusch
                                                                      models.slots,
                                                                      models.fallback_is_build_default,
                                                                      reporting_source,
-                                                                     startup_grace_s);
+                                                                     startup_grace_s,
+                                                                     std::move(engine_cache));
 #else
       // Built without the Core ML engine: the arm is selected and cannot run, which is exactly what the
       // identity arm exists to represent -- and it says so rather than pretending.

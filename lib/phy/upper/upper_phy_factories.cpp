@@ -4,6 +4,7 @@
 // Portions of this file may implement 3GPP specifications, which may be subject to additional licensing requirements.
 
 #include "ocudu/phy/upper/upper_phy_factories.h"
+#include "channel_processors/pusch/pusch_depth3_engine_cache.h"
 #include "downlink_processor_multi_executor_impl.h"
 #include "downlink_processor_pool_impl.h"
 #include "metrics/upper_phy_metrics_collector_impl.h"
@@ -38,6 +39,7 @@
 #include "demodulation_mapper_metal_factory.h"
 #endif // OCUDU_METAL_DEMODULATION
 #include <algorithm>
+#include <cstdlib>
 
 using namespace ocudu;
 
@@ -1001,27 +1003,34 @@ create_ul_processor_factory(const upper_phy_factory_configuration& config,
   // the flexible O-DU has already refused `net` where no arm computes.
   pusch_config.pusch_reporting_source = config.pusch_reporting_source;
   pusch_config.depth3_startup_grace_s = config.depth3_startup_grace_s;
+  // One engine stock for the regular and UCI-only PUSCH factories of this upper PHY. The ANE is one resource;
+  // without the shared pointer each factory loads its own primary and bucket models.
+  if (const char* shared_env = std::getenv("OCUDU_DEPTH3_SHARED_ENGINE");
+      shared_env != nullptr && shared_env[0] != '\0' && shared_env[0] != '0') {
+    pusch_config.depth3_engine_cache = std::make_shared<pusch_depth3_engine_cache>();
+  }
 
   // :TODO: check these values in the future. Extract them to more public config.
   pusch_config.ch_estimate_dimensions.nof_symbols        = MAX_NSYMB_PER_SLOT;
   pusch_config.ch_estimate_dimensions.nof_tx_layers      = config.pusch_max_nof_layers;
   pusch_config.ch_estimate_dimensions.nof_prb            = config.ul_bw_rb;
   pusch_config.ch_estimate_dimensions.nof_rx_ports       = config.nof_rx_ports;
-  std::shared_ptr<pusch_processor_factory> pusch_factory = create_pusch_processor_factory_sw(pusch_config);
+  // The UCI-only factory needs an empty PUSCH decoder, but the receiver dependencies (estimator, demodulator,
+  // demultiplexer, UCI decoders and depth-3 arms) are the same. Build both factories from one dependency pool.
+  std::shared_ptr<pusch_decoder_factory> uci_decoder_factory =
+      create_pusch_decoder_empty_factory(config.ul_bw_rb, pusch_config.ch_estimate_dimensions.nof_tx_layers);
+  report_fatal_error_if_not(uci_decoder_factory, "Invalid PUSCH decoder factory for UCI.");
+  auto pusch_factories = create_pusch_processor_factories_sw(pusch_config, std::move(uci_decoder_factory));
+  std::shared_ptr<pusch_processor_factory> pusch_factory    = std::move(pusch_factories.first);
+  std::shared_ptr<pusch_processor_factory> uci_proc_factory = std::move(pusch_factories.second);
   report_fatal_error_if_not(pusch_factory, "Invalid PUSCH processor factory.");
+  report_fatal_error_if_not(uci_proc_factory, "Invalid PUSCH processor factory for UCI.");
 
   if (metric_notifier) {
     pusch_factory = create_pusch_processor_metric_decorator_factory(std::move(pusch_factory),
                                                                     metric_notifier->get_pusch_processor_notifier());
     report_fatal_error_if_not(pusch_factory, "Failed to create factory.");
   }
-
-  // Create synchronous PUSCH processor for UCI only.
-  pusch_config.decoder_factory =
-      create_pusch_decoder_empty_factory(config.ul_bw_rb, pusch_config.ch_estimate_dimensions.nof_tx_layers);
-  report_fatal_error_if_not(pusch_config.decoder_factory, "Invalid PUSCH decoder factory for UCI.");
-  std::shared_ptr<pusch_processor_factory> uci_proc_factory = create_pusch_processor_factory_sw(pusch_config);
-  report_fatal_error_if_not(uci_proc_factory, "Invalid PUSCH processor factory for UCI.");
 
   // If PUSCH decoders operate in asynchronous mode the number of PUSCH regular processors is equal to the maximum
   // number of enqueued PUSCH transmissions in one slot. Otherwise, the number of PUSCH regular processors is equal to

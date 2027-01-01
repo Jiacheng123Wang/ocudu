@@ -20,11 +20,14 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace ocudu {
 
 class ulsch_demultiplex_factory;
 class task_executor;
+/// Optional process-local stock of loaded depth-3 Core ML engines (defined in the PUSCH implementation).
+class pusch_depth3_engine_cache;
 
 class pusch_decoder_factory
 {
@@ -136,10 +139,25 @@ struct pusch_processor_factory_sw_configuration {
   std::string pusch_reporting_source = "classic";
   /// Seconds after bind during which the depth-3 arm does not compute (see du_low_config.h). 0 disables it.
   unsigned depth3_startup_grace_s = 0;
+  /// One engine cache shared by the regular and UCI PUSCH factories when OCUDU_DEPTH3_SHARED_ENGINE is enabled.
+  /// Empty selects per-arm engines.
+  std::shared_ptr<pusch_depth3_engine_cache> depth3_engine_cache;
 };
 
 std::shared_ptr<pusch_processor_factory>
 create_pusch_processor_factory_sw(pusch_processor_factory_sw_configuration& config);
+
+/// \brief Creates the regular and UCI-only PUSCH processor factories with one shared receiver dependency pool.
+///
+/// The regular factory owns the receiver dependencies. The UCI factory builds its processors with \p
+/// uci_decoder_factory and reuses those dependencies instead of loading a second set of depth-3 arms and models.
+///
+/// \param[in] config              PUSCH processor configuration for the regular factory.
+/// \param[in] uci_decoder_factory Empty PUSCH decoder factory for UCI-only processing.
+/// \return The regular factory and the UCI-only factory, in that order.
+std::pair<std::shared_ptr<pusch_processor_factory>, std::shared_ptr<pusch_processor_factory>>
+create_pusch_processor_factories_sw(pusch_processor_factory_sw_configuration& config,
+                                    std::shared_ptr<pusch_decoder_factory>    uci_decoder_factory);
 
 /// \brief Collection of parameters necessary to build a PUSCH processor pool.
 ///

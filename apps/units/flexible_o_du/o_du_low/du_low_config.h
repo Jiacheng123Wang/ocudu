@@ -105,6 +105,10 @@ struct du_low_unit_expert_upper_phy_config {
   /// demanding cell configurations, such as using large bandwidths or higher order MIMO. Higher values also increase
   /// the round trip latency of the radio link.
   unsigned max_processing_delay_slots = 5U;
+  /// Uplink processing pipeline depth in radio frames. 6 frames is 60 ms at 30 kHz.
+  unsigned ul_pipeline_depth_frames = 6U;
+  /// Maximum permitted uplink pipeline depth in radio frames.
+  static constexpr unsigned max_ul_pipeline_depth_frames = 32U;
   /// \brief Correction factor for the PRACH detection threshold.
   ///
   /// Scales the default PRACH detection threshold for the current configuration by the given value. For instance,

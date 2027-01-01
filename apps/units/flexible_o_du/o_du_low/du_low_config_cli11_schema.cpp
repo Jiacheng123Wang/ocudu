@@ -395,6 +395,13 @@ static void configure_cli11_expert_phy_args(CLI::App& app, du_low_unit_expert_up
       ->capture_default_str()
       ->range(1, 30);
   add_option(app,
+             "--ul_pipeline_depth_frames",
+             expert_phy_params.ul_pipeline_depth_frames,
+             "Uplink processing pipeline depth in radio frames. The default is 6 frames (60 ms at 30 kHz); higher "
+             "values add resource grids and payload pools but do not remove the UL slot/PDU serialization.")
+      ->capture_default_str()
+      ->range(1U, du_low_unit_expert_upper_phy_config::max_ul_pipeline_depth_frames);
+  add_option(app,
              "--prach_th_correction_factor",
              expert_phy_params.prach_th_correction_factor,
              "Correction factor of the PRACH detection threshold")

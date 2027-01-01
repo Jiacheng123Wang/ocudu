@@ -126,6 +126,26 @@ add_executable(depth3_engine_check test/depth3_engine_check.cpp)
 target_include_directories(depth3_engine_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(depth3_engine_check PRIVATE ocudu_channel_estimator_metal ocudu_support)
 
+# ---- Depth-3 shared-engine concurrency check: cache lookup identity + concurrent callers --
+# The cache's engine-loading implementation is compiled into ocudu_pusch_processor only when depth-3 AI is enabled;
+# without it the check would exercise an inert cache, so it lives behind the same option.
+if(ENABLE_DEPTH3_AI)
+    add_executable(depth3_engine_concurrency_check test/depth3_engine_concurrency_check.cpp)
+    target_compile_definitions(depth3_engine_concurrency_check PRIVATE OCUDU_HAVE_DEPTH3_ENGINE=1)
+    target_include_directories(depth3_engine_concurrency_check PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_SOURCE_DIR}/lib/phy/upper/channel_processors/pusch)
+    target_link_libraries(depth3_engine_concurrency_check PRIVATE ocudu_pusch_processor ocudu_channel_estimator_metal ocudu_support)
+    # Pull the check into the Apple ALL target (lib/ is EXCLUDE_FROM_ALL) and, when the shipped default bundle is
+    # present, register it with CTest so the shared-engine concurrency contract is not a manual-only check.
+    set_property(GLOBAL APPEND PROPERTY OCUDU_METAL_TEST_TARGETS depth3_engine_concurrency_check)
+    if(OCUDU_DEPTH3_DEFAULT_MODEL AND EXISTS "${OCUDU_DEPTH3_DEFAULT_MODEL}")
+        add_test(NAME depth3_engine_concurrency_check
+                 COMMAND depth3_engine_concurrency_check ${OCUDU_DEPTH3_DEFAULT_MODEL} 2 2)
+        set_tests_properties(depth3_engine_concurrency_check PROPERTIES LABELS "phy;ai_signal_processors" RUN_SERIAL TRUE)
+    endif()
+endif()
+
 # ---- Depth-4 engine check: binds the decode model, proves outputs were written, compares bits --
 add_executable(depth4_engine_check test/depth4_engine_check.cpp)
 target_include_directories(depth4_engine_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

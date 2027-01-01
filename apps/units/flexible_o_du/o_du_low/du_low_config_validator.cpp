@@ -197,6 +197,14 @@ static bool validate_expert_phy_unit_config(const du_low_unit_expert_upper_phy_c
     valid = false;
   }
 
+  if ((config.ul_pipeline_depth_frames == 0) ||
+      (config.ul_pipeline_depth_frames > du_low_unit_expert_upper_phy_config::max_ul_pipeline_depth_frames)) {
+    fmt::print("Uplink pipeline depth (i.e., {} frames) must be in range [1, {}].\n",
+               config.ul_pipeline_depth_frames,
+               du_low_unit_expert_upper_phy_config::max_ul_pipeline_depth_frames);
+    valid = false;
+  }
+
   if ((config.ldpc_decoder_type != "auto") && (config.ldpc_decoder_type != "generic") &&
       (config.ldpc_decoder_type != "neon") && (config.ldpc_decoder_type != "avx2") &&
       (config.ldpc_decoder_type != "avx512") && (config.ldpc_decoder_type != "metal") &&

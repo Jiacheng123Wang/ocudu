@@ -4,7 +4,7 @@
 > 2026-10-01 从 `phy_latency/knob_inventory.md` 上移到本目录并改名（旧路径只作历史）。
 
 > 生成方式：`python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`
-> 本次生成：commit `171155ecf2`。**不要手改正文**——改生成器或改人工判读小节。
+> 本次生成：commit `40916d7f2b`。**不要手改正文**——改生成器或改人工判读小节。
 > ⚠ 这条重定向命令只输出 §1–§3；§4–§8 是人工判读节，重新生成后必须从旧文件接回，切勿让重定向直接覆盖。
 > （生成器把**生成那一刻的 HEAD**写进这一行；要把这一行也追平 HEAD，就重跑生成器再提交一次——那一次是纯文档差异。）
 >
@@ -16,7 +16,7 @@
 > **飞过的腿数**来自所有工作流日志根（`doc_chinese/*/wip/logs`，含最初的 `phy_pipeline_gpu/wip/logs` 与 `macos_thread_priority/wip/logs`）里 `*.log.stderr` 顶部的 `knob : NAME=VALUE` 登记行 —— 这是**唯一能区分「新仪器」与「已退役」的一列**，源码里两者长得一样；只扫一个根会把另一条工作线飞过的旋钮报成「从没飞过」✗。**什么叫一条 leg**（本表这一列的计量单位）：**一次空口运行 + 一份配置** = 一个 arm、一对日志、一份 `.protocol.txt`，是本工作流的**证据原子**（要么可引用、要么作废重飞）；词源是飞行试验里的一个航段 —— 定义见 `run_leg.sh` 头部与计划文档 11.102 ✓。
 > ⚠ **本次生成时所有 leg 日志根里都没有 `*.log.stderr`**（扫描 `doc_chinese/*/wip/logs`）：下面「飞过的腿」全为 0，§3.1 的「没有腿登记行」只说明没有可核对的日志，**不能据此判定退役**；历史腿计数见早先提交，恢复日志后重跑生成器即可恢复该列。
 
-合计 **213** 个旋钮：**25** 个默认 `ON`（`OCUDU_DFT_RELEASE_TOKENS_EARLY` 于 2026-09-28 由 OFF 改为 ON：**理由 = 输入保持**，见开发文档 6.157；6.156 当初写的"吃掉接收尾巴 60-70×"**已被 6.157 撤回**）（= 交付形态的一部分）；**0** 个有腿登记行、**189** 个只在记录里出现过、**24** 个两处都没有；其中 **34** 个的首个读取点在 `test/`（离线臂）。（本次可扫描 leg 日志 0 个。）
+合计 **214** 个旋钮：**25** 个默认 `ON`（`OCUDU_DFT_RELEASE_TOKENS_EARLY` 于 2026-09-28 由 OFF 改为 ON：**理由 = 输入保持**，见开发文档 6.157；6.156 当初写的"吃掉接收尾巴 60-70×"**已被 6.157 撤回**）（= 交付形态的一部分）；**0** 个有腿登记行、**190** 个只在记录里出现过、**24** 个两处都没有；其中 **34** 个的首个读取点在 `test/`（离线臂）。（本次可扫描 leg 日志 0 个。）
 
 ## 1. 交付形态的一部分（默认 `ON`）——**验收腿上不许出现「改成 OFF」的值**
 
@@ -100,7 +100,7 @@
 | `OCUDU_CE_CFO_FUSED` | ON | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_metal_mmse_engine.mm:730` | 1 | `lib/phy/upper/signal_processors` | 0 | 7/5 | — |
 | `OCUDU_CE_CFO_REPEAT` | = 1 | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_metal_mmse_engine.mm:978` | 1 | `lib/phy/upper/signal_processors` | 0 | 1/1 | — |
 | `OCUDU_CE_CHAIN_MAP` | ? | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/port_channel_estimator_metal_mmse_impl.cpp:4377` | 1 | `lib/phy/upper/signal_processors` | 0 | 4/3 | — |
-| `OCUDU_CE_COMPUTE_UNITS` | = "all" | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_coreml_nn_engine.mm:579` | 1 | `lib/phy/upper/signal_processors` | 0 | 0/0 | — |
+| `OCUDU_CE_COMPUTE_UNITS` | = "all" | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_coreml_nn_engine.mm:582` | 1 | `lib/phy/upper/signal_processors` | 0 | 0/0 | — |
 | `OCUDU_CE_CORR_BARRIER_AFTER` | ? | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/ocudu_metal_mmse_engine.mm:4527` | 2 | `lib/phy/upper/signal_processors` | 0 | 1/1 | — |
 | `OCUDU_CE_CORR_CHECK` | OFF | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/port_channel_estimator_metal_mmse_impl.cpp:502` | 1 | `lib/phy/upper/signal_processors` | 0 | 6/4 | — |
 | `OCUDU_CE_CORR_DEV` | ON | lib | `lib/phy/upper/signal_processors/channel_estimator/metal/port_channel_estimator_metal_mmse_impl.cpp:468` | 1 | `lib/phy/upper/signal_processors` | 0 | 45/10 | — |
@@ -177,22 +177,23 @@
 | `OCUDU_CORPUS_BINARY_STAMP` | ? | lib | `lib/phy/upper/channel_processors/pusch/pusch_processor_impl.cpp:866` | 1 | `lib/phy/upper/channel_processors` | 0 | 0/0 | — |
 | `OCUDU_D1_HANDED_BOUND` | OFF | lib | `lib/phy/metal/ocudu_metal_burst.mm:134` | 1 | `lib/phy/metal/ocudu_metal_burst.mm` | 0 | 7/3 | — |
 | `OCUDU_DEMOD_DEFER_ENCODE` | ON | lib | `lib/phy/upper/channel_modulation/metal/demodulation_mapper_metal.cpp:200` | 1 | `lib/phy/upper/channel_modulation` | 0 | 10/3 | — |
-| `OCUDU_DEPTH3_BUCKETS` | AUTO | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:600` | 1 | `lib/phy/upper/channel_processors` | 0 | 35/10 | — |
-| `OCUDU_DEPTH3_COMPUTE_UNITS` | = "cpu_ne" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:416` | 2 | `lib/phy/upper/channel_processors` | 0 | 26/13 | — |
-| `OCUDU_DEPTH3_DOMAIN_GATE` | = "none" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:304` | 1 | `lib/phy/upper/channel_processors` | 0 | 25/6 | — |
-| `OCUDU_DEPTH3_FALLBACK` | AUTO | apps | `apps/units/flexible_o_du/o_du_low/du_low_config_translator.cpp:218` | 2 | `apps/units` | 0 | 79/20 | — |
-| `OCUDU_DEPTH3_FAST_LLR_THRESHOLD` | = 6 | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:385` | 1 | `lib/phy/upper/channel_processors` | 0 | 1/1 | — |
-| `OCUDU_DEPTH3_FAST_MODEL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:381` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/1 | — |
-| `OCUDU_DEPTH3_GATE_REPORT` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:314` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/2 | — |
-| `OCUDU_DEPTH3_IGNORE_REPORTING_HEADS` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:320` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/1 | — |
+| `OCUDU_DEPTH3_BUCKETS` | AUTO | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:616` | 1 | `lib/phy/upper/channel_processors` | 0 | 35/10 | — |
+| `OCUDU_DEPTH3_COMPUTE_UNITS` | = "cpu_ne" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:419` | 2 | `lib/phy/upper/channel_processors` | 0 | 26/13 | — |
+| `OCUDU_DEPTH3_DOMAIN_GATE` | = "none" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:307` | 1 | `lib/phy/upper/channel_processors` | 0 | 25/6 | — |
+| `OCUDU_DEPTH3_FALLBACK` | AUTO | apps | `apps/units/flexible_o_du/o_du_low/du_low_config_translator.cpp:218` | 2 | `apps/units` | 0 | 80/21 | — |
+| `OCUDU_DEPTH3_FAST_LLR_THRESHOLD` | = 6 | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:388` | 1 | `lib/phy/upper/channel_processors` | 0 | 1/1 | — |
+| `OCUDU_DEPTH3_FAST_MODEL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:384` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/1 | — |
+| `OCUDU_DEPTH3_GATE_REPORT` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:317` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/2 | — |
+| `OCUDU_DEPTH3_IGNORE_REPORTING_HEADS` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:323` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/1 | — |
 | `OCUDU_DEPTH3_MIN_PRB` | = 1 | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_input_plane.cpp:49` | 1 | `lib/phy/upper/channel_processors` | 0 | 25/8 | — |
-| `OCUDU_DEPTH3_NARROW_MAX_PRB` | = 8 | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:401` | 1 | `lib/phy/upper/channel_processors` | 0 | 2/1 | — |
-| `OCUDU_DEPTH3_NARROW_MODEL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:397` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/1 | — |
-| `OCUDU_DEPTH3_PREPARE_FULL_PLANE` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:366` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/2 | — |
+| `OCUDU_DEPTH3_NARROW_MAX_PRB` | = 8 | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:404` | 1 | `lib/phy/upper/channel_processors` | 0 | 2/1 | — |
+| `OCUDU_DEPTH3_NARROW_MODEL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:400` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/1 | — |
+| `OCUDU_DEPTH3_PREPARE_FULL_PLANE` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:369` | 1 | `lib/phy/upper/channel_processors` | 0 | 4/2 | — |
 | `OCUDU_DEPTH3_PREPARE_ON_SYMBOL` | OFF | lib | `lib/phy/upper/uplink_processor_impl.cpp:98` | 1 | `lib/phy/upper/uplink_processor_impl.cpp` | 0 | 4/2 | — |
-| `OCUDU_DEPTH3_SHARED_SINR_CAL` | AUTO | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:347` | 1 | `lib/phy/upper/channel_processors` | 0 | 2/2 | — |
-| `OCUDU_DEPTH3_SINR` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1847` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/2 | — |
-| `OCUDU_DEPTH3_TIMING` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1682` | 1 | `lib/phy/upper/channel_processors` | 0 | 17/11 | — |
+| `OCUDU_DEPTH3_SHARED_ENGINE` | OFF | lib | `lib/phy/upper/channel_processors/pusch/processor_factories.cpp:201` | 2 | `lib/phy/upper/channel_processors` | 0 | 1/1 | — |
+| `OCUDU_DEPTH3_SHARED_SINR_CAL` | AUTO | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:350` | 1 | `lib/phy/upper/channel_processors` | 0 | 2/2 | — |
+| `OCUDU_DEPTH3_SINR` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1863` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/2 | — |
+| `OCUDU_DEPTH3_TIMING` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth3_receiver_impl.cpp:1698` | 1 | `lib/phy/upper/channel_processors` | 0 | 19/12 | — |
 | `OCUDU_DEPTH4_COMPUTE_UNITS` | = "all" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth4_decoder.cpp:128` | 2 | `lib/phy/upper/channel_processors` | 0 | 14/5 | — |
 | `OCUDU_DEPTH4_DEBUG` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_codeblock_decoder.cpp:54` | 3 | `lib/phy/upper/channel_processors` | 0 | 13/3 | — |
 | `OCUDU_DEPTH4_DUMP_DIR` | = "/tmp/depth4_dump" | lib | `lib/phy/upper/channel_processors/pusch/pusch_depth4_decoder.cpp:238` | 2 | `lib/phy/upper/channel_processors` | 0 | 7/2 | — |
@@ -260,7 +261,7 @@
 | `OCUDU_PROBE_SYMBOLS` | = 14 | test | `lib/phy/upper/channel_processors/metal/test/metal_chain_probe.cpp:72` | 1 | `lib/phy/upper/channel_processors` | 0 | 0/0 | — |
 | `OCUDU_PUSCH_DEFERRED_GROUP` | ? | lib | `lib/phy/upper/channel_processors/pusch/pusch_demodulator_impl.cpp:448` | 2 | `lib/phy/upper/channel_processors` | 0 | 8/4 | — |
 | `OCUDU_PUSCH_FORCE_SERIAL` | OFF | lib | `lib/phy/upper/channel_processors/pusch/pusch_demodulator_impl.cpp:303` | 2 | `lib/phy/upper/channel_processors` | 0 | 7/4 | — |
-| `OCUDU_RECEIVER_PROBE` | ? | lib | `lib/phy/upper/channel_processors/pusch/pusch_processor_impl.cpp:117` | 1 | `lib/phy/upper/channel_processors` | 0 | 10/3 | — |
+| `OCUDU_RECEIVER_PROBE` | ? | lib | `lib/phy/upper/channel_processors/pusch/pusch_processor_impl.cpp:117` | 1 | `lib/phy/upper/channel_processors` | 0 | 11/4 | — |
 | `OCUDU_REPLAY_CSV` | ? | test | `lib/phy/upper/channel_processors/metal/test/ul_chain_replay.cpp:131` | 1 | `lib/phy/upper/channel_processors` | 0 | 5/2 | — |
 | `OCUDU_REPLAY_DEC_ITERATIONS` | ? | test | `lib/phy/upper/channel_processors/metal/test/ul_chain_replay.cpp:154` | 1 | `lib/phy/upper/channel_processors` | 0 | 17/6 | — |
 | `OCUDU_REPLAY_MODEL` | ? | test | `lib/phy/upper/channel_processors/metal/test/ul_chain_replay.cpp:1405` | 1 | `lib/phy/upper/channel_processors` | 0 | 18/11 | — |
@@ -273,7 +274,7 @@
 | `OCUDU_SCHED_TIME_CONSTRAINT` | ? | utils | `utils/macos_compat/macos_compat.cpp:148` | 1 | `utils/macos_compat` | 0 | 26/5 | — |
 | `OCUDU_SCHED_VERBOSE` | OFF | lib | `lib/support/scheduling/thread_sched_snapshot.cpp:227` | 1 | `lib/support` | 0 | 21/4 | — |
 | `OCUDU_UL_CAPTURE_VERBOSE` | ? | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:168` | 1 | `lib/phy/upper/channel_processors` | 0 | 3/2 | — |
-| `OCUDU_UL_DUMP` | ? | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:35` | 2 | `lib/phy/upper/channel_processors` | 0 | 266/32 | — |
+| `OCUDU_UL_DUMP` | ? | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:35` | 2 | `lib/phy/upper/channel_processors` | 0 | 267/33 | — |
 | `OCUDU_UL_DUMP_COUNT` | = 8 | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:41` | 1 | `lib/phy/upper/channel_processors` | 0 | 62/18 | — |
 | `OCUDU_UL_DUMP_LLR` | OFF | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:349` | 2 | `lib/phy/upper/channel_processors` | 0 | 42/14 | — |
 | `OCUDU_UL_DUMP_MAX_RB` | = 0 | lib | `lib/phy/upper/channel_processors/pusch/ul_capture.cpp:56` | 1 | `lib/phy/upper/channel_processors` | 0 | 7/5 | — |
@@ -296,7 +297,7 @@
 | `OCUDU_UL_PACED_LEAD_US` | ? | lib | `lib/du/du_low/du_low_executor_mapper.cpp:180` | 3 | `lib/du` | 0 | 1/1 | — |
 | `OCUDU_UL_PACED_THREADS` | = 1 | lib | `lib/du/du_low/du_low_executor_mapper.cpp:186` | 1 | `lib/du` | 0 | 7/1 | — |
 | `OCUDU_UL_PACED_WAIT_US` | ? | lib | `lib/du/du_low/du_low_executor_mapper.cpp:181` | 3 | `lib/du` | 0 | 4/1 | — |
-| `OCUDU_UL_PHASE_INTERIOR` | OFF | include | `include/ocudu/support/executors/ul_pipeline_probe.h:1182` | 1 | `include/ocudu` | 0 | 2/1 | — |
+| `OCUDU_UL_PHASE_INTERIOR` | OFF | include | `include/ocudu/support/executors/ul_pipeline_probe.h:1182` | 1 | `include/ocudu` | 0 | 3/2 | — |
 | `OCUDU_UL_PHASE_SEGMENTS` | OFF | include | `include/ocudu/support/executors/ul_pipeline_probe.h:3076` | 1 | `include/ocudu` | 0 | 135/27 | — |
 | `OCUDU_UL_REPLAY_NO_EVM` | ? | test | `lib/phy/upper/channel_processors/metal/test/ul_chain_replay.cpp:1288` | 1 | `lib/phy/upper/channel_processors` | 0 | 13/4 | — |
 | `OCUDU_UL_RX_POLL_WAIT` | ? | utils | `utils/macos_compat/macos_compat.cpp:828` | 1 | `utils/macos_compat` | 0 | 8/4 | — |
@@ -344,8 +345,6 @@ OCUDU_UL_PACED_COMMIT_LEAD_US
 OCUDU_UL_PACED_COMMIT_THREADS
 OCUDU_UL_PACED_COMMIT_WAIT_US
 ```
-
----
 
 ## 4. 深度-3 AI 接收机（2026-12-30 按当前代码核对）
 
@@ -396,6 +395,7 @@ OCUDU_UL_PACED_COMMIT_WAIT_US
 | `OCUDU_DEPTH3_PREPARE_ON_SYMBOL` | OFF | 打开后，接收机在 DM-RS 最后一个符号到达时就得到 early measurement；当前是 A/B/时延实验开关。 |
 | `OCUDU_DEPTH3_PREPARE_FULL_PLANE` | OFF | early measurement 组装 whole plane 而不是只组装 DM-RS 的 A/B 开关。 |
 | `OCUDU_DEPTH3_IGNORE_REPORTING_HEADS` | OFF | 非 0 时即使模型带 reporting heads 也从 shared measurement layer 发布。 |
+| `OCUDU_DEPTH3_SHARED_ENGINE` | OFF | 打开后，upper PHY factory 建一个模型 engine cache，供同一 upper PHY 的 regular 与 UCI PUSCH factory 共享；主模型与 bucket engine 只加载一次，多个 arm 共享 engine 时由 engine 调用锁串行化。默认 per-arm 加载，先用于 WP1 实链 A/B；不作为验收策略门。 |
 | `OCUDU_DEPTH3_SHARED_SINR_CAL` | `AUTO`（当前代码内置的 per-Qm 标定） | 可用 `qm:slope,offset;qm:slope,offset` 覆盖；不设置不再等于恒等标定。 |
 | `OCUDU_DEPTH3_GATE_REPORT` | OFF | 打开后每个 gate 样本都打印 `[depth3-gate]` 细节（调试口，不是交付默认）。 |
 | `OCUDU_DEPTH3_SINR` | OFF | 不设置时不打印 SINR 百分位；打开后恢复每 1000 个 reception 的百分位行。 |
@@ -559,9 +559,8 @@ OCUDU_UL_PACED_COMMIT_WAIT_US
 ## 8. 生成说明、腿日志与白名单约束
 
 - 这个清单的自动部分从当前 HEAD 的直接 `getenv("OCUDU_*")` 和 helper 传名的读取生成；人工部分（§4–§8）在生成器之外维护。重新生成时仍使用：
-  `python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`，随后把本人工节重新接到自动输出后面。本版自动表共 **213** 个旋钮（含本版补录的 25 个此前漏掉的 helper 读取旋钮）。
-- 与上一版自动表相比：**143 → 213** 个旋钮（新增 74 个，其中 25 个是通过 helper 读取、此前被扫描漏掉的；移除
-  4 个旧环境变量，见 §7）；**20 → 25** 个默认 ON。旧的腿计数在本次生成时不可恢复（见上），因此不拿来与新版比较。
+  `python3 doc_chinese/phy_latency/wip/gen_knob_inventory.py > doc_chinese/ocudu_env_knobs_inventory_and_leg_whitelist.md`，随后把本人工节重新接到自动输出后面。本版自动表共 **214** 个旋钮（含前版补录的 25 个此前漏掉的 helper 读取旋钮）。
+- 与上一版自动表相比：**213 → 214** 个旋钮（新增 `OCUDU_DEPTH3_SHARED_ENGINE`；前一轮 143 → 213 的变化与 25 个 helper 读取旋钮见此前记录）；本版新增项默认 OFF，没有改变交付默认 ON 集合。旧的腿计数在本次生成时不可恢复（见上），因此不拿来与新版比较。
 - 本次生成时 `doc_chinese/*/wip/logs` 中没有任何 `*.log.stderr`，所以“飞过的腿”整列为 0、§3.1 的“没有腿登记行”不能
   用来判定退役。历史腿计数在旧提交中；恢复日志后重跑生成器可恢复该列。源码中已移除的旋钮在 §7 单列，自动表不显示它们。
 - 两条旧验收闸门（`milestone_audit.sh` 的 `kNOB_ANY`/`kNOB_EQ`、`leg_gate.sh` 的 `KNOB_ANY`/`KNOB_EQ`）仍然是 §2 中
@@ -571,4 +570,4 @@ OCUDU_UL_PACED_COMMIT_WAIT_US
 
 ---
 
-*人工判读更新：2026-12-30（当前分支 `apple-silicon`；代码核对依据当前工作树）。*
+*人工判读更新：2027-01-01（当前分支 `apple-silicon`；代码核对依据当前工作树）。*
