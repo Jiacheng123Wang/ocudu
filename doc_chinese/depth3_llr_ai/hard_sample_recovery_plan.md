@@ -82,7 +82,7 @@ NR 的 HARQ-IR 中 rv=0 含约 79% 系统比特、rv=1 约 7.8%、rv=2 约 0.0%�
 ## 4. 产物与命名
 
 ```
-/mnt/corpus/datasets_w2s3_hard/
+/mnt/corpus/datasets_w2s2_hard/
   hard_samples_self.npz            # gate_ok=1，self hard
   hard_samples_harq.npz            # gate_ok=1，harq hard
   hard_samples_self_lowSnr.npz     # gate_ok=0（负 SNR 尾巴，闸无法认证）
