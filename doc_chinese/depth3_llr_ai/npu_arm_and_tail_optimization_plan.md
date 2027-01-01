@@ -1053,7 +1053,8 @@ B1 的目标压力指纹（`/tmp/gnb_b1_shared_on_20270101.log/.out`）：
 
 - 主机：`jwang@192.168.31.211`，`~/work/ocudu`；16 核，测试前有 25Gi 可用内存。
 - 代码：分支 `apple-silicon` 更新到 `40916d7f2b` 后应用当前工作树改动（含 WP1/WP2/WP3A；不改
-  `configs/pinned_mcs27.yml`，不传模型/训练资产）；远端工作树保持未提交状态。
+  `configs/pinned_mcs27.yml`，不传模型/训练资产）；这些改动已提交为 `4fcdfb7840` 并 push 到
+  `origin/apple-silicon`，Ubuntu 随后通过 git fast-forward 同步，工作树 clean。
 - 配置：`ENABLE_DEPTH3_AI=OFF`、`ENABLE_METAL_CHEST=OFF`，Release；这是 Ubuntu 的 CPU-only 配置，
   不注册 Metal/NPU 专有测试。
 - 全量构建：`cmake --build build -j16` 通过，退出码 0；`gnb`、`odu`、`odu_low` 以及所有测试目标
