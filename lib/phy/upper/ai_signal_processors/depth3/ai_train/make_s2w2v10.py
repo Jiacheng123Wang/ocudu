@@ -111,13 +111,68 @@ def sbin_scalar(snr):
 
 
 def read_v8_quotas():
-    """The per-bin quota of v8, (modulation, bucket width, SNR band) -> rows."""
+    """The per-bin quota of v8, (modulation, bucket width, SNR band) -> rows (kept for reference)."""
     quotas = {}
     for row in csv.DictReader(open(V8_PLAN)):
         q = int(row["quota"])
         if q > 0:
             quotas[(row["mod"], int(row["bucket"]), row["snr_band"])] = q
     return quotas
+
+
+# THE QUOTA PLAN. v8's rule on the expanded mother set: every one of the 352 bins gets the floor
+# (300) as a TARGET -- v8 could only give the 39 bins it had no samples for a zero quota -- the rest
+# of the budget is handed out in proportion to the spare availability x cell weight, and the five
+# directed-supplement cells get their add on top. A bin whose pool is smaller than its target is
+# short; the caller reports those and they are filled from the adjacent bins afterwards.
+BUDGET = 180_000
+FLOOR = 300
+ADD = [("256QAM", 180, "24-26", 7_500), ("256QAM", 612, "24-26", 5_000),
+       ("256QAM", 612, "26-30", 5_000), ("256QAM", 612, "22-24", 2_500),
+       ("256QAM", 612, "20-22", 1_250)]
+
+
+def cell_weight(mod, bucket, snr):
+    if mod == "QPSK" and bucket == 612 and snr == "<0":
+        return 3.0
+    if mod == "256QAM" and bucket == 180 and snr in ("20-22", "22-24", "24-26"):
+        return 2.0
+    if mod == "256QAM" and bucket == 108 and snr == "24-26":
+        return 0.5
+    if snr == "26-30":
+        return 0.25
+    return 1.0
+
+
+def plan_quotas(avail_total):
+    """The 352-bin quota: floor target, proportional spare x weight, the five add cells."""
+    bins = [(m, b, s) for m in MOD_NAMES for b in BUCKETS for s in SNR_NAMES]
+    quota = {k: FLOOR for k in bins}
+    supplement = sum(a[3] for a in ADD)
+    remaining = BUDGET - supplement - FLOOR * len(bins)
+    for _ in range(60):
+        if remaining <= 0:
+            break
+        spare = {k: avail_total.get(k, 0) - quota[k] for k in bins
+                 if avail_total.get(k, 0) > quota[k]}
+        if not spare:
+            break
+        weighted = {k: spare[k] * cell_weight(*k) for k in spare}
+        tw = sum(weighted.values())
+        if tw <= 0:
+            break
+        granted = 0
+        for k, w in weighted.items():
+            add = min(int(remaining * w / tw), spare[k])
+            if add > 0:
+                quota[k] += add
+                granted += add
+        remaining -= granted
+        if granted == 0:
+            break
+    for mod, b, s, n in ADD:
+        quota[(mod, b, s)] += n
+    return quota, remaining
 
 
 def load_excluded():
@@ -502,17 +557,25 @@ def main():
                       args.out, args.workers)
         return
 
-    quotas = read_v8_quotas()
-    print("v8 quotas: %d bins, %d rows" % (len(quotas), sum(quotas.values())), flush=True)
     have = load_excluded()
     print("excluded keys from %d earlier sets: %d" % (len(OLD_SETS), len(have)), flush=True)
     files = list_files(args.limit_files)
     print("files %d" % len(files), flush=True)
     calib, pools, avail = scan(files, have)
+    avail_total = {k: sum(v) for k, v in avail.items()}
+    quotas, leftover = plan_quotas(avail_total)
+    short_bins = [k for k, q in quotas.items() if avail_total.get(k, 0) < q]
+    print("quota plan: %d bins, target %d (budget %d, floor %d, add %d, leftover %d)" % (
+        len(quotas), sum(quotas.values()), BUDGET, FLOOR, sum(a[3] for a in ADD), leftover), flush=True)
+    print("bins whose pool is below the target: %d, total shortfall %d" % (
+        len(short_bins), sum(quotas[k] - avail_total.get(k, 0) for k in short_bins)), flush=True)
+    for k in sorted(short_bins, key=lambda k: -(quotas[k] - avail_total.get(k, 0)))[:20]:
+        print("   short", k, "quota", quotas[k], "avail", avail_total.get(k, 0), flush=True)
     selected, plan = select(files, pools, avail, quotas, args.limit_bins)
     manifest = dict(dataset="s2w2v10", seed=SEED, order="hard -> harq (iterations_max desc) -> self "
                     "(iterations_max desc); new before reused",
-                    quota_source="datasets_s2w2v8/plan.csv", quota_bins=len(quotas),
+                    quota_source="v8 plan rule on the expanded mother set: floor 300 target over all "
+                    "352 bins, proportional spare x weight, the five add cells", quota_bins=len(quotas),
                     quota_total=sum(quotas.values()), gate="quality_gates v2 over w2,s2_amc,s2_mcs,"
                     "datasets_full_s2_amc_cap200", hard_set="datasets_w2s2_hard (all gate_ok)",
                     excluded_sets=[os.path.basename(d) for d in OLD_SETS],
@@ -537,7 +600,8 @@ def main():
         print("  bin", r["mod"], r["bucket"], r["snr_band"], "q", r["quota"], "drawn", r["drawn"],
               "hard", r["hard"], "harq", r["harq"], "self", r["self"], "itmax_med", r["itmax_med"])
     if args.save_selection:
-        pickle.dump(dict(files=files, selected=selected, plan=plan, manifest=manifest),
+        pickle.dump(dict(files=files, selected=selected, plan=plan, manifest=manifest,
+                         avail_total=avail_total, quotas={k: v for k, v in quotas.items()}),
                     open(args.save_selection, "wb"))
         print("saved", args.save_selection, flush=True)
     if args.dry_run:
