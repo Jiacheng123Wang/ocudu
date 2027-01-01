@@ -2158,9 +2158,9 @@ plan 里记 `supplement`（该箱被补）与 `donated`（该箱给出）。**�
 |---|---|---|
 | 行数 | 179,896 | **179,984** |
 | harq / self | 23,775（13.2%）/ 156,121（86.8%）| **171,412（95.2%）/ 8,572（4.8%）** |
-| hard（iterations 7–20）| 18,677（10.4%）| **23,267（12.9%）** |
+| hard（iterations 7–20）| 18,677（10.4%）| **23,239（12.91%）** |
 | iterations_max >20 | —（旧 hard 判据用 mean）| 1,616（0.9%；含 w2s2_hard 全 1,345）|
-| 来源 | w2 19,900 / s2_amc 33,608 / s2_mcs 126,388 | w2 125,940 / s2_mcs 38,722 / s2_amc 7,942 / **cap200 6,035** / **w2s2_hard 1,345** |
+| 来源 | w2 19,900 / s2_amc 33,608 / s2_mcs 126,388 | w2 125,932 / s2_mcs 38,762 / s2_amc 7,910 / **cap200 6,035** / **w2s2_hard 1,345** |
 
 - origin：new 163,706 / reused 10,007 / hard 1,345 / supplement 4,926。
 - `iterations_max`：≤6 82.8%，7–20 16.3%，>20 0.9%（中位 2）；`iterations` 均值：≤6 86.7%，7–20 12.9%，>20 0.4%。
@@ -2169,9 +2169,12 @@ plan 里记 `supplement`（该箱被补）与 `donated`（该箱给出）。**�
 
 ```bash
 cd ~/work/ai_phy_train
-python3 make_s2w2v10.py --dry-run --save-selection /tmp/v10_sel3.pkl   # 扫描+选+相邻补，~5 min
-python3 make_s2w2v10.py --write-from /tmp/v10_sel3.pkl --workers 6     # 写盘（nice 10）
+python3 make_s2w2v10.py --dry-run --save-selection /tmp/v10_sel4.pkl   # 扫描+选+相邻补，~5 min
+python3 make_s2w2v10.py --write-from /tmp/v10_sel4.pkl --workers 6 --resume   # 写盘（nice 10）
 ```
+**最终流程/耗时**（2027-01-01）：09:58 启动写盘；**13:24 因一个 bug 中断**（见下）；修正后 13:30 重跑干跑
+（`/tmp/v10_sel4.pkl`，179,984 行、无重复），13:32 用 `--resume` 续写（保留 1,403 / 1,574 个 part，
+只重写 171 个，**956 s**），merge 后 **13:50 `V10 DONE 179984`**；产物 **22 GB**。
 
 - 输出：`data/datasets_s2w2v10`（X/H/bits/tb_bits + 小数组 + `is_harq`/`units` + `selection.csv`/`plan.csv`/`manifest.json`）；
   选择状态另存 `data/s2w2v10_selection_state.pkl`（含 `avail_total` / `quotas` / `plan`，便于复算）。
@@ -2179,7 +2182,18 @@ python3 make_s2w2v10.py --write-from /tmp/v10_sel3.pkl --workers 6     # 写盘�
   （`origin ∈ hard/new/reused/supplement`）。
 - plan.csv 列：`mod,bucket,snr_band,quota,drawn,short,hard,harq,self,new,reused,hard_lowSnr,itmax_min,itmax_med,
   itmax_max,avail_hard,avail_harq_new,avail_self_new,avail_harq_reused,avail_self_reused,supplement,donated`。
-- 写盘耗时 / 大小 / 审计结果：**（写盘完成后补）**。
+- **审计**（写完后，日志在 `logs/v10_*.log` / `logs/v10_validate.md`）：
+  - `check_s2w2v10.py`：**PASS**（selection↔数组 0 不一致；352 箱直方图 = drawn + donated；quota = drawn + supplement；重复 (source,file,row) 0）。
+  - `validate_dataset.py`：**PASS**（rows 179,984；harq 95.2%；hard (iter 7–20) 23,239 / 12.91%；非有限 SNR 0；与 v8 的 PRB 分布最大差 2.31 pp；尺子 1,956 单元覆盖 175 / 8.9%；与部署集 L1 43.2 pp）。
+  - `nan_audit.py`：**AUDIT OK**（X/H 无 NaN/Inf；snr −46.57…42.57；iterations 1…194；iterations_max 1…199）。
+  - `dataset_qc.py`：Gate A 0/1,351；Gate B **6,568（3.6%）**；delta<−10 dB 45 行（对照 v5：GateB 14,470 / 2.0%、delta<−10 142）。Gate B 按 origin：new 3,746 / reused 2,255（10,007 的 22.5%）/ supplement 311 / hard 46（1,345 中）；即 reused 行在更粗的 (source,mod,width) 口径下偏离较多（它们过了构建时的 v2 闸——该闸按 mod×width×SNR-seg 标定）。
+- **一个已修的 bug（记录）**：首轮写盘在 13:24 报 `ValueError: cannot reshape array of size 0 into shape (612,64)`。
+  根因是相邻补充对每个 short 箱都从 `codes[quota:]` 取、没有推进 donor 游标，`256QAM|108|0-6` 与
+  `256QAM|108|<0` 等共用 donor 的 spare 样本 → selection 出现 **281 个重复 (file,row)**，`stream_member`
+  对同文件重复行错位、读至流尾。修正：每条 donor 的 spare 用 `used[]` 游标只给一次；`--resume` 按 part 的
+  `selection.csv` + 数组行数校验续写。修正后的来源计数从（w2 125,940 / s2_mcs 38,722 / s2_amc 7,942）
+  变为（125,932 / 38,762 / 7,910），其余口径不变。
+- 相关脚本：`check_s2w2v10.py`（本仓库 `lib/phy/.../ai_train/`）也在 211 的 `~/work/ai_phy_train/`。
 
 ### 29.7 注意
 
