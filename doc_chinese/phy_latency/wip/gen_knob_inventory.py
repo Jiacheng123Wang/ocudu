@@ -109,6 +109,7 @@ DEFAULT_OVERRIDES = {
     # Capture: LLR capture is off unless selected; RV unset means all redundancy versions, not OFF.
     "OCUDU_UL_DUMP_LLR": "OFF",
     "OCUDU_UL_DUMP_RV": "ALL",
+    "OCUDU_UL_RX_HALF_SLOT": "OFF",
     # Knobs read through helpers, not a literal getenv("...").  Values are the helpers' fallbacks; stage_repeat()
     # returns 1 and clamps [1,64], Core ML's helper defaults to all, and the paced wait is half the period.
     "OCUDU_CE_COMPUTE_UNITS": '= "all"',
@@ -457,6 +458,7 @@ def main():
         "OCUDU_DFT_BACKEND": "前端变换的**后端选择**：`=vdsp`（Apple 上**不设就是它**，所以白名单接受）｜`=generic`（**A/B 对照臂**，n78 p170/p171、n1 p172/p173 用它跑 generic 那一侧）。非 Apple 平台根本不编进这条分支，所以这一行的「默认」只在 Apple 上有意义",
         "OCUDU_DFT_BATCH_SYMBOLS": "前端批量：不设 = `AUTO`（= 一个时隙自己的符号数，n78 上是 **14**）｜`=1` = 每符号对照臂｜`=7`/`=2` 是中间臂。白名单只接受与 AUTO 等价的 `=14`",
         "OCUDU_CE_LANE_ORDER": "信道估计的四种车道顺序：`merged`（**默认**，估计器的派发搭车道共享 cb）｜`event`｜`wait`/`host_wait`｜`burst`（旧名 `OCUDU_CE_FUSED_BURST`）。拼错的值打 error 并按 `merged` 跑（代码里那条 warning 的原文就写着 \"using merged\"）。白名单只接受 `=merged`",
+        "OCUDU_UL_RX_HALF_SLOT": "**P3-A 诊断（2027-01-02，默认 OFF；已判无效交付臂）**：非空/非 0 把 UHD 接收块从整槽改为半槽；lower PHY 建立半槽相位。实测固定半槽会切开一个符号，`host sample assembly` FAILED、contract NOT MET，且端到端仅约 7µs 收益；整槽默认不变，不能作为交付。",
         # ---- macOS 线程运行稳定性（doc_chinese/macos_thread_priority/，2026-10-01）--------------------------
         "OCUDU_UL_STABILITY_WINDOWS": "**探针（只打印，白名单可带）**：`=K` 把**本次运行**按时间顺序切成 K 个等样本窗口，逐序列打印每个窗口的 median/p95 与**相对整腿值的最大偏离** —— 这就是本线定义的**运行稳定性**（用户 2026-10-01：稳定性 = *同一次运行内*统计量变化不大；**跨腿**差异是环境造成的，本来就会变）。★ 它**不采新数据**：直接重切探针已经保存的样本向量（本就按时间顺序追加），**报告期零热路径成本**；关着（不设或 `=1`）一个字都不打印。反向臂已实测：把实现改成「先排序再切片」，单测的**交替**输入立刻变红（开发文档 10.20）",
         "OCUDU_SCHED_VERBOSE": "**探针（只打印，白名单可带）**：每个 worker 线程创建后**回读**它真正拿到的调度状态，一行 `[sched] thread=… id=… rt_intent=… req=… eff=… run=… posix=…/…`。★ 它回答的是本线开线时的悬案「我们请求的 QoS 到底生效没有」——**第一次跑就给了答案**：请求 `USER_INTERACTIVE` 的线程回读 `eff=UNSPECIFIED`，而**不调用** `pthread_setschedparam` 的非实时线程回读 `eff=USER_INITIATED`（开发文档 10.5）。两把钥匙：`ENABLE_FLOW_PROBES` 编译 + 本变量非 `0`；两者缺一即**一个字都不打印**（默认关）",

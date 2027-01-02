@@ -327,6 +327,12 @@ lower_phy_baseband_processor::lower_phy_baseband_processor(const lower_phy_baseb
                system_time_throttling_range);
   ocudu_assert(config.nof_rx_ports != 0, "Invalid number of receive ports.");
   ocudu_assert(config.nof_tx_ports != 0, "Invalid number of transmit ports.");
+
+  std::fprintf(stderr,
+               "[ul_rx_policy] receive block=%u samples, slot=%u samples (half-slot=%s)\n",
+               rx_buffer_size,
+               nof_samples_per_slot,
+               (rx_buffer_size == nof_samples_per_slot / 2) ? "yes" : "no");
 }
 
 void lower_phy_baseband_processor::start(baseband_gateway_timestamp init_time, baseband_gateway_timestamp sfn0_ref_time)
@@ -334,7 +340,7 @@ void lower_phy_baseband_processor::start(baseband_gateway_timestamp init_time, b
   // If it is required to start with system frame number 0, then set a time offset to start an SFN earlier.
   start_time_sfn0     = sfn0_ref_time;
   last_rx_timestamp   = init_time;
-  rx_slot_aligned     = false;
+  rx_block_aligned    = false;
   nof_phase_blocks    = 0;
   last_completed_slot = 0;
 
@@ -469,22 +475,25 @@ void lower_phy_baseband_processor::ul_process()
     return;
   }
 
-  // A block that starts inside a slot cuts one OFDM symbol at its end. While the stream is not aligned to
-  // slot boundaries, request only the samples that close the slot. Once aligned, request whole slots so each
-  // symbol remains inside one receive block and can be processed in place.
-  const bool slot_sized_buffer = (rx_buffer_size == nof_samples_per_slot);
-  unsigned   requested_samples = rx_buffer->get_nof_samples();
-  if (!rx_slot_aligned && slot_sized_buffer) {
-    unsigned phase    = static_cast<unsigned>(last_rx_timestamp.load(std::memory_order_acquire) % nof_samples_per_slot);
-    requested_samples = (phase != 0) ? (nof_samples_per_slot - phase) : nof_samples_per_slot;
+  // A receive block shorter than a slot can cut an OFDM symbol unless the stream is aligned to the block
+  // boundary. While the block phase is unknown, ask only for the samples that close the current block.
+  // Once aligned, whole-slot blocks end on symbol boundaries. A fixed half-slot block can cut the symbol whose
+  // cyclic prefix crosses the half-slot boundary; host sample assembly exposes that, so half-slot stays diagnostic.
+  const bool block_sized_buffer =
+      (rx_buffer_size == nof_samples_per_slot) ||
+      ((nof_samples_per_slot % 2U == 0U) && (rx_buffer_size == nof_samples_per_slot / 2U));
+  unsigned requested_samples = rx_buffer->get_nof_samples();
+  if (!rx_block_aligned && block_sized_buffer) {
+    unsigned phase    = static_cast<unsigned>(last_rx_timestamp.load(std::memory_order_acquire) % rx_buffer_size);
+    requested_samples = (phase != 0) ? (rx_buffer_size - phase) : rx_buffer_size;
   }
 
   // Restore the receive-side UL pipeline probe. The series starts before receive() because the receive wait is
   // part of the end-to-end pipeline; phase-establishment blocks are skipped until the stream is slot-aligned.
   const uint64_t nof_slots_per_sfn_cycle = (nof_samples_in_all_hyper_frames / NOF_HYPER_SFNS) / nof_samples_per_slot;
   const baseband_gateway_timestamp rx_start_timestamp   = last_rx_timestamp.load(std::memory_order_acquire);
-  const bool                       block_starts_aligned = (rx_start_timestamp % nof_samples_per_slot) == 0;
-  const bool                       record_receive_start = rx_slot_aligned || !slot_sized_buffer || block_starts_aligned;
+  const bool                       block_starts_aligned = (rx_start_timestamp % rx_buffer_size) == 0;
+  const bool                       record_receive_start = rx_block_aligned || !block_sized_buffer || block_starts_aligned;
   if (record_receive_start) {
     const uint64_t slot_now =
         (apply_timestamp_sfn0_ref(rx_start_timestamp) / nof_samples_per_slot) % nof_slots_per_sfn_cycle;
@@ -583,22 +592,22 @@ void lower_phy_baseband_processor::ul_process()
   // lower PHY, so the first blocks can start inside a slot. Dropping them establishes a slot-aligned stream:
   // every later block holds whole symbols, so symbols are never copied on the host. The bound prevents a stream
   // that never aligns from dropping samples indefinitely; the uplink processor then assembles any split symbol.
-  if (!rx_slot_aligned && slot_sized_buffer) {
-    const bool block_aligned = (rx_metadata.ts != 0) && (requested_samples == nof_samples_per_slot) &&
-                               ((rx_metadata.ts % nof_samples_per_slot) == 0);
+  if (!rx_block_aligned && block_sized_buffer) {
+    const bool block_aligned = (rx_metadata.ts != 0) && (requested_samples == rx_buffer_size) &&
+                               ((rx_metadata.ts % rx_buffer_size) == 0);
     if (block_aligned) {
-      rx_slot_aligned = true;
+      rx_block_aligned = true;
     } else {
       const bool next_aligned =
-          (rx_metadata.ts != 0) && ((last_rx_timestamp.load(std::memory_order_acquire) % nof_samples_per_slot) == 0);
+          (rx_metadata.ts != 0) && ((last_rx_timestamp.load(std::memory_order_acquire) % rx_buffer_size) == 0);
       if (next_aligned) {
-        rx_slot_aligned = true;
+        rx_block_aligned = true;
       } else if (nof_phase_blocks < max_phase_blocks) {
         ++nof_phase_blocks;
       } else {
-        rx_slot_aligned = true;
-        logger.warning("Unable to align the uplink receive stream to slot boundaries; continuing with slot-sized "
-                       "blocks.");
+        rx_block_aligned = true;
+        logger.warning("Unable to align the uplink receive stream to receive-block boundaries; continuing with "
+                       "block-sized buffers.");
       }
 
       report_fatal_error_if_not(rx_executor.defer([this]() { ul_process(); }), "Failed to execute receive task.");

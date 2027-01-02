@@ -1,0 +1,14 @@
+# Measurement-only override for the P2 / fused-GPU latency work.
+# NOT a delivery configuration: this changes the TDD cell shape to 4D + 8S + 5U
+# (5 full UL slots per 10-slot period, ul_ratio=0.50, 1000 UL slots/s at 30 kHz).
+# Pass it after the normal config:
+#   gnb -c configs/pinned_mcs27.yml -c doc_chinese/phy_pipeline_gpu/wip/p2_tdd_ulheavy_4d8s5u.yml ...
+# The purpose is to exercise PUSCH/SRS lane overlap and GPU in-flight concurrency;
+# the delivery cell remains 6D + 8S + 3U (ul_ratio=0.30).
+cell_cfg:
+  tdd_ul_dl_cfg:
+    dl_ul_tx_period: 10
+    nof_dl_slots: 4
+    nof_dl_symbols: 8
+    nof_ul_slots: 5
+    nof_ul_symbols: 0

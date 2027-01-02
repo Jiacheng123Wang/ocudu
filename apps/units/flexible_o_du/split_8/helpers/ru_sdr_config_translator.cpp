@@ -9,6 +9,7 @@
 #include "ocudu/adt/format.h"
 #include "ocudu/ran/antenna_topology.h"
 #include "ocudu/ran/band_helper.h"
+#include <cstdlib>
 #include <sstream>
 
 using namespace ocudu;
@@ -99,6 +100,13 @@ static lower_phy_configuration generate_lower_phy_config(const flexible_o_du_ru_
     out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::single_packet;
   } else {
     out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::slot;
+  }
+
+  // Diagnostic override: cuts the UHD receive block from one slot to half a slot. The delivery path stays
+  // slot-sized; the lower PHY establishes the half-slot phase and the uplink processor consumes the two halves.
+  if (const char* half_slot = std::getenv("OCUDU_UL_RX_HALF_SLOT");
+      (half_slot != nullptr) && (half_slot[0] != '\0') && (half_slot[0] != '0')) {
+    out_cfg.baseband_rx_buffer_size_policy = lower_phy_baseband_buffer_size_policy::half_slot;
   }
 
   out_cfg.gain_backoff_dB    = ru_cfg.amplitude_cfg.gain_backoff_dB;

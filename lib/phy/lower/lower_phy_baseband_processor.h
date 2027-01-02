@@ -209,7 +209,8 @@ private:
   internal_fsm                                                      tx_state;
   internal_fsm                                                      rx_state;
   std::atomic<baseband_gateway_timestamp>                           last_rx_timestamp;
-  bool                                                              rx_slot_aligned  = false;
+  /// Whether the receive stream has been phase-aligned to its receive block size (whole slot or half slot).
+  bool                                                              rx_block_aligned = false;
   unsigned                                                          nof_phase_blocks = 0;
   static constexpr unsigned                                         max_phase_blocks = 2;
   std::optional<std::chrono::time_point<std::chrono::steady_clock>> last_tx_time;
