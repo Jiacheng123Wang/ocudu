@@ -668,11 +668,15 @@ FAPI/CB 0、RLF 0、UL discard 0。
 SoC 能做的是：
 
 - 用 P-core/QoS 降低 tail（不降低 median）；
-- 用 CPU/GPU/ANE 的并行/流水把可提前的 CE/EQ/demap 与收包重叠；
+- 用 CPU 前端与所选 GPU/ANE 接收路径的流水把可提前的工作与收包重叠；GPU 与 ANE
+  是二选一，不是同一 PUSCH 上同时使用；
 - 用 UMA/零拷贝消除数据搬运（但当前 470 µs 不是搬运）；
 - 若要让等待结构性下降，需要 CP-aware 符号级收包 + 上层 PUSCH 流式处理，或改变
   空口槽长/mini-slot；固定 half-slot 已证伪（contract + host copy 失败）。
 
-NPU/ANE 不在当前 500 µs 关键路径上；它的模型服务时间本身约 1.5ms（c24）/更大。
-fused GPU 的下一步不是更快 kernel（P1 已证平台窗口与 kernel 活无关），而是持久化/跨符号
-调度和收包/上层流水。P3 的符号级/上层联合处理未启动，需独立设计。
+GPU 与 ANE 是两条并列候选接收路径，均以 CPU DFT 的 T-F 网格为输入并输出 LLR；
+ANE 不是 LLR 后的模型。CPU DFT 是共享前端。GPU 的 CE 可以在最后 DMRS 后开始
+（当前配置最后 DMRS 在 symbol 11，约 429 µs，之后只剩约 71 µs 收包窗口）；
+ANE 的 depth-3 网络输入是完整 `[612,14,12]` 平面，必须等整槽，且模型服务本身约
+1.5ms（c24）/更大。因此 ANE 当前无法从 470 µs 等待中获益；GPU 路径也只有最后 DMRS
+之后的有限窗口。LDPC/CRC 才在 LLR 之后。P3 的符号级/上层联合处理未启动，需独立设计。

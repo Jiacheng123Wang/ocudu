@@ -4,6 +4,10 @@
 > SoC 内没有哪个引擎能提前得到样点；能做的只有改变收包/空口边界，或让计算与收包重叠。
 > 不能把 470 µs 直接当成可以靠算力优化拿掉的延迟。**
 
+> **更正（2027-01-02）：** ANE 不是 LLR 之后的模型。GPU 和 ANE 是两条并列的候选接收
+> 路径：两者都接收 CPU DFT 产生的 T-F 网格，输出 LLR，完成 CE/EQ/Demod；一条 PUSCH
+> 选择其中一条。LDPC/CRC 才在 LLR 之后。
+
 ## 0. 证据
 
 P3-A 的 A/B：
@@ -38,6 +42,28 @@ t≈500 µs 才存在。任何 CPU/GPU/NPU 都不能在 t<500 µs 计算出该�
 - 目前 PUSCH 的 DMRS 通常覆盖槽内较晚符号（目标配置的最后一个 DMRS 在槽后段），
   在最后一个 DMRS 之前，完整的信道估计/均衡不能定稿；这进一步限制了可提前的算力。
 
+### 1.1 GPU 与 ANE 是并列的两条接收路径
+
+```text
+CPU host DFT（共享）
+  └── T-F resource grid
+        ├── GPU fused Metal: CE → EQ → Demod → LLR
+        └── ANE depth-3:     full T-F grid → network → LLR
+                  └── LLR → CPU LDPC/CRC（两条路径共用）
+```
+
+关键性质：
+
+- **CPU 前端（host DFT）是共享的**：换 GPU 或 ANE 不改变前端和 470 µs 的等待；
+- **GPU 路径**：CE 需要最后 DMRS；在 `dmrs_add_pos=1` 下，最后 DMRS 在 symbol 11，
+  CE 不能早于约 429 µs；之后只剩约 71 µs 的样点到达窗口可以重叠；
+- **ANE 路径**：当前 depth-3 网络输入是 `[612, 14, 12]` 的全槽 T-F 平面（14 个符号），
+  不是“收到最后 DMRS”就够；完整网络需要整槽网格，**必须等最后一个样点**才能开始。
+  `prepare()` 的 DMRS-only 提前测量只是给 gate/慢测量用，不产生网络的 LLR；
+- 因此 ANE 路径在前端之后的开始时间比 GPU 路径更晚；它不能用来缩小当前 470 µs 的
+  收包等待；模型服务时间本身约 1.5 ms（c24）或更大（c64）；
+- **GPU 和 ANE 是二选一的候选路径，不是同一 PUSCH 上同时使用的两个并行加速器。**
+
 这也是 old `phy_latency` 工作流中“符号级收包 + CPU DFT”只多省数十 µs、而不是
 数百 µs 的原因；P3-A 的 7 µs 与这个结论一致。
 
@@ -47,7 +73,7 @@ t≈500 µs 才存在。任何 CPU/GPU/NPU 都不能在 t<500 µs 计算出该�
 |---|---|---|---|
 | CPU P-core / E-core | 低延迟单线程、NEON/vDSP、控制面、USB/UHD 线程 | 接收线程、控制、早期符号处理；可让 CPU 与 GPU/NPU 分工 | 不能制造未来样点；macOS 不是硬实时 |
 | GPU（Metal） | 高吞吐、UMA 零拷贝、适合 CE/EQ/demap 批处理 | 可处理早到符号或上一槽；GPU 当前 fused lane 设备窗口约 445 µs | 不能在最后一个样点前得到完整 LLR；command buffer 调度非硬实时 |
-| ANE/NPU | 高能效、适合 depth-3 神经模型 | 适合整槽后的 AI LLR 模型；可异步处理先前帧/后台 | 模型服务时间约 1.5ms（c24）/更大（c64），不能放进 500 µs 关键路径；不能解决收包等待 |
+| ANE/NPU | 高能效、适合 depth-3 神经模型 | GPU 的并列替代接收路径：输入 CPU DFT 网格，输出 LLR；当前输入为完整 14 符号平面 | 必须等整槽网格；模型服务约 1.5ms（c24）/更大（c64）；不能提前得到样点，也不能与同一 PUSCH 的 GPU 同时并行 |
 | 统一内存 UMA | CPU/GPU/ANE 共享；可零拷贝 | 消除 host-device 拷贝、减少缓存一致性成本；当前 contract 已经 0 crossing | 不改变 USB/采样时钟，不缩短样点等待 |
 | USB3/UHD/B210 | 通用、已部署 | 可通过 UHD ring/frame 调 jitter/tail；不能改变采样时刻 | 不能比未来样点更早交付；PCIe/外部 FPGA 可降低 transport tail |
 | macOS 调度/QoS | 线程优先级、P/E 核、电源管理 | 降低 p99、避免 E-core 迁移/调度噪声；对 p50 无实质作用 | 没有硬实时 GPU/ANE 保证；WP4 已证明 thread priority 不能解决模型吞吐 |
@@ -70,20 +96,21 @@ SoC 架构上对应的执行方式：
 - **GPU persistent kernel 或符号 ring**：GPU 消费已到达符号，避免“一槽一个 command
   buffer + host wait”的平台窗口；
 - **CPU/GPU 协作**：CE 权重/相关矩阵可在 CPU P-core 或 GPU 上并行；LDPC 仍在 CPU
-  （当前 LDPC 不在 fused lane），或异步放到 GPU/NPU 的后台；
-- **NPU**：只在整槽 LLR 完成后跑 depth-3 模型，或异步处理前一槽；不放在当前槽的
-  关键路径。
+  （当前 LDPC 不在 fused lane）；GPU 与 ANE 是替代路径，不是同一 PUSCH 的并发组合。
+- **ANE**：与 GPU 并列的候选接收路径，直接以 CPU DFT 的 T-F 网格为输入并输出 LLR；
+  它的 depth-3 网络需要完整 14 符号网格，不能像 GPU CE 那样在最后 DMRS 后开始；
+  DMRS-only `prepare()` 只做慢测量，不产生网络 LLR。
 
 收益上限受最后一个 DMRS/最后一个数据符号约束：如果最后 DMRS 在槽后段，只有在最后
 DMRS 到达后才可定稿完整 CE；最后一个数据符号到达后仍需最终 LLR/LDPC。因此这条路线
 可能把部分 445 µs 的 fused lane/CPU 工作藏到收包等待里，**但不能把 470 µs 全部拿掉**。
 需要 P3-B（符号级收包）和 P3-C（上层提前处理）的联合设计和实测，不能通过调 GPU kernel
-或增加 ANE 实现。
+或增加 ANE 实现。**ANE 路径要求整槽平面，不能从这 71 µs（或 470 µs）的提前窗口中获益。**
 
 ### B. 跨槽/多 UE 的异构流水（隐藏等待，不改变单跳下界）
 
-- CPU 收下一槽的样点，GPU/NPU 处理上一槽；
-- ANE 可跑 AI LLR 的后台/先前帧；GPU 可处理 classical lane；
+- CPU 收下一槽的样点，GPU 或 ANE 处理上一槽（按所选接收路径）；
+- GPU 与 ANE 是二选一路径，不是同一 PUSCH 上的并发组合；
 - 这提高吞吐/资源利用率，降低跨槽尾延迟；但**单个 PUSCH 从样点到 LLR 的等待下界不变**。
 
 ### C. CPU 核与 QoS：降低 tail，不降低 median
@@ -116,9 +143,10 @@ DMRS 到达后才可定稿完整 CE；最后一个数据符号到达后仍需最
 1. **当前 fused GPU 是吞吐/offload 架构，不一定是单跳时延最优。** 历史上 CPU classic
    的 `ul_pipeline` p50 约 0.64 ms、fused GPU 约 1.3 ms；GPU 的 445 µs 平台窗口与
    command buffer/struct 成本有关。若目标只是单 UE 低时延，优先评估 CPU P-core 路径；
-   GPU 用于多流/后台/offload；NPU 用于 LLR 质量模型，不放在等待路径。
-2. **不要把 ANE 放进 500 µs 关键路径**：c24 模型约 1.5 ms 服务、c64 约 6–8 ms；
-   即使 TDD0.3 下平均可覆盖，单跳 latency 仍高于 500 µs。
+   GPU 用于多流/后台/offload；ANE 是另一条完整接收路径，不是后置模型。
+2. **不要把 ANE 放进 500 µs 关键路径**：它需要完整 14 符号 T-F 网格，必须等整槽；
+   c24 模型约 1.5 ms 服务、c64 约 6–8 ms；即使 TDD0.3 下平均可覆盖，单跳 latency
+   仍高于 500 µs，而且无法提前到最后一个 DMRS。
 3. **UMA/zero-copy 已经到位**，不要继续在 UMA 复制/大页/内存带宽上找 470 µs；P0/P1
    的 `host device crossings=0` 与 P1 空 kernel 证明等待不在 memory copy。
 4. **GPU 的下一步不是更快 kernel**（P1 已证 445 µs 与 kernel 活无关），而是：
@@ -145,5 +173,6 @@ DMRS 到达后才可定稿完整 CE；最后一个数据符号到达后仍需最
    DL 时序和端到端 p50/p99 为门；不能默认启用 fixed half-slot；
 3. 低风险并行项：P-core/QoS、UHD transport、CPU classic 对照；这些主要降低 tail，
    不解决结构 median；
-4. NPU/ANE 只服务 LLR 质量/后台；GPU 只作可并行计算/offload，不作为缩短 470 µs
-   的因果手段。
+4. GPU 与 ANE 是两条并列候选接收路径，不是 LLR 之后的前后级；两者共享 CPU DFT
+   前端、都输出 LLR，后续 LDPC/CRC 才在 CPU。当前 ANE 的完整 14 符号输入使其无法
+   在 470 µs 收包等待中启动网络；GPU 是唯一可能在最后 DMRS 后提前 CE 的路径。
